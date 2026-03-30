@@ -607,21 +607,14 @@ def tomoeval(args,name):
             raise Exception("Failed to run inference module")
 
         with open(coordinates_file) as f:
-            lines = len(f.readlines()) - 1
+            lines = len(f.readlines())
 
         if lines > 0:
             try:
                 coordinates = np.loadtxt( coordinates_file, dtype=str, comments="image_name", ndmin=2)
 
-                # threshold positions using mean of score distribution
-                boxes = coordinates.copy().astype('f')
-                # mean = boxes[:,-1].mean()
-                # boxes[:,-1] = ( boxes[:,-1] - mean )
-                coordinates = boxes[ boxes[:,-1] > args["detect_nn3d_thresh"] ]
-                logger.info(str(len(coordinates)) + " positions with confidence greater than " + str(args["detect_nn3d_thresh"]))
-
                 if len(coordinates) > 0:
-                    return coordinates[:,:3].astype('i')
+                    return coordinates[:, :3].astype('i')
                 else:
                     logger.warning("No particles found")
                     return np.array([])
