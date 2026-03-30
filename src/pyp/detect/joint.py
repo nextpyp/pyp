@@ -1053,7 +1053,7 @@ def miloeval(args):
                             raise Exception("Can't find aligned tilt series images")
 
                     # use denoised or raw tomograms
-                    if args.get("detect_nn3d_use_denoised") and os.path.exists(os.path.join(os.getcwd(),"mrc", file + "_den.rec")):
+                    if args.get("detect_milo_use_denoised") and os.path.exists(os.path.join(os.getcwd(),"mrc", file + "_den.rec")):
                         suffix = "_den"
                     else:
                         suffix = ""
