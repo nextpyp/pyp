@@ -1225,7 +1225,7 @@ def miloeval(args):
                            f"--exp_id test_sample "
                            f"--bbox {args['detect_milo_bbox']} "
                            f"--dataset milopyp3d "
-                           f"--arch simsiam2d_18  "
+                           f"--arch simsiam2d_{args['detect_milo_backbone']}  "
                            f"--test_img_txt {imgs_file} "
                            f"--load_model {input_model} "
                            f"--gauss {args['detect_milo_gauss']} "
