@@ -1703,7 +1703,7 @@ hidden = ["tomo_particles_train", "stream_tomo"]
 
 [tabs.detect_nn3d.segmentation_path]
 name = "Path to segmentation(s)"
-description = "Path to *_seg.mrc files containing 3D segmentations (must have same dimensions as tomograms)"
+description = "Path to *_seg.rec files containing 3D segmentations (must have same dimensions as tomograms)"
 type = "path"
 path = { type="folders" }
 condition = { arg="normals", value="surface" }
@@ -4494,7 +4494,7 @@ condition = { arg="method", value=["auto","import","manual"] }
 
 [tabs.tomo_pick.segmentation_path]
 name = "Path to segmentation(s)"
-description = "Path to *_seg.mrc files containing 3D segmentations (must have same dimensions as tomograms)"
+description = "Path to *_seg.rec files containing 3D segmentations (must have same dimensions as tomograms)"
 type = "path"
 path = { type="folders" }
 condition = { arg="normals", value="surface" }
