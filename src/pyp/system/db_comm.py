@@ -409,7 +409,7 @@ def save_spr_results_lean(name, project_path, has_frames):
     # TODO: reorganize in a similar way to load_spr_results
     files = dict()
 
-    files["webp"] = [ '.webp',  '_ctffit.webp' ]
+    files["webp"] = [ '.webp',  '_amyloid.webp',  '_ctffit.webp' ]
 
     # save frame averages only if raw data has frames
     if has_frames:

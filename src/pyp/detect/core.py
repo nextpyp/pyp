@@ -1,3 +1,4 @@
+import glob
 import os
 import shutil
 import socket
@@ -7,6 +8,7 @@ import numpy as np
 from pyp import utils
 from pyp.analysis import plot
 from pyp.detect import joint, topaz
+from pyp.refine.relion import relion5
 from pyp.inout.image import mrc, writepng
 from pyp.inout.metadata import frealign_parfile
 from pyp.streampyp.web import Web
@@ -14,6 +16,7 @@ from pyp.system import local_run, project_params
 from pyp.system.utils import get_imod_path, get_parameter_files_path
 from pyp.inout.utils import pyp_edit_box_files as imod
 from pyp.utils.timer import Timer
+from pathlib import Path
 
 from pyp.system.logging import logger
 
@@ -1114,6 +1117,38 @@ def pick_particles(
                 np.savetxt(
                     "{}.box".format(name), boxes * data_bin * auto_binning, fmt="%i\t"
                 )
+
+        elif (
+            "amyloid" in mparameters["detect_method"].lower()
+        ):
+        
+            with open("project_folder.txt") as f:
+                project_folder = f.read()
+
+            # calculate FOM for amyloid picking
+            relion5.find_amyloid_fom(mparameters,name,project_folder)
+
+            # trace amyloids
+            try:
+                particles = relion5.find_amyloid_trace(mparameters,name,project_folder)
+                # copy files to relion folder
+                boxes = np.zeros((particles.shape[0],4))
+                boxes[:, :2] = particles
+                np.savetxt(
+                    "{}.box".format(name), boxes * data_bin, fmt="%i\t"
+                )
+            except Exception as e:
+                particles = np.array([])
+                
+            # save necesary files to project folder
+            files = [f"fom/{name}_autopick_fom.mrc", f"fom/{name}_autopick_psi.mrc", f"trace/{name}_autopick.star"]
+            relion_autopick_dir = os.path.join(project_folder, "relion", "AutoPick")
+            os.makedirs(relion_autopick_dir, exist_ok=True)
+            for file in files:
+                if os.path.exists(file):
+                    shutil.copy2(file, os.path.join(relion_autopick_dir, Path(file).name))
+                else:
+                    logger.warning(f"Couldn't find {file} to copy to project folder")
 
         elif mparameters["detect_method"] == "import" and os.path.exists(project_params.resolve_path(mparameters["detect_files"])):
             box_file = os.path.join(project_params.resolve_path(mparameters["detect_files"]), f"{name}.box")

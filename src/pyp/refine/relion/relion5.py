@@ -19,9 +19,447 @@ from pyp.inout.metadata.cistem_star_file import *
 from pyp.utils import symlink_relative
 from pyp.system import project_params, set_up
 from pyp.system.db_comm import save_reconstruction_to_website
+from pyp.detect.isonet_tools import build_command_options
+from pyp.refine.frealign import frealign
 
 def get_relion_path():
     return '/usr/local/bin'
+
+def find_amyloid(parameters,options):
+    """Run relion_find_amyloid using relion_find_amyloid_* options from the project configuration."""
+    
+    prefix = "detect_relion_find_amyloid"
+    
+    values = [
+        "psi_step",
+        "shift_step",
+        "search_filament_width",
+        "search_filament_length",
+        "threshold",
+        "trace_filament_width",
+        "trace_filament_length",
+        "psi_jump_threshold",
+        "carbon_threshold",
+        "signal_minres",
+        "signal_maxres",
+        "nonsignal_minres",
+        "nonsignal_maxres",
+    ]
+    
+    booleans = [
+        "detect_carbon",
+    ]
+    
+    strings = []
+
+    opts = build_command_options(parameters, prefix, values, booleans, strings, style="_")
+
+    opts += f" {options} --j {parameters['slurm_tasks']}"
+
+    command = f"{get_relion_path()}/relion_find_amyloid{opts}"
+    local_run.stream_shell_command(command)
+    return 0
+
+# autopick_fom
+##############
+def find_amyloid_fom(parameters,name,project_folder):
+    """Run relion_find_amyloid using relion_find_amyloid_* options from the project configuration."""
+    
+    # `which relion_find_amyloid` 
+    # --odir AutoPick/job018/ 
+    # --pickname autopick 
+    # --j 11 
+    # --skip_tracing
+    # --i CtfFind/job017/micrographs_ctf.star  
+    # --pipeline_control AutoPick/job018/
+
+    pixel = parameters["scope_pixel"]
+    voltage = parameters["scope_voltage"]
+    cs = parameters["scope_cs"]
+    wgh = parameters["scope_wgh"]
+    
+    ctf = np.loadtxt(f"{name}.ctf")
+    df1 = ctf[2]
+    df2 = ctf[3]
+    dast = abs(df1-df2)
+    angast = ctf[4]
+
+    star_file = f"""
+# version 50001
+
+data_optics
+
+loop_
+_rlnOpticsGroupName #1
+_rlnOpticsGroup #2
+_rlnMicrographOriginalPixelSize #3
+_rlnVoltage #4
+_rlnSphericalAberration #5
+_rlnAmplitudeContrast #6
+_rlnMicrographPixelSize #7
+opticsGroup1            1     {pixel}   {voltage}     {cs}     {wgh}     {pixel}
+
+
+# version 50001
+
+data_micrographs
+
+loop_
+_rlnMicrographName #1
+_rlnOpticsGroup #2
+_rlnDefocusU #4
+_rlnDefocusV #5
+_rlnCtfAstigmatism #6
+_rlnDefocusAngle #7
+{name}.mrc            1 {df1} {df2}   {dast}    {angast}
+"""
+    if not os.path.exists(f"{name}.mrc"):
+        os.symlink(f"{name}.avg", f"{name}.mrc")
+    logger.warning(f"{star_file}")
+    with open("micrographs_ctf.star", "w") as f:
+        f.write(star_file)
+    options = f" --plot --i micrographs_ctf.star --odir fom --skip_tracing"
+    # os.makedirs("relion/AutoPick", exist_ok=True)
+    return find_amyloid(parameters,options)
+
+# autopick_trace
+################
+
+def find_amyloid_trace(parameters,name,project_folder):
+    """Run relion_find_amyloid using relion_find_amyloid_* options from the project configuration."""
+    
+    # `which relion_find_amyloid` 
+    # --odir AutoPick/job024/ 
+    # --pickname autopick 
+    # --skip_fom  
+    # --trace_filament_length 500 
+
+    options = f" --plot --i fom/micrographs_autopick.star --odir trace --skip_fom"
+    os.makedirs("trace", exist_ok=True)
+    find_amyloid(parameters,options)
+    
+    img2webp(f"trace/{name}_autopick.png", f"{name}_amyloid.webp")
+    autopick = pyp_metadata.parse_star_tables(f'trace/{name}_autopick.star')
+    coordinates = autopick['data_'].to_numpy()[:,:2]
+    
+    return coordinates
+
+def merge(micrographs):
+
+    autopick_star_file = f"""
+# version 50001
+
+data_general
+
+_rlnMicrographPickType            lines
+ 
+
+# version 50001
+
+data_coordinate_files
+
+loop_ 
+_rlnMicrographName #1 
+_rlnMicrographCoordinates #2 
+_rlnMicrographFomImage #3 
+"""
+    micrographs_star_file = f"""
+# version 50001
+
+data_optics
+
+loop_ 
+_rlnOpticsGroupName #1 
+_rlnOpticsGroup #2 
+_rlnMicrographOriginalPixelSize #3 
+_rlnVoltage #4 
+_rlnSphericalAberration #5 
+_rlnAmplitudeContrast #6 
+_rlnMicrographPixelSize #7 
+opticsGroup1            1     0.840000   300.000000     2.700000     0.100000     0.840000 
+ 
+
+# version 50001
+
+data_micrographs
+
+loop_ 
+_rlnMicrographName #1 
+_rlnOpticsGroup #2 
+_rlnDefocusU #4 
+_rlnDefocusV #5 
+_rlnCtfAstigmatism #6 
+_rlnDefocusAngle #7 
+_rlnCtfFigureOfMerit #8 
+_rlnCtfMaxResolution #9 
+_rlnCtfIceRingDensity #10 
+_rlnMicrographScoreKurtosis #11 
+_rlnMicrographScoreSkewness #12 
+_rlnMicrographFomImage #13 
+_rlnMicrographPsiImage #14
+""" 
+
+    for image in micrographs:
+        autopick_star_file += f"Micrographs/{image}.mrc AutoPick/{image}_autopick.star AutoPick/{image}_autopick_fom.mrc \n"
+        ctf = pyp_metadata.LocalMetadata(os.path.join('pkl',image + ".pkl"), is_spr=True).data['ctf'].get('ctf')
+        micrographs_star_file += f"Micrographs/{image}.mrc 1 {ctf['DF1']} {ctf['DF2']} {abs(ctf['DF1']-ctf['DF2'])} {ctf['ANGAST']} {ctf['ccc']} {ctf['cccc']} 1.0 1.0 1.0 AutoPick/{image}_autopick_fom.mrc AutoPick/{image}_autopick_psi.mrc\n"
+
+    with open("relion/AutoPick/autopick.star", "w") as f:
+        f.write(autopick_star_file)
+
+    with open("relion/AutoPick/micrographs_autopick.star", "w") as f:
+        f.write(micrographs_star_file)
+        
+    if not os.path.exists('relion/Micrographs'):
+        symlink_relative("mrc", "relion/Micrographs")
+
+# extract
+#########
+
+def extract(parameters):
+    """Run relion_preprocess_mpi to extract particles."""
+
+    """
+    relion_preprocess_mpi 
+    --i AutoPick/job018/micrographs_autopick.star 
+    --coord_list AutoPick/job024/autopick.star 
+    --part_star Extract/job029/particles.star 
+    --part_dir Extract/job029/ 
+    --extract 
+    --extract_size 128 
+    --float16  
+    --norm 
+    --bg_radius 48 
+    --white_dust -1 
+    --black_dust -1 
+    --invert_contrast   
+    --pipeline_control Extract/job029/
+    """
+
+    # bg_diameter         -1 
+    # black_dust         -1 
+    # coords_suffix Schemes/amyproc/autopick_trace/autopick.star 
+    # do_extract_helix        Yes 
+    # do_float16        Yes 
+    # do_fom_threshold         No 
+    #  do_invert        Yes 
+    #    do_norm        Yes 
+    #   do_queue         No 
+    # do_recenter         No 
+    # do_reextract         No 
+    # do_rescale        Yes 
+    # do_reset_offsets         No 
+    # extract_size        768 
+    # helical_bimodal_angular_priors        Yes 
+    # helical_nr_asu          3 
+    # helical_rise       4.75 
+    # helical_tube_outer_diameter        200 
+    # min_dedicated         24 
+    # minimum_pick_fom          0 
+    # recenter_x          0 
+    # recenter_y          0 
+    # recenter_z          0 
+    #    rescale        128 
+    #  star_mics $$input_mics 
+    # white_dust         -1 
+    
+    os.makedirs("Extract", exist_ok=True)
+
+    mpi = f"export I_MPI_HYDRA_BOOTSTRAP=ssh && export HYDRA_BOOTSTRAP=ssh && /opt/mpich-3.2.1/bin/mpirun -genv I_MPI_PIN disable -np {parameters['slurm_tasks']} "
+    mpi = f"mpirun --oversubscribe -np {parameters['slurm_merge_tasks']} "
+    command = f"{mpi} {get_relion_path()}/relion_preprocess_mpi --i AutoPick/micrographs_autopick.star --coord_list AutoPick/autopick.star --part_star Extract/particles.star --part_dir Extract --extract --extract_size {parameters.get('extract_box')} --float16 --norm --bg_radius 48 --white_dust -1 --black_dust -1 --invert_contrast"
+    local_run.stream_shell_command(command)
+
+# class2d
+#########
+
+def classify(parameters):
+    """Run relion_find_amyloid using relion_find_amyloid_* options from the project configuration."""
+
+    os.chdir("relion")
+    
+    # merge metadata and extract particles from entire dataset, if needed
+    particles_file = "Extract/particles.star"
+    if not os.path.exists(particles_file):
+    
+        # extract particles
+        extract(parameters)
+
+    # allow_coarser         No 
+    # ctf_intact_first_peak        Yes 
+    # do_bimodal_psi        Yes 
+    #  do_center         No 
+    # do_combine_thru_disc         No 
+    # do_ctf_correction        Yes 
+    #      do_em        Yes 
+    #    do_grad         No 
+    #   do_helix        Yes 
+    # do_parallel_discio        Yes 
+    # do_preread_images         No 
+    #   do_queue         No 
+    # do_restrict_xoff        Yes 
+    # do_zero_mask        Yes 
+    # dont_skip_align        Yes 
+    #    fn_cont         "" 
+    #     fn_img $$mybatch
+    #    gpu_ids    0:1:2:3 
+    # helical_rise       4.75 
+    # helical_tube_outer_diameter        200 
+    # highres_limit         -1 
+    # min_dedicated         24 
+    # nr_classes        100 
+    # nr_iter_em         25 
+    # nr_iter_grad        200 
+    #     nr_mpi          5 
+    #    nr_pool         30 
+    # nr_threads          6 
+    # offset_range          6 
+    # offset_step          1 
+    # other_args         "" 
+    # particle_diameter        600 
+    # psi_sampling          2 
+    #  range_psi          6 
+    # scratch_dir       /ssd 
+    #  tau_fudge          2 
+    #    use_gpu        Yes 
+
+    """
+    ====== CTF =====
+                        --ctf (false) : Perform CTF correction?
+        --ctf_intact_first_peak (false) : Ignore CTFs until their first peak?
+    ====== Optimization =====
+                                --K (1) : Number of references to be refined
+                    --tau2_fudge (-1) : Regularisation parameter (values higher than 1 give more weight to the data)
+    ======= Optimization ======
+                     --grad (false) : Perform gradient based optimisation (instead of default expectation-maximization)
+                            --iter (-1) : Maximum number of iterations to perform
+            --particle_diameter (-1) : Diameter of the circular mask that will be applied to the experimental images (in Angstroms)
+                    --zero_mask (false) : Mask surrounding background in particles to zero (by default the solvent area is filled with random noise)
+            --strict_lowres_exp (-1) : Low resolution limit (in Angstrom) to restrict probability calculations in the expectation step
+            --center_classes (false) : Re-center classes based on their center-of-mass?
+    ====== Sampling =====
+                --skip_align (false) : Skip orientational assignment (only classify)?
+                    --psi_step (-1) : Sampling rate (before oversampling) for the in-plane angle (default=10deg for 2D, hp sampling for 3D)
+                    --offset_range (6) : Search range for origin offsets (in pixels)
+                    --offset_step (2) : Sampling rate (before oversampling) for origin offsets (in pixels)
+    --allow_coarser_sampling (false) : In 2D/3D classification, allow coarser angular and translational samplings if accuracies are bad (typically in earlier iterations.
+    ====== Helical reconstruction (in development...) =====
+                        --helix (false) : Perform 3D classification or refinement for helices?  
+        --helical_outer_diameter (-1.) : Outer diameter of helical tubes in Angstroms (for masks of helical references and particles)
+                --bimodal_psi (false) : Do bimodal searches of psi angle?
+    --ignore_helical_symmetry (false) : Ignore helical symmetry?
+            --helical_rise_initial (0.) : Helical rise (in Angstroms)
+        
+                        --norm (false) : Perform normalisation-error correction?
+                        --scale (false) : Perform intensity-scale corrections on image groups?
+                    --no_norm (false) : Switch off normalisation-error correction?
+                    --no_scale (false) : Switch off intensity-scale corrections on image groups?
+
+    ====== General options =====
+                --tau2_fudge_scheme () : Tau2 fudge factor updates scheme. Valid values are plain or <deflate>-step. Where <deflate> is the deflate factor during initial stage.
+            --flatten_solvent (false) : Perform masking on the references as well?
+                --solvent_mask (None) : User-provided mask for the references (default is to use spherical mask with particle_diameter)
+                --solvent_mask2 (None) : User-provided secondary mask (with its own average density)
+                --lowpass_mask (None) : User-provided mask for low-pass filtering
+                        --lowpass (0) : User-provided cutoff for region specified above
+                        --tau (None) : STAR file with input tau2-spectrum (to be kept constant)
+                --local_symmetry (None) : Local symmetry description file containing list of masks and their operators
+        --split_random_halves (false) : Refine two random halves of the data completely separately
+        --low_resol_join_halves (-1) : Resolution (in Angstrom) up to which the two random half-reconstructions will not be independent to prevent diverging orientations
+    ====== Computation =====
+                            --pool (1) : Number of images to pool for each thread task
+                                --j (1) : Number of threads to run in parallel (only useful on multi-core machines)
+    --dont_combine_weights_via_disc (false) : Send the large arrays of summed weights through the MPI network, instead of writing large files to disc
+        --no_parallel_disc_io (false) : Do NOT let parallel (MPI) processes access the disc simultaneously (use this option with NFS)
+            --preread_images (false) : Use this to let the leader process read all particles into memory. Be careful you have enough RAM for large data sets!
+                    --scratch_dir () : If provided, particle stacks will be copied to this local scratch disk prior to refinement.
+                        --gpu (false) : Use available gpu resources for some calculations
+    """
+
+    opts = ""
+    if parameters.get("relion_classify_general_ctf"):
+        opts += " --ctf"
+        if parameters.get("relion_classify_general_intact_first_peak"):
+            opts += " --intact_first_peak"
+
+    if parameters.get("relion_classify_general_skip_align"):
+        opts += " --skip_align"
+    else:
+        for value in [ 'psi_step', 'offset_range', 'offset_step', 'allow_coarser_sampling']:
+            if parameters.get(f"refine_relion_general_{value}", None) is not None:
+                opts += f" --{value.replace('_','-')} {parameters[f'refine_relion_general_{value}']}"        
+
+    if parameters.get("relion_classify_general_helix"):
+        opts += f" --helix --no_init_blobs"
+        opts += f" --sigma_psi {parameters['relion_classify_general_search_range']/3.0}"
+        opts += f" --helical_outer_diameter {parameters['relion_classify_general_helical_outer_diameter']}"
+        if parameters.get("relion_classify_general_bimodal_psi"):
+            opts += " --bimodal_psi"
+        
+        if parameters.get("relion_classify_general_ignore_helical_symmetry"):
+            opts += " --ignore_helical_symmetry"
+        else:
+            opts += f" --helical_rise_initial {parameters['relion_classify_general_helical_rise_initial']}"
+
+    opts += f" --K {parameters['relion_classify_optimize_K']}"
+    opts += f" --tau2_fudge {parameters['relion_classify_optimize_tau2_fudge']}"
+
+    if parameters.get('relion_classify_optimize_optimizer') == 'em':
+        opts += f" --iter {parameters.get('relion_classify_optimize_em_iterations')}"
+    else:
+        opts += f" --grad --class_inactivity_threshold 0.1 --grad_write_iter 10 --iter {parameters.get('relion_classify_optimize_vdam_iterations')}"
+
+    opts += f" --particle_diameter {parameters['relion_classify_optimize_particle_diameter']}"
+    if parameters.get('relion_classify_optimize_zero_mask'):
+        opts += f" --zero_mask"
+    if parameters.get('relion_classify_optimize_center_classes'):
+        opts += f" --center_classes"
+    if parameters.get('relion_classify_optimize_strict_lowres_exp') != -1:
+        opts += f" --strict_lowres_exp {parameters['relion_classify_optimize_strict_lowres_exp']}"
+
+    opts += f" --j {parameters['slurm_tasks']}"
+
+    """
+    relion_refine --o Class2D/run --grad --class_inactivity_threshold 0.1 --grad_write_iter 10 --iter 200 --i Extract/particles.star --dont_combine_weights_via_disc --pool 3 --pad 2  --ctf  --tau2_fudge 2 --particle_diameter 100 --K 25 --flatten_solvent  --zero_mask  --center_classes  --oversampling 1 --psi_step 12 --offset_range 5 --offset_step 2 --norm --scale  --j 4  --pipeline_control Class2D/
+    """
+    
+    opts += " --dont_combine_weights_via_disc --pool 3"
+    opts += f" --pad 2 --flatten_solvent --oversampling 1 --norm --scale"
+    
+    # mpi = f"export I_MPI_HYDRA_BOOTSTRAP=ssh && export HYDRA_BOOTSTRAP=ssh && /opt/mpich-3.2.1/bin/mpirun -genv I_MPI_PIN disable -np {parameters['slurm_tasks']} "
+    if parameters.get('relion_classify_optimize_optimizer') == 'em':
+        executable = f"mpirun --oversubscribe -np {parameters['slurm_merge_tasks']} {get_relion_path()}/relion_refine_mpi"
+    else:
+        executable = f"{get_relion_path()}/relion_refine"
+
+    os.makedirs("Class2D", exist_ok=True)
+    
+    command = f"{executable} --o Class2D/run --grad --class_inactivity_threshold 0.1 --grad_write_iter 10 --iter 200 --i Extract/particles.star  --pad 2  --ctf  --tau2_fudge 2 --particle_diameter 100 --K 25 --flatten_solvent  --zero_mask  --center_classes  --oversampling 1 --psi_step 12 --offset_range 5 --offset_step 2 --norm --scale  --j 11  --pipeline_control Class2D/"
+    command = f"{executable} {opts} --o Class2D/run --i Extract/particles.star --pipeline_control Class2D/"
+
+    class_counter = 0
+    def obs(line):
+        nonlocal class_counter
+        classes = glob.glob("Class2D/run_it*_classes.mrcs")
+        for element in classes:            
+            pngfile = element.replace(".mrcs", ".png")
+            """
+            N = plot.contact_sheet(
+                mrc.read(element), cols=cols, rescale=True
+            )
+            writepng(data=N, pngfile=str(pngfile))
+            webpfile = str(pngfile).replace(".png", ".webp")
+            img2webp(pngfile, webpfile)
+            """
+            new_name = f"relion_class2D_{class_counter}"
+            new_name = Path(pngfile).stem
+            frealign.plot_refine2d_reconstructions(element, new_name, pngfile, parameters)
+            class_counter += 1
+            for f in [ element, pngfile]:
+                if os.path.exists(f):
+                    os.remove(f)
+
+    local_run.stream_shell_command(command, observer=obs)
 
 def relion_refine(parameters):
     
@@ -436,3 +874,55 @@ def relion_mask_create():
     
     command = f"relion_mask_create --i relion/Refine3D/job002/run_class001.mrc --o m/mask_4apx.mrc --ini_threshold 0.04"
     local_run.stream_shell_command(command)
+
+
+# split
+#######
+
+def relion_split(parameters):
+
+    # loop_ 
+    # _rlnJobOptionVariable #1 
+    # _rlnJobOptionValue #2 
+    # dendrogram_minclass       1000 
+    # dendrogram_threshold        0.8 
+    # discard_label rlnImageName 
+    # discard_sigma          4 
+    # do_class_ranker         No 
+    # do_discard         No 
+    # do_filaments         No 
+    #   do_queue         No 
+    #  do_random         No 
+    # do_recenter         No 
+    # do_regroup         No 
+    # do_remove_duplicates         No 
+    # do_select_values         No 
+    #   do_split        Yes 
+    # duplicate_threshold         30 
+    #    fn_data Schemes/amyproc/extract/particles.star 
+    #     fn_mic         "" 
+    #   fn_model         "" 
+    # image_angpix         -1 
+    # min_dedicated         24 
+    #  nr_groups          1 
+    #   nr_split         -1 
+    # other_args         "" 
+    # rank_threshold        0.5 
+    # select_label rlnMicrographScoreSkewness 
+    # select_maxval      9999. 
+    # select_minval          1 
+    # select_nr_classes         -1 
+    # select_nr_parts         -1 
+    # split_size     $$batchsize
+    
+
+    command = f"{get_relion_path()}/relion_filament_selection -i Class2D/run_it200_optimiser.star -o Select/ -t 0.85 -c -1000  --pipeline_control Select/"
+
+    local_run.stream_shell_command("")
+    
+# refine helical
+################
+
+def relion_refine_helical(parameters):
+    
+    local_run.stream_shell_command("")
