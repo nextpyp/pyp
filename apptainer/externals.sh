@@ -49,7 +49,6 @@ rm -rf ${IMOD_FILE}
 CUDA_HOME=/usr/local/cuda-12.8
 wget https://developer.download.nvidia.com/compute/cuda/repos/debian12/x86_64/cuda-keyring_1.1-1_all.deb
 dpkg -i cuda-keyring_1.1-1_all.deb
-add-apt-repository contrib
 apt-get update
 apt-get -y install cuda-toolkit-12-8
 
@@ -80,20 +79,6 @@ make exe -f makefile11 CUDAHOME=${CUDA_HOME} CUDALIB=/usr/local/cuda-12.8/target
 find . ! -name "MotionCor3" -type f -exec rm -f {} \;
 cd -
 
-# build relion-5.0
-current=`pwd`
-cd /opt
-git clone https://github.com/3dem/relion.git
-cd relion
-git checkout ver5.1
-git pull
-mkdir build
-cd build
-cmake ..
-make -j 4
-make install
-rm -rf /opt/relion
-cd $current
 
 # Download and unpack MPICH source
 wget http://www.mpich.org/static/downloads/3.2.1/mpich-3.2.1.tar.gz
@@ -110,3 +95,19 @@ make install
 cd ..
 rm mpich-3.2.1.tar.gz
 rm -rf mpich-3.2.1
+
+cd /opt
+wget https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
+bash Miniforge3-Linux-x86_64.sh -b -p "/opt/miniforge3"
+export PATH="/opt/miniforge3/bin:$PATH"
+
+# build relion-5.1
+cd /opt/relion
+conda env create -f environment.yml
+
+mkdir -p build
+cd build
+cmake -DPYTHON_EXE_PATH=/opt/miniforge3/envs/relion-5.1/bin/python -DTORCH_HOME_PATH=/opt/miniforge3/envs/relion-5.1/lib/python3.10/site-packages/torch -DFETCH_WEIGHTS=ON .. 
+make -j 4
+make install
+rm -rf .git
