@@ -834,6 +834,11 @@ def spr_merge(parameters, check_for_missing_files=True):
         inputlist = input_all_list
         raise Exception("Either all micrographs failed or no particles were found, stopping")
 
+    if os.path.exists('relion/AutoPick') and not os.path.exists('relion/AutoPick/micrographs_autopick.star'):
+        # merge relion metadata
+        from pyp.refine.relion import relion5
+        relion5.merge(inputlist)        
+
     # use given naming convention when extracting frames for relion
     if False:
         if (
@@ -1265,6 +1270,7 @@ def split(parameters):
         isonet2_train = parameters["data_mode"] == "tomo" and parameters["tomo_denoise_method_train"] == "isonet2" and parameters["micromon_block"] == "tomo-denoising-train" 
         cryocare_train = parameters["data_mode"] == "tomo" and parameters["tomo_denoise_method_train"] == "cryocare" and parameters["micromon_block"] == "tomo-denoising-train" 
         heterogeneity = "drgn" in parameters.get("micromon_block")
+        relion_classify = parameters["data_mode"] == "spr" and parameters["micromon_block"] == "sp-class2d-refinement"
 
         if gpu:
             # try to get the gpu partition
@@ -1351,6 +1357,27 @@ def split(parameters):
                 csp_no_stacks=parameters["csp_no_stacks"],
                 use_gpu=gpu
             ).strip()
+
+        elif relion_classify:
+
+            gpu = False
+            # submit merge job dependent on swarm jobs
+            slurm.submit_jobs(
+                ".",
+                run_pyp(command="pyp", script=True),
+                jobtype="relion_classify",
+                jobname="Class2D (gpu)" if gpu else "Class2D",
+                queue=parameters["slurm_queue"],
+                scratch=0,
+                threads=parameters["slurm_merge_tasks"],
+                gres=parameters["slurm_merge_gres"],
+                account=parameters.get("slurm_merge_account"),
+                memory=parameters["slurm_merge_tasks"]*parameters["slurm_merge_memory_per_task"],
+                walltime=parameters["slurm_merge_walltime"],
+                dependencies="",
+                csp_no_stacks=parameters["csp_no_stacks"],
+                use_gpu=gpu
+            )
 
         else:
             id_train = ""
@@ -1643,6 +1670,11 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
         mpiARG.append(ctf_args)
         # pctf = multiprocessing.Process(group=None,target=ctf_mod.ctffind4_quad, args=ctf_args)
         # pctf.start()
+        
+        if parameters["detect_method"] == "amyloid":
+            mpi.submit_function_to_workers(mpiF, mpiARG)
+            mpiF = []
+            mpiARG = []
 
     actual_pixel = float(parameters["scope_pixel"]) * float(parameters["data_bin"])
 
@@ -5208,6 +5240,35 @@ if __name__ == "__main__":
                     logger.info("nextPYP (export_star) finished successfully")
                 except:
                     logger.error("nextPYP (export_star) failed")
+                    raise
+
+            elif "relion_classify" in os.environ:
+                
+                try:
+                    del os.environ["relion_classify"]
+
+                    parameters = parse_arguments("pre_process")
+
+                    if parameters != 0:
+
+                        if "particle_rad" not in parameters.keys() and not "import_mode" in parameters.keys() or parameters["extract_box"] == 0:
+                            logger.error("You need to pick particles before running refinement")
+                            raise
+
+                        # run relion refinement
+                        os.makedirs("relion/Class2D", exist_ok=True)
+                        
+                        # TODO: link all relion subfolders from parent block
+                        for subfolder in ["Micrographs", "AutoPick"]:
+                            if not os.path.exists(os.path.join("relion", subfolder)):
+                                symlink_relative(os.path.join(project_params.resolve_path(parameters.get('data_parent')),"relion",subfolder), os.path.join("relion", subfolder))
+                        
+                        from pyp.refine.relion import relion5
+                        relion5.classify(parameters)
+
+                    logger.info("nextPYP (relion_classify) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_classify) failed")
                     raise
 
             elif "relion_refine" in os.environ:
