@@ -40,6 +40,11 @@ description = "Frame alignment, CTF, and particle picking"
 tabs = [ "movie", "ctf", "slurm" ]
 forwarded_tabs = [ "data", "scope", "gain" ]
 
+[blocks.spr_class_refine]
+name = "SPA Coarse Refinement"
+description = "2D classification (relion)"
+tabs = [ "extract", "relion_classify_general", "relion_classify_optimize", "slurm" ]
+
 [blocks.spr_coarse_refine]
 name = "SPA Coarse Refinement"
 description = "3D refinement and classification"
@@ -1026,7 +1031,7 @@ hidden = true
 name = "Method"
 description = "Strategy to use for particle detection"
 type = "enum"
-enum = { none="none", auto="auto", all="all", manual="manual (list of positions required)", import="import (path to particle coordinates required)", pyp-train="pyp-train (list of positions required)", pyp-eval="pyp-eval (trained model required)", topaz-train="topaz-train (list of positions required)", topaz-eval="topaz-eval (trained model required)" }
+enum = { none="none", auto="auto", all="all", manual="manual (list of positions required)", import="import (path to particle coordinates required)", amyloid="amyloid (relion)", pyp-train="pyp-train (list of positions required)", pyp-eval="pyp-eval (trained model required)", topaz-train="topaz-train (list of positions required)", topaz-eval="topaz-eval (trained model required)" }
 default = "none"
 
 [tabs.detect.files]
@@ -1079,6 +1084,141 @@ description = "Randomize particle orientations around surface normal to reduce m
 type = "bool"
 default = true
 hidden = [ "spr_pre_process", "spr_picking", "stream_spr", "spr_import" ]
+
+###########################
+# Find amyloid parameters
+###########################
+
+#====== Filament searching options =====
+#                    --psi_step (5.) : Angular sampling rate (in degrees)
+#                   --shift_step (5) : Step in shifts to search (in downscaled pixels)
+#       --search_filament_width (50) : Width of searching image (in A)
+#     --search_filament_length (250) : Length of searching image (in A)
+#                 --skip_fom (false) : Skip FOM calculation.
+#====== Filament tracing options =====
+#                  --threshold (0.5) : Threshold in Z-scores for coordinate picking
+#       --trace_filament_width (100) : Minimum width occupied by a traced filaments (in A)
+#      --trace_filament_length (300) : Minimum length of traced filaments (in A)
+#          --psi_jump_threshold (45) : Maximum difference in PSI values between consecutive elements of a skeletonised branch (in degrees)
+#                     --plot (false) : Display images with intermediate tracing results for each micrograph
+#  --exe (relion_python_trace_amyloids) : Name of python script for filament tracing
+#                    --other_args () : Other arguments for the python script
+#      --model_path (amytracer-v2.0) : Name of the model to execute for filament tracing
+#            --detect_carbon (false) : Detect carbon and ignore filaments on there.
+#  --carbon_model_path (carbonpicker-v1.0) : Name of the model to execute for carbon detection
+#           --carbon_threshold (0.9) : Threshold for carbon detection
+#             --skip_tracing (false) : Skip tracing.
+#                      --gpu (false) : Use GPU acceleration when available
+#====== Expert options (typically no need to change) =====
+#             --signal_minres (4.85) : Minimum resolution value for signal (in A)
+#             --signal_maxres (4.65) : Maximum resolution value for signal (in A)
+#           --nonsignal_minres (4.4) : Minimum resolution value for non-signal (in A)
+#           --nonsignal_maxres (4.2) : Maximum resolution value for non-signal (in A)
+#                --down_angpix (2.1) : Pixel size for downscaled images (needs to include signal frequency!)
+#                --force_angpix (-1) : Force this pixel size, regardless of what is in the image header
+#                         --verb (1) : Verbosity
+
+[tabs.detect.relion_find_amyloid_psi_step]
+name = "Psi step (deg)"
+description = "Angular sampling rate (in degrees)"
+type = "float"
+default = 5.0
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_shift_step]
+name = "Shift step (px)"
+description = "Step in shifts to search (in downscaled pixels)"
+type = "int"
+default = 5
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_search_filament_width]
+name = "Search filament width (A)"
+description = "Width of searching image (in A)"
+type = "int"
+default = 50
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_search_filament_length]
+name = "Search filament length (A)"
+description = "Length of searching image (in A)"
+type = "int"
+default = 250
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_threshold]
+name = "Threshold"
+description = "Threshold in Z-scores for coordinate picking"
+type = "float"
+default = 0.5
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_trace_filament_width]
+name = "Trace filament width (A)"
+description = "Minimum width occupied by a traced filament (in A)"
+type = "int"
+default = 100
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_trace_filament_length]
+name = "Trace filament length (A)"
+description = "Minimum length of traced filaments (in A)"
+type = "int"
+default = 300
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_psi_jump_threshold]
+name = "Psi jump threshold (deg)"
+description = "Maximum difference in PSI values between consecutive elements of a skeletonised branch (in degrees)"
+type = "int"
+default = 45
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_detect_carbon]
+name = "Detect carbon"
+description = "Detect carbon and ignore filaments on there"
+type = "bool"
+default = false
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_carbon_threshold]
+name = "Carbon threshold"
+description = "Threshold for carbon detection"
+type = "float"
+default = 0.9
+condition = { arg="relion_find_amyloid_detect_carbon", value="true" }
+
+[tabs.detect.relion_find_amyloid_signal_minres]
+name = "Signal min resolution (A)"
+description = "Minimum resolution value for signal (in A)"
+type = "float"
+default = 4.85
+advanced = true
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_signal_maxres]
+name = "Signal max resolution (A)"
+description = "Maximum resolution value for signal (in A)"
+type = "float"
+default = 4.65
+advanced = true
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_nonsignal_minres]
+name = "Non-signal min resolution (A)"
+description = "Minimum resolution value for non-signal (in A)"
+type = "float"
+default = 4.4
+advanced = true
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_find_amyloid_nonsignal_maxres]
+name = "Non-signal max resolution (A)"
+description = "Maximum resolution value for non-signal (in A)"
+type = "float"
+default = 4.2
+advanced = true
+condition = { arg="method", value="amyloid" }
 
 [tabs.detect_nn2d]
 _name = "Training/Evaluation (pyp)"
@@ -2110,14 +2250,14 @@ name = "Skip gold fiducials"
 description = "Skip particle projections that overlap with gold particles"
 type = "bool"
 default = true
-hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "stream_spa",  "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean"]
+hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "stream_spa",  "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean"]
 
 [tabs.extract.ctf_handedness]
 name = "Invert CTF handedness"
 description = "Use reverse CTF handedness when extracting particle projections"
 type = "bool"
 default = false
-hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "stream_spa", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean" ]
+hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "stream_spa", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean" ]
 
 [tabs.extract.ctf_handedness_force]
 name = "Force re-calculation of CTF handedness"
@@ -2149,7 +2289,7 @@ name = "Use only clean particles"
 description = "Only extract clean particles for processing"
 type = "bool"
 default = false
-hidden = [ "spr_coarse_refine", "spr_flexible_refine", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "stream_spa", "stream_tomo", "spr_map_clean", "tomo_map_clean"]
+hidden = [ "spr_coarse_refine", "spr_flexible_refine", "spr_class_refine", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "stream_spa", "stream_tomo", "spr_map_clean", "tomo_map_clean"]
 
 [tabs.extract.cls]
 name = "Clean only"
@@ -5157,7 +5297,7 @@ type = "path"
 path = { type="files" }
 input = { type="txtfile" }
 copyToNewBlock = false
-hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean" ]
+hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean" ]
 
 [tabs.refine.parfile]
 name = "Input parameter file (*.bz2)"
@@ -5277,7 +5417,7 @@ type = "enum"
 enum = { 0="global", 1="local" }
 default = "0"
 condition = { arg="skip", value="false" }
-hidden = [ "spr_fine_refine", "spr_flexible_refine", "tomo_initial_refine", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
+hidden = [ "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_initial_refine", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
 
 [tabs.refine.itmax]
 name = "Random search cycles"
@@ -5677,7 +5817,7 @@ name = "Fraction of particles"
 description = "Use subset of particles for reconstruction (0=automatic,<1=percentage,1=all,>1=number of particles)"
 type = "str"
 default = "1"
-hidden = ["spr_fine_refine", "spr_flexible_refine", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
+hidden = ["spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
 copyToNewBlock = false
 
 [tabs.reconstruct.apply_symmetry]
@@ -6269,21 +6409,21 @@ name = "Number of regions"
 description = "Number of regions in x, y, z (default is global refinement with x=1, y=1, z=1)"
 type = "str"
 default = "1,1,1"
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
 [tabs.csp.RefineProjectionCutoff]
 name = "Min number of projections for refinement"
 description = "Only refine particles that have at least this number of projections (0=all)"
 type = "int"
 default = 0
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
 [tabs.csp.NumberOfRandomIterations]
 name = "Optimizer exhaustive search points"
 description = "Number of points to evaluate during reference-based exhaustive search"
 type = "int"
 default = 0
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'tomo_flexible_refine', "tomo_flexible_refine_after", 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'tomo_flexible_refine', "tomo_flexible_refine_after", 'spr_map_clean' ]
 copyToNewBlock = false
 
 [tabs.csp.OptimizerMaxIter]
@@ -6320,14 +6460,14 @@ description = "De-novo 3D reconstruction"
 type = "bool"
 default = false
 copyToNewBlock = false
-hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "tomo_flexible_refine", "spr_map_clean", "tomo_map_clean" ]
+hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_flexible_refine", "spr_map_clean", "tomo_map_clean" ]
 
 [tabs.csp.InitialResolution]
 name = "Starting resolution limit (A)"
 description = "Initial resolution used for ab-initio refinement"
 type = "float"
 default = 60.0
-hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
+hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
 condition = { arg="abinitio", value="true" }
 
 [tabs.csp.ResolutionLimit]
@@ -6335,7 +6475,7 @@ name = "Final resolution limit (A)"
 description = "Highest resolution used for ab-initio refinement"
 type = "float"
 default = 16.0
-hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
+hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
 condition = { arg="abinitio", value="true" }
 
 [tabs.csp.InitialSkip]
@@ -6362,7 +6502,7 @@ description = "Particles per tilt-series in each batch to use for ab-initio refi
 type = "int"
 default = 10
 copyToNewBlock = false
-hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
+hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
 condition = { arg="abinitio", value="true" }
 
 [tabs.csp.GridSearch]
@@ -6370,7 +6510,7 @@ name = "Grid search"
 description = "Use uniform grid search instead of random search"
 type = "bool"
 default = false
-hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
+hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
 copyToNewBlock = false
 condition = { arg="abinitio", value="true" }
 
@@ -6379,7 +6519,7 @@ name = "Particle rotation step (degrees)"
 description = "Step size to use for rotational search"
 type = "float"
 default = 20
-hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
+hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
 copyToNewBlock = false
 condition = { arg="GridSearch", value="true" }
 
@@ -6388,7 +6528,7 @@ name = "Particle translation step (A)"
 description = "Step size to use for translational search"
 type = "float"
 default = 6
-hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
+hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
 copyToNewBlock = false
 condition = { arg="GridSearch", value="true" }
 
@@ -6405,7 +6545,7 @@ name = "Refine tilt-geometry"
 description = "Optimize tilt-axis orientation and position for each tilt-image"
 type = "bool"
 default = false
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
 [tabs.csp.ToleranceMicrographTiltAngles]
 name = "Tilt-angle range (degrees)"
@@ -6413,7 +6553,7 @@ description = "Tolerance to use for micrograph tilt-angles"
 type = "float"
 default = 1.5
 condition = { arg="refine_micrographs", value="true" }
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
 [tabs.csp.ToleranceMicrographTiltAxisAngles]
 name = "Tilt-axis angle range (degrees)"
@@ -6421,7 +6561,7 @@ description = "Tolerance to use when refining tilt-axis angle"
 type = "float"
 default = 1.0
 condition = { arg="refine_micrographs", value="true" }
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
 [tabs.csp.ToleranceMicrographShifts]
 name = "Tilt-axis position range (A)"
@@ -6429,14 +6569,14 @@ description = "Tolerance to use when refining tilt-axis position"
 type = "float"
 default = 100.0
 condition = { arg="refine_micrographs", value="true" }
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
 [tabs.csp.refine_particles]
 name = "Refine particle alignments"
 description = "Optimize sub-tomogram orientations and translations in 3D"
 type = "bool"
 default = false
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
 [tabs.csp.ToleranceParticlesPhi]
 name = "Particle rotation Phi range (degrees)"
@@ -6444,7 +6584,7 @@ description = "Tolerance to use when refining Phi angle (in-plane rotation)"
 type = "float"
 default = 30.0
 condition = { arg="refine_particles", value="true" }
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
 [tabs.csp.ToleranceParticlesPsi]
 name = "Particle rotation Psi range (degrees)"
@@ -6452,7 +6592,7 @@ description = "Tolerance to use when refining Psi angle"
 type = "float"
 default = 30.0
 condition = { arg="refine_particles", value="true" }
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
 [tabs.csp.ToleranceParticlesTheta]
 name = "Particle rotation Theta range (degrees)"
@@ -6460,7 +6600,7 @@ description = "Tolerance to use when refining Theta angle"
 type = "float"
 default = 30.0
 condition = { arg="refine_particles", value="true" }
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
 [tabs.csp.ToleranceParticlesShifts]
 name = "Particle translation range (A)"
@@ -6468,7 +6608,7 @@ description = "Tolerance to use when refining particle translations"
 type = "float"
 default = 20.0
 condition = { arg="refine_particles", value="true" }
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean' ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
 [tabs.csp.frame_refinement]
 name = "Movie frame refinement"
@@ -6538,7 +6678,7 @@ name = "Invert CTF handedness"
 description = "Use reverse CTF handedness"
 type = "bool"
 default = false
-hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', 'spr_map_clean', 'tomo_flexible_refine', "tomo_flexible_refine_after" ]
+hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean', 'tomo_flexible_refine', "tomo_flexible_refine_after" ]
 
 [tabs.csp.ctf_handedness_force]
 name = "Force re-calculation of CTF handedness"
@@ -9566,6 +9706,186 @@ description = "Seed for random number generator (negative value for truly random
 type = "float"
 default = 0
 
+#    ====== CTF =====
+#                          --ctf (false) : Perform CTF correction?
+#        --ctf_intact_first_peak (false) : Ignore CTFs until their first peak?
+
+[tabs.relion_classify_general]
+_name = "Search parameters"
+_description = "General options"
+
+[tabs.relion_classify_general.ctf]
+name = "Do CTF-correction?"
+description = "Perform CTF correction?"
+type = "bool"
+default = true
+
+[tabs.relion_classify_general.intact_first_peak]
+name = "Ignore CTFs until first peak?"
+description = "Ignore CTFs until their first peak?"
+type = "bool"
+default = false
+condition = { arg="ctf", value="true" }
+
+#    ====== Sampling =====
+#                --skip_align (false) : Skip orientational assignment (only classify)?
+#                     --psi_step (-1) : Sampling rate (before oversampling) for the in-plane angle (default=10deg for 2D, hp sampling for 3D)
+#                  --offset_range (6) : Search range for origin offsets (in pixels)
+#                   --offset_step (2) : Sampling rate (before oversampling) for origin offsets (in pixels)
+#    --allow_coarser_sampling (false) : In 2D/3D classification, allow coarser angular and translational samplings if accuracies are bad (typically in earlier iterations.
+
+[tabs.relion_classify_general.skip_align]
+name = "Skip image alignment"
+description = "Skip orientational assignment (only classify)?"
+type = "bool"
+default = false
+
+[tabs.relion_classify_general.psi_step]
+name = "In-plane angular sampling"
+description = "Sampling rate (before oversampling) for the in-plane angle"
+type = "float"
+default = 6.0
+condition = { arg="skip_align", value="false" }
+
+[tabs.relion_classify_general.offset_range]
+name = "Offset search range (pixels)"
+description = "Search range for origin offsets (in pixels)"
+type = "int"
+default = 5
+condition = { arg="skip_align", value="false" }
+
+[tabs.relion_classify_general.offset_step]
+name = "Offset search step (pixels)"
+description = "Sampling rate (before oversampling) for origin offsets (in pixels)"
+type = "float"
+default = 1
+condition = { arg="skip_align", value="false" }
+
+[tabs.relion_classify_general.allow_coarser_sampling]
+name = "Allow coarser sampling?"
+description = "Allow coarser angular and translational samplings if accuracies are bad (typically in earlier iterations)"
+type = "bool"
+default = false
+condition = { arg="skip_align", value="false" }
+
+#    ====== Helical reconstruction (in development...) =====
+#                       --helix (false) : Perform 3D classification or refinement for helices?  
+#        --helical_outer_diameter (-1.) : Outer diameter of helical tubes in Angstroms (for masks of helical references and particles)
+#                 --bimodal_psi (false) : Do bimodal searches of psi angle?
+#     --ignore_helical_symmetry (false) : Ignore helical symmetry?
+#           --helical_rise_initial (0.) : Helical rise (in Angstroms)
+        
+[tabs.relion_classify_general.helix]
+name = "Classify 2D helical segments?"
+description = "Perform 3D classification or refinement for helices?"
+type = "bool"
+default = true
+
+[tabs.relion_classify_general.helical_outer_diameter]
+name = "Tube diameter (A)"
+description = "Outer diameter of helical tubes in Angstroms (for masks of helical references and particles)"
+type = "float"
+default = 200.0
+condition = { arg="helix", value="true" }
+
+[tabs.relion_classify_general.bimodal_psi]
+name = "Do bimodal angular searches?"
+description = "Do bimodal searches of psi angle?"
+type = "bool"
+default = true
+condition = { arg="helix", value="true" }
+
+[tabs.relion_classify_general.search_range]
+name = "Angular search range - psi (degrees)"
+description = "Range for angular search"
+type = "int"
+default = 6
+condition = { arg="helix", value="true" }
+
+[tabs.relion_classify_general.ignore_helical_symmetry]
+name = "Restrict helical offset to rise"
+description = "Ignore helical symmetry?"
+type = "bool"
+default = false
+condition = { arg="helix", value="true" }
+
+[tabs.relion_classify_general.helical_rise_initial]
+name = "Helical rise (A)"
+description = "Helical rise (in Angstroms)"
+type = "int"
+default = 10
+condition = { arg="helix", value="true" }
+
+#    ====== Optimization =====
+#                              --K (1) : Number of references to be refined
+#                    --tau2_fudge (-1) : Regularisation parameter (values higher than 1 give more weight to the data)
+#                       --grad (false) : Perform gradient based optimisation (instead of default expectation-maximization)
+#                          --iter (-1) : Maximum number of iterations to perform
+#             --particle_diameter (-1) : Diameter of the circular mask that will be applied to the experimental images (in Angstroms)
+#                  --zero_mask (false) : Mask surrounding background in particles to zero (by default the solvent area is filled with random noise)
+#             --strict_lowres_exp (-1) : Low resolution limit (in Angstrom) to restrict probability calculations in the expectation step
+#             --center_classes (false) : Re-center classes based on their center-of-mass?
+
+[tabs.relion_classify_optimize]
+_name = "Optimization"
+_description = "Optimization"
+
+[tabs.relion_classify_optimize.K]
+name = "Number of classes"
+description = "Number of classes"
+type = "int"
+default = 25
+
+[tabs.relion_classify_optimize.tau2_fudge]
+name = "Regularization parameter T"
+description = "Regularisation parameter (values higher than 1 give more weight to the data)"
+type = "float"
+default = 2.0
+
+[tabs.relion_classify_optimize.optimizer]
+name = "Algorithm"
+description = "Perform CTF correction?"
+type = "enum"
+enum = { em='em', vdam='vdam' }
+default = 'em'
+
+[tabs.relion_classify_optimize.em_iterations]
+name = "Iterations"
+description = "Number of iterations"
+type = "int"
+default = 25
+condition = { arg="optimizer", value="em" }
+
+[tabs.relion_classify_optimize.vdam_iterations]
+name = "Mini-batches"
+description = "Number of minibatches"
+type = "int"
+default = 200
+condition = { arg="optimizer", value="vdam" }
+
+[tabs.relion_classify_optimize.particle_diameter]
+name = "Mask diameter (A)"
+description = "Diameter of the circular mask that will be applied to the experimental images (in Angstroms)"
+type = "float"
+default = 100
+
+[tabs.relion_classify_optimize.zero_mask]
+name = "Mask individual particles with zeros?"
+description = "Mask surrounding background in particles to zero (by default the solvent area is filled with random noise)"
+type = "bool"
+default = true
+
+[tabs.relion_classify_optimize.strict_lowres_exp]
+name = "Limit resolution E-step to (A)"
+description = "Low resolution limit (in Angstrom) to restrict probability calculations in the expectation step"
+type = "float"
+default = -1
+
+[tabs.relion_classify_optimize.center_classes]
+name = "Center class averages?"
+description = "Re-center classes based on their center-of-mass?"
+type = "bool"
+default = true
 
 [tabs.relion_refine_general]
 _name = "General"
@@ -9920,6 +10240,7 @@ name = "CTF padding"
 description = "Perform CTF padding to treat CTF aliasing better?"
 type = "bool"
 default = false
+hidden = ["spr_class_refine"]
 
 [tabs.relion_refine_corrections.ctf_intact_first_peak]
 name = "CTF intact firstpeak"
@@ -9932,24 +10253,28 @@ name = "CTF uncorrected ref"
 description = "Have the input references not been CTF-amplitude corrected?"
 type = "bool"
 default = false
+hidden = ["spr_class_refine"]
 
 [tabs.relion_refine_corrections.ctf_phase_flipped]
 name = "CTF phase flipped"
 description = "Have the data been CTF phase-flipped?"
 type = "bool"
 default = false
+hidden = ["spr_class_refine"]
 
 [tabs.relion_refine_corrections.only_flip_phases]
 name = "Only flip phases"
 description = "Only perform CTF phase-flipping? (default is full amplitude-correction)"
 type = "bool"
 default = false
+hidden = ["spr_class_refine"]
 
 [tabs.relion_refine_corrections.norm]
 name = "Normalisation error correction"
 description = "Perform normalisation-error correction?"
 type = "bool"
 default = true
+hidden = ["spr_class_refine"]
 
 [tabs.relion_refine_corrections.scale]
 name = "Intensity scale correction"
@@ -11284,14 +11609,14 @@ name = "Pre-processing, Threads"
 description = "Number of CPUs used for Pre-processing job"
 type = "int"
 default = 1
-hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "tomo_post_process", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
+hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "tomo_post_process", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
 
 [tabs.slurm.daemon_memory_per_task]
 name = "Pre-processing, Memory per thread (GB)"
 description = "Amount of memory per thread for Pre-processing job"
 type = "int"
 default = 4
-hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
+hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
 advanced = true
 
 [tabs.slurm.daemon_memory]
@@ -11306,7 +11631,7 @@ name = "Pre-processing, Gres"
 description = "List of generic resource scheduling options (e.g., lscratch:500,shrd=64,gpu:H100:1)"
 type = "str"
 default = ""
-hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
+hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
 advanced = true
 
 [tabs.slurm.daemon_account]
@@ -11321,7 +11646,7 @@ name = "Pre-processing, Walltime (dd-hh:mm:ss)"
 description = "Max running time for Pre-processing job"
 type = "str"
 default = "5-00:00:00"
-hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
+hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
 advanced = true
 
 [tabs.slurm.daemon_queue]
@@ -11337,14 +11662,14 @@ name = "2D classification, Threads"
 description = "Number of CPUs used for 2D classification job"
 type = "int"
 default = 1
-hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
+hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
 
 [tabs.slurm.class2d_memory_per_task]
 name = "2D classification, Memory per thread (GB)"
 description = "Amount of memory per thread for 2D classification job"
 type = "int"
 default = 4
-hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
+hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
 advanced = true
 
 [tabs.slurm.class2d_memory]
@@ -11359,7 +11684,7 @@ name = "2D classification, Gres"
 description = "List of generic resource scheduling options (e.g., lscratch:500,shrd=64)"
 type = "str"
 default = ""
-hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_coarse_refine", "tomo_reference_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
+hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_coarse_refine", "tomo_reference_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
 advanced = true
 
 [tabs.slurm.class2d_account]
@@ -11374,7 +11699,7 @@ name = "2D classification, Walltime (dd-hh:mm:ss)"
 description = "Max running time for 2D classification job"
 type = "str"
 default = "5-00:00:00"
-hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
+hidden = ["spr_import_raw", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "tomo_sva_refine" ]
 advanced = true
 
 [tabs.slurm.class2d_queue]
