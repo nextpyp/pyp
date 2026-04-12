@@ -983,9 +983,8 @@ def regenerate_average_quick(
 
     square = max(squarex, squarey)
 
-    # squared tilt-series: 
-    if True:
-        imageio.tiltseries_to_squares(name, parameters, aligned_tilts, z, square, binning)
+    # squared tilt-series
+    imageio.tiltseries_to_squares(name, parameters, aligned_tilts, z, square, binning=1)
  
     # invert contrast if needed
     if parameters["data_invert"]:
