@@ -943,7 +943,7 @@ def reconstruct_tomo_halves_from_odd_even_tilts( name, parameters):
         square = max(squarex, squarey)
         
         aligned_tilts = [ Path(f).stem for f in glob.glob(f"{newname}_????.ali") ]
-        imageio.tiltseries_to_squares(newname, parameters, aligned_tilts, size_z, square, int(parameters["data_bin"]))
+        imageio.tiltseries_to_squares(newname, parameters, aligned_tilts, size_z, square, binning=1)
 
         # regenerate aligned tilt-series
         generate_aligned_tiltseries(newname, parameters, x, y)
