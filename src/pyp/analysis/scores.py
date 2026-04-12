@@ -440,8 +440,7 @@ def shape_phase_residuals(
                     if is_tomo:
                         bool_array = np.full(input.shape[0], False, dtype=bool)
                         bool_array[cluster] = True
-                        take_values = np.logical_and(bool_array, np.abs(input[:, tltangle]) <= 12)
-                        used_array = input[take_values]
+                        used_array = input[bool_array]
                         scores_used = used_array[:, [field, ptlindex]]
                         pf = pd.DataFrame(scores_used, columns=["score", "pind"])
                         prs = pf.groupby("pind")["score"].mean()
@@ -474,8 +473,7 @@ def shape_phase_residuals(
                         if is_tomo:
                             bool_array = np.full(input.shape[0], False, dtype=bool)
                             bool_array[cluster] = True
-                            take_values = np.logical_and(bool_array, np.abs(input[:, tltangle]) <= 12)
-                            used_array = input[take_values]
+                            used_array = input[bool_array]
                             scores_used = used_array[:, [field, ptlindex]]
                             pf = pd.DataFrame(scores_used, columns=["score", "pind"])
                             meanscore = pf.groupby("pind")["score"].mean()
