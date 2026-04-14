@@ -798,6 +798,7 @@ def reconstruct_tomo_halves_from_frames( name, parameters, project_path):
         # copy the tilt alignment and angle files
         shutil.copy2(f"{name}.xf", newname + ".xf")
         shutil.copy2(f"{name}.tlt", newname + ".tlt")
+        symlink_force(f"{newname}.tlt", f"{newname}.rawtlt")
         shutil.copy2(f"{name}.order", newname + ".order")
         if os.path.exists(f"{name}_exclude_views.mod"):
             shutil.copy2(f"{name}_exclude_views.mod", newname + "_exclude_views.mod")
@@ -877,6 +878,7 @@ def reconstruct_tomo_halves_from_odd_even_tilts( name, parameters):
         with open(name+f"_half{half}.tlt",'w') as output_half_tlt:
             for index in subset:
                 output_half_tlt.write(f"{tilts[index]}\n")
+        symlink_force(name + f"_half{half}.tlt", name + f"_half{half}.rawtlt")
         with open(name+f"_half{half}.xf",'w') as output_half_xf:
             for index in subset:
                 output_half_xf.write(f"{alignments[index]}\n")
