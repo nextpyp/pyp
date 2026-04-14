@@ -19,11 +19,11 @@ Import data and pre-processing
 
     - Set the ``Location`` by clicking on the :fa:`search` icon and browsing to */nfs/bartesaghilab2/data/KellyLee/Imm-ADA-Oct18-dataset*
 
-    - Type ``Oct18-b4g1-TS-1*.tif`` into the filter box (lower right) and click the :fa:`filter` icon. You should see 10 matches.
+    - Type ``Oct18-b4g1-TS-1*.tif`` into the filter box (lower right) and click the :fa:`filter` icon. You should see 1048 matches.
 
     - Click :bdg-primary:`Choose File Pattern` to save your selection
 
-    - Set ``Binning`` to 2 (we do this to accelerate processing because the data is in super-resolution mode)
+    - Set ``Binning`` to 2 (make sure *Show advanced options* is enabled)
 
   * On the **Microscope parameters** tab:
 
@@ -74,12 +74,14 @@ Import data and pre-processing
 
     - Set ``Split, Threads`` to 11
 
+    - Set ``Split, Bundle size`` to 13
+
   * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
 
 Tomogram segmentation
 ---------------------
 
-For segmenting tomograms, we will use a pre-trained `MemBrain-Seg <https://github.com/teamtomo/membrain-seg>`_ model that can be directly applied to tomograms produced by the pre-processing block. In addition, we will clean up the segmentation results using geometric criteria.
+For segmenting tomograms, we will use a pre-trained `MemBrain-Seg <https://github.com/teamtomo/membrain-seg>`_ model that can be directly applied to tomograms produced by the pre-processing block.
 
 .. nextpyp:: Step 3: Segmentation
   :collapsible: open
@@ -96,19 +98,28 @@ For segmenting tomograms, we will use a pre-trained `MemBrain-Seg <https://githu
 
     - Set ``Pre-trained model (*.ckpt)`` to */nfs/bartesaghilab/membrain-seg-models/MemBrain_seg_v10_alpha.ckpt*
 
-    - Set ``Filter connected components`` to *by number*
-
-      - Set ``Components to keep`` to 16
-
     - Enable ``Test time augmentation``
 
     - Set ``Sliding window size`` to 96
 
-  * On the  **Resources** tab (make sure *Show advanced options* is enabled):
-
-    - Set ``Split, Bundle size`` to 26
-    
   * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+
+Filtering tomograms
+-------------------
+
+To speed up the next step, we will create a filtered dataset that only includes the fist 10 tomograms.
+
+.. nextpyp:: Create filter
+  :collapsible: open
+
+  * Click inside the :bdg-secondary:`Pre-processing` block and go to the **Table** view.
+
+  * Create a new filter by providing a name and clicking :bdg-primary:`Save`.
+
+  * Manually include or exclude individual tomograms using the **Exclude** column in the table.
+
+  * Once you are satisfied with the results, click :bdg-primary:`Save` to store the filter settings.
+
 
 Tomogram denoising
 ------------------
@@ -119,6 +130,8 @@ For denoising tomograms, we will demonstrate the use of `IsoNet2 <https://github
   :collapsible: open
 
   * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Denoising (train)`
+
+  * Select the filter we created in the previous step from the ``Filter tomograms`` dropdown menu.
 
   * On the  **Tomogram denoising** tab:
 
@@ -147,16 +160,12 @@ For denoising tomograms, we will demonstrate the use of `IsoNet2 <https://github
 .. nextpyp:: Step 2: Evaluation
   :collapsible: open
 
-  * Click on ``Denoising model`` (output of the :bdg-secondary:`Denoising (train)` block) and select :bdg-primary:`Denoising (eval)`
+  * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Denoising (eval)`
 
   * On the  **Tomogram denoising** tab:
 
     - Set ``Method`` to *isonet2*
 
-    - Set ``Trained model`` to *isonet2/isonet_network_isonet2-n2n_unet-medium_96_full.pt*
-
-  * On the  **Resources** tab:
-
-    - Set ``Split, Bundle size`` to 26
+    - Set ``Trained model`` to *isonet2/isonet_network_isonet2-n2n_unet-medium_96_full.pt* (if you skipped the previous step, you can use the model */nfs/bartesaghilab2/data/KellyLee/Imm-ADA-Oct18-dataset/isonet_network_isonet2-n2n_unet-medium_96_full.pt*)
 
   * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
