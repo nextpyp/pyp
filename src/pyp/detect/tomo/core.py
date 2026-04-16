@@ -2096,6 +2096,7 @@ def get_normals(name, segmentation_dir, coords, use_vector_normal = True, vector
 
     marching_cubes_vertices, marching_cubes_mesh_faces, _, _ = measure.marching_cubes(segmentation, 0.5)
     mesh = trimesh.Trimesh(vertices=marching_cubes_vertices, faces=marching_cubes_mesh_faces)
+    trimesh.smoothing.filter_taubin(mesh, iterations=25)
     mesh_vertices = mesh.vertices
     mesh_normals = -mesh.vertex_normals
 
