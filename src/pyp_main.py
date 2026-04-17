@@ -1166,6 +1166,26 @@ def tomo_merge(parameters, check_for_missing_files=True):
 
     generate_list_of_all_subvolumes(parameters)
 
+    if parameters.get("micromon_block") == "tomo-particles-eval":
+        out_parquet = f"train/coordinates_parquet.gzip"
+        helper = f"""
+import os, glob, numpy as np, pandas as pd
+rows = []
+for p in sorted(glob.glob("mod/*_spk_coords.txt")):
+    n = os.path.basename(p).replace("_spk_coords.txt", "")
+    for c in np.loadtxt(p, ndmin=2):
+        rows.append({{"name": n, "coord": [str(int(c[0])), str(int(c[1])), str(int(c[2]))], "embeddings": [], "label": 0, "image": ""}})
+if rows:
+    df = pd.DataFrame(rows)
+    df["label"] = df["label"].astype("int32")
+    df.to_parquet("{out_parquet}", compression="gzip", index=False)
+    print(f"Saved {{len(rows)}} coords to {out_parquet}")
+"""
+        with open("train/_write_parquet.py", "w") as f:
+            f.write(helper)
+        local_run.run_shell_command(f"{joint.NN_INIT_COMMANDS_3D} python train/_write_parquet.py")
+        os.remove("train/_write_parquet.py")
+
     if not Web.exists:
         # compile "database"
         compileDatabase(inputlist, "{}_dbase.txt".format(parameters["data_set"]))

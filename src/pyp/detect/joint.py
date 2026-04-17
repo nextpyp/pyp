@@ -268,6 +268,8 @@ def tomotrain(args):
             if not os.path.exists( project_params.resolve_path(args["detect_nn3d_milo_parquet"])):
                 raise Exception("Please specify the location of a .parquet file")
             else:
+                if "coordinates" in project_params.resolve_path(args['detect_nn3d_milo_parquet']):
+                    if_double = ""
                 command = f"{NN_INIT_COMMANDS_3D} python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/interactive_to_training_coords.py --input {project_params.resolve_path(args['detect_nn3d_milo_parquet'])} {if_double} --output {train_coords}"
                 [ output, error ] = local_run.run_shell_command(command)
                 if os.path.exists(train_coords):
