@@ -98,6 +98,10 @@ For segmenting tomograms, we will use a pre-trained `MemBrain-Seg <https://githu
 
     - Set ``Pre-trained model (*.ckpt)`` to */nfs/bartesaghilab/membrain-seg-models/MemBrain_seg_v10_alpha.ckpt*
 
+    - Set ``Filter connected components`` to *by size*
+
+      - Set ``Size threshold (binned voxels)`` to 15000
+
     - Enable ``Test time augmentation``
 
     - Set ``Sliding window size`` to 96
@@ -169,3 +173,219 @@ For denoising tomograms, we will demonstrate the use of `IsoNet2 <https://github
     - Set ``Trained model`` to *isonet2/isonet_network_isonet2-n2n_unet-medium_96_full.pt* (if you skipped the previous step, you can use the model */nfs/bartesaghilab2/data/KellyLee/Imm-ADA-Oct18-dataset/isonet_network_isonet2-n2n_unet-medium_96_full.pt*)
 
   * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+
+
+Session 2: Molecular pattern mining
+===================================
+
+In this session, we will demonstrate how to use MiLoPYP-2, a new membrane-aware framework designed to facilitate particle picking from irregular and more challenging samples. The basic workflow is composed of two stages: 
+
+1) an **exploration phase** to identify particles of interest
+2) a **refinement phase** to accurately pick all instances of the identified target
+
+Part 1: MiLoPYP-2 exploration
+-----------------------------
+
+In the exploration phase, we use the segmentations we calculated yesterday to automatically filter out the candidate particle locations that are too close or too distant to any surface. We also orient the patches so that they are normal to the surface, making all the spike proteins aligned.
+
+We also use a feature called **iterative exploration**, which is one of the main strengths of this pipeline. Even after the initial filtering, it can still initially be difficult to cluster all the good patches we want since their numbers are usually quite low compared to bad patches. Luckily, it is usually much easier to cluster bad patches. We use this to our advantage by doing multiple iterations of exploration, where each iteration removes clusters with bad patches rather than trying to find clusters with only good patches.
+
+.. nextpyp:: Iteration 1
+  :collapsible: open
+
+  .. md-tab-set::
+
+    .. md-tab-item:: Training
+
+      * Click on ``Tomograms`` (output of the :bdg-secondary:`Denoising (eval)` block) and select :bdg-primary:`MiLoPYP (train)`
+
+      * On the **Pattern Mining** tab:
+
+        - Set ``Input type`` to *3D only*
+
+        - Set ``Epochs`` to 50
+
+        - Set ``Bounding box (binned voxels)`` to 72
+
+        - Set ``Interval to perform validation`` to 5
+
+        - Set ``Gaussian filter`` to 0
+
+        - Set ``DoG sizes`` to 2,5
+
+        - Set ``DoG cutoff (std multiplier)`` to 2
+
+        - Set ``DoG diameter (binned voxels)`` to 20
+
+        - Set ``DoG boundary margin (binned voxels)`` to 0
+
+        - Enable ``Surface constrained``
+
+          - Set ``Segmentation directory`` to the location of the ``mrc`` folder in the segmentation block. You can get the path to the segmentation block by clicking ``Show filesystem location`` from the block menu
+
+          - Set ``Use DoG`` to *DoG*
+
+            - Set ``Min distance`` to 5
+
+            - Set ``Max distance`` to 10
+
+        - Enable ``Save patches``
+
+      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+
+    .. md-tab-item:: Evaluation
+
+      * Click on ``MiLoPYP model`` (output of the **first** :bdg-secondary:`MiLoPYP (train)` block) and select :bdg-primary:`MiLoPYP (eval)`
+
+      * On the **Pattern mining** tab:
+
+        - Set ``Trained model (*.pth)`` to the location of the model you want to evaluate, for example, ``YYYYMMDD_HHMMSS/model_50.pth`` where ``YYYYMMDD_HHMMSS`` is the date and time of training.
+
+        - Set ``Clusters`` to 30
+
+        - Set ``Read patches`` to the location of the ``train/3d_patch_info_train.npz`` file in the first training block.
+
+      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+
+.. nextpyp:: Iteration 2
+  :collapsible: open
+
+  .. md-tab-set::
+
+    .. md-tab-item:: Training
+
+      * Click on ``MiLoPYP particles`` (output of the **first** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`MiLoPYP (train)`
+
+      * On the **Pattern mining** tab:
+
+        - Set ``Epochs`` to 100
+
+        - Set ``Bounding box (binned voxels)`` to 36
+
+        - Set ``Interval to perform validation`` to 10
+
+        - Enable ``Surface constrained``
+
+          - Set ``Segmentation directory`` to the location of the ``mrc`` folder in the segmentation block. You can get the path to the segmentation block by clicking ``Show filesystem location`` from the block menu
+
+          - Set ``Use DoG`` to *DoG*
+
+            - Set ``Min distance`` to 5
+
+            - Set ``Max distance`` to 10
+
+        - Disable ``Remove segmentation``
+
+        - Enable ``Iterate``
+
+        - Set ``Patch coordinate location`` to the location of the ``train/interactive_info_parquet.gzip`` file in the **first** **evaluation** block.
+
+        - Set ``Class labels`` to a comma separated list of classes that contain spike protein
+
+        - Enable ``Save patches``
+
+        - Clear ``Read patches``
+
+      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+
+    .. md-tab-item:: Evaluation
+
+      * Click on ``MiLoPYP Model`` (output of the **second** :bdg-secondary:`MiLoPYP (train)` block) and select :bdg-primary:`MiLoPYP (eval)`
+
+      * On the **Pattern mining** tab:
+
+        - Set ``Trained model (*.pth)`` to the location of the model you want to evaluate, for example, ``YYYYMMDD_HHMMSS/model_10.pth``
+
+        - Set ``Clusters`` to 30
+
+        - Set ``Read patches`` to the location of the ``train/3d_patch_info_train.npz`` file in the second training block.
+
+We did 2 iterations for the exploration phase in this tutorial. However, the strategy can be changed depending on the preferred trade off between time and accuracy. In some cases, it may be necessary to change parameters such as ``min/max distance``, ``DoG sizes``, or ``DoG cutoff`` to start with more candidate locations.
+
+Part 2: MiLoPYP-2 refinement
+----------------------------
+
+Refinement phase also uses the segmentations to constrain particle picking to surfaces. This is done by creating a binary mask based on the distance from the segmentation. This binary mask is then used to filter input and output coordinates, in the loss function, or to modify the input tomograms to directly remove any signal outside the mask.
+
+.. nextpyp:: Refinement
+  :collapsible: open
+
+  .. md-tab-set::
+
+    .. md-tab-item:: Training a new model
+
+      Step 1: Training
+
+      * Click on ``MiLoPYP particles`` (output of the **last** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`Particle picking (train)`
+
+      * On the **Training/Evaluation** tab:
+
+        - Set ``Coordinates for training`` to *class labels from MiLoPYP*
+
+          - Set ``Class IDs`` to a comma separated list of classes that contain spike protein
+
+        - Set ``Epochs`` to 30
+
+        - Set ``Max number of particles`` to 600
+
+        - Set ``Validation interval (epochs)`` to 1
+
+        - Set ``Validation debug interval (epochs)`` to 5
+
+        - Enable ``Use masking``
+
+          - Set ``Segmentation directory`` to the location of the ``mrc`` folder in the segmentation block
+
+          - Set ``Mask radius`` to 10
+
+        - Set ``Patch size downscaling`` to 8
+
+      * On the **Resources** tab:
+
+        - Set ``Split, Gres`` to *gpu:4*
+
+      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+
+      Step 2: Evaluation
+
+      * Click on ``Particles model`` (output of the :bdg-secondary:`Particle picking (train)` block) and select :bdg-primary:`Particle picking (eval)`
+
+      * On the **Training/Evaluation** tab:
+
+        - Set ``Trained model (*.pth)`` to the location of the model you want to evaluate, for example, ``YYYYMMDD_HHMMSS/model_30.pth`` where ``YYYYMMDD_HHMMSS`` is the date and time of training.
+
+        - Set ``Particle radius (A)`` to 80
+
+        - Set ``Threshold for soft/hard positives`` to 0.95
+
+        - Set ``Initial particle orientation(s)`` to *"from segmentation(s)"*
+
+          - Set ``Segmentation directory`` to the location of the ``mrc`` folder in the segmentation block
+
+      * On the **Resources** tab:
+
+        - Clear ``Split, Gres``
+
+      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+
+    .. md-tab-item:: Using a pre-trained model
+
+      * Click on ``Particles model`` (output of the :bdg-secondary:`Particle picking (train)` block) and select :bdg-primary:`Particle picking (eval)`
+
+      * On the **Training/Evaluation** tab:
+
+        - Set ``Trained model (*.pth)`` to *"/nfs/bartesaghilab2/data/KellyLee/Imm-ADA-Oct18-dataset/model_50.pth"*
+
+        - Set ``Particle radius (A)`` to 80
+
+        - Set ``Threshold for soft/hard positives`` to 0.95
+
+        - Set ``Initial particle orientation(s)`` to *"from segmentation(s)"*
+
+          - Set ``Segmentation directory`` to the location of the ``mrc`` folder in the segmentation block
+
+      * On the **Resources** tab:
+
+        - Clear ``Split, Gres``
+
+      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
