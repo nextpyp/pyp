@@ -484,14 +484,18 @@ def tomotrain(args):
             hmloss = [ line.split("hm_loss")[1].split()[0] for line in output.split("\n") if len(line)]
             crloss = [ line.split("cr_loss")[1].split()[0] for line in output.split("\n") if len(line)]
             consisloss = [ line.split("consis_loss")[1].split()[0] for line in output.split("\n") if len(line)]
-            
+
+            val_hmloss = [line.split("hm_loss")[2].split()[0] for line in output.split("\n") if line.count("hm_loss") >= 2]
+            val_focalloss = [line.split("focal_loss")[2].split()[0] for line in output.split("\n") if line.count("focal_loss") >= 2]
+
             import matplotlib.pyplot as plt
             import seaborn as sns
             sns.set_style("dark")
 
-            fig, ax = plt.subplots(nrows=4, ncols=1, figsize=[8, 6], sharex=True)            
-        
-            epochs = np.arange(1,len(loss)+1)
+            fig, ax = plt.subplots(nrows=6, ncols=1, figsize=[8, 10], sharex=True)
+
+            epochs = [int(line.split("epoch:")[1].split()[0]) for line in output.split("\n") if len(line)]
+            val_epochs = [int(line.split("epoch:")[1].split()[0]) for line in output.split("\n") if line.count("hm_loss") >= 2]
             ax[0].set_title("Training loss")
             ax[0].plot(epochs,np.array(loss).astype('f'),".-",color="blue",label="Total loss")
             ax[0].set_ylabel("Total")
@@ -505,6 +509,13 @@ def tomotrain(args):
             ax[3].plot(epochs,np.array(consisloss).astype('f'),".-",color="orange",label="Consistency loss")
             ax[3].set_ylabel("Consistency")
             ax[3].legend()
+            ax[4].plot(val_epochs,np.array(val_hmloss).astype('f'),".-",color="green",label="Validation heatmap loss")
+            ax[4].set_ylabel("Val Heatmap")
+            ax[4].legend()
+            ax[5].plot(val_epochs, np.array(val_focalloss).astype('f'), ".-", color="purple", label="Validation focal loss")
+            ax[5].set_ylabel("Val Focal")
+            ax[5].legend()
+
             plt.xlabel("Epoch")
             plt.savefig( os.path.join( train_folder, "training_loss.svgz"))
             plt.close()
