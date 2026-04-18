@@ -3168,6 +3168,7 @@ def sva_merge(parameters):
         particle_counter = 1
         for m in files:
             refined_alignments = f"{m}_iteration_{iteration:03}_alignments_to_reference_0.txt"
+            refined_alignments_log = f"../log/{m}_sva.log"
             if os.path.exists(refined_alignments):
                 with open(refined_alignments) as input:
                     for line in input.readlines():
@@ -3176,6 +3177,13 @@ def sva_merge(parameters):
                             particle_counter += 1
                         elif particle_counter == 1:
                             output.write(line)
+            elif os.path.exists(refined_alignments_log):
+                with open(refined_alignments_log) as log:
+                    log_content = log.read()
+                if "No particles to process for" in log_content:
+                    continue
+                else:
+                    failed.append(m)
             else:
                 failed.append(m)
 
