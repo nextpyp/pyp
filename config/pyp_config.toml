@@ -8807,6 +8807,13 @@ type = "str"
 default = ""
 condition = { arg='mode', value="2" }
 
+[tabs.sva.class_center]
+name = "Center reference"
+description = "Center reference class in xy plane before alignment"
+type = "bool"
+default = false
+condition = { arg='mode', value="2" }
+
 [tabs.sva.centering_iterations]
 name = "Centering iterations"
 description = "Number of refinement iterations against global average"
