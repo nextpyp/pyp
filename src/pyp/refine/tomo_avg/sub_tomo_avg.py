@@ -464,39 +464,37 @@ def parse_xml(mp, sp):
     # write out modified xml for actual 3DAVG refinement
     data.write(xml.replace(".xml", ".exe.xml"), encoding="utf-8", xml_declaration=True)
 
-def center_mrc_xy(input_file, output_file, iter, mode):
+def center_of_mass(arr):
+    if arr.ndim != 2:
+        raise ValueError(f"Expected 2D image, got {arr.ndim}D")
+
+    positive = arr > 0
+
+    mass = np.sum(arr[positive], dtype=np.float64)
+    if mass == 0.0:
+        return np.zeros(arr.ndim, dtype=np.float64)
+
+    coords = np.indices(arr.shape, dtype=np.float64)
+
+    i, j = coords
+    x = np.sum(j[positive] * arr[positive], dtype=np.float64) / mass
+    y = np.sum(i[positive] * arr[positive], dtype=np.float64) / mass
+    return np.array([x, y], dtype=np.float64)
+
+def center_mrc_xy(input_file, output_file):
     
-    from scipy.ndimage import center_of_mass, shift
+    from scipy.ndimage import shift
 
-    filtered_file = input_file.replace('.mrc','.mrc.filtered.mrc')
-    # calculate filtered version, if not exist or input file is updated
-    if not os.path.exists(filtered_file) or os.path.getmtime(input_file) > os.path.getmtime(filtered_file):
-        test_filter = r"${PYP_DIR}/external/TOMO" + "/Test_Metric_Filter"
-        xmlexe = "protocol/iteration_%03d_mode_%d.exe.xml" % (iter, int(mode))
-        test_command = f"{test_filter} {xmlexe} -1 {input_file}"
-        local_run.stream_shell_command(test_command)
-
-        data = mrc.read(filtered_file).mean(axis=0)
-        flat_idx = np.argmax(data) 
-        row, col = np.unravel_index(flat_idx, data.shape)
-        
-        # 1. Calculate Center of Mass (or use geometric center)
-        # Using mass to center on the actual density
-        # com = center_of_mass(data)
-        
-        # 2. Define box center (zyx convention in numpy)
-        box_center = np.array(data.shape) / 2
-
-        # 3. Calculate necessary shift in XY
-        # (shifting only X and Y, keeping Z as is if needed)
-        # shift_vector = [0, box_center[0] - com[0], box_center[1] - com[1]]
-        shift_vector = [0, box_center[0] - row, box_center[1] - col]
-        
-        # 4. Apply shift
+    centered_file = input_file.replace('.mrc','.centered.mrc')
+    # calculate symmetrized version, if not exist or input file is updated
+    if not os.path.exists(centered_file) or os.path.getmtime(input_file) > os.path.getmtime(centered_file):
+        # find center of mass in 2D
         data = mrc.read(input_file)
+        center = np.array(data.shape)[1:] / 2 - center_of_mass(data.mean(axis=0))
+        shift_vector = [0, center[1], center[0]]
+        # apply shift
         centered_data = shift(data, shift_vector)
-        
-        # 5. Save new MRC
+        # save new MRC
         mrc.write(centered_data,output_file)
         logger.warning(f"In-plane shift {shift_vector[1:]} applied to: {output_file}")        
 
@@ -528,7 +526,7 @@ def sva_iterate(mp, sp, iter, submit = True):
         # center reference in x-y
         reference_class = int(mp.get('sva_class_selection').split(',')[0])-1
         reference_class_file = f"{dataset}_iteration_{iter:03d}_level_{mp['sva_class_num']}_average_{reference_class:03d}.mrc"
-        center_mrc_xy(reference_class_file, reference_class_file, iter, mode)
+        center_mrc_xy(reference_class_file, reference_class_file)
 
     # remove matlab files and tmp in case re-running using un-modified parameters
     [os.remove(f) for f in glob.glob("./*.matlab")]
