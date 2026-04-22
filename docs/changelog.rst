@@ -2,6 +2,18 @@
 Changelog
 =========
 
+v0.7.4
+------
+
+.. nextpyp:: Released TBA
+   :collapsible: open
+
+   :fa:`star` **New features**
+
+   :fa:`plus-square` **Improvements**
+
+   :fa:`bug` **Bug fixes**
+
 v0.7.3
 ------
 

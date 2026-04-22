@@ -6,8 +6,8 @@ Introduction
    :alt: Python 3.13
    :height: 20
 
-.. |version-badge| image:: https://img.shields.io/badge/version-0.7.3-red
-   :alt: version 0.7.3
+.. |version-badge| image:: https://img.shields.io/badge/version-0.7.4-red
+   :alt: version 0.7.4
    :height: 20
 
 .. |license-badge| image:: https://img.shields.io/badge/License-BSD_3--Clause-lime.svg
