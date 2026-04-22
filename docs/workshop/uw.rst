@@ -389,3 +389,179 @@ Refinement phase also uses the segmentations to constrain particle picking to su
         - Clear ``Split, Gres``
 
       * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+
+Session 3: Sub-tomogram averaging
+==================================
+
+Traditional sub-tomogram averaging is a powerful strategy for *de novo* structure determination that involves doing iterative 3D classification, alignment, and averaging of sub-tomograms. The results can be used as a starting point for high-resolution refinement using constrained single-particle tomography.
+
+For this session, we will use the particles we obtained yesterday for the **SARS-CoV-2** dataset.
+
+.. nextpyp:: Step 1: Sub-volume extraction
+  :collapsible: open
+
+  * We first need to generate the sub-tomograms via the :bdg-secondary:`Particle picking (eval)` block.
+
+  * On the **Training/Evaluation** tab:
+
+    - Set ``Initial particle orientation(s)`` to *from segmentations(s)*
+
+      - Set ``Path to segmentation(s)`` to the location of the ``mrc`` folder in the segmentation block
+  
+  * On the **Particle extraction** tab:
+  
+    - Set ``Sub-volume export format`` to *3davg (do not invert contrast)*
+    
+    - Set ``Sub-tomogram size (voxels)`` to 64
+    
+    - Set ``Sub-tomogram binning`` to 4
+
+    - Disable ``Use existing reconstruction settings``
+
+      - Set ``2D filtering`` to *none*
+
+      - Set ``Radial filtering`` to *fakeSIRT (mimic SIRT reconstruction)*
+
+  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+
+After generating the sub-volumes, we will create and configure the :bdg-secondary:`Sub-tomogram averaging` block by clicking on ``Particles`` (output of the :bdg-secondary:`Particle picking (eval)` block), then choosing :bdg-primary:`Sub-tomogram averaging`
+
+The sub-volume averaging pipeline in ``nextPYP`` consists of an iterative procedure that alternates between four runnning modes:
+
+#. **Mode 0** - Global averaging and iterative centering
+
+#. **Mode 1** - 3D classification
+
+#. **Mode 2** - Alignment of class averages
+
+#. **Mode 3** - Alignment of raw sub-volumes to reference
+
+.. nextpyp:: Iteration 1
+  :collapsible: open
+
+  .. md-tab-set::
+
+    .. md-tab-item:: Mode 0
+
+      * On the **Sub-volume averaging** tab
+
+        * Set ``Alignments from sub-volume averaging (*.txt)`` by navigating to the ``frealign`` directory from the upstream block and selecting the file ``*_original_volumes.txt``
+        * Set ``Apply offset (binned voxels)`` to 10
+        * Set ``Centering iterations`` to 1
+        * Set ``Translation tolerance (binned voxels)`` to 15
+        * Set ``Mask radius (binned voxels)`` to 16,16,24
+        * Set ``Mask apodization (binned voxels)`` to 0
+        * Set ``Low-pass filter (cutoff, decay)`` to 0.2,0.05
+
+      * On the **Resources** tab
+
+        - Set ``Split, Threads`` to 128
+
+        * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+      
+      * Review results in the **Centering** tab within the :bdg-secondary:`Sub-tomogram averaging` block.
+
+    .. md-tab-item:: Mode 1
+
+      * On the **Sub-volume averaging** tab
+
+        * Set ``Refinement mode`` to *mode 1 - classification*
+        * Set ``Apply offset (binned voxels)`` to 0
+        * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+      
+      * Review the results in the **Classification** tab of the :bdg-secondary:`Sub-tomogram averaging` block.
+
+    .. md-tab-item:: Mode 2
+
+      * On the **Sub-volume averaging** tab
+
+        * Set ``Refinement mode`` to *mode 2 - alignment of averages*
+        * Set ``Class selection`` to a comma separated list of good classes, listing the reference class first (e.g., `5,1,3,4` aligns classes 1, 3, and 4 to class 5).
+        * Select ``Center reference``
+        * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+        
+      * Review aligned classes in the **Aligned classes** tab of the :bdg-secondary:`Sub-tomogram averaging` block.
+
+    .. md-tab-item:: Mode 3
+
+      * On the **Sub-volume averaging** tab
+
+        * Set ``Refinement mode`` to *mode 3 - alignment to reference*
+        * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+
+      * Review the results in the **References** tab of the :bdg-secondary:`Sub-tomogram averaging` block.
+
+.. nextpyp:: Iteration 2
+  :collapsible: closed
+
+  * Set ``Iteration number`` to 2
+
+  .. md-tab-set::
+
+    .. md-tab-item:: Mode 1
+
+      * Set ``Refinement mode`` to *mode 1 - classification*
+      * Set ``Mask radius (binned voxels)`` to 20,20,24
+      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+
+    .. md-tab-item:: Mode 2
+
+      * Set ``Refinement mode`` to mode 2 - alignment of averages*
+      * Set ``Class selection`` to a comma separated list of good classes, listing the reference class first
+      * Unelect ``Center reference``
+      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+      
+    .. md-tab-item:: Mode 3
+
+      * Set ``Refinement mode`` to *mode 3 - alignment to reference*
+      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.      
+
+.. nextpyp:: Iteration 3
+  :collapsible: closed
+
+  * Set ``Iteration number`` to 3
+
+  .. md-tab-set::
+
+    .. md-tab-item:: Mode 1
+
+      * Set ``Refinement mode`` to *mode 1 - classification*
+      * Set ``Low-pass filter (cutoff, decay)`` to 0.25,0.05
+      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+
+    .. md-tab-item:: Mode 2
+
+      * Set ``Refinement mode`` to *mode 2 - alignment of averages*
+      * Set ``Class selection`` to a comma separated list of good classes, listing the reference class first
+      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+
+    .. md-tab-item:: Mode 3
+
+      * Set ``Refinement mode`` to *mode 3 - alignment to reference*
+      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+
+.. nextpyp:: Iteration 4
+  :collapsible: closed
+
+  * Set ``Iteration number`` to 4
+
+  .. md-tab-set::
+
+    .. md-tab-item:: Mode 1
+
+      * Set ``Refinement mode`` to *mode 1 - classification*
+      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+
+    .. md-tab-item:: Mode 2
+
+      * Set ``C symmetry order`` to 3
+      * Set ``Refinement mode`` to *mode 2 - alignment of averages*
+      * Set ``Class selection`` to a comma separated list of good classes, listing the reference class first
+      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+      
+    .. md-tab-item:: Mode 3
+
+      * Set ``Refinement mode`` to *mode 3 - alignment to reference*
+      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+
+If everything went well, you should have a good low-resolution model of the spike.
