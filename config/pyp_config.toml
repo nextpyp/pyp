@@ -4920,7 +4920,7 @@ default = "none"
 
 [tabs.tomo_ext.size]
 name = "Sub-tomogram size (voxels)"
-description = "Size to use for sub-tomgram extraction"
+description = "Size to use for sub-tomogram extraction"
 type = "int"
 default = 128
 condition = { arg="fmt", value=["eman","3DAVG"] }
@@ -4934,7 +4934,7 @@ hidden = true
 
 [tabs.tomo_ext.binn]
 name = "Sub-tomogram binning"
-description = "Binning factor used to extract sub-tomgrams"
+description = "Binning factor used to extract sub-tomograms"
 type = "int"
 default = 1
 condition = { arg="fmt", value=["eman","3DAVG"] }
