@@ -230,7 +230,7 @@ tabs = [ "detect_milo", "slurm" ]
 [blocks.tomo_milo_eval]
 name = "MiLoPYP evaluation"
 description = "Evaluate MiLoPYP (trained model required)"
-tabs = [ "detect_milo", "slurm" ]
+tabs = [ "detect_milo", "tomo_ext", "slurm" ]
 
 [blocks.tomo_particles_train]
 name = "TOMO Particles Training"
