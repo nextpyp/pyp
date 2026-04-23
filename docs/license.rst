@@ -38,7 +38,7 @@ BSD 3-Clause License
 Dependencies
 ------------
 
-``nextPYP`` uses functionality from `IMOD <https://bio3d.colorado.edu/imod/>`_, `cisTEM <https://cistem.org/>`_, `CTFFIND4 <https://grigoriefflab.umassmed.edu/ctffind4>`_, `AreTomo2 <https://github.com/czimaginginstitute/AreTomo2>`_, `AreTomo3 <https://github.com/czimaginginstitute/AreTomo3>`_, `MotionCor3 <https://github.com/czimaginginstitute/MotionCor3>`_, `Topaz <https://github.com/tbepler/topaz>`_, `IsoNet <https://github.com/IsoNet-cryoET/IsoNet>`_, `IsoNet2 <https://github.com/IsoNet-cryoET/IsoNet2>`_, `cryoCARE <https://github.com/juglab/cryoCARE_pip>`_, `MemBrain-Seg <https://github.com/teamtomo/membrain-seg>`_, `tomoDRGN <https://github.com/bpowell122/tomodrgn>`_, `cryoDRGN <https://github.com/ml-struct-bio/cryodrgn>`_, `ResMap <https://resmap.sourceforge.net/>`_, `pytom-match-pick <https://github.com/SBC-Utrecht/pytom-match-pick>`_, `Warp <https://github.com/warpem/warpS>`_, and `TARDIS <https://github.com/SMLC-NYSBC/TARDIS>`_.
+``nextPYP`` uses functionality from `IMOD <https://bio3d.colorado.edu/imod/>`_, `cisTEM <https://cistem.org/>`_, `CTFFIND4 <https://grigoriefflab.umassmed.edu/ctffind4>`_, `AreTomo2 <https://github.com/czimaginginstitute/AreTomo2>`_, `AreTomo3 <https://github.com/czimaginginstitute/AreTomo3>`_, `MotionCor3 <https://github.com/czimaginginstitute/MotionCor3>`_, `Topaz <https://github.com/tbepler/topaz>`_, `IsoNet <https://github.com/IsoNet-cryoET/IsoNet>`_, `IsoNet2 <https://github.com/IsoNet-cryoET/IsoNet2>`_, `cryoCARE <https://github.com/juglab/cryoCARE_pip>`_, `MemBrain-Seg <https://github.com/teamtomo/membrain-seg>`_, `tomoDRGN <https://github.com/bpowell122/tomodrgn>`_, `cryoDRGN <https://github.com/ml-struct-bio/cryodrgn>`_, `ResMap <https://resmap.sourceforge.net/>`_, `pytom-match-pick <https://github.com/SBC-Utrecht/pytom-match-pick>`_, `Warp <https://github.com/warpem/warpS>`_, `TARDIS <https://github.com/SMLC-NYSBC/TARDIS>`_, and `Relion <https://github.com/3dem/relion>`_.
 
 
 The corresponding licenses are reproduced below.
@@ -383,3 +383,9 @@ TARDIS
    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    SOFTWARE.
+
+
+Relion
+======
+
+Relion is distributed under the `GNU General Public License v2.0 <https://github.com/3dem/relion/blob/ver5.1/LICENSE>`__.

@@ -12,7 +12,17 @@ v0.7.4
 
    :fa:`plus-square` **Improvements**
 
+   - Add a shortcut to copy a block's location to the clipboard.
+
    :fa:`bug` **Bug fixes**
+
+   - Fix bug when specifying GPU resources for running template matching using `pytom-match-pick <https://sbc-utrecht.github.io/pytom-match-pick/>`_.
+
+   - Fix bug when rendering scale bars using binned data.
+
+   - Added back missing summovie executables.
+
+   - Fix issue with Sub-tomogram averaging and other blocks not being shared between users.
 
 v0.7.3
 ------
