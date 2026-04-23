@@ -881,7 +881,7 @@ def isonet2_denoise(input_star, parameters, output = "./denoise"):
     if parameters.get(f"{prefix}_batch_size") > 0:
         isonet_denoise_parameters += f" --batch_size {parameters.get(f'{prefix}_batch_size')}"
         
-    command = get_isonet2_path() + f"isonet.py denoise {input_star} --output_dir {output} {isonet_denoise_parameters} --gpuID {get_gpu_ids(parameters)}"
+    command = get_isonet2_path() + f"isonet.py denoise {input_star} --output_dir {output} {isonet_denoise_parameters} --gpuID {get_gpu_ids(parameters,base_zero=True)}"
 
     output = []
 
@@ -964,7 +964,7 @@ def isonet2_predict_command(input_star, model, parameters, output = "./corrected
     command = get_isonet2_path() + f"""isonet.py predict {input_star} \\
 {model} \\
 --output_dir {output} \\
---gpuID {get_gpu_ids(parameters)} \\
+--gpuID {get_gpu_ids(parameters,base_zero=True)} \\
 {isonet_predict_parameters}
 """
     
@@ -1205,7 +1205,7 @@ FLAGS
         isonet_refine_parameters += f" --input_column {parameters.get('tomo_denoise_isonet2_refine_input_column')}"
     output_dir = "isonet_maps"
     
-    command = get_isonet2_path() + f"""isonet.py refine {input_star} --output_dir {output_dir} {isonet_refine_parameters} --gpuID {get_gpu_ids(parameters)} --ncpus {parameters['slurm_tasks']}"""
+    command = get_isonet2_path() + f"""isonet.py refine {input_star} --output_dir {output_dir} {isonet_refine_parameters} --gpuID {get_gpu_ids(parameters,base_zero=True)} --ncpus {parameters['slurm_tasks']}"""
 
     output = []
     def obs(line):
