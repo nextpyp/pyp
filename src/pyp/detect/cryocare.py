@@ -119,7 +119,7 @@ def cryocare_train(project_dir, output, parameters):
     ax[1].set_xlabel("Step")
     ax[1].legend()
     plt.xlabel("Step")
-    plt.savefig(os.path.join(project_dir,"train","training_loss.svgz"))
+    plt.savefig(os.path.join(project_dir,"train","training_loss.svgz"), bbox_inches="tight")
     plt.close()
 
     # save trained model to project folder

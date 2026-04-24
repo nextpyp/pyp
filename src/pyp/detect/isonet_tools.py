@@ -289,7 +289,7 @@ def isonet_refine(input_star, output, parameters):
     ax[1].set_xlabel("Step")
     ax[1].legend()
     plt.xlabel("Step")
-    plt.savefig("training_loss.svgz")
+    plt.savefig("training_loss.svgz", bbox_inches="tight")
     plt.close()
 
 def isonet_predict_command(input_star, model, output, batch_size, cube_size, crop_size, use_deconv, threshold_norm, parameters):
@@ -669,7 +669,7 @@ def isonet2_train( project_dir, parameters):
 
     fig.supxlabel("Step")
     fig.tight_layout()
-    plt.savefig("training_loss.svgz")
+    plt.savefig("training_loss.svgz", bbox_inches="tight")
     plt.close()
 
     # copy resulting h5 models to project directory

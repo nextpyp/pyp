@@ -517,7 +517,7 @@ def tomotrain(args):
             ax[5].legend()
 
             plt.xlabel("Epoch")
-            plt.savefig( os.path.join( train_folder, "training_loss.svgz"))
+            plt.savefig( os.path.join( train_folder, "training_loss.svgz"), bbox_inches="tight")
             plt.close()
     except:
         logger.warning("No log found for training command")
@@ -944,7 +944,7 @@ def milotrain(args):
     ax[1].set_ylabel("STD")
     ax[1].legend()
     plt.xlabel("Epoch")
-    plt.savefig( os.path.join( train_folder, "milo_training.svgz"))
+    plt.savefig( os.path.join( train_folder, "milo_training.svgz"), bbox_inches="tight")
     plt.close()
 
 def generate_3d_plots(rec_file, train_folder, args, project_dir ):
