@@ -565,3 +565,178 @@ The sub-volume averaging pipeline in ``nextPYP`` consists of an iterative proced
       * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
 
 If everything went well, you should have a good low-resolution model of the spike.
+
+
+Session 4: Constrained single-particle tomography (CSPT)
+========================================================
+
+In this session, we will use 2D projections extracted from the the raw tilt-series to reconstruct and refine the structure to higher-resolution.
+
+.. figure:: ../images/workshop/cspt.webp
+  
+  Constrained single-particle tomography (CSPT)
+
+.. nextpyp:: Step 1: Calculate reconstruction
+  :collapsible: open
+  
+  * Click on ``Particles`` (output of the :bdg-secondary:`Sub-tomogram averaging` block) and select :bdg-primary:`Calculate reconstruction`
+
+  * On the **Sample** tab 
+    
+    - Set ``Molecular weight (kDa)`` to 500 
+
+    - Set ``Particle radius (A)`` to 90
+
+    - Set ``Symmetry`` to C3
+
+  * On the **Extraction** tab
+
+    - Set ``Box size (pixels/voxels)`` to 64
+
+    - Set ``Image binning`` to 4
+
+  * On the **Alignments** tab
+
+    - From the ``Import from`` dropdown menu, select *3DAVG (*.txt)*
+
+    Set ``Input parameter file (*.bz2)`` to *tomo-sva-gclK6N3haDRIsnzp_iteration_00?_alignments_to_reference_0.txt*
+
+  * Go to the **Resources** tab
+
+    - Set ``Split, Threads`` to 16
+
+  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+
+.. nextpyp:: Step 2: Particle translation and rotation refinement
+  :collapsible: open
+  
+  * Click on ``Particles`` (output of the :bdg-secondary:`Calculate reconstruction` block) and select :bdg-primary:`3D refinement`
+
+  * On the **Particle scoring function** tab
+
+    - Set ``Max resolution (A)`` to 16
+
+  * On the **Refinement** tab
+
+    - Set ``Input parameter file (*.bz2)`` to the file *_r01_02_clean.bz2* file in the parent block
+
+    - Check ``Refine particle alignments`` 
+
+    - Set ``Particle rotation Phi range (degrees)`` to 0
+
+    - Set ``Particle rotation Psi range (degrees)`` to 0
+
+    - Set ``Particle rotation Theta range (degrees)`` to 0
+
+    - Set ``Particle translation range (A)`` to 50
+
+    - Set ``Optimizer exhaustive search points`` to 10000
+
+  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+
+.. nextpyp:: Step 3: Particle filtering
+  :collapsible: open
+  
+  * Click on ``Particles`` (output of the :bdg-secondary:`3D refinement` block) and select :bdg-primary:`Particle filtering`
+
+  * On the **Particle filtering** tab
+
+    - Set ``Input parameter file(*.bz2)`` to the ``*.bz2`` file that appears in the parent directory
+
+    - Set ``Score threshold`` to 5.0
+
+    - Set ``Min distance between particles (unbinned pixels)`` to 54
+
+    - Enable ``Permanently remove particles``
+
+  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+
+.. nextpyp:: Step 4: Masking (optional)
+  :collapsible: open
+  
+  * Click on ``Particles`` (output of the :bdg-secondary:`3D refinement` block) and select :bdg-primary:`Masking`
+
+  * Go to the **Masking** tab
+
+    - Set ``Input map (*.mrc)`` as the file that you want to use as a reference for masking (for example, *_r01_0?.mrc*)
+
+    - Set ``Threshold for binarization`` to 0.5
+
+  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+
+.. nextpyp:: Step 5: Region-based refinement and tilt-geometry refinement (advanced)
+  :collapsible: open
+  
+  * Click on ``Particles`` (output of the :bdg-secondary:`Particle filtering` block) and select :bdg-primary:`3D refinement`
+
+  * On the **Particle extraction** tab
+
+    - Set ``Box size (pixels/voxels)`` to 256
+
+    - Set ``Image binning`` to 1
+
+  * On the **Particle scoring function** tab
+
+    - Set ``Last tilt for refinement`` to 8 
+
+    - Set ``Max resolution (A)`` to 14:13
+
+    - From the ``Masking strategy`` dropdown menu, select ``from file``
+
+    - Click the :fa:`search` icon to select the ``Shape mask (*.mrc)``, browse to the desired mask file location, and click :bdg-primary:`Choose File`
+
+  * On the **Refinement** tab
+
+    - Set ``Input parameter file (*.bz2)`` to the file *_r01_02_clean.bz2* file in the parent block
+
+    - Set ``Last iteration`` to 3
+
+    - Check ``Refine tilt-geometry``
+
+    - Check ``Refine particle alignments`` 
+
+    - Set ``Number of regions`` to 8,8,2 
+
+  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+
+    .. figure:: ../images/workshop/regionbased.webp
+      
+      Region-based refinement splits tomograms into patches and refines them independently
+
+.. nextpyp:: Step 6: Movie frame refinement (advanced)
+  :collapsible: open
+  
+  * Click on ``Particles`` (output of the :bdg-secondary:`3D refinement` block) and select :bdg-primary:`Movie refinement`
+
+  * Go to the **Particle scoring function** tab
+
+    - Set ``Last tilt for refinement`` to 4 
+
+    - Set ``Max resolution (A)`` to 12
+
+  * Go to the **Frame refinement** tab
+
+    - Next to ``Input parameter file (*.bz2)`` click the :fa:`search` icon. Select the *_r01_03.bz2* file and click :bdg-primary:`Choose File`
+
+    - Set ``Spatial sigma`` to 400
+
+    - Set ``Time sigma`` to 16
+
+  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+
+    .. figure:: ../images/workshop/movie_refinement.webp
+      
+      Refinement of individual tilt-frames
+
+.. nextpyp:: Step 7: Post-processing
+  :collapsible: open
+  
+  * Click on ``Particles`` (output of any 3D refinement block) and select :bdg-primary:`Post-processing`
+
+  * Go to the **Post-processing** tab
+
+    - Set ``First half map (*_half1.mrc)`` to the file *_half1.mrc* in the parent block
+
+    - Uncheck ``Estimate local resolution``
+
+  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
