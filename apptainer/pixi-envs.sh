@@ -108,6 +108,7 @@ mkdir -p $TARDIS
 cd $TARDIS
 pixi init
 pixi add python=3.11
+pixi add --pypi torch==2.10.0 
 pixi add --pypi tardis-em==0.3.19
 
 # Install IsoNet
