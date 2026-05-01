@@ -47,7 +47,9 @@ pixi add --pypi \
 	torch==2.10.0 \
 	torchvision==0.25.0 \
 	torchaudio==2.10.0 \
-	pandas==3.0.1
+	pandas==3.0.1 \
+	scipy==1.17.1 \
+  scikit-learn==1.8.0
 rm -rf .git/
 
 # Install pytom-match-pick
