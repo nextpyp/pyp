@@ -256,4 +256,6 @@ def topaz_tomo_denoise(name,parameters,raw_rec_location,working_path):
 
     local_run.stream_shell_command(command)
     
-    return os.path.join( working_path, name + ".rec")
+    output = os.path.join( working_path, name + ".rec")
+    assert os.path.exists(output), "Topaz denoise produced no output!"
+    return output
