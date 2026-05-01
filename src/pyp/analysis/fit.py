@@ -202,14 +202,17 @@ def fit_spline_trajectory(shifts, k=3, factor=3.0):
         else:
             return newshifts
 
-        if k < 3:
-            splinex = UnivariateSpline(xs, x, k=k)
-            spliney = UnivariateSpline(ys, y, k=k)
-        else:
-            splinex = UnivariateSpline(xs, x, w=wx * factor)
-            spliney = UnivariateSpline(ys, y, w=wy * factor)
-        newshifts[:, -2] = splinex(xs)
-        newshifts[:, -1] = spliney(ys)
+        try:
+            if k < 3:
+                splinex = UnivariateSpline(xs, x, k=k)
+                spliney = UnivariateSpline(ys, y, k=k)
+            else:
+                splinex = UnivariateSpline(xs, x, w=wx * factor)
+                spliney = UnivariateSpline(ys, y, w=wy * factor)
+            newshifts[:, -2] = splinex(xs)
+            newshifts[:, -1] = spliney(ys)
+        except Exception as e:
+            logger.warning(f"Spline fitting failed with error: {e}. Returning original shifts.")
 
     return newshifts
 
