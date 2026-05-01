@@ -862,9 +862,9 @@ def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
                 if line.startswith("SubFramePath"):
                     # use the name of mdoc file as the filename of movie instead of the one in mdoc file, if there're multiple mdoc files
                     if "\\" in line:
-                        frame = line.strip().split('\\')[-1] if len(mdoc_files) == 1 else str(file.stem).replace(".mdoc", "")
+                        frame = line.strip().split('\\')[-1] if len(mdoc_files) == 1 else str(Path(file).stem).replace(".mdoc", "")
                     else:
-                        frame = line.strip().split('/')[-1] if len(mdoc_files) == 1 else str(file.stem).replace(".mdoc", "")
+                        frame = line.strip().split('/')[-1] if len(mdoc_files) == 1 else str(Path(file).stem).replace(".mdoc", "")
 
                     # assert Path(frame).exists(), f"{frame} does not exist. Please check the filename in mdoc files is correct"
                     frames_set.append([frame, tilt_angle, None]) # append the metadata into the list
