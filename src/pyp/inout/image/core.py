@@ -1579,26 +1579,69 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
         threshold = parameters['mask_threshold']
         logger.info(f"Applying density threshold of {threshold:.2f} in range ({density_min:.2f},{density_max:.2f}) for masking")
 
-    sharpenlogfile = "/dev/null"
-    command = (
-        "{0}/create_mask << eot >> {1} 2>&1\n".format(
-            get_frealign_paths()["frealignx"], sharpenlogfile
+    if False:
+        sharpenlogfile = "/dev/null"
+        command = (
+            "{0}/create_mask << eot >> {1} 2>&1\n".format(
+                get_frealign_paths()["frealignx"], sharpenlogfile
+            )
+            + f"{model}\n"
+            + f"{output_mask}\n"
+            + f"{model_pixel}\n"
+            + f"{parameters['particle_rad']}\n"
+            + "No\n"
+            + f"{threshold}\n"
+            + f"{parameters['mask_lowpass']}\n"
+            + "0.35\n"
+            + "eot\n"
         )
-        + f"{model}\n"
-        + f"{output_mask}\n"
-        + f"{model_pixel}\n"
-        + f"{parameters['particle_rad']}\n"
-        + "No\n"
-        + f"{threshold}\n"
-        + f"{parameters['mask_lowpass']}\n"
-        + "0.35\n"
-        + "eot\n"
-    )
 
-    run_shell_command(command)
-    command = f"{get_imod_path()}/bin/alterheader -del {model_pixel},{model_pixel},{model_pixel} {output_mask}"
-    run_shell_command(command)
+        run_shell_command(command)
+        command = f"{get_imod_path()}/bin/alterheader -del {model_pixel},{model_pixel},{model_pixel} {output_mask}"
+        run_shell_command(command)
+    elif False:
 
+        import mrcfile
+        import numpy as np
+        from scipy.ndimage import gaussian_filter
+
+        with mrcfile.open(model, permissive=True) as mrcr:
+            data = (mrcr.data.astype(np.float32) > threshold).astype('f')
+            voxel_size = mrcr.voxel_size.x  # Assuming cubic voxels
+
+        # Convert Angstroms to pixel frequency
+        # Frequency (pixel) = VoxelSize (A) / Cutoff (A)
+        # FFT freq goes from 0 to 0.5 (Nyquist)
+        cutoff_a = parameters['mask_lowpass']
+        sigma = (cutoff_a / voxel_size) / (2 * np.pi) # Approximation for gaussian
+
+        # Gaussian blur removes high frequencies
+        filtered_data = gaussian_filter(data, sigma=1/sigma)
+
+        # Save the filtered file
+        with mrcfile.new(output_mask, overwrite=True) as mrcr:
+            mrcr.set_data(filtered_data.astype(np.float32))
+            mrcr.voxel_size = voxel_size
+    else:
+        
+        comm_exe = os.environ["PYP_DIR"] + "/external/postprocessing/postprocessing.py "
+        ending = model[-7:]
+        half1 = model.replace(ending,'_half1.mrc')
+        half2 = half1.replace('_half1','_half2')
+        basic = f"{half1} {half2} --angpix {model_pixel} --out output --skip_fsc "
+        automask_lp = parameters["mask_lowpass"]
+
+        automask_threshold = "--automask_threshold %.2f " % threshold
+
+        automask = f"--automask --automask_input 0 --automask_lp {automask_lp} " + f"{automask_threshold} --lowpass -1 --highpass -1 --skip_fsc_weighting"
+
+        comm = comm_exe + basic + automask
+        run_shell_command(comm)
+        
+        output_file = output + '-mask.mrc'
+        if os.path.exists(output_file):
+            shutil.copy2(output_file,output_mask)
+        
     assert (os.path.exists(output_mask)), f"Threshold falls outside range, try to use a different threshold"
     logger.info(f"Mask {output_mask} created successfully!")
 
