@@ -22,7 +22,7 @@ from pyp.inout.image import mrc, img2webp
 from pyp.inout.image.core import get_image_dimensions
 from pyp.inout.metadata import pyp_metadata
 from pyp.inout.utils import pyp_edit_box_files as imod
-from pyp.utils import timer
+from pyp.utils import timer, symlink_force
 from pyp.streampyp.web import Web
 from pyp.system import local_run, mpi, project_params
 from pyp.system.logging import get_verbose_level
@@ -1257,6 +1257,7 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
                    )
                    or virion_mode and parameters.get("tomo_vir_detect_method") != "none"
                    or parameters.get("micromon_block") == "tomo-particles-eval"
+                   or parameters.get("micromon_block") == "tomo-fulltilt-eval"
     )
 
     # initialize coordinate variables
@@ -1901,6 +1902,32 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
             os.remove(f"{name}.spk")
         except:
             pass
+
+    # fulltilt      
+    elif parameters["micromon_block"] == "tomo-fulltilt-eval":
+
+        symlink_force(f"{os.environ['PYP_DIR']}/external/fulltilt/configs","configs")
+        symlink_force(f"{os.environ['PYP_DIR']}/external/fulltilt/weights","weights")
+
+        # save tomogram and tilt-series as npy arrays
+        np.save(f"{name}_tiltseries.npy", mrc.read(f"{name}_bin.ali"))
+        
+        shutil.copy2( os.path.join(project_path,'train','prompts.npy'),os.getcwd())
+        
+        fulltilt_path = f"{os.environ['PYP_DIR']}/external/fulltilt/.pixi/envs/default"
+        
+        diameter = int(parameters['tomo_pick_rad'] / parameters['scope_pixel'] / parameters['tomo_rec_binning'] / parameters['data_bin'])
+        x, y, z = get_image_dimensions(f"{name}.rec")
+ 
+        command = f"export PATH={fulltilt_path}/bin:$PATH; export PYTHONPATH={os.environ['PYP_DIR']}/external/fulltilt:$PYTHONPATH; python "
+        command = command + f"{os.environ['PYP_DIR']}/src/pyp/detect/tomo/atfulltilt.py --name {name} --dimensions {x},{y},{z} --diameter {diameter}"
+        local_run.stream_shell_command(command)
+        
+        # read output coordinates
+        assert os.path.exists(f"{name}_coordinates.npy"), "Fulltilt produced no output?"
+        coordinates = np.load(f"{name}_coordinates.npy")
+        coordinates = np.hstack( ( coordinates.copy(), diameter * np.ones((coordinates.shape[0],1)) ) )
+        coordinates *= binning
 
     # 4. manual
     elif ( 

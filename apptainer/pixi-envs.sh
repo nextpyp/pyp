@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# install fulltilt
+FULLTILT=/opt/pyp/external/fulltilt
+mkdir -p $FULLTILT
+cd $FULLTILT
+pixi init --import ./environment.yaml
+pixi add --pypi "fulltilt @ file:///opt/pyp/external/fulltilt"
+export CUDA_HOME=${FULLTILT}/.pixi/envs/default
+export PATH="${CUDA_HOME}/bin:${PATH}"
+export TORCH_CUDA_ARCH_LIST="8.6;8.9;9.0+PTX"
+pip install -e . --no-build-isolation
+./prepare_e2e_test.sh
+pixi remove cuda-nvcc cuda-cudart-dev cuda-libraries-dev cuda-cccl || true
+
 # install milopyp
 MILOPYP=/opt/pixi/milopyp
 mkdir -p $MILOPYP

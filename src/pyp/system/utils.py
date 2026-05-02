@@ -148,6 +148,9 @@ def needs_gpu(parameters):
                 )
             ):
                 gpu_for_denoising = True
+        case "tomo-fulltilt-eval":
+            if parameters.get("detect_fulltilt_use_gpu"):
+                gpu_for_denoising = True
         case "":
             if parameters.get("data_mode") == "tomo" and not (
                 parameters.get("tomo_denoise_method") == "topaz"
