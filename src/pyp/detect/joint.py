@@ -86,6 +86,10 @@ def sprtrain(args):
 
     # check for failure if not output was produced
     if len(list(Path(os.getcwd()).rglob('*.training'))) == 0:
+        logfile = os.path.join(os.getcwd(), 'log', time_stamp + '_spr_pick_train.log')
+        if os.path.exists(logfile):
+            with open(logfile) as f:
+                logger.error(f.read())
         raise Exception("Failed to run training module. Try increasing the memory per task")
 
     # move trained models to project folder
@@ -525,6 +529,10 @@ def tomotrain(args):
 
     # check for failure if no output model was produced
     if len(list(Path(os.getcwd()).rglob('*.pth'))) == 0:
+        logfile = os.path.join(os.getcwd(), 'log', time_stamp + '_cet_pick_train.log')
+        if os.path.exists(logfile):
+            with open(logfile) as f:
+                logger.error(f.read())
         raise Exception("Failed to run training module. Try increasing the memory per task")
 
     # move trained models to project folder
@@ -910,6 +918,10 @@ def milotrain(args):
 
     # check for failure if not output was produced
     if len(list(output_path.rglob('*.pth'))) == 0:
+        logfile = os.path.join(train_folder, time_stamp + '_train.log')
+        if os.path.exists(logfile):
+            with open(logfile) as f:
+                logger.error(f.read())
         raise Exception("Failed to run training module")
 
     # move trained models to project folder
