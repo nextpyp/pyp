@@ -10884,7 +10884,7 @@ default = true
 
 [tabs.mask.lowpass]
 name = "Low-pass cutoff (A)"
-description = "Apply low-pass filter before creating shape mask"
+description = "Apply low-pass filter before creating shape mask (-1 to skip)"
 type = "float"
 default = 10.0
 

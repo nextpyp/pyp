@@ -1625,27 +1625,27 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
     else:
         
         comm_exe = os.environ["PYP_DIR"] + "/external/postprocessing/postprocessing.py "
-        ending = model[-7:]
-        half1 = model.replace(ending,'_half1.mrc')
-        half2 = half1.replace('_half1','_half2')
+        half1 = half2 = model
         basic = f"{half1} {half2} --angpix {model_pixel} --out output --skip_fsc "
         automask_lp = parameters["mask_lowpass"]
 
         automask_threshold = "--automask_threshold %.2f " % threshold
 
-        automask = f"--automask --automask_input 0 --automask_lp {automask_lp} " + f"{automask_threshold} --lowpass -1 --highpass -1 --skip_fsc_weighting"
+        automask = f"--automask --automask_input 1 --automask_lp {automask_lp} " + f"{automask_threshold} --lowpass -1 --highpass -1 --skip_fsc_weighting"
 
         comm = comm_exe + basic + automask
         run_shell_command(comm)
         
+        mask_file = 'output-mask.mrc'
         output_file = output + '-mask.mrc'
-        if os.path.exists(output_file):
-            shutil.copy2(output_file,output_mask)
+        if os.path.exists(mask_file):
+            os.rename(mask_file,output_mask)
         
     assert (os.path.exists(output_mask)), f"Threshold falls outside range, try to use a different threshold"
     logger.info(f"Mask {output_mask} created successfully!")
 
     shape_mask_reference(model, output, output_mask, parameters)
+    return output_mask
 
 
 def shape_mask_reference(model: str, masked_model: str, mask: str, parameters: dict):

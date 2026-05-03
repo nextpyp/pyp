@@ -476,7 +476,7 @@ def parse_arguments(block):
                     symlink_relative(source, f)
 
             # always link indivdual files in the pkl/, csp/, and sva/ folders
-            if not parameters["micromon_block"].endswith("-postprocessing"):
+            if not parameters["micromon_block"].endswith("-postprocessing") and not parameters["micromon_block"].endswith("-masking"):
                 for folder in ["pkl", "csp", "sva"]:
                     os.makedirs(folder,exist_ok=True)
                     if folder == "sva":
@@ -6638,7 +6638,7 @@ if __name__ == "__main__":
                         name = Path(reference).stem + "_masked"
                     masked_map =  os.path.join( "frealign", "maps", name + ".mrc" )
 
-                    cistem_mask_create(parameters, reference, masked_map)
+                    mask_map = cistem_mask_create(parameters, reference, masked_map)
                     project_params.save_parameters(parameters)
 
                     # save png file
@@ -6648,6 +6648,13 @@ if __name__ == "__main__":
                         / float(parameters["data_bin"])
                         / float(parameters["scope_pixel"])
                     )
+                    
+                    mask_png = os.path.join( "frealign", "maps", name + "_map.png" )
+                    lim = frealign.build_map_montage( mask_map, radius, mask_png )
+                    img2webp(mask_png,mask_png.replace(".png",".webp"),"-resize 1024x")
+                    os.rename(mask_png.replace(".png",".webp"),mask_png.replace("_map.png","_mask.webp"))
+                    os.rename(mask_map,masked_map.replace(".mrc","_mask.mrc"))
+
                     output_png = os.path.join( "frealign", "maps", name + "_map.png" )
                     lim = frealign.build_map_montage( masked_map, radius, output_png )
 
