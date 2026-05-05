@@ -1921,6 +1921,8 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
  
         command = f"export PATH={fulltilt_path}/bin:$PATH; export PYTHONPATH={os.environ['PYP_DIR']}/external/fulltilt:$PYTHONPATH; python "
         command = command + f"{os.environ['PYP_DIR']}/src/pyp/detect/tomo/atfulltilt.py --name {name} --dimensions {x},{y},{z} --diameter {diameter}"
+        if not parameters.get("detect_fulltilt_use_gpu"):
+            command += " --device cpu"
         local_run.stream_shell_command(command)
         
         # read output coordinates

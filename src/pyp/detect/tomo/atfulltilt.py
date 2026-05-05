@@ -13,12 +13,11 @@ import numpy as np  # noqa
 
 from fulltilt.util import inference  # noqa
 
-def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_label, diameters):
+def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_label, diameters, device):
 
     # ---------------------------------------------------------
     # 1. Configuration & Initialization
     # ---------------------------------------------------------
-    device = 'cuda'
 
     print('Initializing model...')
     model, processor_3d, _ = inference.init_model(
@@ -71,7 +70,7 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
     
     return centers
 
-def fulltilt_predict( name, dimensions,diameter ):
+def fulltilt_predict( name, dimensions, diameter, device = 'cuda' ):
 
     particle_coordinates = np.array([])
     
@@ -88,7 +87,7 @@ def fulltilt_predict( name, dimensions,diameter ):
 
         tilt_angles = np.loadtxt( name + ".tlt", dtype='float').tolist()
 
-        particle_coordinates = run_fulltilt( dimensions, name + "_tiltseries.npy", tilt_angles, prompts_xyz, prompts_label, diameters)
+        particle_coordinates = run_fulltilt( dimensions, name + "_tiltseries.npy", tilt_angles, prompts_xyz, prompts_label, diameters, device )
     else:
         print("No prompts found!")
         
@@ -104,6 +103,8 @@ def main():
 
     parser.add_option("--diameter", type="float", default=0, help="Particle diameter in binned voxels")
 
+    parser.add_option("--device", type="string", default="cuda", help="Use GPU acceleration")
+
     (options, args) = parser.parse_args()
     
     # Parse the dimensions
@@ -112,7 +113,7 @@ def main():
     else:
         x, y, z = 0, 0, 0
     dimensions = np.array([x, y, z])
-    coordinates = fulltilt_predict( options.name, dimensions, options.diameter )
+    coordinates = fulltilt_predict( options.name, dimensions, options.diameter, options.device )
 
     # save results to file
     if len(coordinates) > 0:
