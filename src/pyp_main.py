@@ -306,6 +306,12 @@ def parse_arguments(block):
                 if parameters.get('micromon_block') == "tomo-import-pure":
                     parameters = project_params.inherit_from_parent(parameters_existing, params_file_path )
 
+                # override slurm parameter values
+                elif parameters.get('micromon_block') == "tomo-import":
+                    for k in parameters_existing.keys():
+                        if k.startswith("slurm_") and k in parent_parameters:
+                            parameters[k] = parent_parameters[k]
+
             elif parameters_existing and 'micromon_block' in parameters_existing and parameters_existing['micromon_block'].endswith("-session"):
                 parameters = project_params.inherit_from_parent(parameters_existing, params_file_path )
                 parameters['csp_no_stacks'] = dummy_parameters['csp_no_stacks']
