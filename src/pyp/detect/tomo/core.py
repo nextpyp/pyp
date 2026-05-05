@@ -1916,7 +1916,7 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         
         fulltilt_path = f"{os.environ['PYP_DIR']}/external/fulltilt/.pixi/envs/default"
         
-        diameter = int(parameters['tomo_pick_rad'] / parameters['scope_pixel'] / parameters['tomo_rec_binning'] / parameters['data_bin'])
+        diameter = int(2 * parameters['tomo_pick_rad'] / parameters['scope_pixel'] / parameters['tomo_rec_binning'] / parameters['data_bin'])
         x, y, z = get_image_dimensions(f"{name}.rec")
  
         command = f"export PATH={fulltilt_path}/bin:$PATH; export PYTHONPATH={os.environ['PYP_DIR']}/external/fulltilt:$PYTHONPATH; python "
@@ -1928,7 +1928,7 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         # read output coordinates
         assert os.path.exists(f"{name}_coordinates.npy"), "Fulltilt produced no output?"
         coordinates = np.load(f"{name}_coordinates.npy")
-        coordinates = np.hstack( ( coordinates.copy(), diameter * np.ones((coordinates.shape[0],1)) ) )
+        coordinates = np.hstack( ( coordinates.copy(), diameter / 2.0 * np.ones((coordinates.shape[0],1)) ) )
         coordinates *= binning
 
     # 4. manual
