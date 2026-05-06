@@ -9320,6 +9320,7 @@ name = "Apply FSC square filter"
 description = "Apply the square of the FSC curve as a filter"
 type = "bool"
 default = false
+hidden = true
 
 [tabs.sharpen.bfactor_method]
 name = "B-factor method"
