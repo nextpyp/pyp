@@ -869,8 +869,10 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
     Returns:
         dict: parameters with updated force keys
     """
-    all_differences = {k for k in previous_parameters.keys() | new_parameters.keys() if previous_parameters.get(k) != new_parameters.get(k) and not k.endswith("_force")}
+    newly_introduced_parameters = {k for k in new_parameters.keys() if k not in previous_parameters.keys()}
 
+    all_differences = {k for k in previous_parameters.keys() | new_parameters.keys() if previous_parameters.get(k) != new_parameters.get(k) and not k.endswith("_force") and not k in newly_introduced_parameters}
+        
     differences = {d for d in all_differences if not ( ( isinstance(previous_parameters.get(d),PosixPath) or isinstance(previous_parameters.get(d),str) ) and project_params.resolve_path(previous_parameters.get(d)) == project_params.resolve_path(new_parameters.get(d)) ) }
 
     if len(differences):
