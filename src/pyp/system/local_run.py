@@ -5,12 +5,54 @@ import os
 import socket
 import subprocess
 import time
+import inspect
 from pathlib import Path
 
 from pyp.system.singularity import get_mpirun_command, run_pyp
 from pyp.utils import timer
 
 from pyp.system.logging import logger
+
+
+def _get_shell_log_caller_frame():
+    """Return the first non-wrapper frame for shell command logging."""
+    skip_files = {"local_run.py", "wrapper_functions.py", "mpi.py"}
+    frame = inspect.currentframe()
+    if frame is not None:
+        frame = frame.f_back
+
+    while frame is not None:
+        frame_file = os.path.basename(frame.f_code.co_filename)
+        if frame_file not in skip_files:
+            return frame
+        frame = frame.f_back
+
+    return None
+
+
+def _log_shell_message(level, message):
+    """Log shell command message attributed to the true caller frame."""
+    if not logger.isEnabledFor(level):
+        return
+
+    caller = _get_shell_log_caller_frame()
+    if caller is None:
+        logger.log(level, message, stacklevel=2)
+        return
+
+    record = logger.makeRecord(
+        logger.name,
+        level,
+        caller.f_code.co_filename,
+        caller.f_lineno,
+        message,
+        args=(),
+        exc_info=None,
+        func=caller.f_code.co_name,
+        extra=None,
+        sinfo=None,
+    )
+    logger.handle(record)
 
 def create_pyp_multirun_file(
     parameters, files, timestamp, nodes, mpirunfile="swarm/pre_process.swarm"
@@ -60,18 +102,27 @@ def create_pyp_multirun_file(
 
 
 def run_shell_command(command,log_level=logging.DEBUG):
-    logger.log(log_level,command)
+    _log_shell_message(log_level, command)
     [output, error] = subprocess.Popen(
         command, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, 
     ).communicate()
     if len(output) > 0:
-        logger.log(log_level,"\n".join([s for s in output.split("\n") if "your model does not fully load the pre-trained weight" not in s]))
+        _log_shell_message(
+            log_level,
+            "\n".join(
+                [
+                    s
+                    for s in output.split("\n")
+                    if "your model does not fully load the pre-trained weight" not in s
+                ]
+            ),
+        )
     if len(error) > 0 and "BZIP2" not in error and "no version information available" not in error and "Format: lossy" not in error and "p_observed" not in error and "it/s" not in error and "sleeping and retrying" not in error and "TIFFReadDirectory: Warning" not in error and "Found device" not in error and "your model does not fully load the pre-trained weight" not in error and "We recommend you start setting" not in error:
-        logger.error(error)
+        _log_shell_message(logging.ERROR, error)
     return output, error
 
 
-def stream_shell_command(command, log=lambda line: logger.info(line), observer=lambda line: True):
+def stream_shell_command(command, log=None, observer=lambda line: True):
     """
     Run a command in a sub-shell and stream the results into the logger.
     Lines sent to argument functions (log, observer) will not include training newline characters.
@@ -107,7 +158,10 @@ def stream_shell_command(command, log=lambda line: logger.info(line), observer=l
 
     """
 
-    logger.debug(command)
+    _log_shell_message(logging.DEBUG, command)
+
+    if log is None:
+        log = lambda line: _log_shell_message(logging.INFO, line)
 
     # start the shell subprocess
     proc = subprocess.Popen(

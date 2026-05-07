@@ -92,7 +92,7 @@ def submit_jobs_to_workers(commands, log_level=logging.INFO):
         first_command = commands[0].split('\n')[0]
         if "/opt/" in first_command:
             first_command = first_command.split("/opt/")[1]
-        logger.log(log_level,f"Running {len(commands):,} command(s) ({first_command})")
+        logger.log(log_level,f"Running {len(commands):,} command(s) ({first_command})", stacklevel=2)
 
         # NOTE: be aware of the current working directory for all the workers, as they might be initiated in a different place
         current_directory = os.getcwd()
@@ -106,7 +106,7 @@ def submit_jobs_to_workers(commands, log_level=logging.INFO):
             with tqdm_joblib(tqdm(desc="Progress", total=len(commands), miniters=1, file=TQDMLogger())) as progress_bar:
                 parallel(delayed(run_shell_command)(f"cd '{current_directory}' && "+p1,p2) for p1, p2 in zip(commands,log_levels))
 
-        logger.log(log_level,f"{len(commands):,} command(s) finished")
+        logger.log(log_level,f"{len(commands):,} command(s) finished", stacklevel=2)
 
     else:
 
@@ -116,11 +116,11 @@ def submit_jobs_to_workers(commands, log_level=logging.INFO):
             try:
                 [output, error] = run_shell_command(command, log_level=logging.TRACE)
                 if first_time:
-                    logger.debug("Now executing {}".format(command))
+                    logger.debug("Now executing {}".format(command), stacklevel=2)
                     first_time = False
             except:
                 if not "frealign" in command:
-                    logger.info("Ignoring exception caused by {}".format(command))
+                    logger.info("Ignoring exception caused by {}".format(command), stacklevel=2)
                 pass
     # all done
     return
@@ -138,7 +138,7 @@ def submit_function_to_workers(function, arguments, log_level=logging.INFO):
     """
 
     if len(arguments) == 0:
-        logger.warning("No arguments provided to function %s, skipping execution." % function.__name__)
+        logger.warning("No arguments provided to function %s, skipping execution." % function.__name__, stacklevel=2)
         return
 
     funcs = []
@@ -175,14 +175,14 @@ def submit_function_to_workers(function, arguments, log_level=logging.INFO):
            func(*arg)
 
         current_directory = os.getcwd()
-        logger.log(log_level,f"Running {num_processes:,} function(s) ({', '.join([f.__name__ for f in funcs])})")
+        logger.log(log_level,f"Running {num_processes:,} function(s) ({', '.join([f.__name__ for f in funcs])})", stacklevel=2)
         with tqdm_joblib(tqdm(desc="Progress", total=num_processes, miniters=1, file=TQDMLogger(), disable=log_level==logging.NOTSET)) as progress_bar:
             parallel(delayed(wrapper)(func, *arg, current_directory=current_directory) for idx, func in enumerate(funcs) for arg in args[idx])
-        logger.log(log_level,f"{num_processes:,} functions(s) finished")
+        logger.log(log_level,f"{num_processes:,} functions(s) finished", stacklevel=2)
 
     else:
         # execute all commands serially
-        logger.log(log_level,f"Running {num_processes:,} function(s) ({', '.join([f.__name__ for f in funcs])})")
+        logger.log(log_level,f"Running {num_processes:,} function(s) ({', '.join([f.__name__ for f in funcs])})", stacklevel=2)
         with tqdm(desc="Progress", total=num_processes, file=TQDMLogger(), disable=log_level==logging.NOTSET) as pbar:
            for function, arguments in zip(funcs, args):
                 for argument in arguments:
