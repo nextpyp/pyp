@@ -391,7 +391,7 @@ def save_spr_results(name, parameters, project_path, has_frames):
     files["pkl"] = [ '.pkl' ]
 
     # save frame averages only if raw data has frames
-    if has_frames:
+    if has_frames and parameters.get("movie_save_averages"):
         files[
             "mrc"
         ] = [ '.mrc', '_DW.mrc', '_DW.tif' ]
@@ -404,7 +404,7 @@ def save_spr_results(name, parameters, project_path, has_frames):
     save_results(name, files, project_path)
 
 
-def save_spr_results_lean(name, project_path, has_frames):
+def save_spr_results_lean(name, parameters, project_path, has_frames):
     """Save spr swarm run results into original file path."""
     # TODO: reorganize in a similar way to load_spr_results
     files = dict()
@@ -412,7 +412,7 @@ def save_spr_results_lean(name, project_path, has_frames):
     files["webp"] = [ '.webp',  '_amyloid.webp',  '_ctffit.webp' ]
 
     # save frame averages only if raw data has frames
-    if has_frames:
+    if has_frames and parameters.get("movie_save_averages"):
         files["mrc"] = [ '.mrc' ]
     files["pkl"] = [ '.pkl' ]
 
@@ -455,7 +455,8 @@ def load_tomo_results(name, parameters, project_path, working_path):
         
     # transfer composed tilt-series if not re-doing frame alignment
     if not parameters.get('movie_force'):
-        initial_files.append("mrc/{0}.mrc")
+        if parameters.get("movie_save_averages"):
+            initial_files.append("mrc/{0}.mrc")
         initial_files.append("webp/{0}_raw.webp")
 
     if parameters.get("tomo_ali_method") == "import" and os.path.exists(project_params.resolve_path(parameters["tomo_ali_import"])) and parameters.get('tomo_ali_force'):
@@ -533,7 +534,7 @@ def save_tomo_results(name, parameters, current_path):
             os.path.join(current_path,"raw",name+".mrc"),
             os.path.join(current_path,"mrc",name+".mrc")
         )
-    else:
+    elif parameters.get("movie_save_averages"):
         files["mrc"].append('.mrc')
     files[
         "webp"
@@ -565,7 +566,7 @@ def save_tomo_results_lean(name, parameters, current_path):
             os.path.join(current_path,"raw",name+".mrc"),
             os.path.join(current_path,"mrc",name+".mrc")
         )
-    else:
+    elif parameters.get("movie_save_averages"):
         files["mrc"].append( '.mrc' )
 
     files[

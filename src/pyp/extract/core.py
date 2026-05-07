@@ -566,44 +566,45 @@ def extract_particles_mpi(
         # get the dimension first
         dims = get_image_dimensions(input[0])
 
-        # convert tif movies to mrc files
-        commands = [] 
-        for f in input:
-            if ".tif" in f:
-                com = "{0}/bin/newstack -quiet -mode 2 {1} {2}".format(
-                    get_imod_path(), f, f.replace(".tiff", ".mrc").replace(".tif", ".mrc")
-                )
-                commands.append(com)
-        if len(commands) > 0:
-            mpi.submit_jobs_to_workers(commands)
-            
-        input = [f.replace(".tiff", ".mrc").replace(".tif", ".mrc") for f in input]
-        
-        # remove x-ray hot pixels
-        """
-        arguments = []
-        for f in input:
-            arguments.append((f.strip(".mrc"), False))
-
-        mpi.submit_function_to_workers(remove_xrays_from_movie_file, arguments)
-        """
-
-        # gain correction
-        gain_reference, gain_reference_file = get_gain_reference(
-            parameters, dims[0], dims[1]
-        )
-
-        if gain_reference_file is not None:
-
+        # convert tif movies to mrc files and apply gain correction, only if not already done during calculation of the aligned frame averages
+        if parameters.get('movie_save_averages'):
             commands = []
+            for f in input:
+                if ".tif" in Path(f).suffix.lower():
+                    com = "{0}/bin/newstack -quiet -mode 2 {1} {2}".format(
+                        get_imod_path(), f, Path(f).with_suffix('.mrc')
+                    )
+                    commands.append(com)
+            if len(commands) > 0:
+                mpi.submit_jobs_to_workers(commands)
+                
+            input = [str(Path(f).with_suffix('.mrc')) for f in input]
+            
+            # remove x-ray hot pixels
+            """
+            arguments = []
+            for f in input:
+                arguments.append((f.strip(".mrc"), False))
 
-            for movie in input:
-                com = '{0}/bin/clip multiply -m 2 {1} "{2}" {1}~; mv {1}~ {1}'.format(
-                    get_imod_path(), movie, gain_reference_file,
-                )
-                commands.append(com)
+            mpi.submit_function_to_workers(remove_xrays_from_movie_file, arguments)
+            """
 
-            mpi.submit_jobs_to_workers(commands)
+            # gain correction
+            gain_reference, gain_reference_file = get_gain_reference(
+                parameters, dims[0], dims[1]
+            )
+
+            if gain_reference_file is not None:
+
+                commands = []
+
+                for movie in input:
+                    com = '{0}/bin/clip multiply -m 2 {1} "{2}" {1}~; mv {1}~ {1}'.format(
+                        get_imod_path(), movie, gain_reference_file,
+                    )
+                    commands.append(com)
+
+                mpi.submit_jobs_to_workers(commands)
 
         # down-sample images
         arguments = []

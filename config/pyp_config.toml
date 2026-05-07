@@ -820,12 +820,19 @@ default = 25.0
 condition = { arg="ali", value="motioncor" }
 hidden = ["spr_import_star","tomo_import_star"]
 
+[tabs.movie.save_averages]
+name = "Save frame averages"
+description = "Save frame averages to project directory"
+type = "bool"
+default = false
+condition = { arg="no_frames", value="false" }
+
 [tabs.movie.depth]
 name = "Save frame averages in 16-bits"
 description = "Files saved in this format will require 50 percent less storage"
 type = "bool"
 default = true
-condition = { arg="no_frames", value="false" }
+condition = { arg="save_averages", value="true" }
 
 # Contrast transfer function parameters
 

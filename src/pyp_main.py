@@ -1576,7 +1576,7 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
         logger.info("Ignoring existing results")
 
     # ali step
-    if not parameters["movie_force"] and project_params.spr_is_done(name):
+    if not parameters["movie_force"] and project_params.spr_is_done(name) and os.path.exists(f"{name}.avg"):
         logger.info("Skipping frame alignment and using existing frame displacements")
         aligned_average = mrc.read(f"{name}.avg")
     else:
@@ -1629,41 +1629,45 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
                 extension = ".mrc"
                 raw_name = stem + extension
 
-        with timer.Timer(
-            "movie_alignment", text="Movie frame alignment took: {}", logger=logger.info
-        ):
-            # check raw image is movie or not
-            frame_num = get_image_dimensions(raw_name)[-1]
-            if frame_num == 1:
-                # convert frame average to 32-bits
-                if get_image_mode(raw_name) == 12:
-                    command = "{0}/bin/newstack -quiet -mode 2 '{1}' '{2}'".format(
-                        get_imod_path(), name + extension, name + ".avg"
-                    )
-                    local_run.run_shell_command(command)
+        if os.path.exists(name+".xf") and not os.path.exists(f"{name}.avg"):
+            align.apply_alignments_and_average(name+extension, name, parameters, "imod")
+            aligned_average = mrc.read(f"{name}.avg")
+        else:
+            with timer.Timer(
+                "movie_alignment", text="Movie frame alignment took: {}", logger=logger.info
+            ):
+                # check raw image is movie or not
+                frame_num = get_image_dimensions(raw_name)[-1]
+                if frame_num == 1:
+                    # convert frame average to 32-bits
+                    if get_image_mode(raw_name) == 12:
+                        command = "{0}/bin/newstack -quiet -mode 2 '{1}' '{2}'".format(
+                            get_imod_path(), name + extension, name + ".avg"
+                        )
+                        local_run.run_shell_command(command)
+                    else:
+                        logger.info("Linking raw image %s to %s" % (name + extension, os.getcwd() + "/" + name + ".avg"))
+                        os.symlink(name + extension, name + ".avg")
+                    # assuming gain corrected for single frame image
+                    aligned_average = mrc.read(name + ".avg")
+                    # saving a xf file with 0 shifts for x, y
+                    xfshifts = np.zeros((1, 6))
+                    xfshifts[:, 0] = 1
+                    xfshifts[:, 3] = 1
+                    np.savetxt(name + ".xf", xfshifts, newline="", fmt="%13.7f")
                 else:
-                    logger.info("Linking raw image %s to %s" % (name + extension, os.getcwd() + "/" + name + ".avg"))
-                    os.symlink(name + extension, name + ".avg")
-                # assuming gain corrected for single frame image
-                aligned_average = mrc.read(name + ".avg")
-                # saving a xf file with 0 shifts for x, y
-                xfshifts = np.zeros((1, 6))
-                xfshifts[:, 0] = 1
-                xfshifts[:, 3] = 1
-                np.savetxt(name + ".xf", xfshifts, newline="", fmt="%13.7f")
-            else:
 
-                if "gain_reference" in parameters.keys():
-                    x, y, _ = get_image_dimensions(name + extension)
-                    _, gain_reference_file = get_gain_reference(parameters, x, y)
-                    if os.path.exists(gain_reference_file):
-                        parameters["gain_reference"] = os.path.join( os.getcwd(), gain_reference_file )
-                        parameters["gain_rotation"] = 0
-                        parameters["gain_flipv"] = parameters["gain_fliph"] = False
-                logger.info("Aligning frames using: " + parameters['movie_ali'])
-                aligned_average = align.align_movie_frames(
-                    parameters, name, extension
-                )
+                    if "gain_reference" in parameters.keys():
+                        x, y, _ = get_image_dimensions(name + extension)
+                        _, gain_reference_file = get_gain_reference(parameters, x, y)
+                        if os.path.exists(gain_reference_file):
+                            parameters["gain_reference"] = os.path.join( os.getcwd(), gain_reference_file )
+                            parameters["gain_rotation"] = 0
+                            parameters["gain_flipv"] = parameters["gain_fliph"] = False
+                    logger.info("Aligning frames using: " + parameters['movie_ali'])
+                    aligned_average = align.align_movie_frames(
+                        parameters, name, extension
+                    )
 
     auto_binning = align.generate_thumbnail(aligned_average, name, parameters)
 
@@ -1776,7 +1780,7 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
 
         has_frames = len(data.data.get("drift")) > 1 if "drift" in data.data.keys() else False
         if Web.exists:
-            save_spr_results_lean(name, current_path, has_frames=has_frames)
+            save_spr_results_lean(name, parameters, current_path, has_frames=has_frames)
         else:
             save_spr_results(name, parameters, current_path, has_frames=has_frames)
 
@@ -2792,7 +2796,7 @@ def csp_extract_frames(
                 if os.path.exists(f"{filename}.mrc"):
                     os.rename(f"{filename}.mrc", f"{filename}.avg")
 
-                if is_tomo and use_frames:
+                if is_tomo and ( use_frames or not os.path.exists(f"{filename}.avg") ):
 
                     # copy over all the frames
                     arguments = []
@@ -2804,16 +2808,29 @@ def csp_extract_frames(
                     # convert eer files to mrc using movie_eer_reduce and movie_eer_frames parameters (flipping in x is required to match unblur/motioncorr convention)
                     arguments = []
                     for f in imagefile:
-                        if f.endswith(".eer"):
+                        if f.lower().endswith(".eer"):
                             # average eer frames
-                            command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} {f} {f.replace('.eer','.mrc')}; rm -f {f}"
+                            command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} {f} {f.replace(Path(f).suffix,'.mrc')}; rm -f {f}"
                             arguments.append(command)
                     mpi.submit_jobs_to_workers(arguments)
-                    if imagefile[0].endswith(".eer"):
-                        raw_image = [ i.replace('.eer','.mrc') for i in imagefile ]
+                    if imagefile[0].lower().endswith(".eer"):
+                        raw_image = [ i.replace(Path(i).suffix,'.mrc') for i in imagefile ]
                     else:
                         raw_image = imagefile
 
+                    # calculate corrected frame averages
+                    dims = get_image_dimensions(raw_image[0])
+                    preprocess.regenerate_average_quick(
+                        filename,
+                        parameters,
+                        dims,
+                        raw_image,
+                    )
+                    if os.path.exists(f"{filename}.mrc"):
+                        symlink_force(f"{filename}.mrc", f"{filename}.avg")
+
+                    if not use_frames:
+                        raw_image = filename + ".mrc"
                 else:
                     if os.path.exists(os.path.join(current_path, imagefile + ".mrc")):
                         raw_image = filename + ".mrc"
@@ -2832,8 +2849,22 @@ def csp_extract_frames(
                         raw_image,
                     )
 
+                    # calculate aligned frame average, if needed
+                    if not parameters.get("movie_save_averages") and os.path.exists(filename+".xf") and not os.path.exists(f"{filename}.avg"):
+                        dims = get_image_dimensions(raw_image)
+                        preprocess.regenerate_average_quick(
+                            filename,
+                            parameters,
+                            dims,
+                            [raw_image],
+                        )
+                        if not use_frames:
+                            os.rename(f"{filename}.avg",f"{filename}.mrc")
+                            os.remove(raw_image)
+                            raw_image = filename + ".mrc"
+
                     # convert to 32-bits, if needed
-                    if parameters.get("movie_depth") and Path(raw_image).suffix == ".mrc":
+                    elif parameters.get("movie_depth") and Path(raw_image).suffix.lower() == ".mrc":
                         logger.info("Converting micrograph/tilt-series to 32-bits")
                         command = "{0}/bin/newstack -quiet -mode 2 {1} {1}~ && mv {1}~ {1}".format(
                             get_imod_path(), raw_image
@@ -2845,13 +2876,13 @@ def csp_extract_frames(
                         raw_image = [raw_image]
 
                 # convert tif to mrc so csp can read the tilt-series
-                if not use_frames and (Path(raw_image).suffix == ".tif" or Path(raw_image).suffix == ".tiff"):
+                if not use_frames and (Path(raw_image).suffix.lower() == ".tif" or Path(raw_image).suffix.lower() == ".tiff"):
 
                     t = timer.Timer(text="Convert tif to mrc took: {}", logger=logger.info)
                     t.start()
 
-                    command = "{0}/bin/tif2mrc {1}.tif {1}.mrc; rm -f {1}.tif".format(
-                        get_imod_path(), filename
+                    command = "{0}/bin/tif2mrc {1}{2} {1}.mrc; rm -f {1}{2}".format(
+                        get_imod_path(), filename, Path(raw_image).suffix
                     )
                     local_run.run_shell_command(command)
                     raw_image = f"{filename}.mrc"
@@ -3459,22 +3490,17 @@ def csp_swarm(filename, parameters, iteration, skip, debug):
             logger.warning("Unable to retrieve metadata")
     
     if is_tomo:
-        if use_frames:
-
-            if len(frame_list) > 0:
-                imagefile = frame_list
-            else:
-                raise Exception("Data does not have frames or pre-processing was incomplete")
-
-        elif os.path.exists(os.path.join("mrc", filename + ".mrc")):
+        if os.path.exists(os.path.join("mrc", filename + ".mrc")):
             # use tilt-series built from frame-averages
             imagefile = "mrc/" + filename
             parameters["gain_reference"] = None
         elif os.path.exists(os.path.join("raw", filename + ".mrc")):
             # use raw tilt-series
             imagefile = "raw/" + filename
+        elif len(frame_list) > 0:
+            imagefile = frame_list
         else:
-            raise Exception(f"Image {filename}.mrc not found")
+            raise Exception("Data does not have frames or pre-processing was incomplete")
     elif use_frames:
         imagefile = "raw/" + filename
     elif os.path.exists(os.path.join("mrc", filename + ".mrc")):
@@ -4656,11 +4682,7 @@ def update_metadata_coordinates_and_merge(project_path,working_path,parameters):
                 if os.path.exists(reconstruction_file):
                     os.symlink( reconstruction_file, Path(reconstruction_file).name )
 
-                mrc_file = os.path.join( project_path,"mrc", tilt_series_name + ".mrc")
-                if os.path.exists(mrc_file):
-                    x, y, _ = get_image_dimensions(mrc_file)
-                else:
-                    raise Exception(f"Cannot find raw tilt-series {mrc_file} to extract dimensions")
+                x, y = metadata.data['global_ctf'].to_numpy().astype('int')[6:8,0]
 
                 # create txt files
                 detect_tomo.extract_spk_direct(

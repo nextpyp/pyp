@@ -623,55 +623,64 @@ def read_tilt_series(
                 parameters["gain_flipv"] = False
                 parameters["gain_fliph"] = False
 
-            # align frames in each tilt
-            isfirst = True
-            t = timer.Timer(text="Gain correction + frame alignment took: {}", logger=logger.info)
-            t.start()
-            logger.info(f"Processing movie frames using: {parameters['movie_ali']}")
-            if cuda_info.is_gpu_available() and 'motioncor' in parameters["movie_ali"]:
-                with tqdm(desc="Progress", total=len(sorted_tilts), file=TQDMLogger()) as pbar:
-                    for tilt in sorted_tilts:
-                        frame_name = tilt[0].replace(file_format, "")
-                        align.align_movie_frames( parameters, frame_name, file_format, isfirst)
-                        pbar.update(1)
-            else:
-                # submit jobs to workers
-                for tilt in sorted_tilts:
-                    frame_name = tilt[0].replace(file_format, "")
-
-                    arguments.append(
-                        (
-                            parameters,
-                            frame_name,
-                            file_format,
-                            isfirst
-                        )
-                    )
-                    isfirst = False
-
-                mpi.submit_function_to_workers(
-                    align.align_movie_frames, arguments
-                )
-            t.stop()
-
             # compose drift-corrected tilt-series
             aligned_tilts = [sorted_tilt[0].replace(file_format, ".avg") for sorted_tilt in sorted_tilts]
             aligned_tilts_str = " ".join(aligned_tilts)
 
-            t = timer.Timer(text="Combine into one tilt-series took: {}", logger=logger.info)
-            t.start()
-            command = "{0}/bin/newstack -quiet {2} {1}.mrc".format(
-                get_imod_path(), name, aligned_tilts_str
-            )
+            # calculate aligned frame averages if alignments are already available
+            if os.path.exists(Path(sorted_tilts[0][0]).stem+'.xf') and not parameters["movie_save_averages"] and not os.path.exists(f"{filename}.avg"):
+                t = timer.Timer(text="Gain correction + applying frame alignment took: {}", logger=logger.info)
+                t.start()
+                raw_tilts = [sorted_tilt[0] for sorted_tilt in sorted_tilts]
+                regenerate_average_quick(filename, parameters, dims, raw_tilts)
+                if os.path.exists(f"{filename}.mrc"):
+                    os.rename(f"{filename}.mrc", f"{filename}.avg")
+                t.stop()
+            else:
+                # align frames in each tilt
+                isfirst = True
+                t = timer.Timer(text="Gain correction + frame alignment took: {}", logger=logger.info)
+                t.start()
+                logger.info(f"Processing movie frames using: {parameters['movie_ali']}")
+                if cuda_info.is_gpu_available() and 'motioncor' in parameters["movie_ali"]:
+                    with tqdm(desc="Progress", total=len(sorted_tilts), file=TQDMLogger()) as pbar:
+                        for tilt in sorted_tilts:
+                            frame_name = tilt[0].replace(file_format, "")
+                            align.align_movie_frames( parameters, frame_name, file_format, isfirst)
+                            pbar.update(1)
+                else:
+                    # submit jobs to workers
+                    for tilt in sorted_tilts:
+                        frame_name = tilt[0].replace(file_format, "")
 
-            # suppress long log
-            local_run.run_shell_command(command, log_level=logging.TRACE)
+                        arguments.append(
+                            (
+                                parameters,
+                                frame_name,
+                                file_format,
+                                isfirst
+                            )
+                        )
+                        isfirst = False
+
+                    mpi.submit_function_to_workers(
+                        align.align_movie_frames, arguments
+                    )
+                t.stop()
+
+                t = timer.Timer(text="Combine into one tilt-series took: {}", logger=logger.info)
+                t.start()
+                command = "{0}/bin/newstack -quiet {2} {1}.mrc".format(
+                    get_imod_path(), name, aligned_tilts_str
+                )
+
+                # suppress long log
+                local_run.run_shell_command(command, log_level=logging.TRACE)
+                t.stop()
 
             # for per-tilt ctf estimation
             [os.rename(average, "%s_%04d.mrc"%(name, idx)) for idx, average in enumerate(aligned_tilts)]
             aligned_tilts = ["%s_%04d.mrc"%(name, idx) for idx, average in enumerate(aligned_tilts)]
-
-            t.stop()
 
         shifts = {}
         shiftsmag = np.zeros([len(sorted_tilts)])
@@ -931,6 +940,17 @@ def regenerate_average_quick(
     # generate frame averages, if needed
     if not os.path.exists( os.path.join( Path(frame_list[0]).stem + '.avg') ):
 
+        # convert eer files to mrc using movie_eer_reduce and movie_eer_frames parameters (flipping in x is required to match unblur/motioncorr convention)
+        arguments = []
+        for f in frame_list:
+            if f.lower().endswith(".eer"):
+                # average eer frames
+                command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} {f} {f.replace(Path(f).suffix, '.mrc')}; rm -f {f}"
+                arguments.append(command)
+        mpi.submit_jobs_to_workers(arguments)
+        if frame_list[0].lower().endswith(".eer"):
+            frame_list = [ i.replace(Path(i).suffix, '.mrc') for i in frame_list ]
+
         # generate gain reference
         _, gain_reference_file = get_gain_reference(
             parameters, dims[0], dims[1],
@@ -948,43 +968,44 @@ def regenerate_average_quick(
             mpi.submit_jobs_to_workers(commands)
 
         # regenerate average in each tilt
-        t = timer.Timer(text="Gain correction + frame alignment took: {}", logger=logger.info)
+        t = timer.Timer(text="Gain correction + applying frame alignments took: {}", logger=logger.info)
         t.start()
         logger.info(f"Processing movie frames using existing alignments")
         arguments = []
         for movie in frame_list:
-            m_name = movie.replace(".mrc", "")
+            m_name = Path(movie).stem
             arguments.append((movie, m_name, parameters, "imod"))
     
         mpi.submit_function_to_workers(align.apply_alignments_and_average, arguments)
 
         t.stop()
 
-    # compose drift-corrected tilt-series
-    aligned_tilts = [frame.replace(".mrc", ".avg") for frame in frame_list]
-    aligned_tilts_str = " ".join(aligned_tilts)
+    if parameters.get("data_mode") == "tomo":
+        # compose drift-corrected tilt-series
+        aligned_tilts = [Path(frame).stem+".avg" for frame in frame_list]
+        aligned_tilts_str = " ".join(aligned_tilts)
 
-    command = "{0}/bin/newstack -quiet {2} {1}.mrc".format(
-        get_imod_path(), name, aligned_tilts_str
-    )
+        command = "{0}/bin/newstack -quiet {2} {1}.mrc".format(
+            get_imod_path(), name, aligned_tilts_str
+        )
 
-    # suppress long log
-    local_run.run_shell_command(command, log_level=logging.TRACE)
+        # suppress long log
+        local_run.run_shell_command(command, log_level=logging.TRACE)
 
-    # read image dimensions
-    x, y, z = get_image_dimensions(f"{name}.mrc")
-    
-    if parameters["tomo_ali_format"]:
-        squarex = math.ceil(x / 512.0) * 512
-        squarey = math.ceil(y / 512.0) * 512
-    else:
-        squarex = x
-        squarey = y
+        # read image dimensions
+        x, y, z = get_image_dimensions(f"{name}.mrc")
+        
+        if parameters["tomo_ali_format"]:
+            squarex = math.ceil(x / 512.0) * 512
+            squarey = math.ceil(y / 512.0) * 512
+        else:
+            squarex = x
+            squarey = y
 
-    square = max(squarex, squarey)
+        square = max(squarex, squarey)
 
-    # squared tilt-series
-    imageio.tiltseries_to_squares(name, parameters, aligned_tilts, z, square, binning=1)
+        # squared tilt-series
+        imageio.tiltseries_to_squares(name, parameters, aligned_tilts, z, square, binning=1)
  
     # invert contrast if needed
     if parameters["data_invert"]:

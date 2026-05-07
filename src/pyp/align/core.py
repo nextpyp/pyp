@@ -26,7 +26,7 @@ from pyp.analysis.image import (
     normalize_volume,
 )
 from pyp.inout.image import mrc, writepng, img2webp, get_gain_reference
-from pyp.inout.image.core import get_image_dimensions, get_image_mean
+from pyp.inout.image.core import get_image_dimensions, get_image_mean, get_image_mode
 from pyp.inout.metadata import (
     csp_extract_coordinates,
     csp_spr_swarm,
@@ -2012,22 +2012,27 @@ def apply_alignments_and_average(input_name, name, parameters, method="imod"):
     threads = parameters["slurm_tasks"]
     env = "export OMP_NUM_THREADS={0}; export NCPUS={0}; IMOD_FORCE_OMP_THREADS={0}; ".format(threads)
     
-    if input_name == name + ".mrc":
-        command = env + "{0}/bin/newstack -quiet -mode 2 {1} {2}.mrc~ && mv {2}.mrc~ {2}.mrc".format(
-            get_imod_path(), input_name, name
-        )
-    else:
-        command = env + "{0}/bin/newstack -quiet -mode 2 {1} {2}.mrc && rm -f {1}~".format(
-            get_imod_path(), input_name, name
-        )
-    run_shell_command(command)
+    if get_image_mode(input_name) != 2:
+        if input_name == name + ".mrc":
+            command = env + "{0}/bin/newstack -quiet -mode 2 {1} {2}.mrc~ && mv {2}.mrc~ {2}.mrc".format(
+                get_imod_path(), input_name, name
+            )
+        else:
+            command = env + "{0}/bin/newstack -quiet -mode 2 {1} {2}.mrc && rm -f {1}~".format(
+                get_imod_path(), input_name, name
+            )
+        run_shell_command(command)
+        input_name = name + ".mrc"
 
-    fill_option = f"-fill {get_image_mean(name + '.mrc')}"
+    if parameters.get("data_mode", "") == "tomo":
+        fill_option = f"-fill {get_image_mean(name + '.mrc')}"
+    else:
+        fill_option = ""
     
     if method == "imod" and not parameters["movie_weights"]:
 
-        command = env + "{0}/bin/newstack -quiet -nearest {2} -xform {1}.xf {1}.mrc {1}.ali; rm -f {1}.ali~".format(
-            get_imod_path(), name, fill_option
+        command = env + "{0}/bin/newstack -quiet -nearest {2} -xform {1}.xf {3} {1}.ali; rm -f {1}.ali~".format(
+            get_imod_path(), name, fill_option, input_name
         )
         run_shell_command(command)
 
