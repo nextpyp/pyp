@@ -632,7 +632,7 @@ def read_tilt_series(
                 t = timer.Timer(text="Gain correction + applying frame alignment took: {}", logger=logger.info)
                 t.start()
                 raw_tilts = [sorted_tilt[0] for sorted_tilt in sorted_tilts]
-                regenerate_average_quick(filename, parameters, dims, raw_tilts)
+                regenerate_average_quick(filename, parameters, dims, raw_tilts,make_square=False)
                 if os.path.exists(f"{filename}.mrc"):
                     os.rename(f"{filename}.mrc", f"{filename}.avg")
                 t.stop()
@@ -912,7 +912,7 @@ def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
 
 
 def regenerate_average_quick(
-    filename, parameters, dims, frame_list
+    filename, parameters, dims, frame_list, make_square=True
 ):
     """Generate single tilt-series file from raw frames using existing frame alignments.
 
@@ -992,20 +992,21 @@ def regenerate_average_quick(
         # suppress long log
         local_run.run_shell_command(command, log_level=logging.TRACE)
 
-        # read image dimensions
-        x, y, z = get_image_dimensions(f"{name}.mrc")
-        
-        if parameters["tomo_ali_format"]:
-            squarex = math.ceil(x / 512.0) * 512
-            squarey = math.ceil(y / 512.0) * 512
-        else:
-            squarex = x
-            squarey = y
+        if make_square:
+            # read image dimensions
+            x, y, z = get_image_dimensions(f"{name}.mrc")
+            
+            if parameters["tomo_ali_format"]:
+                squarex = math.ceil(x / 512.0) * 512
+                squarey = math.ceil(y / 512.0) * 512
+            else:
+                squarex = x
+                squarey = y
 
-        square = max(squarex, squarey)
+            square = max(squarex, squarey)
 
-        # squared tilt-series
-        imageio.tiltseries_to_squares(name, parameters, aligned_tilts, z, square, binning=1)
+            # squared tilt-series
+            imageio.tiltseries_to_squares(name, parameters, aligned_tilts, z, square, binning=1)
  
     # invert contrast if needed
     if parameters["data_invert"]:

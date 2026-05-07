@@ -2825,6 +2825,7 @@ def csp_extract_frames(
                         parameters,
                         dims,
                         raw_image,
+                        make_square=False
                     )
                     if os.path.exists(f"{filename}.mrc"):
                         symlink_force(f"{filename}.mrc", f"{filename}.avg")
