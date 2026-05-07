@@ -8,6 +8,8 @@
 import functools
 import time
 import datetime
+import inspect
+import os
 from contextlib import ContextDecorator
 from dataclasses import dataclass, field
 from typing import Callable, ClassVar, Dict, Optional
@@ -30,6 +32,23 @@ class Timer(ContextDecorator):
     text: str = DEFAULT_TEXT
     logger: Optional[Callable[[str], None]] = print
     _start_time: Optional[float] = field(default=None, init=False, repr=False)
+
+    def _resolve_logger_stacklevel(self) -> int:
+        """Return stacklevel that points outside timer.py."""
+        stacklevel = 1
+        frame = inspect.currentframe()
+        if frame is not None:
+            frame = frame.f_back
+
+        timer_file = os.path.basename(__file__)
+        while frame is not None:
+            frame_file = os.path.basename(frame.f_code.co_filename)
+            if frame_file != timer_file:
+                break
+            stacklevel += 1
+            frame = frame.f_back
+
+        return stacklevel
 
     def __post_init__(self):
         """Initialization: Add new named timers to dictionary of timers"""
@@ -72,7 +91,11 @@ class Timer(ContextDecorator):
                 display += f"{minutes:.0f}m "
             if seconds > 0:
                 display += f"{seconds:.1f}s"
-            self.logger(self.text.format(display))
+            message = self.text.format(display)
+            try:
+                self.logger(message, stacklevel=self._resolve_logger_stacklevel())
+            except TypeError:
+                self.logger(message)
                 
         if self.name:
             self.timers[self.name]["elapsed_time"] += elapsed_time
