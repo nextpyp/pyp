@@ -2832,6 +2832,10 @@ def csp_extract_frames(
 
                     if not use_frames:
                         raw_image = filename + ".mrc"
+
+                    # use the gain corrected frames from now on
+                    if imagefile[0].lower().endswith(".tif") or imagefile[0].lower().endswith(".tiff"):
+                        raw_image = [ i.replace(Path(i).suffix,'.mrc') for i in imagefile ]
                 else:
                     if os.path.exists(os.path.join(current_path, imagefile + ".mrc")):
                         raw_image = filename + ".mrc"
@@ -2877,7 +2881,7 @@ def csp_extract_frames(
                         raw_image = [raw_image]
 
                 # convert tif to mrc so csp can read the tilt-series
-                if not use_frames and (Path(raw_image).suffix.lower() == ".tif" or Path(raw_image).suffix.lower() == ".tiff"):
+                if not use_frames and (Path(raw_image).suffix.lower() == ".tif" or Path(raw_image).suffix.lower() == ".tiff") and not os.path.exists(f"{filename}.mrc"):
 
                     t = timer.Timer(text="Convert tif to mrc took: {}", logger=logger.info)
                     t.start()
@@ -3491,7 +3495,9 @@ def csp_swarm(filename, parameters, iteration, skip, debug):
             logger.warning("Unable to retrieve metadata")
     
     if is_tomo:
-        if os.path.exists(os.path.join("mrc", filename + ".mrc")):
+        if use_frames and len(frame_list) > 0:
+            imagefile = frame_list
+        elif os.path.exists(os.path.join("mrc", filename + ".mrc")):
             # use tilt-series built from frame-averages
             imagefile = "mrc/" + filename
             parameters["gain_reference"] = None
