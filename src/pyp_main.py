@@ -2834,8 +2834,9 @@ def csp_extract_frames(
                         raw_image = filename + ".mrc"
 
                     # use the gain corrected frames from now on
-                    if imagefile[0].lower().endswith(".tif") or imagefile[0].lower().endswith(".tiff"):
-                        raw_image = [ i.replace(Path(i).suffix,'.mrc') for i in imagefile ]
+                    if use_frames:
+                        if imagefile[0].lower().endswith(".tif") or imagefile[0].lower().endswith(".tiff"):
+                            raw_image = [ i.replace(Path(i).suffix,'.mrc') for i in imagefile ]
                 else:
                     if os.path.exists(os.path.join(current_path, imagefile + ".mrc")):
                         raw_image = filename + ".mrc"
@@ -2879,31 +2880,6 @@ def csp_extract_frames(
                     # pack it into list to adapt it into tomo extraction pipeline
                     if use_frames:
                         raw_image = [raw_image]
-
-                # convert tif to mrc so csp can read the tilt-series
-                if not use_frames and (Path(raw_image).suffix.lower() == ".tif" or Path(raw_image).suffix.lower() == ".tiff") and not os.path.exists(f"{filename}.mrc"):
-
-                    t = timer.Timer(text="Convert tif to mrc took: {}", logger=logger.info)
-                    t.start()
-
-                    command = "{0}/bin/tif2mrc {1}{2} {1}.mrc; rm -f {1}{2}".format(
-                        get_imod_path(), filename, Path(raw_image).suffix
-                    )
-                    local_run.run_shell_command(command)
-                    raw_image = f"{filename}.mrc"
-
-                    t.stop()
-                """
-                elif use_frames:
-                    dims = read(current_path + "/" + imagefile, parameters)
-                else:
-                    if os.path.exists( os.path.join( current_path, "mrc", filename + ".tif" ) ):
-                        command = "{0}/bin/tif2mrc {1}.tif {1}.mrc"
-                    else:
-                        shutil.copy2(
-                            os.path.join(current_path, "mrc", raw_image), raw_image,
-                        )
-                """
 
                 # remove hot pixels
                 if False:
@@ -3356,7 +3332,16 @@ def sva_split(parameters):
             reference_class = int(parameters.get('sva_class_selection').split(',')[0])-1
             classes_file = f"{dataset}_iteration_{iteration:03}_averages.txt"
             classes_file_tmp = classes_file + "~"
-            logger.info(f"### Aligning classes {[int(n)+1 for n in selected_classes]} to reference class {int(reference_class)+1} ###")
+
+            if parameters["sva_reference_mode"] == "external":
+                external_reference = project_params.resolve_path(parameters["sva_external_reference_path"])
+                assert os.path.exists(external_reference), f"Cannot find external reference at {external_reference}"
+                assert get_image_dimensions(external_reference)[0] == parameters["tomo_ext_size"], f"External reference {external_reference} dimensions {get_image_dimensions(external_reference)} do not match sub-volume extraction size!"
+                reference = f"{external_reference}"
+            else:
+                reference = f"class {int(reference_class)+1}"
+
+            logger.info(f"### Aligning classes {[int(n)+1 for n in selected_classes]} to reference {reference} ###")
             with open(classes_file_tmp,'w') as output:
                 class_counter = 0
                 with open(classes_file) as input:

@@ -10,6 +10,7 @@ from xml.etree.ElementTree import parse
 import matplotlib.pyplot as plt
 import numpy as np
 
+from pyp.inout.image.core import get_image_dimensions
 from pyp.inout.image import write_central_slices, write_multiple_slices, writepng, mrc
 from pyp.system import project_params, local_run
 from pyp.system.singularity import get_pyp_configuration, run_slurm
@@ -522,11 +523,15 @@ def sva_iterate(mp, sp, iter, submit = True):
     # parse parameters into xml needed for running 3DAVG
     parse_xml(mp, sp)
 
-    if mode == 2 and mp["sva_class_center"] == True:
+    if mode == 2:
         # center reference in x-y
         reference_class = int(mp.get('sva_class_selection').split(',')[0])-1
         reference_class_file = f"{dataset}_iteration_{iter:03d}_level_{mp['sva_class_num']}_average_{reference_class:03d}.mrc"
-        center_mrc_xy(reference_class_file, reference_class_file)
+        if mp["sva_reference_mode"] == "external":
+            external_reference = project_params.resolve_path(mp["sva_external_reference_path"])
+            shutil.copy2(external_reference, reference_class_file)
+        elif mp["sva_class_center"] == True:
+            center_mrc_xy(reference_class_file, reference_class_file)
 
     # remove matlab files and tmp in case re-running using un-modified parameters
     [os.remove(f) for f in glob.glob("./*.matlab")]
