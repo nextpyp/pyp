@@ -2953,10 +2953,7 @@ def sva_initialize_and_run(parameters,dataset,iter,mode="0"):
     sva_parameters['filter_map'] = filter_map
     sva_parameters['slurm_queue'] = None
     
-    if mode == 3 or not parameters.get('slurm_launch_tasks'):
-        sva_parameters['slurm_tasks'] = parameters['slurm_tasks']
-    else:
-        sva_parameters['slurm_tasks'] = parameters.get('slurm_launch_tasks')
+    sva_parameters['slurm_tasks'] = parameters['slurm_tasks']
     
     # create xml file in protocol folder
     if mode != "3":
