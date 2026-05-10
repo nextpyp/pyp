@@ -8858,12 +8858,29 @@ type = "str"
 default = ""
 condition = { arg='mode', value="2" }
 
+[tabs.sva.reference_mode]
+name = "Reference for alignment"
+description = "Reference to use for aligning classes"
+type = "enum"
+enum = { first="first class in selection", external="external reference" }
+default = "first"
+condition = { arg='mode', value="2" }
+copyToNewBlock = false
+
 [tabs.sva.class_center]
 name = "Center reference"
 description = "Center reference class in xy plane before alignment"
 type = "bool"
 default = false
-condition = { arg='mode', value="2" }
+condition = { arg='reference_mode', value="first" }
+
+[tabs.sva.external_reference_path]
+name = "Path to reference"
+description = "Location of external reference (dimensions must match current extraction parameters)"
+type = "path"
+path = { type="files" }
+input = { type="initialModel" }
+condition = { arg='reference_mode', value='external' }
 
 [tabs.sva.centering_iterations]
 name = "Centering iterations"

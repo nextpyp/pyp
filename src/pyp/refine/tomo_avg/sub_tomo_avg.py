@@ -527,7 +527,7 @@ def sva_iterate(mp, sp, iter, submit = True):
         # center reference in x-y
         reference_class = int(mp.get('sva_class_selection').split(',')[0])-1
         reference_class_file = f"{dataset}_iteration_{iter:03d}_level_{mp['sva_class_num']}_average_{reference_class:03d}.mrc"
-        if mp["sva_reference_mode"] == "external":
+        if mp.get("sva_reference_mode") == "external":
             external_reference = project_params.resolve_path(mp["sva_external_reference_path"])
             shutil.copy2(external_reference, reference_class_file)
         elif mp["sva_class_center"] == True:

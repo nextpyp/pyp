@@ -3333,7 +3333,7 @@ def sva_split(parameters):
             classes_file = f"{dataset}_iteration_{iteration:03}_averages.txt"
             classes_file_tmp = classes_file + "~"
 
-            if parameters["sva_reference_mode"] == "external":
+            if parameters.get("sva_reference_mode") == "external":
                 external_reference = project_params.resolve_path(parameters["sva_external_reference_path"])
                 assert os.path.exists(external_reference), f"Cannot find external reference at {external_reference}"
                 assert get_image_dimensions(external_reference)[0] == parameters["tomo_ext_size"], f"External reference {external_reference} dimensions {get_image_dimensions(external_reference)} do not match sub-volume extraction size!"
