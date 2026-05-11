@@ -1049,7 +1049,7 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
 
     else:
         # rerun a failed job without changing parameters 
-        if len(glob.glob("mrc/*mrc")) == 0:
+        if len(glob.glob("mrc/*mrc")) == 0 and new_parameters.get("movie_save_averages"):
             logger.info("No processed results detected in mrc/ folder, will force movie alignment, ctf estimation, and particle detection")
             new_parameters["movie_force"] = True
             # Triggering all following recalculations
