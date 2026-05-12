@@ -2037,7 +2037,8 @@ def apply_alignments_and_average(input_name, name, parameters, method="imod"):
         command = env + "{0}/bin/newstack -quiet -nearest {2} -xform {1}.xf {3} {1}.ali; rm -f {1}.ali~".format(
             get_imod_path(), name, fill_option, input_name
         )
-        run_shell_command(command)
+        output, _ = run_shell_command(command)
+        assert 'error' in output.lower(), f"{output}"
 
         if parameters["data_bin"] > 1:
             command = env + "{0}/bin/newstack -quiet -ftreduce {3} {2}.ali {2}.ali~ && mv {2}.ali~ {2}.ali".format(
@@ -4090,6 +4091,13 @@ def align_movie_frames(parameters, name, suffix, isfirst = False):
     )
 
     x, y, total_frames = get_image_dimensions(f"../{movie_file}")
+
+    # make sure eer frames to averawge is divisible by total number of fractions
+    if total_frames % parameters["movie_eer_frames"] != 0:
+        factors = [i for i in range(1, total_frames + 1) if total_frames % i == 0]
+        closest = min(factors, key=lambda x: abs(x - parameters["movie_eer_frames"]))
+        logger.warning(f"Total number of fractions in the EER movie ({total_frames}) is not divisible by the number of frames ({parameters['movie_eer_frames']}). Using {closest} frames instead.")
+        parameters["movie_eer_frames"] = int(closest)
 
     if 'motioncor' in parameters["movie_ali"]:
 
