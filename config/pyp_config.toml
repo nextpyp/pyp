@@ -5889,6 +5889,7 @@ description = "Compute global weights using the entire dataset for dose weightin
 type = "bool"
 default = false
 condition = { arg="dose_weighting_enable", value="true" }
+hidden = [ "tomo_initial_reconstruct" ]
 
 [tabs.reconstruct.dose_weighting_weights]
 name = "External weights"
