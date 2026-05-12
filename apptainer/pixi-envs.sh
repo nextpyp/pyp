@@ -9,7 +9,7 @@ pixi init --import ./environment.yaml
 pixi add --pypi "fulltilt @ file:///opt/pyp/external/fulltilt"
 export CUDA_HOME=${FULLTILT}/.pixi/envs/default
 export PATH="${CUDA_HOME}/bin:${PATH}"
-export TORCH_CUDA_ARCH_LIST="8.6;8.9;9.0+PTX"
+export TORCH_CUDA_ARCH_LIST="7.0;7.5;8.0;8.6;8.9;9.0+PTX"
 pip install -e . --no-build-isolation
 ./prepare_e2e_test.sh
 pixi remove cuda-nvcc cuda-cudart-dev cuda-libraries-dev cuda-cccl || true
