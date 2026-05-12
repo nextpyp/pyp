@@ -720,7 +720,7 @@ def read_tilt_series(
         pixel_size /= upsample
 
     logger.info(
-        "Original tilt-series dimensions = [ %s, %s, %s ]" % (x,y,z)
+        f"Original tilt-series dimensions = [ {x:,}, {y:,}, {z:,} ]"
     )
 
     if parameters["tomo_ali_format"]:

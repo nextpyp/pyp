@@ -2062,7 +2062,7 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
     # Resize aligned tilt-seres depending on tilt-axis orientation
     if tilt_metadata["tilt_axis_angle"] % 180 > 45 and tilt_metadata["tilt_axis_angle"] % 180 < 135 and not parameters.get("tomo_ali_square") and x != y:
         x, y = y, x
-        logger.info(f"Resizing aligned tilt-series to {x} x {y} to accomodate tilt-axis orientation")
+        logger.info(f"Resizing aligned tilt-series to {x:,} x {y:,} to accomodate tilt-axis orientation")
 
     # force generation of aligned tilt-series for sessions since we aren't using the force parameters in this case
     parameters["detect_force"] = preprocess.need_recalculation_for_sessions(name,parameters)
