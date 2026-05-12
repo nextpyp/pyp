@@ -1738,7 +1738,11 @@ def split_reconstruction(
             if ".txt" in weight_files:
                 tag = "_" + name.split("_")[1] + "_" if "*" in weight_files else "txt"
                 files = [f for f in glob.glob(weight_files) if tag in f]
-                external_weight = files[0]
+                if len(files) == 0:
+                    logger.warning(f"Cannot apply global weighting because local weighting files were not found!")
+                    external_weight = "/scratch/not_provided"
+                else:
+                    external_weight = files[0]
 
             dose_weighting_multiply = "yes" if mp["reconstruct_dose_weighting_multiply"] else "no"
             dose_weighting_fraction = str(fp["reconstruct_dose_weighting_fraction"])
