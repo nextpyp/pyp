@@ -524,14 +524,28 @@ def sva_iterate(mp, sp, iter, submit = True):
     parse_xml(mp, sp)
 
     if mode == 2:
-        # center reference in x-y
+        from pyp.refine.tomo_avg.ettk_helper import patch_averages_bin_average
         reference_class = int(mp.get('sva_class_selection').split(',')[0])-1
         reference_class_file = f"{dataset}_iteration_{iter:03d}_level_{mp['sva_class_num']}_average_{reference_class:03d}.mrc"
+        overwrite_reference = False
         if mp.get("sva_reference_mode") == "external":
             external_reference = project_params.resolve_path(mp["sva_external_reference_path"])
             shutil.copy2(external_reference, reference_class_file)
+            overwrite_reference = True
         elif mp["sva_class_center"] == True:
+            # center reference in x-y
             center_mrc_xy(reference_class_file, reference_class_file)
+            overwrite_reference = True
+        
+        if overwrite_reference:
+            new_reference = mrc.read(reference_class_file) * -1.0
+            bin_file = f"{dataset}_iteration_{iter:03d}_averages.bin"
+            patch_averages_bin_average(
+                bin_file,
+                ref_index=reference_class,
+                new_average=new_reference,
+                dst_path=bin_file
+            )
 
     # remove matlab files and tmp in case re-running using un-modified parameters
     [os.remove(f) for f in glob.glob("./*.matlab")]
