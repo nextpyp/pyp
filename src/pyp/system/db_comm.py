@@ -455,8 +455,7 @@ def load_tomo_results(name, parameters, project_path, working_path):
         
     # transfer composed tilt-series if not re-doing frame alignment
     if not parameters.get('movie_force'):
-        if parameters.get("movie_save_averages"):
-            initial_files.append("mrc/{0}.mrc")
+        initial_files.append("mrc/{0}.mrc")
         initial_files.append("webp/{0}_raw.webp")
 
     if parameters.get("tomo_ali_method") == "import" and os.path.exists(project_params.resolve_path(parameters["tomo_ali_import"])) and parameters.get('tomo_ali_force'):
