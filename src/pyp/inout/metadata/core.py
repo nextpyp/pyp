@@ -1666,7 +1666,7 @@ def spa_extract_coordinates_legacy(
     allparxs.append([])
 
     if not box.size > 0:
-        logger.warning("You have empty partilce coordinates, return empty parfile")
+        logger.warning("You have empty particle coordinates, return empty parfile")
         return allboxes, allparxs
 
     scores = False
