@@ -11,6 +11,11 @@ from typing import List, Optional, Tuple
 from tqdm import tqdm
 import numpy as np
 
+# prevent matplotlib warning
+os.environ["MPLCONFIGDIR"] = "/tmp"
+import matplotlib
+
+matplotlib.use("Agg")
 from pyp.inout.image import mrc
 from pyp.inout.metadata import frealign_parfile, pyp_metadata, generateRelionParFileNew
 from pyp.inout.metadata.core import spa_extract_coordinates_legacy, get_max_resolution, tomo_extract_coordinates_2d
