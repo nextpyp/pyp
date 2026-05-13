@@ -890,8 +890,6 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                     new_parameters = project_params.load_parameters(path=stream_session_dir)
                     reload_default = False
 
-                assert new_parameters.get("class2d_box") % 2 == 0, f"Box size {new_parameters.get('class2d_box')} must be even!"
-
                 if reload_default:
                     # read specification file to get missing defaut parameters
                     import toml
@@ -927,6 +925,8 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                             else:
                                 pass
                         project_params.save_parameters(new_parameters, path=stream_session_dir)
+
+                assert new_parameters.get("class2d_box") % 2 == 0, f"Box size {new_parameters.get('class2d_box')} must be even!"
 
                 # detect differences at class2d parameters
                 different_values = {k for k in previous_parameters.keys() & new_parameters.keys() if previous_parameters[k] != new_parameters[k]}
