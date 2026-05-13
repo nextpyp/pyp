@@ -2385,13 +2385,11 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
     if not debug:
         # replace squared tiltseries with raw one (after frame alignment)
         if os.path.exists(f"{name}.raw.mrc"):
-            os.remove(f"{name}.mrc")
-            os.rename(f"{name}.raw.mrc", f"{name}.mrc") 
+            os.replace(f"{name}.raw.mrc", f"{name}.mrc") 
 
         # do not save .mrc and .rec if in tomo-picking and segmentation blocks
         if parameters.get("micromon_block") in ( "tomo-picking", "tomo-segmentation-closed", "tomo-picking-closed", "tomo-picking-open", "tomo-particles-eval"):
-            os.remove(f"{name}.mrc")
-            os.remove(f"{name}.rec")
+            [ os.remove(name+f) for f in [".mrc", ".rec"] if os.path.exists(name+f) ]
     
         if parameters.get("micromon_block") in ( "tomo-picking-open"):
             file1 = f"{name}_vir0000_binned_nad_seg.mrc"
