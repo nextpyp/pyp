@@ -1301,8 +1301,8 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         else:
             coordinates = joint.tomoeval(parameters,name).astype('float')
             os.makedirs(os.path.join(project_path, "mod"), exist_ok=True)
-            np.savetxt(os.path.join(project_path, "mod", f"{name}_spk_coords.txt"), coordinates[:, [0,2,1]], fmt="%.4f")
             if coordinates.size > 0:
+                np.savetxt(os.path.join(project_path, "mod", f"{name}_spk_coords.txt"), coordinates[:, [0,2,1]], fmt="%.4f")
                 coordinates = coordinates[:,[0,2,1]]
                 # calculate unbinned coordinates
                 coordinates *= binning
