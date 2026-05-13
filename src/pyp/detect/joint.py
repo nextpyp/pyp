@@ -6,6 +6,7 @@ import glob
 import math
 import time
 import numpy as np
+import pandas as pd
 from pathlib import Path
 
 from pyp.inout.image.core import get_image_dimensions
@@ -1295,6 +1296,16 @@ def miloeval(args):
                 os.remove(target)
             if os.path.exists(source):
                 shutil.copy2(source,target)
+
+        parquet_source = os.path.join(output_folder, "interactive_info_parquet.gzip")
+        df = pd.read_parquet(parquet_source)
+
+        name_to_coordinates = {}
+        scale_z = 2 if compress != "" else 1
+
+        for name, group in df.groupby("name"):
+            coords = np.array(group["coord"].tolist(), dtype=np.int32)
+            name_to_coordinates[name] = np.column_stack([coords[:, 0], coords[:, 2] * scale_z, coords[:, 1]])
             
         # pack images and metadata into single file
         command = f"cd {output_folder}; tar cvfz {train_folder}/milopyp_interactive.tbz interactive_info_parquet.gzip imgs/"
@@ -1311,6 +1322,8 @@ def miloeval(args):
         for rec_file in rec_files:
             arguments.append((rec_file, train_folder, args, project_dir ))
         mpi.submit_function_to_workers(generate_3d_plots, arguments)
+
+        return name_to_coordinates
 
     else:
         raise Exception("Model to run MiLoPYP inference is missing")
