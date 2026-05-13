@@ -2038,7 +2038,7 @@ def apply_alignments_and_average(input_name, name, parameters, method="imod"):
             get_imod_path(), name, fill_option, input_name
         )
         output, _ = run_shell_command(command)
-        assert 'error' in output.lower(), f"{output}"
+        assert 'error' not in output.lower(), f"{output}"
 
         if parameters["data_bin"] > 1:
             command = env + "{0}/bin/newstack -quiet -ftreduce {3} {2}.ali {2}.ali~ && mv {2}.ali~ {2}.ali".format(
