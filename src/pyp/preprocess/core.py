@@ -270,7 +270,35 @@ def read_tilt_series(
 
     drift_metadata = {}
 
-    if parameters["movie_no_frames"]:
+    from pyp.detect import tomo_subvolume_extract_is_required, tomo_vir_is_required
+
+    need_mrc_retrieval = ( not project_params.tiltseries_align_is_done(metadata)
+        or not merge.tomo_is_done(name, os.path.join(project_path, "mrc")) 
+        or ( parameters["tomo_vir_method"] != "none" and parameters["detect_force"] )
+        or parameters["tomo_vir_force"] 
+        or parameters["tomo_rec_force"]
+        # if we are in sessions, with classification enabled, and no extracted particles exist
+        or ( parameters.get("micromon_block") == "" and parameters.get("class2d_enable") and not os.path.exists(os.path.join(project_path,"sva",f"{name}_stack.mrc")) )
+        or tomo_subvolume_extract_is_required(parameters)
+        or tomo_vir_is_required(parameters)
+        or not ctf_mod.is_done(metadata,parameters, name=name, project_dir=project_path) )
+
+    if not need_mrc_retrieval:
+    
+        # read in the following parameters: x, y, pixel_size, voltage, mag, tilt_axis, drift_metadata
+        
+        tilts = np.loadtxt("{0}.tlt".format(name))
+        sorted_tilts = sorted(tilts)
+        z = len(sorted_tilts)
+        drift_metadata["tilts"] = [tilt for tilt in sorted_tilts]
+
+        x, y = metadata['global_ctf'].to_numpy().astype('int')[6:8,0]
+        pixel_size = parameters["scope_pixel"]
+        voltage = parameters["scope_voltage"]
+        mag = parameters["scope_mag"]
+        tilt_axis = parameters["scope_tilt_axis"]
+        
+    elif parameters["movie_no_frames"]:
 
         if os.path.isfile(name + ".dm4"):
 
@@ -720,7 +748,7 @@ def read_tilt_series(
         pixel_size /= upsample
 
     logger.info(
-        f"Original tilt-series dimensions = [ {x:,}, {y:,}, {z:,} ]"
+        "Original tilt-series dimensions = [ %s, %s, %s ]" % (x,y,z)
     )
 
     if parameters["tomo_ali_format"]:
@@ -734,21 +762,10 @@ def read_tilt_series(
 
     parameters["detect_force"] = need_recalculation_for_sessions(name=name,parameters=parameters)
 
-    from pyp.detect import tomo_subvolume_extract_is_required, tomo_vir_is_required
-
     # only need squared tilt-series when: 
     # 1. tiltseries alignment is not done yet
     # 2. squared aligned tiltseries needs to be generated (for producing downsampled tomogram or subvolume/virion extraction)
-    if ( not project_params.tiltseries_align_is_done(metadata)
-        or not merge.tomo_is_done(name, os.path.join(project_path, "mrc")) 
-        or ( parameters["tomo_vir_method"] != "none" and parameters["detect_force"] )
-        or parameters["tomo_vir_force"] 
-        or parameters["tomo_rec_force"]
-        # if we are in sessions, with classification enabled, and no extracted particles exist
-        or ( parameters.get("micromon_block") == "" and parameters.get("class2d_enable") and not os.path.exists(os.path.join(project_path,"sva",f"{name}_stack.mrc")) )
-        or tomo_subvolume_extract_is_required(parameters)
-        or tomo_vir_is_required(parameters)
-        or not ctf_mod.is_done(metadata,parameters, name=name, project_dir=project_path) ):
+    if need_mrc_retrieval and os.path.exists(f"{name}.mrc"):
 
         imageio.tiltseries_to_squares(name, parameters, aligned_tilts, z, square, binning=1)
 
