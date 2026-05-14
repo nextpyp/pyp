@@ -1190,7 +1190,7 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                 # if in tomo session, restart data-processing daemon if extraction parameters changed
                 if mparameters.get("data_mode") == "tomo" and ( "class2d_box" in different_values or "class2d_bin" in different_values ) and mparameters.get("class2d_enable"):
                     logger.warning(f"Re-starting data processing daemon to reflect changes in particle extraction parameters")
-                    Path(stream_session_dir, "pypd.restart").touch()
+                    project_params.save_parameters(new_parameters, path=stream_session_dir, param_file_name="pypd.restart")
                     [os.remove(f) for f in glob.glob( os.path.join(stream_session_dir, "sva", "*_stack.mrc" ) )]
 
                 # clear everything related
