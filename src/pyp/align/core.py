@@ -1996,7 +1996,7 @@ EOF
     return aligned_average
 
 
-def apply_alignments_and_average(input_name, name, parameters, method="imod"):
+def apply_alignments_and_average(input_name, name, parameters, method="imod",replace_original=False):
 
     aligned_fname = f"{name}.ali"
     output_fname = f"{name}.avg"
@@ -2129,6 +2129,9 @@ EOF
             bin_stack(name + "_avg.mrc", name + ".avg", parameters["data_bin"], "imod")
         else:
             shutil.move(name + "_avg.mrc", name + ".avg")
+            
+    if replace_original and os.path.exists(name + ".mrc") and os.path.exists(name + ".avg"):
+        os.replace(name + ".avg", name + ".mrc")
 
 @Timer("align_stack_super", text="Alignment took: {}", logger=logger.info)
 def align_stack_super(

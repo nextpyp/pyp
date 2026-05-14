@@ -11,6 +11,14 @@ from typing import List, Optional, Tuple
 from tqdm import tqdm
 import numpy as np
 
+# prevent matplotlib warning
+os.environ["MPLCONFIGDIR"] = "/tmp"
+import matplotlib
+
+matplotlib.use("Agg")
+
+from pyp_main import get_input_micrograph
+from pyp import align
 from pyp.inout.image import mrc
 from pyp.inout.metadata import frealign_parfile, pyp_metadata, generateRelionParFileNew
 from pyp.inout.metadata.core import spa_extract_coordinates_legacy, get_max_resolution, tomo_extract_coordinates_2d
@@ -103,6 +111,7 @@ def get_positions_and_new_particle_count_from_box_files(
     old_boxes_lists = boxes_lists.copy()
 
     project_directory = Path().cwd().parent
+    webp_dir = project_directory / "webp"
     mrc_dir = project_directory / "mrc"
     os.makedirs( mrc_dir, exist_ok=True)
     flag = {}
@@ -112,7 +121,7 @@ def get_positions_and_new_particle_count_from_box_files(
 
         number_of_particles_changed = False
 
-        check_list = get_file_indicator(mrc_dir=mrc_dir)
+        check_list = get_file_indicator(mrc_dir=webp_dir)
         if parameters.get("data_mode") == "spr":
             pkl_files = [
                 pkl_file
@@ -326,6 +335,58 @@ def write_par_to_file(
 
     return counter
 
+def write_frame_averages_to_file(
+    new_films: List[str],
+    raw_dir: PosixPath,
+    ali_dir: PosixPath,
+    stack_dir: PosixPath,
+    parameters: dict
+):
+    mpi_funcs, mpi_args = [], []
+
+    current_directory = Path.cwd()
+    os.chdir(stack_dir)
+    
+    for film_name in new_films:
+        if parameters.get("data_mode") == "spr":
+            
+            frame_average = str(ali_dir/film_name) + '.mrc'
+            if not os.path.exists(frame_average):
+
+                # extract and save .xf file from metadata
+                pkl_dir = raw_dir.parent / "pkl"
+                metadata = pyp_metadata.LocalMetadata( str(pkl_dir/film_name) + ".pkl", is_spr=True)
+                metadata.data = {k: metadata.data[k] for k in ['drift','mode'] if k in metadata.data}
+
+                metadata.meta2PYP(path=os.getcwd())
+                
+                raw_name, _ = get_input_micrograph(raw_dir, film_name, parameters)
+                mpi_funcs.append(align.apply_alignments_and_average)
+                mpi_args.append([(
+                    raw_name,
+                    str(film_name),
+                    parameters,
+                    "imod",
+                    True,
+                )])
+        else:
+            stack_file = ali_dir / f"{film_name}_stack.mrc"
+            assert os.path.exists(stack_file), f"File not found: {stack_file}"
+    try:
+        t = timer.Timer(text="Averaging frames took: {}", logger=logger.info)
+        t.start()
+
+        if len(mpi_funcs) > 0:
+            mpi.submit_function_to_workers(mpi_funcs, mpi_args, log_level=logging.NOTSET)
+
+        t.stop()
+
+    except:
+        type, value, traceback = sys.exc_info()
+        sys.__excepthook__(type, value, traceback)
+        logger.warning("Something happened during frame averaging, could be a restart or clear is happening")
+        
+    os.chdir(current_directory)
 
 def write_stacks_to_file(
     new_name: str,
@@ -462,12 +523,23 @@ def run_refinement(  # rename to daemon2D after testing
             new_par_filename, previous_par_filename, new_films, allparxs_dir, parameters
         )
 
+        # TODO: write frame averages to temporary directory
+        if not parameters.get("movie_save_averages"):
+            raw_dir = Path(ali_dir).parent / "raw"
+            if parameters.get("data_mode") == "spr":
+                ali_dir = stack_dir
+            write_frame_averages_to_file(new_films, raw_dir, ali_dir, stack_dir, parameters)
+        
         # Extract particles for each micrograph into one .mrc (src/pyp/extract/core.py extract_particles)
         # Single micrograph stack file name is something like one-micrograph-stack-<film_name>.mrc
         # Merged stack file name is <new_name>_stack.mrc
         write_stacks_to_file(
             new_name, previous_name, new_films, boxes_lists, ali_dir, stack_dir, parameters
         )
+
+        # TODO: remove frame averages from temporary directory
+        if not parameters.get("movie_save_averages"):
+            [os.remove(stack_dir / f"{film}.mrc") for film in new_films if os.path.exists(stack_dir / f"{film}.mrc")]
 
     else:
         particle_num = np.loadtxt(new_par_filename,comments='C').shape[0]
@@ -885,8 +957,6 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                     new_parameters = project_params.load_parameters(path=stream_session_dir)
                     reload_default = False
 
-                assert new_parameters.get("class2d_box") % 2 == 0, f"Box size {new_parameters.get('class2d_box')} must be even!"
-
                 if reload_default:
                     # read specification file to get missing defaut parameters
                     import toml
@@ -922,6 +992,8 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                             else:
                                 pass
                         project_params.save_parameters(new_parameters, path=stream_session_dir)
+
+                assert new_parameters.get("class2d_box") % 2 == 0, f"Box size {new_parameters.get('class2d_box')} must be even!"
 
                 # detect differences at class2d parameters
                 different_values = {k for k in previous_parameters.keys() & new_parameters.keys() if previous_parameters[k] != new_parameters[k]}
@@ -1118,7 +1190,7 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                 # if in tomo session, restart data-processing daemon if extraction parameters changed
                 if mparameters.get("data_mode") == "tomo" and ( "class2d_box" in different_values or "class2d_bin" in different_values ) and mparameters.get("class2d_enable"):
                     logger.warning(f"Re-starting data processing daemon to reflect changes in particle extraction parameters")
-                    Path(stream_session_dir, "pypd.restart").touch()
+                    project_params.save_parameters(new_parameters, path=stream_session_dir, param_file_name="pypd.restart")
                     [os.remove(f) for f in glob.glob( os.path.join(stream_session_dir, "sva", "*_stack.mrc" ) )]
 
                 # clear everything related
@@ -1412,6 +1484,6 @@ def get_file_indicator(mrc_dir):
 
     # get the names indicating preprocessing finished.
 
-    finished_list = [file.stem for file in mrc_dir.iterdir() if file.suffix == ".mrc"]
+    finished_list = [file.stem for file in mrc_dir.iterdir() if file.suffix == ".webp"]
 
     return sorted(finished_list)

@@ -8,6 +8,12 @@ import time
 from pathlib import Path
 from tqdm import tqdm
 
+# prevent matplotlib warning
+os.environ["MPLCONFIGDIR"] = "/tmp"
+import matplotlib
+
+matplotlib.use("Agg")
+
 import numpy as np
 from pyp.streampyp.web import Web
 from pyp.streampyp.logging import TQDMLogger
@@ -277,7 +283,9 @@ def pyp_daemon(args):
                     for p in specifications["tabs"][t].keys():
                         #if "copyToNewBlock" in specifications["tabs"][t][p] and not specifications["tabs"][t][p]["copyToNewBlock"]:
                         if f"{t}_{p}" not in new_parameters:
-                            if "default" in specifications["tabs"][t][p]:
+                            if f"{t}_{p}" in parameters:
+                                new_parameters[f"{t}_{p}"] = parameters[f"{t}_{p}"]
+                            elif "default" in specifications["tabs"][t][p]:
                                 new_parameters[f"{t}_{p}"] = specifications["tabs"][t][p]["default"]
 
             for key in new_parameters:

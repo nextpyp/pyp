@@ -1479,6 +1479,63 @@ def split(parameters):
 
         os.remove("%s/mpirun.stopit" % os.environ["HOME"])
 
+def get_input_micrograph(current_path, filename, parameters):
+
+    basename = str(current_path / filename)
+    if os.path.exists(basename + ".tif"):
+        extension = ".tif"
+    elif os.path.exists(basename + ".tiff"):
+        extension = ".tiff"
+    elif os.path.exists(basename + ".mrc"):
+        extension = ".mrc"
+    elif os.path.exists(basename + ".mrcs"):
+        extension = ".mrcs"
+    elif os.path.exists(basename + ".eer"):
+        extension = ".eer"
+    elif os.path.exists(basename + ".ccp4"):
+        extension = ".ccp4"
+    elif os.path.exists(basename + ".dm3"):
+        extension = ".dm3"
+    elif os.path.exists(basename + ".dm4"):
+        extension = ".dm4"
+    elif os.path.exists(basename + ".dm"):
+        extension = ".dm"
+    elif os.path.exists(basename + ".tgz"):
+        extension = ".tgz"
+    elif os.path.exists(basename + ".bz2"):
+        extension = ".bz2"
+    elif os.path.exists(basename + ".tbz"):
+        extension = ".tbz"
+    elif os.path.exists(basename + ".tar.bz2"):
+        extension = ".tar.bz2"
+    else:
+        raise Exception(f"Could not find a valid extension for {basename}")
+
+    # copy raw images to working dir
+    raw_name = str(current_path / filename) + extension
+    if "z" in extension:
+        raw_name = decompress(raw_name, threads=parameters["slurm_tasks"])
+        extension = Path(raw_name).suffix
+    else:
+        shutil.copy2(raw_name, os.getcwd())
+
+    # we can't really deal with dm4's properly, so we just convert to mrc and continue on (not the most efficient, but it works)
+    if extension.lower() == ".dm4":
+        stem = Path(filename).stem
+        local_run.run_shell_command(f"{get_imod_path()}/bin/newstack -quiet '{stem}{extension}' '{stem}.mrc'; rm -f '{stem}{extension}'")
+        os.remove(stem+extension)
+        extension = ".mrc"
+        raw_name = stem + extension
+
+    elif extension.lower() == ".eer":
+        stem = Path(filename).stem
+        command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} '{stem}{extension}' '{stem}.mrc'"
+        os.remove(stem+extension)
+        local_run.run_shell_command(command)
+        extension = ".mrc"
+        raw_name = stem + extension
+
+    return raw_name, extension
 
 @timer.Timer(
     "spr_swarm", text="Total time elapsed (spr_swarm): {}", logger=logger.info
@@ -1583,51 +1640,7 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
         with timer.Timer(
             "prepare_files", text="Copy raw and gain took: {}", logger=logger.info
         ):
-            basename = str(current_path / filename)
-            if os.path.exists(basename + ".tif"):
-                extension = ".tif"
-            elif os.path.exists(basename + ".tiff"):
-                extension = ".tiff"
-            elif os.path.exists(basename + ".mrc"):
-                extension = ".mrc"
-            elif os.path.exists(basename + ".mrcs"):
-                extension = ".mrcs"
-            elif os.path.exists(basename + ".eer"):
-                extension = ".eer"
-            elif os.path.exists(basename + ".ccp4"):
-                extension = ".ccp4"
-            elif os.path.exists(basename + ".dm3"):
-                extension = ".dm3"
-            elif os.path.exists(basename + ".dm4"):
-                extension = ".dm4"
-            elif os.path.exists(basename + ".dm"):
-                extension = ".dm"
-            elif os.path.exists(basename + ".tgz"):
-                extension = ".tgz"
-            elif os.path.exists(basename + ".bz2"):
-                extension = ".bz2"
-            elif os.path.exists(basename + ".tbz"):
-                extension = ".tbz"
-            elif os.path.exists(basename + ".tar.bz2"):
-                extension = ".tar.bz2"
-            else:
-                raise Exception(f"Could not find a valid extension for {basename}")
-
-            # copy raw images to working dir
-            raw_name = str(current_path / filename) + extension
-            if "z" in extension:
-                raw_name = decompress(raw_name, threads=parameters["slurm_tasks"])
-                extension = Path(raw_name).suffix
-            else:
-                shutil.copy2(raw_name, os.getcwd())
-
-            # we can't really deal with dm4's properly, so we just convert to mrc and continue on (not the most efficient, but it works)
-            if extension == ".dm4":
-                stem = Path(filename).stem
-                local_run.run_shell_command(f"{get_imod_path()}/bin/newstack -quiet '{stem}.dm4' '{stem}.mrc'")
-                os.remove(stem+".dm4")
-                extension = ".mrc"
-                raw_name = stem + extension
+            raw_name, extension = get_input_micrograph(current_path, filename, parameters)
 
         if os.path.exists(name+".xf") and not os.path.exists(f"{name}.avg"):
             align.apply_alignments_and_average(name+extension, name, parameters, "imod")
