@@ -526,7 +526,8 @@ def run_refinement(  # rename to daemon2D after testing
         # TODO: write frame averages to temporary directory
         if not parameters.get("movie_save_averages"):
             raw_dir = Path(ali_dir).parent / "raw"
-            ali_dir = stack_dir
+            if parameters.get("data_mode") == "spr":
+                ali_dir = stack_dir
             write_frame_averages_to_file(new_films, raw_dir, ali_dir, stack_dir, parameters)
         
         # Extract particles for each micrograph into one .mrc (src/pyp/extract/core.py extract_particles)
