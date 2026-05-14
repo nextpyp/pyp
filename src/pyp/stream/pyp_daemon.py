@@ -8,6 +8,12 @@ import time
 from pathlib import Path
 from tqdm import tqdm
 
+# prevent matplotlib warning
+os.environ["MPLCONFIGDIR"] = "/tmp"
+import matplotlib
+
+matplotlib.use("Agg")
+
 import numpy as np
 from pyp.streampyp.web import Web
 from pyp.streampyp.logging import TQDMLogger
