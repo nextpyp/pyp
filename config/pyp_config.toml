@@ -8949,6 +8949,46 @@ type = "int"
 default = 10
 condition = { arg='mode', value=["0","2","3"] }
 
+[tabs.sva.use_mutual_correlation]
+name = "Use mutual correlation"
+description = "Maximize mutual correlation during alignment (instead of correlation)"
+type = "bool"
+default = true
+advanced = true
+condition = { arg='mode', value=["0","2","3"] }
+
+[tabs.sva.peaks_to_search]
+name = "Candidates to optimize"
+description = "Number of peaks resulting from spherical harmonics computation to use as seeds for local refinement"
+type = "int"
+default = 25
+advanced = true
+condition = { arg='mode', value=["2","3"] }
+
+[tabs.sva.use_missing_wedge]
+name = "Missing-wedge aware alignment"
+description = "Use missing wedge mask during alignment to increase accuracy"
+type = "bool"
+default = true
+advanced = true
+condition = { arg='mode', value=["2","3"] }
+
+[tabs.sva.use_missing_wedge_overlap_normalization]
+name = "Normalize by overlap"
+description = "Normalize correlation scores based on the overlap between missing-wedges"
+type = "bool"
+default = true
+condition = { arg='use_missing_wedge', value="true" }
+advanced = true
+
+[tabs.sva.reset_alignments]
+name = "Restart search"
+description = "Search starting from original (unaligned) volumes"
+type = "bool"
+default = true
+advanced = true
+condition = { arg='mode', value=["3"] }
+
 [tabs.sva.mask]
 name = "Mask radius (binned voxels)"
 description = "Mask radius in X, Y and Z for alignment/classification"

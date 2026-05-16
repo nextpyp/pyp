@@ -462,6 +462,29 @@ def parse_xml(mp, sp):
             classification = root.find("class").find(class_text)
             classification.text = str(mp["sva_pre_selection_fraction_centering"])
 
+    # configure metric and options if in centering, refine or mra modes
+    if mode in [0, 2, 3]:
+        if mp.get("sva_use_mutual_correlation") == False:
+            mutual = general.find("metric").find("use_mutual_correlation")
+            mutual.text = str(0)
+
+    if mode in [2, 3]:
+        peaks = general.find("metric").find("number_of_candidate_peaks_to_search")
+        peaks.text = str(mp.get("sva_peaks_to_search", 25))
+
+        if mp.get("sva_use_missing_wedge") == False:
+            mw = general.find("metric").find("use_missing_wedge")
+            mw.text = str(0)
+        elif mp.get("use_missing_wedge_overlap_normalization") == False:
+            mwn_norm = general.find("metric").find("use_missing_wedge_overlap_normalization")
+            mwn_norm.text = str(0)
+            
+    if mode == 3:
+        if mp.get("sva_reset_alignments") == False:
+            reset_text = MODE_LIST[mode] + "_reset_initial_alignments"
+            reset = mode_field.find(reset_text)
+            reset.text = str(0)
+
     # write out modified xml for actual 3DAVG refinement
     data.write(xml.replace(".xml", ".exe.xml"), encoding="utf-8", xml_declaration=True)
 

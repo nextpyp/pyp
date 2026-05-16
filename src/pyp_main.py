@@ -3097,8 +3097,11 @@ def sva_swarm(filename, parameters, iteration):
     
     dataset = parameters.get('data_set')
     
-    # generate tilt-series specific parameter file in local scratch
-    input_file_name = os.path.join( project_dir, "3DAVG", f"{dataset}_iteration_{iteration:03d}_refined_volumes.txt")
+    # generate tilt-series specific parameter file in local scratch (make sure to use the correct alignments)
+    if parameters.get("sva_reset_alignments"):
+        input_file_name = os.path.join( project_dir, "3DAVG", f"{dataset}_iteration_{iteration:03d}_refined_volumes.txt")    
+    else:
+        input_file_name = os.path.join( project_dir, "3DAVG", f"{dataset}_iteration_{iteration:03d}_refined_classes.txt")
     os.makedirs(os.path.join(os.environ['PYP_SCRATCH'],'3DAVG'), exist_ok=True)
     output_file_name = f"{os.environ['PYP_SCRATCH']}/3DAVG/{dataset}_volumes_pre_centered_clean.txt"
     with open(input_file_name) as input:
