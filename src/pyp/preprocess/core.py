@@ -16,7 +16,7 @@ from pyp import align, preprocess, merge
 from pyp import ctf as ctf_mod
 from pyp.inout.image import digital_micrograph as dm4
 from pyp.inout.image import mrc
-from pyp.inout.image.core import get_gain_reference, get_image_dimensions, get_image_mean, get_image_mode
+from pyp.inout.image.core import get_gain_reference, get_image_dimensions, get_image_mean, get_image_mode, get_tilt_axis_angle
 from pyp.system import local_run, mpi, project_params
 from pyp.system.utils import get_imod_path
 from pyp.system.wrapper_functions import avgstack, cistem_rescale, cistem_resize
@@ -293,6 +293,12 @@ def read_tilt_series(
         drift_metadata["tilts"] = [tilt for tilt in sorted_tilts]
 
         x, y = metadata['global_ctf'].to_numpy().astype('int')[6:8,0]
+        # undo swapping of image dimensions depending on tilt-series geometry
+        tilt_axis_angle = get_tilt_axis_angle(name)
+        if tilt_axis_angle % 180 > 45 and tilt_axis_angle % 180 < 135 and not parameters.get("tomo_ali_square") and x != y:
+            x, y = y, x
+            logger.info(f"Undo swapping of image dimensions based on tilt-axis orientation")
+
         pixel_size = parameters["scope_pixel"]
         voltage = parameters["scope_voltage"]
         mag = parameters["scope_mag"]
