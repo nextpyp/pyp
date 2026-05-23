@@ -802,6 +802,9 @@ def shape_mask_reference(mp, i, previous, target, mask=None):
 
             # see if mask is already apodized
             mask = mrc.read(mask_path)
+
+            assert mask.shape == get_image_dimensions(previous), f"Mask shape {mask.shape} ({mask_path}) does not match image dimensions {get_image_dimensions(previous)} ({previous})"
+
             if np.where(np.logical_and(mask > 0.0, mask < 1.0), 1, 0).sum() > 0:
                 apodization = 0
             else:
