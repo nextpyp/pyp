@@ -662,7 +662,7 @@ def read_tilt_series(
             aligned_tilts_str = " ".join(aligned_tilts)
 
             # calculate aligned frame averages if alignments are already available
-            if os.path.exists(Path(sorted_tilts[0][0]).stem+'.xf') and not parameters["movie_save_averages"] and not os.path.exists(f"{filename}.avg"):
+            if os.path.exists(Path(sorted_tilts[0][0]).stem+'.xf') and not os.path.exists(f"{filename}.avg"):
                 t = timer.Timer(text="Gain correction + applying frame alignment took: {}", logger=logger.info)
                 t.start()
                 raw_tilts = [sorted_tilt[0] for sorted_tilt in sorted_tilts]
