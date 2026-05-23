@@ -736,6 +736,8 @@ def reconstruct_tomo_halves_from_frames( name, parameters, project_path):
         # convert eer files to mrc using movie_eer_reduce and movie_eer_frames parameters (flipping in x is required to match unblur/motioncorr convention)
         if frame_list[0].lower().endswith(".eer"):
             full_frame = get_image_dimensions(frame_list[0])[2]
+            from pyp.preprocess.core import adjust_eer_frames
+            parameters["movie_eer_frames"] = adjust_eer_frames(full_frame, parameters)
             valid_averages = np.floor(full_frame / parameters['movie_eer_frames'])
             eer = True
             arguments = []

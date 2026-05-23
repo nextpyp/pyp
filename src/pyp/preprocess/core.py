@@ -933,6 +933,15 @@ def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
         order += 1
     return frames_set
 
+def adjust_eer_frames(total_frames, parameters):
+    """Adjust the number of fractions to be divisible by the number of frames to be averaged"""
+    if total_frames % parameters["movie_eer_frames"] != 0:
+        factors = [i for i in range(1, total_frames + 1) if total_frames % i == 0]
+        closest = min(factors, key=lambda x: abs(x - parameters["movie_eer_frames"]))
+        logger.warning(f"Total number of fractions in the EER movie ({total_frames}) is not divisible by the number of frames ({parameters['movie_eer_frames']}). Using {closest} frames instead.")
+        return int(closest)
+    else:
+        return parameters["movie_eer_frames"]
 
 def regenerate_average_quick(
     filename, parameters, dims, frame_list, make_square=True
@@ -964,6 +973,7 @@ def regenerate_average_quick(
     if not os.path.exists( os.path.join( Path(frame_list[0]).stem + '.avg') ):
 
         # convert eer files to mrc using movie_eer_reduce and movie_eer_frames parameters (flipping in x is required to match unblur/motioncorr convention)
+        parameters["movie_eer_frames"] = adjust_eer_frames(dims[2], parameters)
         arguments = []
         for f in frame_list:
             if f.lower().endswith(".eer"):

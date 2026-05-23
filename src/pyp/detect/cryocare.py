@@ -321,6 +321,8 @@ def tomo_swarm_half( name, project_path, working_path, parameters):
         full_frame = get_image_dimensions(frame_list[0])[2]
         valid_averages = np.floor(full_frame / parameters['movie_eer_frames'])
         eer = True
+        from pyp.preprocess.core import adjust_eer_frames
+        parameters["movie_eer_frames"] = adjust_eer_frames(full_frame, parameters)
         arguments = []
         for f in frame_list:
             # average eer frames

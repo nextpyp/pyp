@@ -1529,6 +1529,8 @@ def get_input_micrograph(current_path, filename, parameters):
 
     elif extension.lower() == ".eer":
         stem = Path(filename).stem
+        from pyp.preprocess.core import adjust_eer_frames
+        parameters["movie_eer_frames"] = adjust_eer_frames(get_image_dimensions(stem+extension)[2], parameters)
         command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} '{stem}{extension}' '{stem}.mrc'"
         os.remove(stem+extension)
         local_run.run_shell_command(command)
@@ -2817,6 +2819,8 @@ def csp_extract_frames(
                     mpi.submit_function_to_workers(shutil.copy2, arguments)
 
                     # convert eer files to mrc using movie_eer_reduce and movie_eer_frames parameters (flipping in x is required to match unblur/motioncorr convention)
+                    from pyp.preprocess.core import adjust_eer_frames
+                    parameters["movie_eer_frames"] = adjust_eer_frames(get_image_dimensions(imagefile[0])[2], parameters)
                     arguments = []
                     for f in imagefile:
                         if f.lower().endswith(".eer"):
