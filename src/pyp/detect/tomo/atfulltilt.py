@@ -4,7 +4,7 @@ import sys
 import numpy as np
 
 from optparse import OptionParser
-
+from pathlib import Path
 import warnings
 
 warnings.filterwarnings('ignore')
@@ -13,7 +13,7 @@ import numpy as np  # noqa
 
 from fulltilt.util import inference  # noqa
 
-def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_label, diameters, device):
+def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_label, diameters, num_queries, nms_threshold, confidence_score_threshold, device ):
 
     # ---------------------------------------------------------
     # 1. Configuration & Initialization
@@ -23,6 +23,7 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
     model, processor_3d, _ = inference.init_model(
         config_file='configs/cfg_cryo.py',
         checkpoint_path='weights/fulltilt.pth',
+        num_queries=num_queries,
         device=device,
     )
 
@@ -43,19 +44,54 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
     # ---------------------------------------------------------
     # 4. Run Inference Pipeline
     # ---------------------------------------------------------
-    print('Running inference pipeline...')
-    centers, diameters, labels, scores = inference.pipeline(
-        model=model,
-        processor_3d=processor_3d,
-        tomogram_whd=tomogram_whd,
-        tiltseries=tiltseries,
-        thetas=tilt_angles,
-        prompts_xyz=prompts_xyz,
-        prompts_label=prompts_label,
-        diameters=diameters,
-        device=device,
-    )
+    
+    # same instance
+    if os.path.exists(f"{Path(tiltseries_file).stem.replace('_tiltseries','')}_prompts.npy"):
+        print('Running same-instance inference pipeline...')
+        centers, diameters, labels, scores = inference.pipeline(
+            model=model,
+            processor_3d=processor_3d,
+            tomogram_whd=tomogram_whd,
+            tiltseries=tiltseries,
+            thetas=tilt_angles,
+            prompts_xyz=prompts_xyz,
+            prompts_label=prompts_label,
+            diameters=diameters,
+            nms_threshold=nms_threshold,
+            confidence_score_threshold=confidence_score_threshold,
+            device=device,
+        )
+    # cross-instance
+    else:
 
+        # load tilt-series where prompt was defined
+        prompt_tiltseries = np.load('prompts_tiltseries.npy')
+        ts_min, ts_max = prompt_tiltseries.min(), prompt_tiltseries.max()
+        prompt_tiltseries = (prompt_tiltseries - ts_min) / (ts_max - ts_min) * 255
+
+        print('Getting prototypes...')
+        prototypes_dict = inference.pipeline_get_prototypes(
+            model=model,
+            tomogram_whd=tomogram_whd,
+            tiltseries=prompt_tiltseries,
+            thetas=tilt_angles,
+            prompts_xyz=prompts_xyz,
+            prompts_label=prompts_label,
+            diameters=diameters,
+            device=device,
+        )
+
+        print('Running cross-instance inference pipeline...')
+        centers, diameters, labels, scores = inference.pipeline_inference_with_prototypes(
+            model=model,
+            processor_3d=processor_3d,
+            tomogram_whd=tomogram_whd,  # reuse; set a different one if applicable
+            tiltseries=tiltseries,
+            thetas=tilt_angles,  # reuse; set a different one if applicable
+            prototypes_dict=prototypes_dict,
+            device=device,
+        )
+    
     # ---------------------------------------------------------
     # 5. Output Results
     # ---------------------------------------------------------
@@ -70,7 +106,7 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
     
     return centers
 
-def fulltilt_predict( name, dimensions, diameter, device = 'cuda' ):
+def fulltilt_predict( name, dimensions, diameter, num_queries, nms_threshold, confidence_score_threshold, device = 'cuda' ):
 
     particle_coordinates = np.array([])
     
@@ -87,7 +123,7 @@ def fulltilt_predict( name, dimensions, diameter, device = 'cuda' ):
 
         tilt_angles = np.loadtxt( name + ".tlt", dtype='float').tolist()
 
-        particle_coordinates = run_fulltilt( dimensions, name + "_tiltseries.npy", tilt_angles, prompts_xyz, prompts_label, diameters, device )
+        particle_coordinates = run_fulltilt( dimensions, name + "_tiltseries.npy", tilt_angles, prompts_xyz, prompts_label, diameters, num_queries, nms_threshold, confidence_score_threshold, device )
     else:
         print("No prompts found!")
         
@@ -105,6 +141,12 @@ def main():
 
     parser.add_option("--device", type="string", default="cuda", help="Use GPU acceleration")
 
+    parser.add_option("--num_queries", type="int", default=900, help="Number of queries")
+
+    parser.add_option("--nms_threshold", type="float", default=-1, help="Threshold for non-maximum suppression")
+
+    parser.add_option("--confidence_score_threshold", type="float", default=0.0, help="Threshold for confidence score")
+
     (options, args) = parser.parse_args()
     
     # Parse the dimensions
@@ -113,7 +155,7 @@ def main():
     else:
         x, y, z = 0, 0, 0
     dimensions = np.array([x, y, z])
-    coordinates = fulltilt_predict( options.name, dimensions, options.diameter, options.device )
+    coordinates = fulltilt_predict( options.name, dimensions, options.diameter, options.num_queries, options.nms_threshold, options.confidence_score_threshold, options.device )
 
     # save results to file
     if len(coordinates) > 0:

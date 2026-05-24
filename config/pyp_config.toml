@@ -1886,6 +1886,24 @@ description = "Radius assigned to output particles"
 type = "float"
 default = 0
 
+[tabs.detect_fulltilt.num_queries]
+name = "Number of queries"
+description = "Number of queries to use for particle detection"
+type = "int"
+default = 900
+
+[tabs.detect_fulltilt.nms_threshold]
+name = "NMS threshold"
+description = "Threshold for non-maximum suppression (0.0-1.0, -1.0=no NMS)"
+type = "float"
+default = -1.0
+
+[tabs.detect_fulltilt.confidence_score_threshold]
+name = "Confidence score threshold"
+description = "Confidence score threshold for particle detection (0.0-1.0)"
+type = "float"
+default = 0.0
+
 [tabs.detect_fulltilt.ref]
 name = "Trained model (*.pth)"
 description = "Path to trained model"
@@ -1896,7 +1914,7 @@ hidden = true
 
 [tabs.detect_fulltilt.use_denoised]
 name = "Use denoised"
-description = "Use denoised tomograms if available"
+description = "Use denoised tilt-series, if available"
 type = "bool"
 default = false
 advanced = true

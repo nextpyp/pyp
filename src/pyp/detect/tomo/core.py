@@ -1906,13 +1906,48 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
     # fulltilt      
     elif parameters["micromon_block"] == "tomo-fulltilt-eval":
 
-        symlink_force(f"{os.environ['PYP_DIR']}/external/fulltilt/configs","configs")
+        # retireve weights
         symlink_force(f"{os.environ['PYP_DIR']}/external/fulltilt/weights","weights")
+        
+        # retrieve configuration file
+        os.makedirs("configs", exist_ok=True)
+        shutil.copy2(f"{os.environ['PYP_DIR']}/external/fulltilt/configs/cfg_cryo.py", "configs")
+        """
+        modelname = 'fulltilt'
+        backbone = 'swin_T_224_1k'
+        position_embedding = 'sine'
+        pe_temperatureH = 20
+        pe_temperatureW = 20
+        return_interm_indices = [1, 2, 3]
+        enc_layers = 6
+        dec_layers = 6
+        dim_feedforward = 2048
+        hidden_dim = 256
+        dropout = 0.0
+        nheads = 8
+        num_queries = 900
+        num_feature_levels = 4
+        enc_n_points = 4
+        dec_n_points = 4
+        transformer_activation = 'relu'
+        num_select = 900
+        max_prompt_len = 256
+        """
 
         # save tomogram and tilt-series as npy arrays
         np.save(f"{name}_tiltseries.npy", mrc.read(f"{name}_bin.ali"))
         
-        shutil.copy2( os.path.join(project_path,'train','prompts.npy'),os.getcwd())
+        # copy prompts to working directory
+        [shutil.copy2(file,os.getcwd()) for file in glob.glob(os.path.join(project_path,'train','*_prompts.npy'))]
+
+        if not os.path.exists(f"{name}_prompts.npy"):
+            prompts_tiltseries = glob.glob('*_prompts.npy')
+            assert len(prompts_tiltseries) > 0, f"No prompts found!"
+            prompts_tiltseries_name = prompts_tiltseries[0].split('_prompts.npy')[0]
+            np.save(f"prompts_tiltseries.npy", mrc.read(f"{os.path.join(project_path,'mrc',prompts_tiltseries_name+'_bin.ali')}"))
+            os.rename(prompts_tiltseries_name+'_prompts.npy','prompts.npy')
+        else:
+            shutil.copy2(f"{name}_prompts.npy",'prompts.npy')
         
         fulltilt_path = f"{os.environ['PYP_DIR']}/external/fulltilt/.pixi/envs/default"
         
@@ -1920,7 +1955,7 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         x, y, z = get_image_dimensions(f"{name}.rec")
  
         command = f"export PATH={fulltilt_path}/bin:$PATH; export PYTHONPATH={os.environ['PYP_DIR']}/external/fulltilt:$PYTHONPATH; python "
-        command = command + f"{os.environ['PYP_DIR']}/src/pyp/detect/tomo/atfulltilt.py --name {name} --dimensions {x},{y},{z} --diameter {diameter}"
+        command = command + f"{os.environ['PYP_DIR']}/src/pyp/detect/tomo/atfulltilt.py --name {name} --dimensions {x},{y},{z} --diameter {diameter} --num_queries {parameters['detect_fulltilt_num_queries']} --nms_threshold {parameters['detect_fulltilt_nms_threshold']} --confidence_score_threshold {parameters['detect_fulltilt_confidence_score_threshold']}"
         if not parameters.get("detect_fulltilt_use_gpu"):
             command += " --device cpu"
         local_run.stream_shell_command(command)
