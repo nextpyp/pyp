@@ -6,11 +6,6 @@ import seaborn as sns
 
 from pyp.analysis import plot
 import matplotlib.pyplot as plt
-from pyp.system.local_run import run_shell_command
-
-# if not "PYP_DIR" in os.environ:
-#     os.environ["PYP_DIR"] = os.environ["HOME"] + "/PYP"
-# sys.path.append(os.environ["PYP_DIR"] + "/python")
 
 def plot_weights(name, input, frames, frames_per_tilt, boxsize, pixel):
 
