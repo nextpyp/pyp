@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pyp import utils
+from pyp import utils, align
 from pyp import preprocess
 from pyp.utils import symlink_force
 from pyp.inout.image import mrc
@@ -704,6 +704,63 @@ def reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force
         logger.warning(f"Skipping reconstruction because {parameters["tomo_rec_method"].lower()} was already used for alignment")
         
         
+def generate_half_micrographs( frame_name, parameters):
+
+    # convert eer files to mrc using movie_eer_reduce and movie_eer_frames parameters (flipping in x is required to match unblur/motioncorr convention)
+    eer = False
+    if frame_name.lower().endswith(".eer"):
+        full_frame = get_image_dimensions(frame_name)[2]
+        from pyp.preprocess.core import adjust_eer_frames
+        parameters["movie_eer_frames"] = adjust_eer_frames(full_frame, parameters)
+        valid_averages = np.floor(full_frame / parameters['movie_eer_frames'])
+        eer = True
+        command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} {f} {f.replace('.eer','.mrc')}; rm -f {f}"
+        run_shell_command(command)
+        raw_image = Path(frame_name).stem + '.mrc'
+    # convert tif movies to mrc files
+    elif ".tif" in frame_name.lower():
+        com = "{0}/bin/newstack -quiet -mode 2 {1} {2}; rm -f {1}".format(
+            get_imod_path(), frame_name, Path(frame_name).stem + ".mrc"
+        )
+        run_shell_command(com)        
+        raw_image = Path(frame_name).stem + ".mrc"
+    else:
+        raw_image = frame_name
+
+    # generate gain reference
+    dims = get_image_dimensions(raw_image)
+    from pyp.inout.image.core import get_gain_reference
+    _, gain_reference_file = get_gain_reference(
+        parameters, dims[0], dims[1],
+    )
+
+    if gain_reference_file is not None:
+        com = '{0}/bin/clip multiply -m 2 {1} "{2}" {1}~; mv {1}~ {1}'.format(
+            get_imod_path(), raw_image, gain_reference_file,
+        )
+        run_shell_command(com)
+
+    # get dimensions
+    dims = get_image_dimensions(raw_image)
+    if eer:
+        z_slices = int(valid_averages) - 1
+    else:
+        z_slices = dims[2] - 1
+
+    # create half stacks
+    with open(Path(raw_image).stem+'.xf') as frame_alignments_file:
+        frame_alignments = frame_alignments_file.read().split('\n')
+    for half in [1, 2]:
+        subset = np.arange(half-1, z_slices + 1, 2)
+        if not os.path.exists(f"{Path(raw_image).stem}_half{half}.mrc"):
+            command = f"{get_imod_path()}/bin/newstack -quiet -input {raw_image} -secs {','.join(map(str, subset))} -output {Path(raw_image).stem}_half{half}.mrc"
+            run_shell_command(command)
+            with open(Path(raw_image).stem+f"_half{half}.xf",'w') as output_half_xf:
+                for index in subset:
+                    output_half_xf.write(f"{frame_alignments[index]}\n")
+            align.apply_alignments_and_average(f"{Path(raw_image).stem}_half{half}.mrc", f"{Path(raw_image).stem}_half{half}", parameters, "imod")
+            os.replace(f"{Path(raw_image).stem}_half{half}.avg", f"{Path(raw_image).stem}_half{half}.mrc")              
+
 def reconstruct_tomo_halves( name, parameters, project_path):
     """
         Generate half tomograms for N2N training

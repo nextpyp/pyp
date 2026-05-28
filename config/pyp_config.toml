@@ -834,6 +834,14 @@ type = "bool"
 default = true
 condition = { arg="save_averages", value="true" }
 
+[tabs.movie.generate_halves]
+name = "Generate half-micrographs"
+description = "Split even and odd frames and generate half-micrographs"
+type = "bool"
+default = false
+condition = { arg="save_averages", value="true" }
+hidden = ["tomo_import_star","tomo_import_pure","tomo_import","tomo_pre_process","tomo_pure_preprocess","tomo_session"]
+
 # Contrast transfer function parameters
 
 [tabs.ctf]

@@ -345,6 +345,8 @@ def load_spr_results(name, parameters, project_path, working_path):
     initial_files = [
         "raw/{0}.xml",
         "mrc/{0}.mrc",
+        "mrc/{0}_half1.mrc",
+        "mrc/{0}_half2.mrc",
         "webp/{0}.webp",
         "pkl/{0}.pkl",
         "next/{0}.next"
@@ -394,7 +396,7 @@ def save_spr_results(name, parameters, project_path, has_frames):
     if has_frames and parameters.get("movie_save_averages"):
         files[
             "mrc"
-        ] = [ '.mrc', '_DW.mrc', '_DW.tif' ]
+        ] = [ '.mrc', '_DW.mrc', '_DW.tif', '_half1.mrc', '_half2.mrc' ]
 
     # files['ali'] = '{0}_xray.mod {0}.xf {0}.prexgraw {0}.ccc {0}.blr {0}.mrc {0}_weights.txt {0}_P????_frames.xf {0}_P????_frames_ccc.png {0}_P????_frames.blr {0}_P????_frames_frc.png {0}_frames_matches.gif {0}_P0000_frames_weights_new.png {0}_field.pdf'.format(name)
     files[
@@ -413,7 +415,7 @@ def save_spr_results_lean(name, parameters, project_path, has_frames):
 
     # save frame averages only if raw data has frames
     if has_frames and parameters.get("movie_save_averages"):
-        files["mrc"] = [ '.mrc' ]
+        files["mrc"] = [ '.mrc', '_half1.mrc', '_half2.mrc' ]
     files["pkl"] = [ '.pkl' ]
 
     save_results(name, files, project_path)

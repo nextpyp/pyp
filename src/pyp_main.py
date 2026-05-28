@@ -1684,6 +1684,13 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
                         parameters, name, extension
                     )
 
+    if parameters.get("movie_generate_halves") and not ( os.path.exists(name + "_half1.mrc") and os.path.exists(name + "_half2.mrc") ):
+        from pyp.merge.core import generate_half_micrographs
+        if not os.path.exists(name + extension):
+            raw_name, extension = get_input_micrograph(current_path, filename, parameters)
+            shutil.copy2(raw_name, os.getcwd())
+        generate_half_micrographs(raw_name, parameters)
+
     auto_binning = align.generate_thumbnail(aligned_average, name, parameters)
 
     # ctf estimation step
@@ -1775,13 +1782,15 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
 
     # save average as mrc file
     if not os.path.exists(name + ".mrc") or not os.path.samefile(name + ".avg", name + ".mrc"):
-        if parameters.get("movie_depth") and os.path.exists(name + ".avg") and get_image_mode(name + ".avg") != 12:
-            logger.info("Converting average to 16-bits")
-            command = "{0}/bin/newstack -quiet -mode 12 '{1}.avg' '{1}.mrc' && rm -f '{1}.mrc~'".format(
-                get_imod_path(), name
-            )
-            local_run.run_shell_command(command)
-        else:
+        if parameters.get("movie_depth"):
+            for file in [name + ".avg", name + "_half1.mrc", name + "_half2.mrc"]:
+                if os.path.exists(file) and get_image_mode(file) != 12:
+                    logger.info(f"Converting {file} to 16-bits")
+                    command = "{0}/bin/newstack -quiet -mode 12 '{1}' '{2}~' && mv '{2}~' '{2}'".format(
+                        get_imod_path(), file, Path(file).stem + ".mrc"
+                    )
+                    local_run.run_shell_command(command)
+        elif os.path.exists(name + ".avg"):
             shutil.copy2(name + ".avg", name + ".mrc")
     else:
         logger.info("The average and the output are the same file, this is probably because the raw data has no frames")
