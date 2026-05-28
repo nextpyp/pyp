@@ -89,20 +89,23 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
             tiltseries=tiltseries,
             thetas=tilt_angles,  # reuse; set a different one if applicable
             prototypes_dict=prototypes_dict,
+            nms_threshold=nms_threshold,
+            confidence_score_threshold=confidence_score_threshold,
             device=device,
         )
     
-    # ---------------------------------------------------------
-    # 5. Output Results
-    # ---------------------------------------------------------
-    print('\n--- Top 10 Predictions ---')
-    print(f'Centers: {centers[:10]}')
-    print(f'Diameters: {diameters[:10]}')
-    print(f'Labels: {labels[:10]}')
-    print(f'Confidence scores: {scores[:10]}')
-    
-    # reverse z-dimension to match pyp convention
-    centers[:,2] = dimensions[1] - centers[:,2]
+    if len(centers) > 0:
+        # ---------------------------------------------------------
+        # 5. Output Results
+        # ---------------------------------------------------------
+        print('\n--- Top 10 Predictions ---')
+        print(f'Centers: {centers[:10]}')
+        print(f'Diameters: {diameters[:10]}')
+        print(f'Labels: {labels[:10]}')
+        print(f'Confidence scores: {scores[:10]}')
+        
+        # reverse z-dimension to match pyp convention
+        centers[:,2] = dimensions[1] - centers[:,2]
     
     return centers
 
