@@ -12,6 +12,8 @@ import sys
 import time
 import datetime
 from pathlib import Path
+from joblib import Parallel, delayed
+from tqdm import tqdm
 
 import numpy as np
 import scipy
@@ -41,6 +43,7 @@ from pyp.refine.csp.particle_cspt import (
     prepare_particle_cspt,
 )
 from pyp.refine.frealign import frealign
+from pyp.streampyp.logging import TQDMLogger
 from pyp.system import mpi, project_params
 from pyp.system.local_run import create_csp_split_commands, run_shell_command, stream_shell_command
 from pyp.system.set_up import initialize_classification, prepare_frealign_dir
@@ -55,7 +58,6 @@ from pyp.system.utils import (
     get_unblur2_path,
     get_motioncor3_path,
     get_gpu_ids,
-    imod_load_command,
     legacy_imod_load_command,
 )
 from pyp.system.wrapper_functions import avgstack
@@ -1250,6 +1252,424 @@ def csp_run_refinement(
             
     return Path().cwd() / parameter_file
 
+def csp2_run_refinement(
+    alignment_parameters, 
+    parameters,
+    dataset,
+    name,
+    current_class,
+    iteration,
+    current_path,
+    use_frames=False,
+):
+    # do further initialization for csp
+    # csp expects all configuration files to be on local scratch
+    local_scratch = os.path.join(os.environ["PYP_SCRATCH"])
+
+    import csp2
+    from csp2 import Config, ConfigFilters, ConfigSearch, ConfigOptimize, SingleIndex, IndexRange
+
+    frame_tag = "_local" if use_frames else ""
+
+    if current_class > 1:
+        try:
+        # os.remove(os.path.join("frealign", "maps", "%s_frames_CSP_01.parx" % dataset))
+            os.remove(os.path.join("frealign", "scratch", "%s_frames_CSP_01.mrc" % dataset))
+            os.remove(os.path.join(local_scratch, "%s_frames_CSP_01.mrc" % dataset))
+            os.remove(os.path.join(local_scratch, "_frames_CSP_01.mrc"))
+        except:
+            pass
+
+    parameter_file = f"frealign/maps/{name}.cistem"
+    extended_parameter_file = parameter_file.replace(".cistem", "_extended.cistem")
+
+    # sync projection occ with particle occ
+    alignment_parameters.sync_particle_occ()
+    alignment_parameters.to_binary(output=parameter_file)
+
+    # reconstruction
+    source = os.path.join(
+        os.getcwd(), "frealign", "scratch", "%s.mrc" % (name)
+    )
+
+    # link needed by csp
+    target1 = os.path.join(local_scratch, "%s_frames_CSP_01.mrc" % dataset)
+
+    # TODO: why is this one needed when running frontend?
+    target2 = os.path.join(local_scratch, "_frames_CSP_01.mrc")
+
+    # link needed by frealign evaluation
+    target3 = os.path.join("frealign", "scratch", "%s_frames_CSP_01.mrc" % dataset)
+
+    symlink_force(source, target1)
+    symlink_force(source, target2)
+    symlink_force(source, target3)
+
+    # get number of tilts and particles
+    ptlind_list = alignment_parameters.get_extended_data().get_particle_list() 
+    scanord_list = alignment_parameters.get_extended_data().get_tilt_list() 
+    frame_list = np.sort(np.unique(alignment_parameters.get_data()[:, alignment_parameters.get_index_of_column(cistem_star_file.FIND)])) 
+
+    cpus = int(parameters["slurm_tasks"])
+
+    use_images_for_refinement_min = project_params.param(
+        parameters["csp_UseImagesForRefinementMin"], iteration
+    )
+    use_images_for_refinement_max = project_params.param(
+        parameters["csp_UseImagesForRefinementMax"], iteration
+    )
+
+    csp_refine_min, csp_refine_max = parameters["csp_UseImagesForRefinementMin"], parameters["csp_UseImagesForRefinementMax"]
+    only_evaluate = False
+    patch_refinement = False
+
+    if "spr" in parameters["data_mode"].lower():
+        grids = [int(eval(number.strip())) for number in parameters["csp_Grid_spr"].split(",")]
+        assert (len(grids) == 2), f"Grids for single-particle region-based refinement should have two dimensions. (i.e, 4,4)"
+    else:
+        grids = [int(eval(number.strip())) for number in parameters["csp_Grid"].split(",")]
+        assert (len(grids) == 3), f"Grids for tomography region-based refinement should have three dimensions (i.e., 8,8,2)."
+
+    # we need -2 in ALL CASES to extract particles for later refinement or reconstruction
+    if current_class > 1:
+        csp_modes = []
+    else:
+        csp_modes = [-2] 
+        if 'spr' in parameters["data_mode"].lower() and (parameters["csp_refine_ctf"] and not use_frames):
+            csp_modes = []
+
+    # check if we wanna do patch-based refinement 
+    if 'tomo' in parameters["data_mode"].lower():
+        for i, numGrid in enumerate(grids):
+            if numGrid > 1: 
+                patch_refinement = True
+            elif numGrid <= 0:
+                grids[i] = 1 # it shouldn't be 0 
+    else:
+        for i, numGrid in enumerate(grids):
+            if numGrid <= 0:
+                grids[i] = 1 # it shouldn't be 0 
+
+    # map CSP modes into codes
+    if parameters.get("micromon_block") != "tomo-relion-refinement":
+        if 'tomo' in parameters["data_mode"].lower():
+            if parameters["csp_refine_micrographs"]:
+                if patch_refinement:
+                    csp_modes += [5]
+                else:
+                    csp_modes += [3]
+            if parameters["csp_refine_particles"]:
+                if patch_refinement:  
+                    csp_modes += [7] 
+                else: 
+                    csp_modes += [2] 
+            if parameters["csp_refine_ctf"]:
+                csp_modes += [4]
+
+            if use_frames and parameters["csp_frame_refinement"]:
+                csp_modes += [5]
+        else:
+            if parameters["csp_refine_ctf"] and not use_frames:
+                csp_modes += [4]
+            if use_frames:
+                if parameters["csp_produce_running_average"]:
+                    csp_modes += [-2.1]
+                if parameters["csp_frame_refinement"]:
+                    csp_modes += [5]
+                if not parameters["refine_skip"] and parameters["class_num"] == 1:
+                    csp_modes += [3]
+
+    for i in range(1):
+
+        prev_alignment_parameters = copy.deepcopy(alignment_parameters)
+
+        starting_num_projections = alignment_parameters.get_num_rows()
+        starting_num_particles = alignment_parameters.get_extended_data().get_num_tilts()
+        starting_num_tilts = alignment_parameters.get_extended_data().get_num_tilts()
+
+        ###############################
+        # The available modes in CSPT #
+        ###############################
+        # Mode -1 - Skip refinement
+        # Mode 0 - Micrograph angles ( tilt angle, axis angle )
+        # Mode 1 - Particle angles ( PSI, THETA, PHI )
+        # Mode 2 - Particle shifts ( pX, pY, pZ )
+        # Mode 3 - Micrograph shifts ( mX, mY )     ## note: global
+        # Mode 4 - Micrograph defocus ( defocus offset ) under construction
+
+        for mode in csp_modes:
+
+            outputs_pattern = "_??????_??????"
+
+            if mode == -2:
+                t = Timer(text="Particle extraction (mode -2) took: {}", logger=logger.info)
+                t.start()
+            elif mode == 3:
+                t = Timer(text="Micrograph refinement (mode 3) took: {}", logger=logger.info)
+                t.start()
+            else:
+                t = Timer(text="Particle refinement (mode 2) took: {}", logger=logger.info)
+                t.start()
+
+            # parx_object = Parameters.from_file(new_par_file)
+            merged_stack = "frealign/%s_stack.mrc" % (name.split("_r")[0])
+            frame_refinement = False
+
+            logger.info(f"Running CSPT (mode {mode}) using exposures {use_images_for_refinement_min} to {use_images_for_refinement_max}")
+
+            if not use_frames:
+                if mode != -2 and mode != 7 and mode != 2 and mode != 4:
+                    parameters["csp_UseImagesForRefinementMin"], parameters["csp_UseImagesForRefinementMax"] = 0, -1
+                else:
+                    parameters["csp_UseImagesForRefinementMin"], parameters["csp_UseImagesForRefinementMax"] = csp_refine_min, csp_refine_max
+
+            if mode == 2 and "csp_RandomParticles" in parameters and parameters["csp_RandomParticles"] > 0 and parameters["csp_abinitio"]:
+                parameters["csp_RandomSkipRatio"] = round(max(0.00, 1 - float(parameters["csp_RandomParticles"] / ptlind_list[-1])), 2)
+                logger.info(f"Random skip ratio is {parameters['csp_RandomSkipRatio']} for CSP ab inito")
+
+            project_params.save_parameters(parameters)
+
+            if parameters["csp_GridSearch"]:
+                grid_search = True
+            else:
+                grid_search = False
+
+            arguments = []
+
+            if mode in (0, 3):
+                if "spr" in parameters["data_mode"].lower():
+                    commands, count, movie_list = create_csp_split_commands(
+                        get_csp_command(),
+                        parameter_file,
+                        mode,
+                        cpus,
+                        name,
+                        merged_stack,
+                        ptlind_list,
+                        scanord_list,
+                        frame_list,
+                        parameters,
+                        use_frames,
+                    )
+                else:
+                    commands, count, movie_list = create_csp_split_commands(
+                        get_csp_command(),
+                        parameter_file,
+                        mode,
+                        cpus,
+                        name,
+                        merged_stack,
+                        ptlind_list,
+                        scanord_list,
+                        frame_list,
+                        parameters,
+                        use_frames,
+                    )
+
+            elif mode in (-1, -2, -2.1, 1, 2):
+                commands, count, movie_list = create_csp_split_commands(
+                    get_csp_command(grid_search),
+                    parameter_file,
+                    mode,
+                    cpus,
+                    name,
+                    merged_stack,
+                    ptlind_list,
+                    scanord_list,
+                    frame_list,
+                    parameters, 
+                    use_frames,
+                )
+                if mode < 0:
+                    arguments = []
+            elif mode in (4, 5, 6, 7, 8):
+
+                split_parx_list = prepare_particle_cspt(
+                    name[:-4], parameter_file, alignment_parameters, parameters, grids=grids, use_frames=use_frames
+                )
+                if not split_parx_list:
+                    logger.error("Mode %d stops running." % mode)
+                    continue
+
+                outputs_pattern = "_region????_??????_??????"
+
+                if mode == 5:
+                    if use_frames and parameters["csp_frame_refinement"]: 
+                        frame_refinement = True
+                    mode = 3  # micrograph trans
+
+                elif mode == 6:
+                    mode = 0  # micrograph rot
+
+                elif mode == 7:
+                    mode = 2  # particle trans
+
+                elif mode == 8:
+                    mode = 1  # particle rot
+
+                elif mode == 4:
+                    pass
+
+                commands, count, movie_list = create_csp_split_commands(
+                    get_csp_command(grid_search),
+                    split_parx_list,
+                    mode,
+                    cpus,
+                    name,
+                    merged_stack,
+                    ptlind_list,
+                    scanord_list,
+                    frame_list,
+                    parameters,
+                    use_frames,
+                    cutoff=parameters["csp_RefineProjectionCutoff"]
+                )
+
+            else:
+                message = "Unknown mode" + str(mode)
+                logger.error(message)
+                raise Exception(message)
+
+            if mode in (-2, -2.1):
+                extract_only = True
+            else:
+                extract_only = False
+
+
+            # --- Precompute once (invariant in the loop) ---
+            particle_bin = parameters.get('extract_bin') * parameters.get('data_bin')
+            res_rhref = float(project_params.param(parameters["refine_rhref"], iteration))
+
+            config = Config(
+                params_path=parameter_file,
+                extended_params_path=extended_parameter_file,
+                tilts_path=os.path.join(os.getcwd(),name.split("_r")[0]+".mrc"),
+                volume_path=source,
+                #params_path_out=f"{parameter_file.strip(".cistem")}_output.cistem",
+                #extended_params_path_out=f"{parameter_file.strip(".cistem")}_output_extended.cistem",
+                particle_bin=particle_bin,
+                pixel_size=0.0,
+                box_size=parameters.get('extract_box'),
+                molecular_mass_kda=parameters.get('particle_mw'),
+                outer_mask_a=parameters.get('particle_rad'),
+                res_limit=(parameters["refine_rlref"], res_rhref),
+                # include_unrefined_projections_in_score=False,
+            )
+            config.pixel_size = particle_bin * parameters.get('scope_pixel')
+
+            config_optimize = ConfigOptimize(
+                max_iterations=parameters.get('csp_tomo_coarse_OptimizerMaxIter'),
+                value_threshold=parameters.get('csp_tomo_coarse_OptimizerValueTolerance'),
+                line_max_iterations=parameters.get('csp_tomo_coarse_OptimizerMaxIter'),
+                line_min_interval_width=parameters.get('csp_tomo_coarse_OptimizerStepTolerance'),
+            )
+
+            config_search = ConfigSearch(
+                num_trials=parameters.get('csp_tomo_coarse_NumberOfRandomIterations'),
+                pos_factor=parameters.get('csp_tomo_coarse_PosFactor'),
+                particle_shifts_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographShifts'),
+                particle_psi_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesPsi'),
+                particle_theta_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesTheta'),
+                particle_phi_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesPhi'),
+            )
+
+            config_filters = ConfigFilters(
+                tilts=IndexRange(
+                    min=int(use_images_for_refinement_min),
+                    max=int(use_images_for_refinement_max),
+                ),
+                active=True,
+                occupied=True,
+                regions=None,
+            )
+
+            tilt_series = csp2.TiltSeries(
+                config=config,
+                config_filters=config_filters,
+                config_search=config_search,
+                config_optimize=config_optimize
+            )
+
+            if not (extract_only and current_class > 1):
+                n = len(ptlind_list)
+                function_arguments = []
+                particle_indexes = cistem_star_file.Parameters.from_file(parameter_file).get_data()[:,26]
+                for i in range(n):
+                    params_path_out = f"{parameter_file.strip(".cistem")}_{i:06d}_{i:06d}.cistem"
+                    extended_params_path_out = params_path_out.replace(".cistem", "_extended.cistem")
+                    if len(particle_indexes[particle_indexes == i]) > 0:
+                        function_arguments.append((i,params_path_out,extended_params_path_out))
+
+                # build a joblib pool with threading backend since the global one is not compatible with csp2
+                num_processes = parameters['slurm_tasks']
+                parallel_threads = Parallel(n_jobs=num_processes,backend='threading')
+                with mpi.tqdm_joblib(tqdm(desc="Progress", total=num_processes, miniters=1, file=TQDMLogger(), disable=False)) as progress_bar:
+                    parallel_threads(delayed(tilt_series.refine_particle)(*arg) for arg in function_arguments)
+
+            else:
+                mpi.submit_jobs_to_workers(commands)
+
+            # collate log files
+            for f in sorted(
+                glob.glob("*_csp_*.log")
+            ):
+                with open(f) as log:
+                    lines = log.read()
+                    if len(lines) > 0:
+                        # pretty display
+                        logger.debug("\n" + lines)
+
+                os.remove(f)
+
+            # merge updated parameter files
+            if not extract_only:
+                alignment_parameters = merge_alignment_parameters(parameter_file, mode, outputs_pattern)
+                alignment_parameters.update_particle_score(tind_range=[use_images_for_refinement_min, use_images_for_refinement_max])
+                alignment_parameters.to_binary(output=parameter_file)
+
+            # clean-up intermediate results after merge
+            [
+                os.remove(f)
+                for f in set(glob.glob(f"frealign/maps/{name}{outputs_pattern}*.cistem") 
+                + glob.glob(f"frealign/maps/*region*.cistem"))
+            ]
+
+            # regularize particle trajectories if we're doing particle frame refinement
+            if frame_refinement and not only_evaluate:
+
+                if parameters["csp_rotreg"] or parameters["csp_transreg"]:
+                    
+                    fit.regularize(filename=name.split("_r")[0], 
+                                   prev_alignment_parameters=prev_alignment_parameters, 
+                                   alignment_parameters=alignment_parameters, 
+                                   parameters=parameters)
+                    # NOTE: regularize() function updates the shifts in "alignment_parameters", so we just need to write a new file so that csp can read it
+                    alignment_parameters.to_binary(output=parameter_file)
+
+                    csp_modes.append(5)
+                    parameters["csp_UseImagesForRefinementMin"] = int(max(scanord_list)) + 1
+                    parameters["csp_UseImagesForRefinementMax"] = int(max(scanord_list)) + 1
+                    only_evaluate = True 
+
+                    project_params.save_parameters(parameters)
+
+            elif only_evaluate:
+                parameters["csp_UseImagesForRefinementMin"], parameters["csp_UseImagesForRefinementMax"] = csp_refine_min, csp_refine_max
+                project_params.save_parameters(parameters)
+                only_evaluate = False
+            
+            t.stop()
+
+            num_projections = alignment_parameters.get_num_rows()
+            num_particles = alignment_parameters.get_extended_data().get_num_tilts()
+            num_tilts = alignment_parameters.get_extended_data().get_num_tilts()
+            
+            assert (starting_num_projections == num_projections), f"Number of projections (in {parameter_file}) before and after refinement differ: {starting_num_projections} != {num_projections}"
+            assert (starting_num_particles == num_particles), f"Number of particles (in {extended_parameter_file}) before and after refinement differ: {starting_num_particles} != {num_particles}"
+            assert (starting_num_tilts == num_tilts), f"Number of tilts (in {extended_parameter_file}) before and after refinement differ: {starting_num_tilts} != {num_tilts}"
+            
+    return Path().cwd() / parameter_file
+
 
 def csp_run_spa_refinement(
     parxfile,
@@ -1624,9 +2044,13 @@ def csp_refinement(
         parameter_file = Path().cwd() / "frealign" / "maps" / f"{new_name}.cistem"
 
         # execute refinement
+        if mp.get("csp_version", "1") == "2":
+            refinement_function = csp2_run_refinement
+        else:
+            refinement_function = csp_run_refinement
         if is_tomo:
 
-            parameter_file = csp_run_refinement(
+            parameter_file = refinement_function(
                 allparxs[class_index],
                 mp,
                 dataset,
@@ -1641,7 +2065,7 @@ def csp_refinement(
 
         elif use_frames or mp["csp_refine_ctf"]: # run csp for only refine ctf or frame refinement 
 
-            parameter_file = csp_run_refinement(
+            parameter_file = refinement_function(
                 allparxs[class_index],
                 mp,
                 dataset,

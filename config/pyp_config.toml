@@ -6496,6 +6496,23 @@ type = "int"
 default = 0
 hidden = [ 'spr_coarse_refine', 'spr_flexible_refine', "spr_class_refine", 'spr_map_clean' ]
 
+[tabs.csp.version]
+name = "CSPT version"
+description = "Select the CSPT version to use"
+type = "enum"
+enum = { 1="1", 2="2" }
+default = "1"
+hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
+advanced = true
+
+[tabs.csp.PosFactor]
+name = "Translational particle searches per rotation"
+description = "The number of times to search translation spaces, relative to rotational search spaces"
+type = "int"
+default = 1
+condition = { arg="version", value="2" }
+advanced = true
+
 [tabs.csp.NumberOfRandomIterations]
 name = "Optimizer exhaustive search points"
 description = "Number of points to evaluate during reference-based exhaustive search"
@@ -7028,6 +7045,23 @@ type = "float"
 default = 20.0
 condition = { arg="refine_particles", value=true }
 
+[tabs.csp_tomo_movie_after.version]
+name = "CSPT version"
+description = "Select the CSPT version to use"
+type = "enum"
+enum = { 1="1", 2="2" }
+default = "1"
+hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
+advanced = true
+
+[tabs.csp_tomo_movie_after.PosFactor]
+name = "Translational particle searches per rotation"
+description = "The number of times to search translation spaces, relative to rotational search spaces"
+type = "int"
+default = 1
+condition = { arg="version", value="2" }
+advanced = true
+
 [tabs.csp_tomo_movie_after.NumberOfRandomIterations]
 name = "Optimizer exhaustive search points"
 description = "Number of radnom points to evaluate during search"
@@ -7465,6 +7499,22 @@ name = "Number of regions"
 description = "Sub-divide tomograms into regions along x,y,z (1,1,1=single region)"
 type = "str"
 default = "1,1,1"
+
+[tabs.csp_tomo_coarse.version]
+name = "CSPT version"
+description = "Select the CSPT version to use"
+type = "enum"
+enum = { 1="1", 2="2" }
+default = "1"
+advanced = true
+
+[tabs.csp_tomo_coarse.PosFactor]
+name = "Translational particle searches per rotation"
+description = "The number of times to search translation spaces, relative to rotational search spaces"
+type = "int"
+default = 1
+condition = { arg="version", value="2" }
+advanced = true
 
 [tabs.csp_tomo_coarse.NumberOfRandomIterations]
 name = "Optimizer exhaustive search points"
