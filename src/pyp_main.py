@@ -2246,19 +2246,19 @@ def get_input_micrograph(current_path, filename, parameters):
 
     # we can't really deal with dm4's properly, so we just convert to mrc and continue on (not the most efficient, but it works)
     if extension.lower() == ".dm4":
-        stem = Path(filename).stem
+        stem = Path(filename).name
         local_run.run_shell_command(f"{get_imod_path()}/bin/newstack -quiet '{stem}{extension}' '{stem}.mrc'; rm -f '{stem}{extension}'")
         os.remove(stem+extension)
         extension = ".mrc"
         raw_name = stem + extension
 
     elif extension.lower() == ".eer":
-        stem = Path(filename).stem
+        stem = Path(filename).name
         from pyp.preprocess.core import adjust_eer_frames
         parameters["movie_eer_frames"] = adjust_eer_frames(get_image_dimensions(stem+extension)[2], parameters)
         command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} '{stem}{extension}' '{stem}.mrc'"
-        os.remove(stem+extension)
         local_run.run_shell_command(command)
+        os.remove(stem+extension)
         extension = ".mrc"
         raw_name = stem + extension
 
