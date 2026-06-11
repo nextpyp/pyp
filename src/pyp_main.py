@@ -7889,17 +7889,17 @@ EOF
                         if parameters["data_mode"] == "tomo" and parameters["micromon_block"] == "tomo-fulltilt-eval":
                             next_files = [ f for f in glob.glob(os.path.join("next", "*.next")) if "virion_thresholds.next" not in f ]
                             prompts = np.array([])
+                            if os.path.exists('train'):
+                                [os.remove(f) for f in glob.glob(os.path.join("train", "*_prompts.npy"))]
+                            else:
+                                os.makedirs('train',exist_ok=True)
                             for next_file in next_files:
                                 coordinates = np.loadtxt(next_file,ndmin=2,dtype='float') / parameters.get('tomo_rec_binning')
                                 if coordinates.size > 0:
-                                    if prompts.size > 0:
-                                        prompts = np.vstack((prompts, coordinates[:,:3]))
-                                    else:
-                                        prompts = coordinates[:,:3]
+                                    prompts = coordinates[:,:3]
                                 os.remove(next_file)
-                            if prompts.size > 0:
-                                os.makedirs('train',exist_ok=True)
-                                np.save('train/prompts.npy',prompts)
+                                np.save(f'train/{Path(next_file).stem}_prompts.npy',prompts)
+                            if len(glob.glob(os.path.join("train", "*_prompts.npy"))) > 0:
                                 parameters["tomo_pick_method"] == "pyp-eval"
                                 parameters["tomo_spk_rad"] = parameters["tomo_pick_rad"] = parameters["detect_fulltilt_rad"]
 
