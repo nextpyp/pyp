@@ -43,7 +43,7 @@ forwarded_tabs = [ "data", "scope", "gain" ]
 [blocks.spr_class_refine]
 name = "SPA Coarse Refinement"
 description = "2D classification (relion)"
-tabs = [ "extract", "relion_classify_general", "relion_classify_optimize", "slurm" ]
+tabs = [ "extract", "relion_classify_general", "relion_classify_optimize", "relion_classify_filament_selection", "slurm" ]
 
 [blocks.spr_coarse_refine]
 name = "SPA Coarse Refinement"
