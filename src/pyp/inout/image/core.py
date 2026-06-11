@@ -171,7 +171,7 @@ def mergeRelionFiles(inputlist, filename):
     mrc.merge(stacklist, filename)
 
 
-def get_gain_reference(parameters, x, y):
+def get_gain_reference(parameters, x, y, micrograph=None, project_dir=None, source_file=None):
 
     """
     # look for gain reference in directory where links to raw data point to
@@ -184,14 +184,33 @@ def get_gain_reference(parameters, x, y):
     gain_reference_file = None
     gain_reference = numpy.ones([y, x])
 
-    if (
-        "gain_reference" in parameters.keys()
-        and parameters["gain_reference"] is not None
-        and len(project_params.resolve_path(parameters["gain_reference"])) > 0
-    ):
-        gain_file = project_params.resolve_path(parameters["gain_reference"])
-        if os.path.isfile(gain_file):
-            gain_reference_file = gain_file
+    gain_file = None
+    if micrograph:
+        gain_file = project_params.gain_reference_for_micrograph(
+            micrograph, parameters, project_dir
+        )
+    if not gain_file and source_file:
+        gain_file = project_params.gain_reference_for_source_file(
+            source_file, parameters, project_dir,
+        )
+    elif not gain_file and parameters.get("gain_reference") and not project_params.has_multiple_data_sources(parameters):
+        gain_file = project_params.primary_gain_reference(parameters["gain_reference"])
+    if gain_file and not os.path.isfile(gain_file):
+        gain_list = project_params.gain_reference_list_for_data_paths(parameters)
+        resolved = project_params.resolve_gain_path_from_map(
+            gain_file, project_dir, gain_list,
+        )
+        if resolved and os.path.isfile(resolved):
+            gain_file = resolved
+        else:
+            try:
+                real = os.path.realpath(gain_file)
+                if os.path.isfile(real):
+                    gain_file = real
+            except OSError:
+                pass
+    if gain_file and os.path.isfile(gain_file):
+        gain_reference_file = gain_file
 
     # turn off function to automatically search for gain reference
     if False and gain_reference_file is None:
@@ -642,7 +661,14 @@ def readDMfileandsave(filename, parameters=0, binning=1):
     [x, y, z, headersize, dt] = dm.get_image_info()
 
     # retrieve gain reference
-    gain_reference, gain_reference_file = get_gain_reference(parameters, x, y)
+    project_dir = project_params.resolve_project_dir()
+    gain_reference, gain_reference_file = get_gain_reference(
+        parameters, x, y,
+        micrograph=Path(filename).stem, project_dir=project_dir,
+        source_file=project_params.resolve_tilt_series_source_path(
+            Path(filename).stem, project_dir, [filename],
+        ),
+    )
 
     # support for separate files for each frame
     if os.path.splitext(filename)[0][-5:] == "-0001":
@@ -973,7 +999,9 @@ def readMoviefileandsave(filename, parameters, binning, gain_reference_file=None
     if gain_reference_file == "gain.mrc":
         gain_reference = mrc.read("gain.mrc")
     else:
-        gain_reference, gain_reference_file = get_gain_reference(parameters, x, y)
+        gain_reference, gain_reference_file = get_gain_reference(
+            parameters, x, y, micrograph=Path(filename).stem
+        )
 
     from pyp import preprocess
 

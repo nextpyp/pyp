@@ -730,8 +730,14 @@ def generate_half_micrographs( frame_name, parameters):
     # generate gain reference
     dims = get_image_dimensions(raw_image)
     from pyp.inout.image.core import get_gain_reference
+    project_dir = project_params.resolve_project_dir()
+    series_stem = Path(raw_image).stem
     _, gain_reference_file = get_gain_reference(
         parameters, dims[0], dims[1],
+        micrograph=series_stem, project_dir=project_dir,
+        source_file=project_params.resolve_tilt_series_source_path(
+            series_stem, project_dir, [raw_image],
+        ),
     )
 
     if gain_reference_file is not None:

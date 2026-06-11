@@ -1292,7 +1292,7 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         logger.info("Doing NN-based picking")
 
         if "detect_nn3d_ref" in parameters and parameters.get("detect_nn3d_ref") == "auto":
-            training_folder = sorted(glob.glob( os.path.join( project_params.resolve_path(parameters.get("data_parent")), "train/*/" )))[-1]
+            training_folder = sorted(glob.glob( os.path.join( project_params.primary_data_parent(parameters.get("data_parent")), "train/*/" )))[-1]
             model = sorted(glob.glob( os.path.join(training_folder, "*.pth" )))[-1]
             parameters["detect_nn3d_ref"] = model
 

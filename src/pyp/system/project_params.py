@@ -212,51 +212,1052 @@ def resolve_path(parameter):
         return str(eval(parameter))
 
 
+def resolve_path_list(parameter):
+    """Resolve a comma-separated path parameter into a list of paths."""
+    if not parameter:
+        return []
+    if isinstance(parameter, (list, tuple)):
+        return [str(resolve_path(part)).strip() for part in parameter if str(part).strip()]
+    resolved = str(resolve_path(parameter))
+    if resolved.startswith("[") and resolved.endswith("]"):
+        import ast
+        try:
+            parsed = ast.literal_eval(resolved)
+            if isinstance(parsed, (list, tuple)):
+                return [str(resolve_path(part)).strip() for part in parsed if str(part).strip()]
+        except (SyntaxError, ValueError):
+            pass
+    return [part.strip() for part in resolved.split(",") if part.strip()]
+
+
+def data_parent_parameter(parameters, parent_parameters=None):
+    """Return data_parent, preferring explicit CLI or params-file input over inherited config."""
+    for source in (parent_parameters, parameters):
+        if not source:
+            continue
+        value = source.get("data_parent")
+        if value not in (None, ".", ""):
+            return value
+    return None
+
+
+def primary_data_parent(parameter):
+    """Return the first path from a comma-separated data_parent value."""
+    parts = resolve_path_list(parameter)
+    return parts[0] if parts else None
+
+
+def primary_data_path(parameter):
+    """Return the first path from a comma-separated data_path value."""
+    parts = resolve_path_list(parameter)
+    return parts[0] if parts else None
+
+
+def resolve_data_path(parameter):
+    """Resolve the primary (first) path from a comma-separated data_path value."""
+    primary = primary_data_path(parameter)
+    if primary:
+        return resolve_path(primary)
+    return resolve_path(parameter)
+
+
+def is_recursive_data_path_pattern(pattern):
+    """True when a data_path entry uses ** for recursive glob matching."""
+    return "**" in str(pattern)
+
+
+def glob_data_paths(parameter, parameters=None):
+    """Glob files matching each comma-separated data_path pattern."""
+    files = []
+    seen = set()
+    for part in resolve_path_list(parameter):
+        for match in iter_data_path_file_matches(part):
+            if match not in seen:
+                seen.add(match)
+                files.append(match)
+    return files
+
+
+def glob_data_path_mdoc(parameter):
+    """Glob mdoc files matching each comma-separated data_path_mdoc pattern."""
+    files = []
+    seen = set()
+    for part in resolve_path_list(parameter):
+        for match in sorted(glob.glob(resolve_path(part))):
+            if match not in seen:
+                seen.add(match)
+                files.append(match)
+    return files
+
+
+def primary_data_path_mdoc(parameter):
+    """Return the first path from a comma-separated data_path_mdoc value."""
+    parts = resolve_path_list(parameter)
+    return parts[0] if parts else None
+
+
+def resolve_gain_reference_list(parameter):
+    """Resolve a comma-separated gain_reference parameter into a list of paths."""
+    return resolve_path_list(parameter)
+
+
+def normalize_gain_path(path):
+    """Return an absolute path to an on-disk gain reference file."""
+    if not path:
+        return None
+    resolved = resolve_path(path)
+    if not resolved:
+        return None
+    return os.path.abspath(resolved)
+
+
+def primary_gain_reference(parameter):
+    """Return the first absolute gain reference path from parameters."""
+    for path in resolve_gain_reference_list(parameter or ""):
+        normalized = normalize_gain_path(path)
+        if normalized:
+            return normalized
+    return None
+
+
+def gain_references_filename(data_set):
+    return f"{data_set}.gain_references"
+
+
+def gain_source_stems_filename(data_set):
+    return f"{data_set}.gain_source_stems"
+
+
+def load_gain_source_stems(data_set, project_dir=None):
+    """Load source index -> set of micrograph stems recorded at link time."""
+    path = Path(resolve_project_dir(project_dir)) / gain_source_stems_filename(data_set)
+    stems_by_source = {}
+    if not path.is_file():
+        return stems_by_source
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t", 1)
+        if len(parts) != 2:
+            continue
+        try:
+            idx = int(parts[0].strip())
+        except ValueError:
+            continue
+        stems_by_source.setdefault(idx, set()).add(parts[1].strip())
+    return stems_by_source
+
+
+def save_gain_source_stems(data_set, stems_by_source, project_dir=None):
+    path = Path(resolve_project_dir(project_dir)) / gain_source_stems_filename(data_set)
+    lines = []
+    for idx in sorted(stems_by_source):
+        for stem in sorted(stems_by_source[idx]):
+            if stem:
+                lines.append(f"{idx}\t{stem}")
+    path.write_text("\n".join(lines) + ("\n" if lines else ""))
+
+
+def record_source_stems_for_raw_names(names, path_idx, stems_by_source):
+    """Remember which data_path index each linked raw/ file came from."""
+    stems_by_source.setdefault(path_idx, set())
+    for name in names:
+        if "gain" in name.lower():
+            continue
+        stems_by_source[path_idx].add(micrograph_stem_from_raw_name(name))
+
+
+def build_gain_source_stems_from_raw(parameters, project_dir=None, source_roots=None):
+    """Infer source index per micrograph stem from raw/ symlinks (for older projects)."""
+    stems_by_source = {}
+    raw_dest = Path(resolve_project_dir(project_dir)) / "raw"
+    if not raw_dest.is_dir():
+        return stems_by_source
+    roots = source_roots or data_source_path_list(parameters)
+    for name in os.listdir(raw_dest):
+        if "gain" in name.lower():
+            continue
+        stem = micrograph_stem_from_raw_name(name)
+        idx = source_index_for_raw_stem(stem, parameters, project_dir)
+        if idx is None and roots:
+            raw_file = raw_dest / name
+            if raw_file.is_symlink() or raw_file.exists():
+                target = os.path.realpath(str(raw_file))
+                idx = source_index_for_file(target, roots)
+        if idx is not None:
+            stems_by_source.setdefault(idx, set()).add(stem)
+    return stems_by_source
+
+
+def remap_gain_source_stems(data_set, stem_map, project_dir=None):
+    if not stem_map:
+        return
+    stems_by_source = load_gain_source_stems(data_set, project_dir)
+    if not stems_by_source:
+        return
+    remapped = {}
+    for idx, stems in stems_by_source.items():
+        remapped[idx] = set()
+        for stem in stems:
+            new_stem = stem
+            for src_stem, dest_stem in sorted(stem_map.items(), key=lambda x: -len(x[0])):
+                if stem == src_stem or stem.startswith(src_stem + "_"):
+                    remainder = stem[len(src_stem):]
+                    new_stem = dest_stem + remainder
+                    break
+            remapped[idx].add(new_stem)
+    save_gain_source_stems(data_set, remapped, project_dir)
+
+
+def resolve_project_dir(project_dir=None):
+    """Project directory (not per-movie scratch), from argument or project_folder.txt."""
+    if project_dir is not None:
+        return str(project_dir)
+    stamp = Path("project_folder.txt")
+    if stamp.is_file():
+        return stamp.read_text().strip()
+    return os.getcwd()
+
+
+def load_gain_reference_map(data_set, project_dir=None):
+    """Load micrograph stem -> gain reference path from the project map file."""
+    path = Path(resolve_project_dir(project_dir)) / gain_references_filename(data_set)
+    mapping = {}
+    if not path.is_file():
+        return mapping
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t", 1)
+        if len(parts) == 2:
+            mapping[parts[0].strip()] = parts[1].strip()
+    return mapping
+
+
+def save_gain_reference_map(data_set, mapping, project_dir=None):
+    path = Path(resolve_project_dir(project_dir)) / gain_references_filename(data_set)
+    lines = [f"{stem}\t{gain_path}" for stem, gain_path in sorted(mapping.items()) if stem and gain_path]
+    path.write_text("\n".join(lines) + ("\n" if lines else ""))
+
+
+def has_multiple_data_sources(parameters):
+    """True when data_path or data_parent lists more than one comma-separated source."""
+    if len(resolve_path_list(parameters.get("data_path") or "")) > 1:
+        return True
+    return len(resolve_path_list(parameters.get("data_parent") or "")) > 1
+
+
+def load_parent_micrograph_list_entries(data_parent_parameter, extensions=(".micrographs", ".films")):
+    """Merge tilt-series names from parent pkl/*.pkl files or .micrographs/.films lists."""
+    merged = []
+    seen = set()
+    for parent_root in resolve_path_list(data_parent_parameter or ""):
+        pkl_dir = Path(parent_root) / "pkl"
+        if pkl_dir.is_dir():
+            for path in sorted(pkl_dir.glob("*.pkl")):
+                if path.is_file() and path.stem not in seen:
+                    merged.append(path.stem)
+                    seen.add(path.stem)
+    if merged:
+        return merged
+
+    for parent_root in resolve_path_list(data_parent_parameter or ""):
+        for ext in extensions:
+            parent_params = load_parameters(parent_root)
+            candidates = []
+            if parent_params and parent_params.get("data_set"):
+                candidates.append(
+                    os.path.join(parent_root, parent_params["data_set"] + ext),
+                )
+            candidates.append(os.path.join(parent_root, Path(parent_root).name + ext))
+            source = next((path for path in candidates if os.path.isfile(path)), None)
+            if source is None:
+                matches = sorted(glob.glob(os.path.join(parent_root, "*" + ext)))
+                source = matches[0] if len(matches) == 1 else None
+            if not source:
+                continue
+            with open(source) as handle:
+                for line in handle:
+                    name = line.strip()
+                    if name and name not in seen:
+                        merged.append(name)
+                        seen.add(name)
+    return merged
+
+
+def data_source_path_list(parameters):
+    """Path list used to match micrographs to sources (data_path, else multi data_parent)."""
+    data_paths = resolve_path_list(parameters.get("data_path") or "")
+    if len(data_paths) > 1:
+        return data_paths
+    parent_paths = resolve_path_list(parameters.get("data_parent") or "")
+    if len(parent_paths) > 1:
+        return parent_paths
+    return data_paths
+
+
+def gain_reference_list_for_data_paths(parameters):
+    """Return one absolute gain path (or None) per data source (data_path or data_parent)."""
+    data_paths = data_source_path_list(parameters)
+    raw_gain_paths = resolve_gain_reference_list(parameters.get("gain_reference") or "")
+    if not raw_gain_paths:
+        return []
+    normalized = [normalize_gain_path(path) for path in raw_gain_paths]
+    if len(data_paths) <= 1:
+        return [path for path in normalized if path]
+    if len(raw_gain_paths) == len(data_paths):
+        return normalized
+    if len(raw_gain_paths) < len(data_paths):
+        return normalized + [None] * (len(data_paths) - len(raw_gain_paths))
+    raise Exception(
+        f"gain_reference has {len(raw_gain_paths)} path(s) but there are {len(data_paths)} data source(s); "
+        "provide at most one comma-separated gain reference per source."
+    )
+
+
+def iter_data_path_file_matches(pattern, parameters=None):
+    """Yield data files for a data_path entry (glob pattern, file path, or project directory)."""
+    pattern = str(pattern).strip()
+    if not pattern:
+        return
+    if any(ch in pattern for ch in ("*", "?", "[")):
+        resolved = resolve_path(pattern)
+        for match in sorted(glob.glob(resolved, recursive=is_recursive_data_path_pattern(pattern))):
+            if os.path.isfile(match):
+                yield match
+        return
+    path = Path(resolve_path(pattern))
+    if path.is_file():
+        yield str(path)
+        return
+    if path.is_dir():
+        for sub in ("raw/*.*", "raw/*", "*.*", "*"):
+            matches = glob.glob(str(path / sub))
+            if matches:
+                for match in matches:
+                    if os.path.isfile(match):
+                        yield match
+                return
+        return
+    for match in glob.glob(pattern):
+        if os.path.isfile(match):
+            yield match
+
+
+def micrograph_in_data_path_source(stem, pattern):
+    """True if micrograph stem matches files from a data_path glob pattern."""
+    for match in iter_data_path_file_matches(pattern):
+        src_stem = micrograph_stem_from_raw_name(os.path.basename(match))
+        if stem == src_stem or stem.startswith(src_stem + "_"):
+            return True
+    return False
+
+
+def data_path_root(pattern):
+    """Directory or project root associated with a data_path entry (glob or folder)."""
+    pattern = str(pattern).strip()
+    if is_recursive_data_path_pattern(pattern):
+        prefix = pattern.split("**", 1)[0].rstrip("/")
+        return Path(resolve_path(prefix)).resolve()
+    path = Path(pattern)
+    if any(ch in pattern for ch in ("*", "?", "[")):
+        return path.parent.resolve()
+    if path.is_dir():
+        return path.resolve()
+    return path.parent.resolve()
+
+
+def source_index_for_file(target, patterns, allow_root_match=True, parameters=None):
+    """Find which data_path list index produced a given source file."""
+    target = os.path.realpath(target)
+    for idx, pattern in enumerate(patterns):
+        if not pattern:
+            continue
+        for match in iter_data_path_file_matches(pattern, parameters):
+            if os.path.realpath(match) == target:
+                return idx
+    if not allow_root_match:
+        return None
+    best_idx = None
+    best_root_len = -1
+    for idx, pattern in enumerate(patterns):
+        if not pattern:
+            continue
+        root = data_path_root(pattern)
+        try:
+            Path(target).relative_to(root)
+        except ValueError:
+            continue
+        root_len = len(str(root))
+        if root_len > best_root_len:
+            best_root_len = root_len
+            best_idx = idx
+    return best_idx
+
+
+def source_index_for_roots(target, roots):
+    """Find which project root contains a given source file."""
+    return source_index_for_file(target, roots)
+
+
+def assign_gain_reference_for_raw_names(names, path_idx, gain_list, mapping):
+    """Record absolute gain reference paths for micrograph stems linked at path_idx."""
+    if path_idx >= len(gain_list) or not gain_list[path_idx]:
+        return
+    gain_path = gain_list[path_idx]
+    for name in names:
+        if "gain" in name.lower():
+            continue
+        mapping[micrograph_stem_from_raw_name(name)] = gain_path
+
+
+def primary_configured_gain(gain_list):
+    """First non-empty gain path from a per-source gain list."""
+    for path in gain_list or []:
+        if path:
+            return path
+    return None
+
+
+def recorded_source_index_for_stem(stem, stems_by_source):
+    """Source index from link-time tags (non-zero sources checked before source 0)."""
+    if not stems_by_source:
+        return None
+    for idx in sorted(stems_by_source.keys()):
+        if idx == 0:
+            continue
+        if stem in stems_by_source[idx]:
+            return idx
+    if 0 in stems_by_source and stem in stems_by_source[0]:
+        return 0
+    return None
+
+
+def is_stem_on_secondary_source(stem, stems_by_source):
+    """True if link-time tags place this micrograph on data_path index > 0."""
+    for idx in stems_by_source:
+        if idx > 0 and stem in stems_by_source[idx]:
+            return True
+    return False
+
+
+def gain_path_from_recorded_source(stem, gain_list, stems_by_source):
+    """
+    Return (gain_path, authoritative) using link-time source tags only.
+    authoritative True + path None means this source has no gain by design.
+    """
+    idx = recorded_source_index_for_stem(stem, stems_by_source)
+    if idx is None:
+        return None, False
+    if idx > 0:
+        if idx >= len(gain_list) or not gain_list[idx]:
+            return None, True
+        path = normalize_gain_path(gain_list[idx])
+        if path and os.path.isfile(path):
+            return path, True
+        return None, True
+    if gain_list and gain_list[0]:
+        path = normalize_gain_path(gain_list[0])
+        if path and os.path.isfile(path):
+            return path, True
+        return None, False
+    return None, True
+
+
+def stem_allowed_gain_from_map(stem, gain_list, stems_by_source, mapped_path):
+    """False when a cached map entry would apply the wrong source's gain."""
+    if not stems_by_source:
+        return True
+    if is_stem_on_secondary_source(stem, stems_by_source):
+        idx = recorded_source_index_for_stem(stem, stems_by_source)
+        if idx is None or idx >= len(gain_list) or not gain_list[idx]:
+            return False
+        return normalize_gain_path(mapped_path) == normalize_gain_path(gain_list[idx])
+    if 0 in stems_by_source and stem in stems_by_source[0]:
+        if gain_list and gain_list[0]:
+            return normalize_gain_path(mapped_path) == normalize_gain_path(gain_list[0])
+    return False
+
+
+def gain_path_for_source_index(idx, gain_list):
+    if idx is None or idx >= len(gain_list) or not gain_list[idx]:
+        return None
+    path = normalize_gain_path(gain_list[idx])
+    if path and os.path.isfile(path):
+        return path
+    return None
+
+
+def data_path_index_for_micrograph(stem, parameters, project_dir=None):
+    """Return the data source list index for a micrograph stem (from globs, not raw/)."""
+    data_paths = data_source_path_list(parameters)
+    if not data_paths:
+        return None
+    project_root = resolve_project_dir(project_dir)
+
+    best_idx = None
+    best_prefix_len = -1
+    for idx, pattern in enumerate(data_paths):
+        for match in iter_data_path_file_matches(pattern, parameters):
+            src_stem = micrograph_stem_from_raw_name(os.path.basename(match))
+            if stem == src_stem:
+                return idx
+            if stem.startswith(src_stem + "_") and len(src_stem) > best_prefix_len:
+                best_prefix_len = len(src_stem)
+                best_idx = idx
+
+    raw_dest = Path(project_root) / "raw"
+    if raw_dest.is_dir():
+        for name in os.listdir(raw_dest):
+            if micrograph_stem_from_raw_name(name) != stem:
+                continue
+            raw_file = raw_dest / name
+            if not (raw_file.is_symlink() or raw_file.exists()):
+                continue
+            target = os.path.realpath(str(raw_file))
+            idx = source_index_for_file(
+                target, data_paths, allow_root_match=len(data_paths) <= 1,
+                parameters=parameters,
+            )
+            if idx is not None:
+                return idx
+    return best_idx
+
+
+def build_gain_map_from_data_path_patterns(parameters, project_dir=None):
+    """Map micrograph stems to absolute gain paths using data_path globs and parameters."""
+    mapping = {}
+    gain_list = gain_reference_list_for_data_paths(parameters)
+    data_paths = data_source_path_list(parameters)
+    if not data_paths:
+        return mapping
+
+    stems = set()
+    raw_dest = Path(resolve_project_dir(project_dir)) / "raw"
+    if raw_dest.is_dir():
+        stems.update(
+            micrograph_stem_from_raw_name(name)
+            for name in os.listdir(raw_dest)
+            if "gain" not in name.lower()
+        )
+    micrographs_file = Path(resolve_project_dir(project_dir)) / f"{parameters.get('data_set', '')}.micrographs"
+    if parameters.get("data_set") and micrographs_file.is_file():
+        stems.update(line.strip() for line in micrographs_file.read_text().splitlines() if line.strip())
+
+    stems_by_source = {}
+    if has_multiple_data_sources(parameters) and parameters.get("data_set"):
+        stems_by_source = load_gain_source_stems(
+            parameters["data_set"], project_dir,
+        )
+    for stem in stems:
+        idx = _gain_source_index_for_stem(
+            stem, parameters, project_dir, stems_by_source,
+        )
+        if idx is not None and idx < len(gain_list) and gain_list[idx]:
+            mapping[stem] = gain_list[idx]
+    return mapping
+
+
+def _gain_source_index_for_stem(stem, parameters, project_dir, stems_by_source):
+    """Resolve which data source index should supply gain (tags first, then raw/ symlinks)."""
+    if stems_by_source:
+        recorded = recorded_source_index_for_stem(stem, stems_by_source)
+        if recorded is not None:
+            return recorded
+    idx = source_index_for_raw_stem(stem, parameters, project_dir)
+    if idx is None:
+        idx = data_path_index_for_micrograph(stem, parameters, project_dir)
+    return idx
+
+
+def source_index_for_raw_stem(stem, parameters, project_dir=None):
+    """Find which data source index a linked raw/ micrograph came from."""
+    raw_dest = Path(resolve_project_dir(project_dir)) / "raw"
+    if not raw_dest.is_dir():
+        return None
+    data_path_parts = data_source_path_list(parameters)
+    for name in os.listdir(raw_dest):
+        if micrograph_stem_from_raw_name(name) != stem:
+            continue
+        raw_file = raw_dest / name
+        if not (raw_file.is_symlink() or raw_file.exists()):
+            continue
+        target = os.path.realpath(str(raw_file))
+        if data_path_parts:
+            strict = len(data_path_parts) > 1
+            idx = source_index_for_file(
+                target, data_path_parts, allow_root_match=not strict,
+                parameters=parameters,
+            )
+            if idx is not None:
+                return idx
+            if not strict:
+                idx = source_index_for_roots(target, data_path_parts)
+                if idx is not None:
+                    return idx
+    return None
+
+
+def micrograph_stem_from_raw_name(name):
+    return os.path.splitext(name.replace(".tar", ""))[0]
+
+
+def dataset_name_for_gain_map(parameters, project_dir=None):
+    """Dataset key used for ``{name}.gain_references``."""
+    for key in ("data_set", "stream_session_name", "refine_dataset"):
+        value = parameters.get(key)
+        if value:
+            return value
+    return Path(resolve_project_dir(project_dir)).name
+
+
+def micrograph_stems_for_lookup(name):
+    """Candidate map keys for a micrograph name."""
+    stems = []
+    for candidate in (name, Path(name).stem, micrograph_stem_from_raw_name(name)):
+        if candidate and candidate not in stems:
+            stems.append(candidate)
+    return stems
+
+
+def resolve_gain_path_from_map(mapped_path, project_dir=None, gain_list=None):
+    """Resolve a gain path stored in the map to an on-disk absolute path."""
+    if not mapped_path or not str(mapped_path).strip():
+        return None
+    raw = str(mapped_path).strip()
+    project_root = resolve_project_dir(project_dir)
+    candidates = [raw]
+    norm = normalize_gain_path(raw)
+    if norm and norm not in candidates:
+        candidates.append(norm)
+    if not os.path.isabs(raw):
+        rel = str(Path(project_root) / raw)
+        if rel not in candidates:
+            candidates.append(rel)
+    basename = os.path.basename(raw)
+    for path in gain_list or []:
+        if path and os.path.basename(path) == basename and path not in candidates:
+            candidates.append(path)
+    seen = set()
+    for path in candidates:
+        if not path or path in seen:
+            continue
+        seen.add(path)
+        try:
+            if os.path.isfile(path):
+                return os.path.abspath(path)
+            real = os.path.realpath(path)
+            seen.add(real)
+            if os.path.isfile(real):
+                return real
+        except OSError:
+            continue
+    return norm or raw
+
+
+def load_gain_reference_map_for_project(parameters, project_dir=None):
+    """Load the gain map, trying several dataset keys and a single-file fallback."""
+    project_root = resolve_project_dir(project_dir)
+    tried = set()
+    for data_set in (
+        dataset_name_for_gain_map(parameters, project_root),
+        parameters.get("data_set"),
+        parameters.get("stream_session_name"),
+        Path(project_root).name,
+    ):
+        if not data_set or data_set in tried:
+            continue
+        tried.add(data_set)
+        mapping = load_gain_reference_map(data_set, project_root)
+        if mapping:
+            return mapping, data_set
+    matches = sorted(Path(project_root).glob("*.gain_references"))
+    if len(matches) == 1:
+        mapping = {}
+        for line in matches[0].read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t", 1)
+            if len(parts) == 2:
+                mapping[parts[0].strip()] = parts[1].strip()
+        if mapping:
+            return mapping, matches[0].name.replace(".gain_references", "")
+    return {}, dataset_name_for_gain_map(parameters, project_root)
+
+
+def lookup_gain_path_in_mapping(name, mapping, project_dir=None, gain_list=None):
+    """Return resolved gain path when any stem alias for ``name`` is in ``mapping``."""
+    for stem in micrograph_stems_for_lookup(name):
+        if stem in mapping:
+            return resolve_gain_path_from_map(mapping[stem], project_dir, gain_list)
+    return None
+
+
+def gain_reference_for_source_file(file_path, parameters, project_dir=None):
+    """Resolve gain reference for a concrete on-disk data file.
+
+    Used by pypgain and other paths that read movies directly from ``data_path``
+    rather than through ``raw/`` symlinks. The map is consulted first; otherwise
+    the file is matched to its ``data_path`` source index.
+    """
+    if not file_path:
+        return None
+    project_root = resolve_project_dir(project_dir)
+    stem = micrograph_stem_from_raw_name(os.path.basename(file_path))
+    gain_list = gain_reference_list_for_data_paths(parameters)
+    multi_source = has_multiple_data_sources(parameters)
+
+    mapping, data_set = load_gain_reference_map_for_project(parameters, project_root)
+    if not mapping and multi_source and data_set:
+        mapping = build_gain_reference_map_from_raw(
+            parameters, project_dir=project_root,
+        )
+        if mapping:
+            save_gain_reference_map(data_set, mapping, project_root)
+
+    mapped_path = lookup_gain_path_in_mapping(stem, mapping, project_root, gain_list)
+    if mapped_path:
+        return mapped_path
+
+    data_paths = data_source_path_list(parameters)
+    if data_paths and gain_list:
+        idx = source_index_for_file(
+            file_path, data_paths,
+            allow_root_match=len(data_paths) <= 1,
+            parameters=parameters,
+        )
+        if idx is not None and idx < len(gain_list) and gain_list[idx]:
+            return resolve_gain_path_from_map(gain_list[idx], project_root, gain_list)
+
+    if multi_source and mapping:
+        return None
+
+    if not multi_source and gain_list:
+        primary = primary_configured_gain(gain_list)
+        if primary:
+            return resolve_gain_path_from_map(primary, project_root, gain_list)
+
+    return None
+
+
+def resolve_tilt_series_source_path(name, project_dir=None, frame_list=None):
+    """Real path to a tilt-series source file for per-source gain resolution."""
+    project_root = Path(resolve_project_dir(project_dir))
+    if frame_list:
+        for frame in frame_list:
+            candidates = [Path(frame)]
+            if not candidates[0].is_absolute():
+                candidates.extend([
+                    Path.cwd() / frame,
+                    project_root / frame,
+                    project_root / "raw" / Path(frame).name,
+                ])
+            for candidate in candidates:
+                if candidate.is_file() or candidate.is_symlink():
+                    return os.path.realpath(str(candidate))
+    raw_dest = project_root / "raw"
+    if raw_dest.is_dir():
+        for entry in os.listdir(raw_dest):
+            if micrograph_stem_from_raw_name(entry) != name:
+                continue
+            raw_file = raw_dest / entry
+            if raw_file.is_symlink() or raw_file.exists():
+                return os.path.realpath(str(raw_file))
+    return None
+
+
+def build_gain_reference_map_from_raw(parameters, source_roots=None, project_dir=None):
+    """Build the per-micrograph gain map by following raw/ symlinks to their source.
+
+    For every file in raw/, resolve the symlink to its real source path and find
+    which data_path source it came from via *exact* realpath match (no fuzzy
+    parent-directory matching). The micrograph then inherits that source's gain
+    reference. Micrographs whose source has no gain reference get no entry, and
+    are therefore not gain-corrected. This is fully deterministic and does not
+    depend on whether the linking step ran during this invocation.
+    """
+    mapping = {}
+    gain_list = gain_reference_list_for_data_paths(parameters)
+    if not gain_list:
+        return mapping
+    data_paths = data_source_path_list(parameters)
+    if not data_paths:
+        return mapping
+
+    # index each source file by its real path and (as a fallback robust to NFS
+    # mount aliases) by its basename. Basenames are only used when unambiguous.
+    realpath_to_idx = {}
+    basename_to_idxs = {}
+    for idx, pattern in enumerate(data_paths):
+        for match in iter_data_path_file_matches(pattern, parameters):
+            realpath_to_idx.setdefault(os.path.realpath(match), idx)
+            basename_to_idxs.setdefault(os.path.basename(match), set()).add(idx)
+
+    def resolve_idx(raw_file):
+        target = os.path.realpath(str(raw_file))
+        idx = realpath_to_idx.get(target)
+        if idx is not None:
+            return idx
+        for key in (os.path.basename(target), os.path.basename(str(raw_file))):
+            idxs = basename_to_idxs.get(key)
+            if idxs and len(idxs) == 1:
+                return next(iter(idxs))
+        return None
+
+    raw_dest = Path(resolve_project_dir(project_dir)) / "raw"
+    if not raw_dest.is_dir():
+        return mapping
+    for name in os.listdir(raw_dest):
+        if "gain" in name.lower():
+            continue
+        raw_file = raw_dest / name
+        if not (raw_file.is_symlink() or raw_file.exists()):
+            continue
+        idx = resolve_idx(raw_file)
+        if idx is not None and idx < len(gain_list) and gain_list[idx]:
+            mapping[micrograph_stem_from_raw_name(name)] = gain_list[idx]
+    return mapping
+
+
+def sync_gain_reference_map(
+    parameters,
+    extra_mapping=None,
+    micrograph_list=None,
+    source_roots=None,
+    source_stems_by_idx=None,
+):
+    """Persist the per-micrograph gain map.
+
+    ``extra_mapping`` (stem -> absolute gain path) is built authoritatively at
+    link time, where the source index of every file is known. We only merge it
+    in. For single-source projects, every micrograph in ``micrograph_list`` that
+    is not already mapped inherits the single configured gain reference. We do
+    NOT try to re-infer sources here (that was the cause of repeated regressions).
+    The ``source_roots`` and ``source_stems_by_idx`` arguments are accepted for
+    backwards compatibility and ignored.
+    """
+    data_set = parameters.get("data_set")
+    if not data_set or not parameters.get("gain_reference"):
+        return
+    project_dir = resolve_project_dir()
+    gain_list = gain_reference_list_for_data_paths(parameters)
+
+    if has_multiple_data_sources(parameters):
+        # rebuild authoritatively from raw/ symlink targets every time, so the
+        # map is correct even when linking did not run during this invocation
+        # (e.g. raw/ was already populated by a previous run).
+        mapping = build_gain_reference_map_from_raw(parameters, project_dir=project_dir)
+        if extra_mapping:
+            for stem, gain_path in extra_mapping.items():
+                if gain_path:
+                    mapping[stem] = gain_path
+        save_gain_reference_map(data_set, mapping, project_dir)
+        return
+
+    # single source: the one configured gain applies to every micrograph
+    mapping = load_gain_reference_map(data_set, project_dir)
+    if extra_mapping:
+        for stem, gain_path in extra_mapping.items():
+            if gain_path:
+                mapping[stem] = gain_path
+    primary = primary_configured_gain(gain_list)
+    if primary and micrograph_list:
+        for stem in micrograph_list:
+            mapping.setdefault(stem, primary)
+    save_gain_reference_map(data_set, mapping, project_dir)
+
+
+def merge_parent_gain_reference_maps(data_parent_parts, dataset, stem_map, parameters):
+    """Merge per-micrograph gain paths from parent projects after multi-parent linking."""
+    merged = {}
+    for parent_root in resolve_path_list(data_parent_parts):
+        parent_params = load_parameters(parent_root)
+        parent_dataset = (
+            parent_params.get("data_set") if parent_params else Path(parent_root).name
+        )
+        parent_map = load_gain_reference_map(parent_dataset, parent_root)
+        for stem, gain_path in parent_map.items():
+            new_stem = stem
+            if stem_map:
+                for src_stem, dest_stem in sorted(stem_map.items(), key=lambda x: -len(x[0])):
+                    if stem == src_stem or stem.startswith(src_stem + "_"):
+                        remainder = stem[len(src_stem):]
+                        new_stem = dest_stem + remainder
+                        break
+            merged[new_stem] = gain_path
+    if not merged and parameters.get("gain_reference"):
+        sync_gain_reference_map(parameters, source_roots=data_parent_parts)
+        return
+    if merged:
+        existing = load_gain_reference_map(dataset)
+        existing.update(merged)
+        save_gain_reference_map(dataset, existing)
+
+
+def remap_gain_reference_map(data_set, stem_map, project_dir=None):
+    """Rename micrograph keys in the gain-reference map after raw stem remapping."""
+    if not stem_map:
+        return
+    mapping = load_gain_reference_map(data_set, project_dir)
+    if not mapping:
+        return
+    remapped = {}
+    for stem, gain_path in mapping.items():
+        new_stem = stem
+        for src_stem, dest_stem in sorted(stem_map.items(), key=lambda x: -len(x[0])):
+            if stem == src_stem or stem.startswith(src_stem + "_"):
+                remainder = stem[len(src_stem):]
+                new_stem = dest_stem + remainder
+                break
+        remapped[new_stem] = gain_path
+    save_gain_reference_map(data_set, remapped, project_dir)
+
+
+def gain_reference_for_micrograph(name, parameters, project_dir=None):
+    """Absolute gain reference path for a micrograph, or None.
+
+    Authoritative source of truth is the per-project gain map
+    (``{data_set}.gain_references``). Lookup uses several stem aliases and
+    resolves stored paths relative to the project directory when needed.
+    """
+    project_root = resolve_project_dir(project_dir)
+    multi_source = has_multiple_data_sources(parameters)
+    gain_list = gain_reference_list_for_data_paths(parameters)
+
+    mapping, data_set = load_gain_reference_map_for_project(parameters, project_root)
+    if not mapping and multi_source and data_set:
+        mapping = build_gain_reference_map_from_raw(
+            parameters, project_dir=project_root,
+        )
+        if mapping:
+            save_gain_reference_map(data_set, mapping, project_root)
+
+    path = lookup_gain_path_in_mapping(name, mapping, project_root, gain_list)
+    if path:
+        return path
+
+    # multi-source project with a populated map: a missing stem means that
+    # micrograph's source has no gain reference -> do not apply any gain.
+    if multi_source and mapping:
+        return None
+
+    # single-source (or legacy project with no map yet): apply the one gain.
+    if not multi_source and gain_list:
+        primary = primary_configured_gain(gain_list)
+        if primary:
+            resolved = resolve_gain_path_from_map(primary, project_root, gain_list)
+            return resolved if resolved else None
+
+    return None
+
+
+def stage_gain_reference_for_workdir(gain_path, work_dir=None):
+    """Copy an absolute gain reference into the movie scratch dir for ../basename tools."""
+    path = normalize_gain_path(gain_path)
+    if not path or not os.path.isfile(path):
+        return None
+    target_dir = Path(work_dir if work_dir is not None else os.getcwd())
+    staged = target_dir / Path(path).name
+    if not staged.exists():
+        shutil.copy2(path, staged)
+    return str(staged)
+
+
+def record_gain_reference_in_metadata(metadata, parameters, project_dir=None):
+    """Store per-micrograph gain reference path in metadata pickle data."""
+    gain_path = gain_reference_for_micrograph(metadata.micrograph, parameters, project_dir)
+    if gain_path:
+        metadata.data["gain_reference"] = gain_path
+    else:
+        metadata.data.pop("gain_reference", None)
+
+
+def find_in_data_parents(parameter, *relative_parts):
+    """Find a file under the current project or any comma-separated data_parent path."""
+    local = Path(os.getcwd()).joinpath(*relative_parts)
+    if local.exists():
+        return local
+    for parent in resolve_path_list(parameter):
+        candidate = Path(parent).joinpath(*relative_parts)
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def glob_in_data_parents(parameter, pattern):
+    """Glob across the current project and comma-separated data_parent paths."""
+    matches = []
+    seen = set()
+    for root in [os.getcwd()] + resolve_path_list(parameter):
+        for match in sorted(glob.glob(os.path.join(root, pattern))):
+            if match not in seen:
+                seen.add(match)
+                matches.append(match)
+    return matches
+
+
 def create_micrographs_list(parameters):
     micrographs = "{}.micrographs".format(parameters["data_set"])
     if os.path.exists(micrographs + "_missing"):
         micrographs += "_missing"
+    films_file = micrographs.replace(".micrographs", ".films")
+    if not os.path.isfile(micrographs) and os.path.isfile(films_file):
+        shutil.copy2(films_file, micrographs)
+    if not os.path.isfile(micrographs):
+        local_pkl = Path("pkl")
+        if local_pkl.is_dir():
+            pkl_names = sorted(
+                path.stem for path in local_pkl.glob("*.pkl") if path.is_file()
+            )
+            if pkl_names:
+                target = "{}.micrographs".format(parameters["data_set"])
+                with open(target, "w") as handle:
+                    handle.write("\n".join(pkl_names) + "\n")
+                micrographs = target
     if not os.path.isfile(micrographs):
         files = []
-        types = [
-            "raw/" + s
-            for s in (
-                "*.dm?",
-                "*.mrc",
-                "*.mrcs",
-                "*.tgz",
-                "*.bz2",
-                "*.tbz",
-                "*.tif",
-                "*.tiff",
-                "*.bz2",
-                "*.eer",
-                "*.st",
-            )
-        ]
-        for t in types:
-            files.extend(
-                [
-                    os.path.splitext(os.path.basename(s))[0].replace(".tar", "")
-                    for s in glob.glob(t)
-                ]
-            )
-
-        files = [file for file in files if not "gain" in file.lower()]
+        if parameters["data_mode"] == "spr":
+            types = [
+                "raw/" + s
+                for s in (
+                    "*.dm?",
+                    "*.mrc",
+                    "*.mrcs",
+                    "*.tgz",
+                    "*.bz2",
+                    "*.tbz",
+                    "*.tif",
+                    "*.tiff",
+                    "*.bz2",
+                    "*.eer",
+                    "*.st",
+                )
+            ]
+            for t in types:
+                files.extend(
+                    [
+                        os.path.splitext(os.path.basename(s))[0].replace(".tar", "")
+                        for s in glob.glob(t)
+                    ]
+                )
+            files = [file for file in files if not "gain" in file.lower()]
 
         # remake a list if tilt movies (*.tif) are all separated
         movie_extension = Path(parameters["movie_pattern"]).suffix
 
-        # look for mdoc files in mdoc folder
+        # look for mdoc files in mdoc folder(s)
         mdocs = list()
         mdoc_pattern = "*.mdoc"
-        if "data_path_mdoc" in parameters and parameters["data_path_mdoc"] != None:
-            mdoc_folder = Path(project_params.resolve_path(parameters["data_path_mdoc"])).parent
-            mdoc_pattern = Path(project_params.resolve_path(parameters["data_path_mdoc"])).name
-            mdocs = list(mdoc_folder.glob(str(mdoc_pattern)))
+        mdoc_path_parts = resolve_path_list(parameters.get("data_path_mdoc") or "")
+        if mdoc_path_parts:
+            mdoc_pattern = Path(resolve_path(mdoc_path_parts[0])).name
+            mdocs = [Path(p) for p in glob_data_path_mdoc(parameters["data_path_mdoc"])]
         # if none found, look in raw data folder
         if len(mdocs) == 0:
-            data_path = Path(resolve_path(parameters["data_path"]))
+            data_path = Path(primary_data_path(parameters["data_path"]))
             data_folder = data_path.parent
             mdocs = list(data_folder.glob(mdoc_pattern))
 
@@ -270,6 +1271,7 @@ def create_micrographs_list(parameters):
                         for f in [f.replace("raw/", "") for f in glob.glob("raw/*" + movie_extension)]
                     ]
                     files = [m.group(1) for m in match_files if m != None]
+                    logger.info("Create micrograph list using movie pattern tilt-series names")
                 elif parameters["movie_source"] == "mdoc" and len(mdocs) > 0:
 
                     files = []
@@ -286,7 +1288,23 @@ def create_micrographs_list(parameters):
                     logger.info("Create micrograph list using mdocs files")
                     # NOTE: one mdoc for one tilt-series (rather than one tilt)
             else:
-                logger.info("Create micrograph list using detected files (one file per tilt-series)")
+                stack_types = ["raw/*.mrc", "raw/*.mrcs", "raw/*.tiff", "raw/*.tiff", "raw/*.st", "raw/*.eer", "raw/*.tgz", "raw/*.tbz", "raw/*.bz2"]
+                for pattern in stack_types:
+                    files.extend(
+                        [
+                            os.path.splitext(os.path.basename(s))[0].replace(".tar", "")
+                            for s in glob.glob(pattern)
+                        ]
+                    )
+                files = [file for file in files if not "gain" in file.lower()]
+                logger.info("Create micrograph list using one-file-per-tilt-series stacks in raw/")
+
+            if not files and has_multiple_data_sources(parameters) and parameters.get("data_parent"):
+                files = load_parent_micrograph_list_entries(parameters.get("data_parent"))
+                if files:
+                    logger.info(
+                        f"Create micrograph list from {len(files):,} parent tilt-series entries"
+                    )
 
         files = sorted(list(set(files)))
         logger.info(f"Found {len(files):,} unique file(s) for processing")
@@ -303,6 +1321,9 @@ def create_micrographs_list(parameters):
         raise Exception(
             "Empty image list. No valid files found in raw data directory. Stop."
         )
+
+    if parameters.get("gain_reference"):
+        sync_gain_reference_map(parameters, micrograph_list=files)
 
     return micrographs, files
 
@@ -814,7 +1835,7 @@ def get_weight_from_projects(weight_folder: Path, parameters: dict) -> str:
         _description_
     """
     weight_current = Path(weight_folder) / "global_weight.txt"
-    weight_parent = Path(parameters["data_parent"]) / "frealign" / "weights" / "global_weight.txt"
+    weight_parent = Path(primary_data_parent(parameters["data_parent"])) / "frealign" / "weights" / "global_weight.txt"
 
     if weight_current.exists():
         return str(weight_current)
@@ -892,7 +1913,7 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
         inputlist = []
 
     # initialize all _force parameters if previous run was successful
-    if len(inputlist) and len(get_missing_files(previous_parameters, inputlist, exhaustive=False)) == 0 or new_parameters.get("micromon_block") == "tomo-import-pure":
+    if len(inputlist) and len(get_missing_files(previous_parameters, inputlist, exhaustive=False)) == 0 or new_parameters.get("micromon_block") in ("tomo-merge","tomo-import-pure"):
         new_parameters["movie_force"] = False
         new_parameters["ctf_force"] = False
         new_parameters["detect_force"] = False
@@ -903,7 +1924,7 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
             new_parameters["tomo_mem_force"] = False
             new_parameters["tomo_denoise_force"] = False
 
-    if len(differences) > 0 and new_parameters.get("micromon_block") != "tomo-particles-train":
+    if len(differences) > 0 and new_parameters.get("micromon_block") not in ("tomo-particles-train", "tomo-merge"):
 
         for k in differences:
 

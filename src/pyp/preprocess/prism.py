@@ -255,7 +255,7 @@ def intersect(args,good_real_classes,good_fft_classes):
 
     prism_intersect_parameters = f"--output-folder {os.getcwd()} --link-type soft"
 
-    parent_block_train_path = os.path.join( project_params.resolve_path(args.get("data_parent")), "train" )
+    parent_block_train_path = os.path.join( project_params.primary_data_parent(args.get("data_parent")), "train" )
 
     real_selected_parquet_file = os.path.join( parent_block_train_path, "real", "micrographs.parquet")
     real_parquet_file = os.path.join( parent_block_train_path, "real", "data_for_export.parquet")
@@ -288,7 +288,12 @@ def intersect(args,good_real_classes,good_fft_classes):
         bypass_filtering = True
         logger.warning('No selection specified for prismPYP!')
     
-    prism_intersect_parameters += f" --webp-path {os.path.join(project_params.resolve_path(args.get('data_parent')),'webp')}"
+    webp_path = project_params.find_in_data_parents(args.get("data_parent"), "webp")
+    if webp_path is None:
+        webp_path = os.path.join(project_params.primary_data_parent(args.get("data_parent")), "webp")
+    else:
+        webp_path = str(webp_path)
+    prism_intersect_parameters += f" --webp-path {webp_path}"
     
     if not bypass_filtering:
         logger.info(f"Intersecting prismPYP results")

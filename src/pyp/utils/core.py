@@ -42,10 +42,13 @@ def symlink_relative(target: Union[Path, str], destination: Union[Path, str]):
     finally:
         os.close(dir_fd)
 
-def symlink_relative_pattern(pattern, destination):
+def symlink_relative_pattern(pattern, destination, exclude_substring=None):
     source = Path(pattern).parent
     wildcard = Path(pattern).name
-    command = f'cd {destination}; find {source}/ -name "{wildcard}" -exec ln -rsf {{}} . \\;'
+    exclude_clause = ""
+    if exclude_substring:
+        exclude_clause = f' ! -name "*{exclude_substring}*"'
+    command = f'cd {destination}; find {source}/ -name "{wildcard}"{exclude_clause} -exec ln -rsf {{}} . \\;'
     subprocess.Popen(
             command, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, 
         ).communicate()

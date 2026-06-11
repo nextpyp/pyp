@@ -132,9 +132,9 @@ def cryocare_predict(working_path, project_path, name, parameters):
     """
 
     # use half tomograms from parent block
-    assert "data_parent" in parameters and os.path.exists(project_params.resolve_path(parameters.get("data_parent"))), "Cannot find parent folder with half tomograms"
+    assert "data_parent" in parameters and project_params.primary_data_parent(parameters.get("data_parent")) and os.path.exists(project_params.primary_data_parent(parameters.get("data_parent"))), "Cannot find parent folder with half tomograms"
     
-    parent_train = os.path.join( project_params.resolve_path(parameters.get("data_parent")), "train" )
+    parent_train = os.path.join( project_params.primary_data_parent(parameters.get("data_parent")), "train" )
     
     # if half maps are not found in parent folder, use current project folder
     if not os.path.exists( os.path.join( parent_train, name + "_half1.rec" ) ):
@@ -146,7 +146,7 @@ def cryocare_predict(working_path, project_path, name, parameters):
     # TODO: create a list to run prediction
 
     if parameters.get("tomo_denoise_cryocare_model") == "auto":
-        model = sorted(glob.glob( os.path.join( project_params.resolve_path(parameters.get("data_parent")), "train", "*.tar.gz" )))[-1]
+        model = sorted(glob.glob( os.path.join( project_params.primary_data_parent(parameters.get("data_parent")), "train", "*.tar.gz" )))[-1]
         parameters["tomo_denoise_cryocare_model"] = model
 
     # prediction.json

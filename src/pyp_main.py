@@ -158,6 +158,737 @@ def spr_swarm_check_error(parameters, name):
     return False
 
 
+def unique_symlink_name(basename: str, used: set) -> str:
+    """Pick a symlink name that is not already used."""
+    if basename not in used:
+        return basename
+    stem, suffix = os.path.splitext(basename)
+    n = 1
+    while True:
+        candidate = f"{stem}_{n}{suffix}"
+        if candidate not in used:
+            return candidate
+        n += 1
+
+
+def unique_project_basename(basename: str, used: set) -> str:
+    """Pick a destination basename, adding _N only on exact basename collisions."""
+    return unique_symlink_name(basename, used)
+
+
+def project_root_from_data_path_part(part: str, raw_path: Path) -> Path:
+    part_path = Path(part.strip())
+    if part_path.suffix == "":
+        return part_path
+    if raw_path.parent.name == "raw":
+        return raw_path.parent.parent
+    return raw_path.parent
+
+
+def mapped_associated_basename(source_basename: str, stem_map: dict, used: set) -> str:
+    """Map an associated-file basename using raw stem renames (e.g. foo -> foo_1)."""
+    source_stem, source_suffix = os.path.splitext(source_basename)
+    for src_stem, dest_stem in sorted(stem_map.items(), key=lambda x: -len(x[0])):
+        if source_stem == src_stem or source_stem.startswith(src_stem + "_"):
+            remainder = source_stem[len(src_stem):]
+            return unique_symlink_name(dest_stem + remainder + source_suffix, used)
+    return unique_symlink_name(source_basename, used)
+
+
+def associated_data_folders(parameters):
+    folders = ["mrc", "webp"]
+    if parameters.get("data_retrieve"):
+        folders.extend(["pkl", "box", "log", "csp", "mod"])
+        if "movie_ali" in parameters and not parameters["movie_ali"]:
+            folders.extend(["ali", "ctf"])
+    return folders
+
+
+def is_gain_file(path):
+    return "Gain" in path
+
+
+def mrc_webp_whole_folder_link(parameters):
+    return (
+        not parameters["data_import"]
+        and parameters["micromon_block"] != "tomo-denoising-eval"
+        and parameters["micromon_block"] != "tomo-picking-open"
+        and parameters["micromon_block"] != "tomo-picking-closed"
+        and parameters["micromon_block"] != "tomo-segmentation-closed"
+        and parameters["micromon_block"] != "tomo-segmentation-open"
+        and parameters["micromon_block"] != "tomo-particles-eval"
+        and parameters["micromon_block"] != "tomo-picking"
+        and parameters["micromon_block"] != "tomo-denoising-train"
+    )
+
+
+def mapped_list_stem(source_stem: str, stem_map: dict) -> str:
+    """Map a micrograph/film stem using raw-file stem renames."""
+    for src_stem, dest_stem in sorted(stem_map.items(), key=lambda x: -len(x[0])):
+        if source_stem == src_stem or source_stem.startswith(src_stem + "_"):
+            remainder = source_stem[len(src_stem):]
+            return dest_stem + remainder
+    return source_stem
+
+
+RAW_METADATA_EXTENSIONS = {".xml", ".order", ".rawtlt"}
+
+
+def micrograph_stem_matches_file(micrograph_stems, file_stem):
+    """True when a raw/ file stem belongs to a parent micrograph list entry."""
+    if not micrograph_stems:
+        return True
+    for micrograph_stem in micrograph_stems:
+        if file_stem == micrograph_stem or file_stem.startswith(micrograph_stem + "_"):
+            return True
+    return False
+
+
+def is_raw_metadata_file(filename):
+    """True for per-tilt-series metadata files stored next to movies in raw/."""
+    return os.path.splitext(filename)[1].lower() in RAW_METADATA_EXTENSIONS
+
+
+def raw_file_allowed_for_micrographs(filename, micrograph_stems):
+    """True when a raw/ basename should be linked for a parent micrograph list."""
+    stem, ext = os.path.splitext(filename)
+    if ext.lower() in RAW_METADATA_EXTENSIONS:
+        return stem in micrograph_stems
+    return micrograph_stem_matches_file(micrograph_stems, stem.replace(".tar", ""))
+
+
+def associated_file_allowed_for_micrographs(basename, micrograph_stems):
+    """True when an associated-folder basename belongs to a parent micrograph list."""
+    stem, _ = os.path.splitext(basename)
+    return micrograph_stem_matches_file(micrograph_stems, stem)
+
+
+def find_parent_list_file(parent_root, extension):
+    """Locate a parent project's .micrographs or .films list file."""
+    parent_params = project_params.load_parameters(parent_root)
+    candidates = []
+    if parent_params and parent_params.get("data_set"):
+        candidates.append(os.path.join(parent_root, parent_params["data_set"] + extension))
+    candidates.append(os.path.join(parent_root, Path(parent_root).name + extension))
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate
+    matches = sorted(glob.glob(os.path.join(parent_root, "*" + extension)))
+    return matches[0] if len(matches) == 1 else None
+
+
+def load_parent_pkl_stems(data_parent_parts):
+    """Load per-parent tilt-series stems from parent pkl/*.pkl files."""
+    stems_by_root = {}
+    for parent_root in data_parent_parts:
+        parent_key = str(Path(parent_root.strip()).resolve())
+        pkl_dir = Path(parent_root) / "pkl"
+        stems = {
+            path.stem
+            for path in sorted(pkl_dir.glob("*.pkl"))
+            if path.is_file()
+        } if pkl_dir.is_dir() else set()
+        stems_by_root[parent_key] = stems
+    return stems_by_root
+
+
+def load_parent_micrograph_stems(data_parent_parts, extensions=(".micrographs", ".films")):
+    """Load per-parent tilt-series stems, preferring parent pkl/*.pkl names."""
+    pkl_stems = load_parent_pkl_stems(data_parent_parts)
+    if any(pkl_stems.values()):
+        return pkl_stems
+
+    stems_by_root = {}
+    for parent_root in data_parent_parts:
+        parent_key = str(Path(parent_root.strip()).resolve())
+        stems = set()
+        for ext in extensions:
+            source = find_parent_list_file(parent_root, ext)
+            if not source:
+                continue
+            with open(source) as f:
+                for line in f:
+                    name = line.strip()
+                    if name:
+                        stems.add(name)
+        stems_by_root[parent_key] = stems
+    return stems_by_root
+
+
+def build_cross_parent_micrograph_rename_map(data_parent_parts):
+    """Assign unique tilt-series names when the same name appears in multiple parents."""
+    global_stems = set()
+    rename_by_parent = {}
+    for parent_root in data_parent_parts:
+        parent_key = str(Path(parent_root.strip()).resolve())
+        parent_map = {}
+        for stem in sorted(load_parent_micrograph_stems([parent_root]).get(parent_key, set())):
+            unique = stem
+            if unique in global_stems:
+                counter = 1
+                while f"{stem}_{counter}" in global_stems:
+                    counter += 1
+                unique = f"{stem}_{counter}"
+            global_stems.add(unique)
+            if unique != stem:
+                parent_map[stem] = unique
+        rename_by_parent[parent_key] = parent_map
+    return rename_by_parent
+
+
+def apply_micrograph_rename_to_basename(basename, parent_micrograph_map):
+    """Rename a raw/ basename using parent-level tilt-series renames."""
+    if not parent_micrograph_map:
+        return basename
+    stem, ext = os.path.splitext(basename)
+    for local_stem, renamed_stem in sorted(
+        parent_micrograph_map.items(), key=lambda x: -len(x[0]),
+    ):
+        if stem == local_stem or stem.startswith(local_stem + "_"):
+            return renamed_stem + stem[len(local_stem):] + ext
+    return basename
+
+
+def part_allowed_micrograph_stems(part, allowed_stems_by_part):
+    if not allowed_stems_by_part:
+        return None
+    return allowed_stems_by_part.get(str(Path(part.strip()).resolve()))
+
+
+def merge_parent_list_files(
+    data_parent_parts,
+    dataset,
+    micrograph_rename_by_parent=None,
+    extensions=(".micrographs", ".films"),
+):
+    """Build merged .micrographs/.films from linked pkl/*.pkl or parent pkl names."""
+    micrograph_rename_by_parent = micrograph_rename_by_parent or {}
+    names = []
+    seen = set()
+
+    local_pkl = Path("pkl")
+    if local_pkl.is_dir():
+        names = sorted(
+            path.stem
+            for path in local_pkl.glob("*.pkl")
+            if path.is_file()
+        )
+
+    if not names:
+        for parent_root in data_parent_parts:
+            parent_key = str(Path(parent_root.strip()).resolve())
+            parent_map = micrograph_rename_by_parent.get(parent_key, {})
+            pkl_dir = Path(parent_root) / "pkl"
+            if not pkl_dir.is_dir():
+                continue
+            for path in sorted(pkl_dir.glob("*.pkl")):
+                if not path.is_file():
+                    continue
+                mapped = parent_map.get(path.stem, path.stem)
+                if mapped not in seen:
+                    names.append(mapped)
+                    seen.add(mapped)
+
+    for ext in extensions:
+        target = dataset + ext
+        if os.path.lexists(target):
+            os.remove(target)
+
+    if not names:
+        logger.warning("No pkl/*.pkl files found to build merged .micrographs list")
+        return
+
+    with open(dataset + extensions[0], "w") as f:
+        f.write("\n".join(names) + "\n")
+    logger.info(
+        f"Merged {len(names):,} tilt-series entries into {dataset}{extensions[0]} from pkl files"
+    )
+
+    target_films = dataset + ".films"
+    if os.path.lexists(target_films):
+        os.remove(target_films)
+    shutil.copy2(dataset + extensions[0], target_films)
+
+
+def parent_auxiliary_folders(parameters):
+    if (
+        parameters["micromon_block"].endswith("-postprocessing")
+        or parameters["micromon_block"].endswith("-masking")
+    ):
+        return []
+    return ["pkl", "csp", "sva"]
+
+
+def list_project_folder_files(src_dir, folder):
+    if folder == "sva":
+        return sorted(
+            str(path)
+            for path in src_dir.glob("*.txt")
+            if path.is_file() and not is_gain_file(str(path))
+        )
+    return sorted(
+        str(path)
+        for path in src_dir.iterdir()
+        if path.is_file() and not is_gain_file(str(path))
+    )
+
+
+def link_project_auxiliary_folders(
+    parts,
+    folders,
+    allowed_stems_by_part=None,
+    micrograph_rename_by_parent=None,
+):
+    """Link pkl/, csp/, and sva/ from multiple project roots with unique names."""
+    if not folders:
+        return
+    used_basenames = {
+        folder: set(os.listdir(folder)) if os.path.exists(folder) else set()
+        for folder in folders
+    }
+    for path_idx, part in enumerate(parts):
+        if Path(part.strip()).suffix != "":
+            continue
+        project_root = Path(part.strip())
+        allowed_stems = part_allowed_micrograph_stems(part, allowed_stems_by_part)
+        parent_micrograph_map = (
+            (micrograph_rename_by_parent or {}).get(str(Path(part.strip()).resolve()))
+        )
+        for folder in folders:
+            src_dir = project_root / folder
+            if not src_dir.is_dir():
+                continue
+            matched = list_project_folder_files(src_dir, folder)
+            if allowed_stems is not None:
+                matched = [
+                    src for src in matched
+                    if associated_file_allowed_for_micrographs(os.path.basename(src), allowed_stems)
+                ]
+            if not matched:
+                continue
+            dest_dir = os.path.join(os.getcwd(), folder)
+            os.makedirs(dest_dir, exist_ok=True)
+            logger.info(f"Linking {len(matched):,} files from {src_dir} to {folder}/")
+            if path_idx == 0 and allowed_stems is None and not parent_micrograph_map:
+                if folder == "sva":
+                    pattern = str(src_dir / "*.txt")
+                else:
+                    pattern = str(src_dir / "*.*")
+                symlink_relative_pattern(pattern, dest_dir, exclude_substring="Gain")
+                used_basenames[folder] = set(os.listdir(dest_dir))
+            else:
+                for src in matched:
+                    base = apply_micrograph_rename_to_basename(
+                        os.path.basename(src), parent_micrograph_map,
+                    )
+                    dest_name = unique_project_basename(base, used_basenames[folder])
+                    symlink_force(src, os.path.join(dest_dir, dest_name))
+                    used_basenames[folder].add(dest_name)
+
+
+def prepare_raw_for_multi_link(multi_source):
+    """Ensure raw/ is a real directory when merging multiple project sources."""
+    raw = Path("raw")
+    if not multi_source:
+        raw.mkdir(exist_ok=True)
+        return
+    if raw.is_symlink():
+        raw.unlink()
+    elif raw.is_dir():
+        for entry in raw.iterdir():
+            if entry.is_symlink() or entry.is_file():
+                entry.unlink()
+    raw.mkdir(exist_ok=True)
+
+
+def link_raw_from_project_roots(
+    parts,
+    used_basenames,
+    combined_stem_map,
+    gain_stem_map=None,
+    gain_list=None,
+    source_stems_by_idx=None,
+    allowed_stems_by_part=None,
+    micrograph_rename_by_parent=None,
+):
+    """Link every file in each project raw/ folder with unique names."""
+    raw_dest = Path(os.getcwd()) / "raw"
+    raw_dest.mkdir(exist_ok=True)
+
+    for path_idx, part in enumerate(parts):
+        part = part.strip()
+        if Path(part).suffix != "":
+            continue
+        src_dir = Path(part) / "raw"
+        if not src_dir.is_dir():
+            logger.warning(f"Skipping missing raw/ folder: {src_dir}")
+            continue
+        allowed_stems = part_allowed_micrograph_stems(part, allowed_stems_by_part)
+        parent_micrograph_map = (
+            (micrograph_rename_by_parent or {}).get(str(Path(part.strip()).resolve()))
+        )
+        files = sorted(
+            p for p in src_dir.iterdir()
+            if p.is_file() and not is_gain_file(p.name)
+        )
+        if allowed_stems is not None:
+            if not allowed_stems:
+                logger.warning(f"Skipping raw/ link for {src_dir}: no parent micrograph list")
+                continue
+            files = [
+                p for p in files
+                if raw_file_allowed_for_micrographs(p.name, allowed_stems)
+                and not is_raw_metadata_file(p.name)
+            ]
+        if not files and allowed_stems is None:
+            continue
+        if files:
+            logger.info(f"Linking {len(files):,} files from {src_dir} to raw/")
+        raw_names = [p.name for p in files]
+        if path_idx == 0 and allowed_stems is None and not parent_micrograph_map:
+            before = set(os.listdir(raw_dest))
+            symlink_relative_pattern(str(src_dir / "*"), str(raw_dest), exclude_substring="Gain")
+            linked_names = [n for n in os.listdir(raw_dest) if n not in before] or raw_names
+            if gain_stem_map is not None and gain_list:
+                project_params.assign_gain_reference_for_raw_names(
+                    linked_names, path_idx, gain_list, gain_stem_map,
+                )
+            if source_stems_by_idx is not None:
+                project_params.record_source_stems_for_raw_names(
+                    linked_names, path_idx, source_stems_by_idx,
+                )
+            used_basenames.clear()
+            used_basenames.update(os.listdir(raw_dest))
+        elif files:
+            for src in files:
+                base = apply_micrograph_rename_to_basename(src.name, parent_micrograph_map)
+                dest_name = unique_project_basename(base, used_basenames)
+                symlink_force(str(src), str(raw_dest / dest_name))
+                used_basenames.add(dest_name)
+                if gain_stem_map is not None and gain_list:
+                    project_params.assign_gain_reference_for_raw_names([dest_name], path_idx, gain_list, gain_stem_map)
+                if source_stems_by_idx is not None:
+                    project_params.record_source_stems_for_raw_names(
+                        [dest_name], path_idx, source_stems_by_idx,
+                    )
+                if allowed_stems is None:
+                    link_raw_sibling_metadata(str(src), dest_name, raw_dest)
+        if allowed_stems:
+            link_parent_series_metadata(
+                src_dir,
+                raw_dest,
+                allowed_stems,
+                parent_micrograph_map,
+                used_basenames,
+            )
+
+
+def link_raw_sibling_metadata(src_data_file, dest_name, raw_dest):
+    """Link per-movie metadata siblings (.order, .rawtlt, .xml) next to a data file."""
+    src_path = Path(src_data_file)
+    dest_stem = Path(dest_name).stem
+    for ext in RAW_METADATA_EXTENSIONS:
+        src = src_path.parent / f"{src_path.stem}{ext}"
+        if src.is_file():
+            dest = raw_dest / f"{dest_stem}{ext}"
+            symlink_force(str(src), str(dest))
+
+
+def link_parent_series_metadata(
+    src_dir,
+    raw_dest,
+    series_stems,
+    parent_micrograph_map,
+    used_basenames,
+):
+    """Link tilt-series metadata (.order, .rawtlt, .xml) once per series, not per tilt."""
+    for series_stem in sorted(series_stems):
+        renamed_stem = (parent_micrograph_map or {}).get(series_stem, series_stem)
+        for ext in RAW_METADATA_EXTENSIONS:
+            src = src_dir / f"{series_stem}{ext}"
+            if not src.is_file():
+                continue
+            dest_name = unique_project_basename(f"{renamed_stem}{ext}", used_basenames)
+            symlink_force(str(src), str(raw_dest / dest_name))
+            used_basenames.add(dest_name)
+
+
+def link_raw_from_recursive_glob_patterns(
+    parts,
+    parameters,
+    used_basenames,
+    combined_stem_map,
+    gain_stem_map=None,
+    gain_list=None,
+    source_stems_by_idx=None,
+):
+    """Link raw/ files matched by recursive data_path globs (paths containing **)."""
+    raw_dest = Path(os.getcwd()) / "raw"
+    raw_dest.mkdir(exist_ok=True)
+    for path_idx, part in enumerate(parts):
+        part = part.strip()
+        if not project_params.is_recursive_data_path_pattern(part):
+            continue
+        data_files = [
+            src for src in project_params.iter_data_path_file_matches(part)
+            if not is_gain_file(src)
+        ]
+        if not data_files:
+            logger.warning(f"No files found matching recursive pattern: {part}")
+            continue
+        logger.info(f"Linking {len(data_files):,} file(s) from {part}")
+        with tqdm(desc="Linking files", total=len(data_files), file=TQDMLogger()) as pbar:
+            for src in sorted(data_files):
+                base = os.path.basename(src)
+                dest_name = mapped_associated_basename(base, combined_stem_map, used_basenames)
+                symlink_relative(src, str(raw_dest / dest_name))
+                used_basenames.add(dest_name)
+                src_stem, _ = os.path.splitext(base)
+                dest_stem, _ = os.path.splitext(dest_name)
+                if src_stem != dest_stem:
+                    combined_stem_map[src_stem] = dest_stem
+                if gain_stem_map is not None and gain_list:
+                    project_params.assign_gain_reference_for_raw_names(
+                        [dest_name], path_idx, gain_list, gain_stem_map,
+                    )
+                if source_stems_by_idx is not None:
+                    project_params.record_source_stems_for_raw_names(
+                        [dest_name], path_idx, source_stems_by_idx,
+                    )
+                link_raw_sibling_metadata(src, dest_name, raw_dest)
+                pbar.update(1)
+
+
+def link_raw_from_glob_specs(
+    parts,
+    raw_path_specs,
+    parameters,
+    used_basenames,
+    combined_stem_map,
+    gain_stem_map=None,
+    gain_list=None,
+    source_stems_by_idx=None,
+):
+    """Link raw/ files matched by explicit glob path specs (data_path mode)."""
+    raw_dest = os.path.join(os.getcwd(), "raw")
+    for path_idx, raw_path in enumerate(raw_path_specs):
+        part = parts[path_idx]
+        if Path(part.strip()).suffix == "":
+            continue
+        if project_params.is_recursive_data_path_pattern(part):
+            continue
+        raw_path_suffix = raw_path.suffix if raw_path.suffix != "" else Path(raw_path).name.split("*")[-1]
+        raw_path_suffix_separator = "." if "." in raw_path_suffix else ""
+        for ext in [
+            raw_path.name,
+            raw_path.name.replace(raw_path_suffix, raw_path_suffix_separator + "order"),
+            raw_path.name.replace(raw_path_suffix, raw_path_suffix_separator + "rawtlt"),
+            raw_path.name.replace(raw_path_suffix, raw_path_suffix_separator + "xml"),
+        ]:
+            pattern = os.path.join(raw_path.parent, ext)
+            matched = [f for f in glob.glob(pattern) if not is_gain_file(f)]
+            if not matched:
+                continue
+            logger.info(f"Linking {len(matched):,} files from {raw_path.parent}/{Path(ext).name})")
+            if path_idx == 0:
+                before = set(os.listdir(raw_dest))
+                symlink_relative_pattern(pattern, raw_dest, exclude_substring="Gain")
+                if ext == raw_path.name:
+                    linked_names = [
+                        os.path.basename(src)
+                        for src in matched
+                    ]
+                    new_names = set(os.listdir(raw_dest)) - before
+                    names_to_tag = list(new_names) if new_names else linked_names
+                    if gain_stem_map is not None and gain_list:
+                        project_params.assign_gain_reference_for_raw_names(
+                            names_to_tag, path_idx, gain_list, gain_stem_map,
+                        )
+                    if source_stems_by_idx is not None:
+                        project_params.record_source_stems_for_raw_names(
+                            names_to_tag, path_idx, source_stems_by_idx,
+                        )
+            else:
+                for src in sorted(matched):
+                    base = os.path.basename(src)
+                    dest_name = mapped_associated_basename(base, combined_stem_map, used_basenames)
+                    symlink_relative(src, os.path.join(raw_dest, dest_name))
+                    used_basenames.add(dest_name)
+                    if ext == raw_path.name and gain_stem_map is not None and gain_list:
+                        project_params.assign_gain_reference_for_raw_names([dest_name], path_idx, gain_list, gain_stem_map)
+                    if ext == raw_path.name and source_stems_by_idx is not None:
+                        project_params.record_source_stems_for_raw_names(
+                            [dest_name], path_idx, source_stems_by_idx,
+                        )
+                    if ext == raw_path.name:
+                        src_stem, _ = os.path.splitext(base)
+                        dest_stem, _ = os.path.splitext(dest_name)
+                        if src_stem != dest_stem:
+                            combined_stem_map[src_stem] = dest_stem
+            if parameters.get("data_mode") == "spr":
+                break
+        if path_idx == 0:
+            used_basenames.clear()
+            used_basenames.update(os.listdir(raw_dest))
+
+
+def link_multi_project_files(
+    parts,
+    parameters,
+    raw_path_specs=None,
+    extra_folders=None,
+    allowed_micrograph_stems_by_part=None,
+    micrograph_rename_by_parent=None,
+):
+    """Link raw/ and associated folders from multiple sources with unique file names."""
+    multi_source = len(parts) > 1
+    prepare_raw_for_multi_link(multi_source)
+    raw_dest = os.path.join(os.getcwd(), "raw")
+    if raw_path_specs is None:
+        raw_path_specs = [
+            Path(os.path.join(part, "raw", "*.*")) if Path(part.strip()).suffix == "" else Path(part)
+            for part in parts
+        ]
+    auxiliary_folders = list(dict.fromkeys(extra_folders or []))
+    associated_folders = [
+        folder
+        for folder in dict.fromkeys(associated_data_folders(parameters))
+        if folder not in auxiliary_folders
+    ]
+    used_raw_basenames = set(os.listdir(raw_dest)) if os.path.isdir(raw_dest) else set()
+    used_associated_basenames = {
+        folder: set(os.listdir(folder)) if os.path.exists(folder) else set()
+        for folder in associated_folders
+    }
+    combined_stem_map = {}
+    gain_stem_map = {}
+    source_stems_by_idx = {}
+    gain_list = (
+        project_params.gain_reference_list_for_data_paths(parameters)
+        if parameters.get("gain_reference")
+        else []
+    )
+
+    link_raw_from_recursive_glob_patterns(
+        parts, parameters, used_raw_basenames, combined_stem_map,
+        gain_stem_map, gain_list, source_stems_by_idx,
+    )
+    link_raw_from_project_roots(
+        parts, used_raw_basenames, combined_stem_map,
+        gain_stem_map, gain_list, source_stems_by_idx,
+        allowed_stems_by_part=allowed_micrograph_stems_by_part,
+        micrograph_rename_by_parent=micrograph_rename_by_parent,
+    )
+    link_raw_from_glob_specs(
+        parts, raw_path_specs, parameters, used_raw_basenames, combined_stem_map,
+        gain_stem_map, gain_list, source_stems_by_idx,
+    )
+
+    for path_idx, part in enumerate(parts):
+        part = part.strip()
+        if Path(part).suffix != "":
+            raw_path = raw_path_specs[path_idx]
+            if raw_path.parent.name != "raw":
+                continue
+            project_root = project_root_from_data_path_part(part, raw_path)
+        else:
+            project_root = Path(part)
+        allowed_stems = part_allowed_micrograph_stems(part, allowed_micrograph_stems_by_part)
+        parent_micrograph_map = (
+            (micrograph_rename_by_parent or {}).get(str(Path(part.strip()).resolve()))
+        )
+        for folder in associated_folders:
+            src_dir = project_root / folder
+            if not src_dir.is_dir():
+                continue
+            dest_dir = os.path.join(os.getcwd(), folder)
+            os.makedirs(dest_dir, exist_ok=True)
+            matched = sorted(
+                str(path)
+                for path in src_dir.iterdir()
+                if path.is_file() and not is_gain_file(str(path))
+            )
+            if allowed_stems is not None:
+                matched = [
+                    src for src in matched
+                    if associated_file_allowed_for_micrographs(os.path.basename(src), allowed_stems)
+                ]
+            if not matched:
+                continue
+            logger.info(f"Linking {len(matched):,} files from {src_dir} to {folder}/")
+            if path_idx == 0 and allowed_stems is None and not parent_micrograph_map:
+                symlink_relative_pattern(str(src_dir / "*.*"), dest_dir, exclude_substring="Gain")
+                used_associated_basenames[folder] = set(os.listdir(dest_dir))
+            else:
+                for src in matched:
+                    base = apply_micrograph_rename_to_basename(
+                        os.path.basename(src), parent_micrograph_map,
+                    )
+                    dest_name = unique_project_basename(
+                        base, used_associated_basenames[folder],
+                    )
+                    symlink_force(src, os.path.join(dest_dir, dest_name))
+                    used_associated_basenames[folder].add(dest_name)
+
+    link_project_auxiliary_folders(
+        parts,
+        auxiliary_folders,
+        allowed_stems_by_part=allowed_micrograph_stems_by_part,
+        micrograph_rename_by_parent=micrograph_rename_by_parent,
+    )
+
+    for name in os.listdir(raw_dest):
+        if is_gain_file(name):
+            os.unlink(os.path.join(raw_dest, name))
+    for folder in associated_folders + auxiliary_folders:
+        dest_dir = os.path.join(os.getcwd(), folder)
+        if os.path.isdir(dest_dir):
+            for name in os.listdir(dest_dir):
+                if is_gain_file(name):
+                    os.unlink(os.path.join(dest_dir, name))
+
+    if parameters.get("gain_reference") and parameters.get("data_set"):
+        # rebuild the authoritative per-micrograph gain map from the freshly
+        # created raw/ symlinks (merging in the link-time assignments). For a
+        # multi-source project, a micrograph from a source without a gain
+        # reference simply gets no entry and is not gain-corrected.
+        project_params.sync_gain_reference_map(
+            parameters, extra_mapping=gain_stem_map or None,
+        )
+
+    return combined_stem_map
+
+
+def link_from_data_parents(data_parent_parts, parameters):
+    """Link raw/ and associated folders from one or more parent project directories."""
+    logger.info(f"Linking data from {len(data_parent_parts):,} parent project(s)")
+    allowed_micrograph_stems_by_part = None
+    micrograph_rename_by_parent = None
+    if len(data_parent_parts) > 1:
+        allowed_micrograph_stems_by_part = load_parent_micrograph_stems(data_parent_parts)
+        micrograph_rename_by_parent = build_cross_parent_micrograph_rename_map(data_parent_parts)
+        if any(allowed_micrograph_stems_by_part.values()):
+            total_stems = sum(len(stems) for stems in allowed_micrograph_stems_by_part.values())
+            logger.info(
+                f"Restricting parent raw links to {total_stems:,} tilt-series from parent pkl files"
+            )
+        else:
+            allowed_micrograph_stems_by_part = None
+    stem_map = link_multi_project_files(
+        data_parent_parts,
+        parameters,
+        extra_folders=parent_auxiliary_folders(parameters),
+        allowed_micrograph_stems_by_part=allowed_micrograph_stems_by_part,
+        micrograph_rename_by_parent=micrograph_rename_by_parent,
+    )
+    project_params.sync_gain_reference_map(parameters, source_roots=data_parent_parts)
+    if stem_map:
+        project_params.remap_gain_reference_map(parameters["data_set"], stem_map)
+        project_params.remap_gain_source_stems(parameters["data_set"], stem_map)
+    os.makedirs("log", exist_ok=True)
+    return stem_map, micrograph_rename_by_parent
+
+
 def create_links_to_files_spr(files,parameters):
 
     [ symlink_relative(file, os.path.join("raw", os.path.basename(file))) for file in files ]
@@ -282,20 +1013,20 @@ def parse_arguments(block):
             
         # handle data import case separately
         if parameters.get("data_parent"):
-            data_parent = project_params.resolve_path(parameters.get("data_parent"))
+            data_parent = project_params.primary_data_parent(parameters.get("data_parent"))
             if os.path.exists(data_parent) and parameters_existing == 0:
                 parameters_existing = project_params.load_parameters(data_parent)
 
             if parameters.get("data_import"):
                 stream_compress = parameters_existing.get("stream_compress")
                 if stream_compress and stream_compress != "none" and parameters_existing.get("data_path"):
-                    data_path = Path(project_params.resolve_path(parameters_existing["data_path"]))
+                    data_path = Path(project_params.resolve_data_path(parameters_existing["data_path"]))
                     if parameters_existing.get('movie_pattern'):
                         parameters_existing['movie_pattern'] = parameters_existing['movie_pattern'].replace( data_path.suffix, '.' + stream_compress )
                     parameters_existing['data_path'] = os.path.join( data_parent, "raw", '*.' + stream_compress )
                 parameters_existing = check_and_update_parameters(parameters, parameters_existing)
                 
-                parameters_existing["data_parent"] = data_parent
+                parameters_existing["data_parent"] = parameters.get("data_parent") or data_parent
                 if "data_import" in parameters:
                     parameters_existing["data_import"] = parameters["data_import"]
                 if "micromon_block" in parameters:
@@ -384,13 +1115,12 @@ def parse_arguments(block):
         parent_parameters = vars(args)
 
         # check if parent project is valid
-        valid_parent = "data_parent" in parent_parameters.keys() and parent_parameters["data_parent"] is not None and os.path.exists(project_params.resolve_path(parent_parameters["data_parent"]))
+        data_parent_parts = project_params.resolve_path_list(parent_parameters.get("data_parent"))
+        valid_parent = len(data_parent_parts) > 0 and all(os.path.exists(p) for p in data_parent_parts)
         need_new_project = len(glob.glob("raw/*")) == 0 or project_params.load_parameters() == 0 or parent_parameters["data_import"] or "postproc" in os.environ
         if valid_parent and need_new_project:
             # copy parameter file from parent
-            parameters_existing = project_params.load_parameters(
-                project_params.resolve_path(parent_parameters["data_parent"])
-            )
+            parameters_existing = project_params.load_parameters(data_parent_parts[0])
             # reset these parameters
             if parameters_existing:
 
@@ -436,6 +1166,10 @@ def parse_arguments(block):
         # default to current directory if not provided
         parent_dataset = parameters["data_set"]
 
+    data_parent_input = project_params.data_parent_parameter(parameters, parent_parameters)
+    if data_parent_input is not None:
+        parameters["data_parent"] = data_parent_input
+
     if parameters["data_set"] == None or parent_parameters["data_parent"] is not None:
         parameters["data_set"] = parameters["refine_dataset"] = os.path.split(os.getcwd())[1]
         # rename .micrographs and .films files, if project was copied
@@ -466,71 +1200,34 @@ def parse_arguments(block):
         raise Exception("Must specify non-zero virion radius (-tomo_vir_rad)")
 
     # initialize if no images are present
-    if len(glob.glob("raw/*")) == 0 and block != "export_session" and "pypgain" not in os.environ:
-        if parameters["data_parent"] != None and not parameters["data_parent"] == "." and '-preprocessing' not in parameters["micromon_block"]:
-
-            # always link the raw/ data folder
-            folders = ["raw"]
-            for f in folders:
-                source = os.path.join(parameters["data_parent"], f)
-                if os.path.exists(source):
-                    if os.path.exists(f):
-                        if os.path.islink(f):
-                            os.unlink(f)
-                        else:
-                            shutil.rmtree(f)
-                    symlink_relative(source, f)
-
-            # always link indivdual files in the pkl/, csp/, and sva/ folders
-            if not parameters["micromon_block"].endswith("-postprocessing") and not parameters["micromon_block"].endswith("-masking"):
-                for folder in ["pkl", "csp", "sva"]:
-                    os.makedirs(folder,exist_ok=True)
-                    if folder == "sva":
-                        pattern = os.path.join(project_params.resolve_path(parameters["data_parent"]), folder, "*.txt")
-                    else:
-                        pattern = os.path.join(project_params.resolve_path(parameters["data_parent"]), folder, "*.*")
-                    number_of_files = len(glob.glob(pattern))
-                    if number_of_files > 0:
-                        logger.info(f"Linking {number_of_files:,} files to {folder}/ folder")
-                        symlink_relative_pattern(pattern,os.path.join(os.getcwd(),folder))
-
-            # link mrc/ and webp/ folders for blocks that don't change files in these folders
-            if (
-                not parameters["data_import"] 
-                and parameters["micromon_block"] != "tomo-denoising-eval" 
-                and parameters["micromon_block"] != "tomo-picking-open"
-                and parameters["micromon_block"] != "tomo-picking-closed" 
-                and parameters["micromon_block"] != "tomo-segmentation-closed"
-                and parameters["micromon_block"] != "tomo-segmentation-open"
-                and parameters["micromon_block"] != "tomo-particles-eval"
-                and parameters["micromon_block"] != "tomo-picking"
-                and parameters["micromon_block"] != "tomo-denoising-train"
-                and parameters["micromon_block"] != "tomo-denoising-eval"
-            ):
-                folders = ["mrc", "webp"]
-                for f in folders:
-                    source = os.path.join(parameters["data_parent"], f)
-                    if os.path.exists(source):
-                        if os.path.exists(f):
-                            if os.path.islink(f):
-                                os.unlink(f)
-                            else:
-                                shutil.rmtree(f)
-                        symlink_relative(source, f)
-
-                # create empty log folder
-                os.makedirs("log", exist_ok=True)
-
-            else:
-                # create new folders and links to individual files
-                folders = ["mrc", "webp"]
-                for f in folders:
-                    os.makedirs(f,exist_ok=True)
-                    pattern = os.path.join(project_params.resolve_path(parameters["data_parent"]), f, "*.*")
-                    number_of_files = len(glob.glob(pattern))
-                    if number_of_files > 0:
-                        logger.info(f"Linking {number_of_files:,} files to {f}/ folder")
-                        symlink_relative_pattern(pattern,os.path.join(os.getcwd(),f))
+    data_parent_parts = project_params.resolve_path_list(
+        project_params.data_parent_parameter(parameters, parent_parameters),
+    )
+    raw_is_parent_symlink = os.path.islink("raw")
+    dataset_name = os.path.split(os.getcwd())[-1]
+    need_parent_data_link = (
+        len(data_parent_parts) > 0
+        and parameters.get("data_parent") not in (None, ".")
+        and '-preprocessing' not in parameters["micromon_block"]
+        and (
+            len(glob.glob("raw/*")) == 0
+            or (len(data_parent_parts) > 1 and raw_is_parent_symlink)
+            or (
+                len(data_parent_parts) > 1
+                and not os.path.isfile(dataset_name + ".micrographs")
+            )
+            or (
+                len(data_parent_parts) > 1
+                and parameters.get("data_mode") == "tomo"
+                and "import" in parameters.get("micromon_block", "")
+            )
+        )
+    )
+    if block != "export_session" and "pypgain" not in os.environ:
+        if need_parent_data_link:
+            stem_map, micrograph_rename_by_parent = link_from_data_parents(
+                data_parent_parts, parameters,
+            )
 
             # link micrographs and films
             dataset = os.path.split(os.getcwd())[-1]
@@ -539,22 +1236,43 @@ def parse_arguments(block):
             # check if using new .micrographs file
             reinitialize = False
             micrographs = dataset + extensions[0]
-            if os.path.exists(micrographs):
+            using_all_parent_micrographs = False
+            if len(data_parent_parts) > 1:
+                merge_parent_list_files(
+                    data_parent_parts,
+                    dataset,
+                    micrograph_rename_by_parent,
+                )
+                project_params.merge_parent_gain_reference_maps(
+                    data_parent_parts, dataset, stem_map, parameters,
+                )
+                using_all_parent_micrographs = os.path.isfile(micrographs)
+                if using_all_parent_micrographs and not os.path.exists(dataset + extensions[1]):
+                    shutil.copy2(micrographs, dataset + extensions[1])
+            elif os.path.exists(micrographs):
                 shutil.copy2(micrographs, dataset + extensions[1])
                 reinitialize = True
             else:
                 for e in extensions:
-                    if parameters.get("data_parent") and parent_dataset:
-                        source = os.path.join(parameters["data_parent"], parent_dataset + e)
-                        target = dataset + e
-                        if not os.path.exists(target) and os.path.exists(source):
-                            symlink_relative(source, target)
+                    if parent_dataset:
+                        for parent_root in data_parent_parts:
+                            parent_params = project_params.load_parameters(parent_root)
+                            parent_name = (
+                                (parent_params.get("data_set") if parent_params else None)
+                                or parent_dataset
+                            )
+                            source = os.path.join(parent_root, parent_name + e)
+                            target = dataset + e
+                            if not os.path.exists(target) and os.path.exists(source):
+                                symlink_relative(source, target)
+                                using_all_parent_micrographs = True
+                                break
 
             # copy configuration files
             files = [".pyp_config.toml"]
             for f in files:
                 if os.path.exists(f):
-                    shutil.copy2(os.path.join(parameters["data_parent"], f), f)
+                    shutil.copy2(os.path.join(data_parent_parts[0], f), f)
 
             # use default par file from block upstream if none specified
             if os.path.exists(micrographs) and (
@@ -574,7 +1292,7 @@ def parse_arguments(block):
                 or reinitialize
             ):
                 # if not using all micrographs, we need to generate new .par file
-                if not os.path.islink(parameters["data_set"] + ".micrographs"):
+                if not using_all_parent_micrographs and not os.path.islink(parameters["data_set"] + ".micrographs"):
                     os.mkdir("frealign")
                     spr_merge(parameters, check_for_missing_files=False)
                     reference_par_file = os.path.join(
@@ -586,15 +1304,15 @@ def parse_arguments(block):
                     mask_file = 'none'
                 # else, we can use existing .par file from parent
                 else:
-                    parent_project_name = Path(parameters["data_parent"]).name
+                    parent_project_name = Path(data_parent_parts[0]).name
                     reference_par_file = os.path.join(
-                        parent_parameters["data_parent"],
+                        project_params.primary_data_parent(parent_parameters["data_parent"]),
                         "frealign", "maps",
                         parent_project_name + "_r01_02.par.bz2",
                     )
                     # find out what is the most recent parameter file
                     potential_file_patterns = ["*_r01_??.bz2", "*_r01_??", "*_r01_clean.bz2", "*_r01_??_clean.bz2"]
-                    potential_parameter_files = [Path(parent_parameters["data_parent"], "frealign", "maps").glob(pattern) for pattern in potential_file_patterns]
+                    potential_parameter_files = [Path(project_params.primary_data_parent(parent_parameters["data_parent"]), "frealign", "maps").glob(pattern) for pattern in potential_file_patterns]
                     potential_parameter_files = [str(file) for files in potential_parameter_files for file in files]
                     reference_par_file = sorted(potential_parameter_files)
 
@@ -602,7 +1320,7 @@ def parse_arguments(block):
                         reference_par_file = reference_par_file[-1]
                         reference_model_file = reference_par_file.replace(".bz2","") + ".mrc"
                     elif data_mode == "tomo":
-                        reference_par_file = sorted(glob.glob( os.path.join(parent_parameters["data_parent"],"frealign","tomo-*_volumes.txt") ))
+                        reference_par_file = sorted(glob.glob( os.path.join(project_params.primary_data_parent(parent_parameters["data_parent"]),"frealign","tomo-*_volumes.txt") ))
                         if len(reference_par_file) > 0:
                             reference_par_file = reference_par_file[-1]
                         else:
@@ -633,30 +1351,37 @@ def parse_arguments(block):
                     if block != "spr_tomo_post_process":
                         logger.info("Using shape mask " + mask_file)
 
-        elif parameters["data_path"] is not None:
+        elif len(data_parent_parts) > 1:
+            dataset = os.path.split(os.getcwd())[-1]
+            merge_parent_list_files(
+                data_parent_parts,
+                dataset,
+                build_cross_parent_micrograph_rename_map(data_parent_parts),
+            )
+            micrographs = dataset + ".micrographs"
+            if os.path.isfile(micrographs) and not os.path.exists(dataset + ".films"):
+                shutil.copy2(micrographs, dataset + ".films")
+
+        elif len(glob.glob("raw/*")) == 0 and parameters["data_path"] is not None:
 
             # try to get parameters from autoprocessing daemon
+            primary_path = project_params.primary_data_path(parameters["data_path"])
+            if primary_path and '/raw' in primary_path:
+                remote_project_path = os.path.split(primary_path)[0].replace("/raw", "")
+            else:
+                remote_project_path = primary_path
+
             logger.info(
-                "Attempting to load existing parameters and metadata from: %s" %
-                os.path.split(str(project_params.resolve_path(parameters["data_path"])).split(",")[0])[0].replace(
-                    "/raw", ""
-                )
+                "Attempting to load existing parameters and metadata from: %s" % remote_project_path
             )
 
             if "data_retrieve" in parameters.keys() and parameters["data_retrieve"]:
 
                 logger.info(
-                    "Attempting to load parameter file from %s",
-                    os.path.split(str(parameters["data_path"]).split(",")[0])[
-                        0
-                    ].replace("/raw", ""),
+                    "Attempting to load parameter file from %s", remote_project_path
                 )
 
-                existing_parameters = project_params.load_parameters(
-                    os.path.split(str(parameters["data_path"]).split(",")[0])[
-                        0
-                    ].replace("/raw", "")
-                )
+                existing_parameters = project_params.load_parameters(remote_project_path)
 
                 # use existing parameters
                 if existing_parameters != 0:
@@ -673,27 +1398,27 @@ def parse_arguments(block):
                 os.mkdir("raw")
 
             files = []
-            for current_data_path in str(project_params.resolve_path(parameters["data_path"])).split(","):
-                files += glob.glob(current_data_path)
+            for part in project_params.resolve_path_list(parameters["data_path"]):
+                files.extend(project_params.iter_data_path_file_matches(part))
+
             # remove gain reference from list
-            [files.remove(file) for file in files if "Gain" in file]
+            files = [file for file in files if not is_gain_file(file)]
 
-            logger.info(f"{project_params.resolve_path(parameters['data_path'])} found {len(files):,} file(s) to link into raw/ folder")
+            logger.info(f"{', '.join(project_params.resolve_path_list(parameters['data_path']))} found {len(files):,} file(s) to link into raw/ folder")
 
-            # create relative symlinks in raw/ folder
-            raw_path = Path(project_params.resolve_path(parameters['data_path']))
-            # handle edge cases where suffix separator is missing, e.g., "*mrc"
-            raw_path_suffix = raw_path.suffix if raw_path.suffix != "" else Path(raw_path).name.split("*")[-1]
-            raw_path_suffix_separator = "." if "." in raw_path_suffix else ""
-            for ext in [ raw_path.name, raw_path.name.replace(raw_path_suffix,raw_path_suffix_separator+'order'), raw_path.name.replace(raw_path_suffix,raw_path_suffix_separator+'rawtlt'), raw_path.name.replace(raw_path_suffix,raw_path_suffix_separator+'xml') ]: 
-                path = os.path.join(raw_path.parent,ext)
-                number_of_files = len(glob.glob(path))
-                if number_of_files:
-                    logger.info(f"Linking {number_of_files:,} files into raw/{Path(ext).name}")
-                    symlink_relative_pattern(path,os.path.join(os.getcwd(),"raw"))                    
-                if parameters.get("data_mode") == "spr":
-                    break
-            
+            data_path_parts = project_params.resolve_path_list(parameters["data_path"])
+            stem_map = link_multi_project_files(
+                data_path_parts,
+                parameters,
+                extra_folders=parent_auxiliary_folders(parameters)
+                if any(Path(part).suffix == "" for part in data_path_parts)
+                else [],
+            )
+            project_params.sync_gain_reference_map(parameters, source_roots=data_path_parts)
+            if stem_map:
+                project_params.remap_gain_reference_map(parameters["data_set"], stem_map)
+                project_params.remap_gain_source_stems(parameters["data_set"], stem_map)
+
             ctffile = "ctf/" + os.path.splitext(os.path.basename(files[0]))[0] + ".ctf"
             if os.path.isfile(ctffile):
                 ctf = np.loadtxt(ctffile)
@@ -1672,13 +2397,20 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
                     np.savetxt(name + ".xf", xfshifts, newline="", fmt="%13.7f")
                 else:
 
-                    if "gain_reference" in parameters.keys():
+                    if parameters.get("gain_reference"):
                         x, y, _ = get_image_dimensions(name + extension)
-                        _, gain_reference_file = get_gain_reference(parameters, x, y)
-                        if os.path.exists(gain_reference_file):
-                            parameters["gain_reference"] = os.path.join( os.getcwd(), gain_reference_file )
+                        _, gain_reference_file = get_gain_reference(
+                            parameters, x, y,
+                            micrograph=name, project_dir=str(current_path),
+                        )
+                        if gain_reference_file and os.path.exists(gain_reference_file):
+                            parameters["gain_reference"] = os.path.join(
+                                os.getcwd(), gain_reference_file,
+                            )
                             parameters["gain_rotation"] = 0
                             parameters["gain_flipv"] = parameters["gain_fliph"] = False
+                        else:
+                            parameters["gain_reference"] = None
                     logger.info("Aligning frames using: " + parameters['movie_ali'])
                     aligned_average = align.align_movie_frames(
                         parameters, name, extension
@@ -2097,7 +2829,7 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         ( parameters["tomo_vir_method"] != "none" and parameters["detect_force"] ) or \
         parameters["tomo_vir_force"] or \
         parameters["tomo_rec_force"] or \
-        ( not os.path.exists(os.path.join(project_path,"sva",name+"_stack.mrc")) and parameters.get("class2d_enable") and parameters.get("micromon_block") != "tomo-session" ) or \
+        ( not os.path.exists(os.path.join(project_path,"sva",name+"_stack.mrc")) and parameters.get("class2d_enable") and parameters.get("micromon_block") not in ("tomo-session", "tomo-merge") ) or \
         tomo_subvolume_extract_is_required(parameters) or \
         detect.tomo_vir_is_required(parameters) or \
         not ctf_mod.is_done(metadata, parameters, name=name, project_dir=current_path):
@@ -2222,7 +2954,7 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         merge.reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force=True, erase_fiducials=True)
 
     # calculate/re-calculate half-tomograms, if needed
-    if ( need_half_tomogram_recalculation or not os.path.exists(os.path.join(project_path,'mrc',name+'_half1.rec')) ) and parameters.get("tomo_rec_generate_halves"):
+    if ( need_half_tomogram_recalculation or not os.path.exists(os.path.join(project_path,'mrc',name+'_half1.rec')) ) and parameters.get("tomo_rec_generate_halves") and parameters.get("micromon_block") != "tomo-merge":
         merge.reconstruct_tomo_halves( name, parameters, project_path=project_path )
 
     # link binned tomogram to local scratch in case we need it for particle picking
@@ -2302,8 +3034,10 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
 
                     for half_map in [first_half, second_half]:
                         if not os.path.exists(half_map):
-                            parent_mrc_location = Path(project_params.resolve_path(parameters.get("data_parent"))) / "mrc" / Path(half_map).name
-                            assert parent_mrc_location.exists(), f"Half-map {Path(parent_mrc_location).name} not found in upstream block, please generate half-tomograms before running Noise2Map"
+                            parent_mrc_location = project_params.find_in_data_parents(
+                                parameters.get("data_parent"), "mrc", Path(half_map).name
+                            )
+                            assert parent_mrc_location is not None, f"Half-map {Path(half_map).name} not found in upstream block, please generate half-tomograms before running Noise2Map"
 
                             # link half tomogram to mrc/ directory
                             symlink_relative( parent_mrc_location, half_map )
@@ -2375,7 +3109,7 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         mpi_funcs.append(plot.tomo_slicer_gif)
         mpi_args.append( [(f"{name}.rec", f"{name}_rec.webp", True)] )
 
-    if parameters["tomo_rec_generate_halves"]:
+    if parameters["tomo_rec_generate_halves"] and parameters.get("micromon_block") != "tomo-merge":
         if not os.path.exists(f"{name}_half1.webp"):
             mpi_funcs.append(plot.tomo_slicer_gif)
             mpi_args.append( [(f"{name}_half1.rec", f"{name}_half1.webp", True)] )
@@ -2849,7 +3583,8 @@ def csp_extract_frames(
                         parameters,
                         dims,
                         raw_image,
-                        make_square=False
+                        make_square=False,
+                        project_dir=str(current_path),
                     )
                     if os.path.exists(f"{filename}.mrc"):
                         symlink_force(f"{filename}.mrc", f"{filename}.avg")
@@ -2887,6 +3622,7 @@ def csp_extract_frames(
                             parameters,
                             dims,
                             [raw_image],
+                            project_dir=str(current_path),
                         )
                         if not use_frames:
                             os.rename(f"{filename}.avg",f"{filename}.mrc")
@@ -4928,7 +5664,7 @@ if __name__ == "__main__":
                             session_dir = os.path.join(data_dir, args["stream_session_group"], args["stream_session_name"])
                         else:
                             session_dir = data_dir
-                        data_path = Path(project_params.resolve_path(args["data_path"]))
+                        data_path = Path(project_params.resolve_data_path(args["data_path"]))
                         args['movie_pattern'] = args['movie_pattern'].replace( data_path.suffix, '.' + args['stream_compress'] )
                         project_params.save_pyp_parameters(args,session_dir)
 
@@ -5330,10 +6066,12 @@ if __name__ == "__main__":
                         # run relion refinement
                         os.makedirs("relion/Class2D", exist_ok=True)
                         
+                        assert len(glob.glob(os.path.join(project_params.primary_data_parent(parameters.get('data_parent')),"mrc","*.mrc"))) > 0, f"Cannot find micrographs, frame averages must be saved during pre-processing!"
+
                         # TODO: link all relion subfolders from parent block
                         for subfolder in ["Micrographs", "AutoPick"]:
                             if not os.path.exists(os.path.join("relion", subfolder)):
-                                symlink_relative(os.path.join(project_params.resolve_path(parameters.get('data_parent')),"relion",subfolder), os.path.join("relion", subfolder))
+                                symlink_relative(os.path.join(project_params.primary_data_parent(parameters.get('data_parent')),"relion",subfolder), os.path.join("relion", subfolder))
                         
                         from pyp.refine.relion import relion5
                         relion5.classify(parameters)
@@ -5422,7 +6160,7 @@ if __name__ == "__main__":
                             assert os.path.exists(parameters["refine_model"]), f"Could not find reference file {parameters['refine_model']}!"
                             
                             # resolve parameter file (*.txt from parent block)
-                            parfile, _ = project_params.get_latest_refinement_reference(project_params.resolve_path(parameters["data_parent"]))
+                            parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
                             assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
                             parameters["refine_parfile_tomo"] = parfile
                         
@@ -5471,7 +6209,7 @@ if __name__ == "__main__":
                             parameters["refine_model"] = parameters.get("csp_tomo_reference_model")
                             
                             # resolve parameter file (*.txt from parent block)
-                            parfile, _ = project_params.get_latest_refinement_reference(project_params.resolve_path(parameters["data_parent"]))
+                            parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
                             assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
                             parameters["refine_parfile_tomo"] = parfile
 
@@ -5507,7 +6245,7 @@ if __name__ == "__main__":
                                 assert os.path.exists(parameters["refine_parfile_tomo"]), f"3DAVG parameter file is missing!"
                             else:
                                 # find *.txt file from parent block
-                                parfile, _ = project_params.get_latest_refinement_reference(project_params.resolve_path(parameters["data_parent"]))
+                                parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
                                 parameters["refine_parfile_tomo"] = project_params.resolve_path(parfile)
                                 assert os.path.exists(parameters["refine_parfile_tomo"]), f"3DAVG parameter file is missing!"
                                 
@@ -5688,7 +6426,7 @@ if __name__ == "__main__":
 
                             # if using particles from manual picking, we need to populate the metadata manually
                             if parameters.get("data_parent"):
-                                parent_parameters = project_params.load_pyp_parameters(project_params.resolve_path(parameters.get("data_parent")))
+                                parent_parameters = project_params.load_pyp_parameters(project_params.primary_data_parent(parameters.get("data_parent")))
                                 if len(glob.glob("next/*.next")) > 1 and parameters.get("data_mode") == "tomo" and parent_parameters.get("micromon_block") == "tomo-picking":
                                     if parameters.get("csp_tomo_free_format") == "txt":
                                         refinement_file = project_params.resolve_path(parameters.get("csp_tomo_free_parfile_tomo"))
@@ -5698,16 +6436,16 @@ if __name__ == "__main__":
                                         # set the volumes files we just calculated as reference
                                         parameters["refine_parfile_tomo"] = glob.glob("frealign/*_volumes.txt")[0]
 
-                                elif len(glob.glob(os.path.join(project_params.resolve_path(parameters.get("data_parent")),"next","*.next"))) > 1 and parameters.get("data_mode") == "spr" and parent_parameters.get("micromon_block") == "sp-preprocessing":
+                                elif len(project_params.glob_in_data_parents(parameters.get("data_parent"), "next/*.next")) > 1 and parameters.get("data_mode") == "spr" and parent_parameters.get("micromon_block") == "sp-preprocessing":
                                     os.makedirs( "next", exist_ok=True )
-                                    for i in glob.glob(os.path.join(project_params.resolve_path(parameters.get("data_parent")),"next","*.next")):
+                                    for i in project_params.glob_in_data_parents(parameters.get("data_parent"), "next/*.next"):
                                         shutil.copy2(i, os.path.join( "next", Path(i).name ))
                                     update_metadata_coordinates(parameters=parameters)
  
                                 latest_parfile, latest_reference = None, None
                                 # data_parent is None if running CLI
                                 if "data_parent" in parameters and parameters["data_parent"] is not None:
-                                    latest_parfile, latest_reference = project_params.get_latest_refinement_reference(project_params.resolve_path(parameters["data_parent"]))
+                                    latest_parfile, latest_reference = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
 
                                 parameters["refine_model"] = latest_reference if project_params.resolve_path(parameters["refine_model"]) == "auto" else parameters["refine_model"]
 
@@ -6202,8 +6940,10 @@ if __name__ == "__main__":
 
                     for half_map in [first_half, second_half]:
                         if not os.path.exists(half_map):
-                            parent_mrc_location = Path(project_params.resolve_path(parameters.get("data_parent"))) / "mrc" / Path(half_map).name
-                            assert parent_mrc_location.exists(), f"Half-map {Path(parent_mrc_location).name} not found in upstream block, please generate half-tomograms before running Noise2Map"
+                            parent_mrc_location = project_params.find_in_data_parents(
+                                parameters.get("data_parent"), "mrc", Path(half_map).name
+                            )
+                            assert parent_mrc_location is not None, f"Half-map {Path(half_map).name} not found in upstream block, please generate half-tomograms before running Noise2Map"
 
                             # link half tomogram to mrc/ directory
                             symlink_relative( parent_mrc_location, half_map )
@@ -6381,7 +7121,7 @@ if __name__ == "__main__":
                         raise Exception("Unknown dataset or session name")
 
                     # always use "raw" input .rec file from parent block
-                    raw_rec_location = Path(project_params.resolve_path(parameters.get("data_parent"))) / "mrc"
+                    raw_rec_location = project_params.find_in_data_parents(parameters.get("data_parent"), "mrc") or Path("mrc")
                     denoised_rec_location = project_path / "mrc"
 
                     new_reconstruction = topaz.topaz_tomo_denoise(name, parameters, raw_rec_location, working_path)
@@ -6414,12 +7154,12 @@ if __name__ == "__main__":
                         null = [os.makedirs(f) for f in folders if not os.path.exists(f)]
 
                         if "tomodrgn_vae_train_input_star" in parameters and parameters.get("tomodrgn_vae_train_input_star") == "auto":
-                            assert len(glob.glob( os.path.join( project_params.resolve_path(parameters.get("data_parent")), "relion", "stacks", "*_particles.star" ))) > 0, "Cannot find particle stacks. Set option to save particle stacks in parent block."
-                            input_star = sorted(glob.glob( os.path.join( project_params.resolve_path(parameters.get("data_parent")), "relion", "stacks", "*_particles.star" )))[-1]
+                            assert len(project_params.glob_in_data_parents(parameters.get("data_parent"), "relion/stacks/*_particles.star")) > 0, "Cannot find particle stacks. Set option to save particle stacks in parent block."
+                            input_star = project_params.glob_in_data_parents(parameters.get("data_parent"), "relion/stacks/*_particles.star")[-1]
                             parameters["tomodrgn_vae_train_input_star"] = input_star
                             project_params.save_parameters(parameters)
                         if "data_parent" in parameters and parameters["data_parent"] is not None: 
-                            input_source = Path(parameters['data_parent']) / "frealign" / "stacks"
+                            input_source = Path(project_params.primary_data_parent(parameters['data_parent'])) / "frealign" / "stacks"
                             input = Path(os.getcwd()) / "frealign" / "stacks" 
                             if not input.exists() and input_source.exists():               
                                 os.symlink( input_source, input ) 
@@ -6470,7 +7210,7 @@ if __name__ == "__main__":
                         ]
                         null = [os.makedirs(f) for f in folders if not os.path.exists(f)]
                         if parameters["data_mode"] == "spr" and parameters.get("cryodrgn_input_star") == "auto" or parameters["data_mode"] == "spr" and parameters.get("tomodrgn_vae_train_input_star") == "auto":
-                            parent_parameters = project_params.load_pyp_parameters(os.path.join( project_params.resolve_path(parameters.get("data_parent"))))
+                            parent_parameters = project_params.load_pyp_parameters(os.path.join(project_params.primary_data_parent(parameters.get("data_parent"))))
                             input_star = sorted(glob.glob( os.path.join( parameters.get("data_parent"), "relion", "stacks", "*_particles.star" )))[-1]
                             if parameters["data_mode"] == "spr":
                                 parameters["cryodrgn_input_star"] = input_star
@@ -6478,7 +7218,7 @@ if __name__ == "__main__":
                                 parameters["tomodrgn_vae_train_input_star"] = input_star
                             project_params.save_parameters(parameters)
                         if "data_parent" in parameters and parameters["data_parent"] is not None: 
-                            input_source = Path(parameters['data_parent']) / "frealign" / "stacks"
+                            input_source = Path(project_params.primary_data_parent(parameters['data_parent'])) / "frealign" / "stacks"
                             input = Path(os.getcwd()) / "frealign" / "stacks" 
                             if not input.exists() and input_source.exists():               
                                 os.symlink( input_source, input ) 
@@ -6520,9 +7260,10 @@ if __name__ == "__main__":
 
                     if parameters is not None and "data_path" in parameters.keys():
 
-                        all_files = glob.glob(
-                            project_params.resolve_path(parameters["data_path"])
-                        )
+                        if parameters.get("gain_reference"):
+                            project_params.sync_gain_reference_map(parameters)
+
+                        all_files = project_params.glob_data_paths(parameters["data_path"])
 
                         if len(all_files) > 0:
                             image_file = all_files[np.random.randint(0,high=len(all_files))]
@@ -6532,7 +7273,12 @@ if __name__ == "__main__":
                             logger.info(f"Original image dimensions: {x:,} x {y:,} ({z:,} frames/tilts)")
 
                             output_file = "gain_corrected_image.mrc"
-                            align.sum_gain_correct_frames(image_file, output_file, parameters)
+                            align.sum_gain_correct_frames(
+                                image_file, output_file, parameters,
+                                micrograph=project_params.micrograph_stem_from_raw_name(
+                                    os.path.basename(image_file),
+                                ),
+                            )
 
                             if parameters.get("data_bin",1) > 1:
                                 logger.info(f"Image dimensions after binning: {x//parameters['data_bin']:,} x {y//parameters['data_bin']:,} ({z:,} frames/tilts)")
@@ -6557,7 +7303,7 @@ if __name__ == "__main__":
                                 
                             project_params.save_parameters(parameters,website=False)
                         else:
-                            message = f"No files found matching pattern: {project_params.resolve_path(parameters['data_path'])}"
+                            message = f"No files found matching pattern: {', '.join(project_params.resolve_path_list(parameters['data_path']))}"
                             logger.error(message)
                             raise
                     logger.info("nextPYP (pypgain) finished successfully")
@@ -6583,8 +7329,14 @@ if __name__ == "__main__":
                     os.chdir("..")
 
                     if project_params.resolve_path(parameters["clean_parfile"]) == "auto":
-                        reference_par_file = sorted(glob.glob( os.path.join(parameters["data_parent"],"frealign","maps","*_r01_??.bz2")) +\
-                                                    glob.glob( os.path.join(parameters["data_parent"],"frealign","maps","*_r01_??") ))
+                        reference_par_file = sorted(
+                            project_params.glob_in_data_parents(
+                                parameters["data_parent"], "frealign/maps/*_r01_??.bz2"
+                            )
+                            + project_params.glob_in_data_parents(
+                                parameters["data_parent"], "frealign/maps/*_r01_??"
+                            )
+                        )
                         if len(reference_par_file) > 0:
                             parameters["clean_parfile"] = reference_par_file[-1]
                             parameters["refine_parfile"] = reference_par_file[-1]
@@ -6594,8 +7346,8 @@ if __name__ == "__main__":
                         # run filter_star
                         project_dir = os.getcwd()
                         os.makedirs(os.path.join(project_dir, "train"), exist_ok=True)
-                        parent_project_dir = parameters["data_parent"]
-                        parent_parameters = project_params.load_pyp_parameters(os.path.join( project_params.resolve_path(parameters.get("data_parent"))))
+                        parent_project_dir = project_params.primary_data_parent(parameters["data_parent"])
+                        parent_parameters = project_params.load_pyp_parameters(os.path.join(project_params.primary_data_parent(parameters.get("data_parent"))))
                         if "tomodrgn_vae_train_input_star" in parameters:
                             if parameters.get("tomodrgn_vae_train_input_star") == "auto":
                                 # input_star = sorted(glob.glob( os.path.join( project_params.resolve_path(parameters.get("data_parent")), "relion", "stacks", "*_particles.star" )))[-1]
@@ -6605,7 +7357,9 @@ if __name__ == "__main__":
                                 input_star = parameters["tomodrgn_vae_train_input_star"]
                         
                         filtered_star_file = os.path.join(project_dir, "train", "filtered_star_file.star")
-                        pre_processed_star_file = glob.glob(os.path.join(parent_parameters["data_parent"], "train", "*_preprocessed.star"))[0]
+                        pre_processed_star_file = project_params.glob_in_data_parents(
+                            parent_parameters["data_parent"], "train/*_preprocessed.star"
+                        )[0]
                         tomoDRGN.filtering_with_labels(args=parameters, input_star=pre_processed_star_file, filtered_star_file=filtered_star_file, parent_project_dir=parent_project_dir)
                     else:
                         assert (Path(parameters.get("clean_parfile")).exists()), f"{parameters.get('clean_parfile')} does not exist"
@@ -6670,7 +7424,7 @@ if __name__ == "__main__":
                     reference = project_params.resolve_path(parameters["mask_model"])
 
                     if reference == "auto":
-                        maps = sorted(glob.glob(os.path.join(parameters["data_parent"],"frealign","maps","*_r01_??.mrc")))
+                        maps = project_params.glob_in_data_parents(parameters["data_parent"], "frealign/maps/*_r01_??.mrc")
                         if len(maps) > 0:
                             reference = maps[-1]
 
@@ -6780,7 +7534,9 @@ if __name__ == "__main__":
 
                     # get it from the previous block automatically (last iteration)
                     if half1 == "auto":
-                        half1_list = sorted(glob.glob(os.path.join(parameters["data_parent"],"frealign","maps","*_r01_half1.mrc")))
+                        half1_list = project_params.glob_in_data_parents(
+                            parameters["data_parent"], "frealign/maps/*_r01_half1.mrc"
+                        )
                         half1 = half1_list[-1] # we should only have 1 pair of half maps, unless we change in the future 
 
                     half2 = half1.replace('half1', 'half2')
@@ -7125,7 +7881,7 @@ EOF
 
                         # if using particles from manual picking, we need to populate the metadata manually
                         if parameters.get("data_parent"):
-                            parent_parameters = project_params.load_pyp_parameters(project_params.resolve_path(parameters.get("data_parent")))
+                            parent_parameters = project_params.load_pyp_parameters(project_params.primary_data_parent(parameters.get("data_parent")))
                             if parent_parameters and len(glob.glob("next/*.next")) > 1 and parameters.get("data_mode") == "tomo" and parent_parameters.get("micromon_block") == "tomo-picking" and parameters.get("micromon_block") == "tomo-segmentation-closed" and parameters.get("tomo_pick_method") == "manual":
                                 update_metadata_coordinates(parameters=parameters)
 

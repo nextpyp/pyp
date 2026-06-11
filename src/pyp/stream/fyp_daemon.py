@@ -1000,7 +1000,10 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                 
                 #  path type re-evaluation
                 if "gain_reference" in different_values:
-                    if project_params.resolve_path(mparameters["gain_reference"]) == project_params.resolve_path(new_parameters["gain_reference"]):
+                    if (
+                        project_params.resolve_gain_reference_list(mparameters["gain_reference"])
+                        == project_params.resolve_gain_reference_list(new_parameters["gain_reference"])
+                    ):
                         different_values.remove("gain_reference")
 
                 logger.info(f"Parameters changed: {different_values}")
@@ -1179,7 +1182,10 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                 different_values = {k for k in previous_parameters.keys() & new_parameters.keys() if previous_parameters[k] != new_parameters[k]}
                 #  path type re-evaluation
                 if "gain_reference" in different_values:
-                    if project_params.resolve_path(mparameters["gain_reference"]) == project_params.resolve_path(new_parameters["gain_reference"]):
+                    if (
+                        project_params.resolve_gain_reference_list(mparameters["gain_reference"])
+                        == project_params.resolve_gain_reference_list(new_parameters["gain_reference"])
+                    ):
                         different_values.remove("gain_reference")
 
                 logger.info(f"Parameters changed: {different_values}")

@@ -240,7 +240,7 @@ def tomotrain(args):
                 # extract specific classes
                 import re
                 class_list_sanitized = ','.join(sorted(dict.fromkeys([f for f in re.findall(r'\d+', args.get("detect_nn3d_milo_classes")) if int(f) >= 0 and int(f) < args.get("detect_milo_num_clusters")])))
-                command = f"{NN_INIT_COMMANDS_3D} python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/select_sublabels.py --input {project_params.resolve_path(args.get('data_parent'))}/train/interactive_info_parquet.gzip --out_path {scratch_folder} {if_double} --use_classes {class_list_sanitized}"
+                command = f"{NN_INIT_COMMANDS_3D} python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/select_sublabels.py --input {project_params.primary_data_parent(args.get('data_parent'))}/train/interactive_info_parquet.gzip --out_path {scratch_folder} {if_double} --use_classes {class_list_sanitized}"
                 [ output, error ] = local_run.run_shell_command(command)
                 
                 # extract coordinates
@@ -325,7 +325,7 @@ def tomotrain(args):
 
                         for file in input_list:
                             # retrieve metadata from pkl file
-                            pkl_file = os.path.join( project_params.resolve_path(args.get("data_parent")), "pkl", file + ".pkl")
+                            pkl_file = str(project_params.find_in_data_parents(args.get("data_parent"), "pkl", file + ".pkl"))
 
                             # unpack pkl file
                             metadata = pyp_metadata.LocalMetadata(pkl_file, is_spr=False)
@@ -573,8 +573,8 @@ def tomoeval(args,name):
         fiber = ""
 
     if "detect_nn3d_ref" in args and args.get("detect_nn3d_ref") == "auto":
-        model = sorted(glob.glob( os.path.join( project_params.resolve_path(parameters.get("data_parent")), "train", "*.pth" )))[-1]
-        parameters["detect_nn3d_ref"] = model
+        model = sorted(glob.glob( os.path.join( project_params.primary_data_parent(args.get("data_parent")), "train", "*.pth" )))[-1]
+        args["detect_nn3d_ref"] = model
 
     if 'detect_nn3d_ref' in args.keys() and os.path.exists( project_params.resolve_path(args['detect_nn3d_ref']) ):
 
@@ -1032,7 +1032,7 @@ def miloeval(args):
     project_dir = os.getcwd()
     train_folder = os.path.join( os.getcwd(), "train" ) 
     rec_folder = os.path.join( os.getcwd(), "mrc" ) 
-    imgs_file = os.path.join( project_params.resolve_path(args.get("data_parent")), "train",  "train_images.txt" )
+    imgs_file = os.path.join( project_params.primary_data_parent(args.get("data_parent")), "train",  "train_images.txt" )
 
     # if training file doesn't exist, create one from the list of micrographs
     if not os.path.exists(imgs_file):
@@ -1080,7 +1080,7 @@ def miloeval(args):
                     f.write( file + "\t" + os.path.join( os.getcwd(), 'mrc', file + suffix + ".rec") + "\t" + os.path.join( os.getcwd(), 'mrc', file + "_bin.ali") + "\t" + os.path.join( os.getcwd(), 'train', file + ".rawtlt") + "\n" )                    
 
     if "detect_milo_model" in args and args.get("detect_milo_model") == "auto":
-        training_folder = sorted(glob.glob( os.path.join( project_params.resolve_path(args.get("data_parent")), "train/*/" )))[-1]
+        training_folder = sorted(glob.glob( os.path.join( project_params.primary_data_parent(args.get("data_parent")), "train/*/" )))[-1]
         model = sorted(glob.glob( os.path.join(training_folder, "*.pth" )))[-1]
         args["detect_milo_model"] = model
 

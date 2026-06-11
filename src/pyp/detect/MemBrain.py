@@ -202,8 +202,8 @@ def membrain_segmentation(parameters, input, local_output):
 def run_membrain(project_dir, name, parameters ):
 
     # always try to look for tomograms from parent project
-    if "data_parent" in parameters and os.path.exists(project_params.resolve_path(parameters["data_parent"])):
-        tomogram_source = project_params.resolve_path(parameters["data_parent"])
+    if "data_parent" in parameters and project_params.primary_data_parent(parameters["data_parent"]) and os.path.exists(project_params.primary_data_parent(parameters["data_parent"])):
+        tomogram_source = project_params.find_in_data_parents(parameters["data_parent"], "mrc") or project_params.primary_data_parent(parameters["data_parent"])
     else:
         tomogram_source = project_dir
         logger.info("Using current project tomograms for segmentation")

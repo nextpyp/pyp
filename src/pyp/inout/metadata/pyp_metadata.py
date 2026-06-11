@@ -575,6 +575,11 @@ class LocalMetadata:
     def write(self):
         """ Write out pickle file
         """
+        if self.parameters is not None:
+            project_params.record_gain_reference_in_metadata(
+                self, self.parameters, project_params.resolve_project_dir(),
+            )
+
         if os.path.islink(self.filename):
             os.remove(self.filename)
 

@@ -4415,7 +4415,10 @@ EOF
     return aligned_average
 
 # sum all frames according to parameter values without aligning
-def sum_gain_correct_frames(movie, average, parameters):
+def sum_gain_correct_frames(movie, average, parameters, micrograph=None):
+
+    if micrograph is None:
+        micrograph = Path(movie).stem
 
     if parameters["gain_remove_hot_pixels"]:
         if Path(movie).suffix == '.mrc':
@@ -4442,21 +4445,13 @@ def sum_gain_correct_frames(movie, average, parameters):
             movie, average, f"{first_frame},{last_frame}"
         )
 
-    # are we using a gain reference?
-    if "gain_reference" in parameters.keys() and parameters["gain_reference"] and os.path.exists(
-        project_params.resolve_path(parameters["gain_reference"])
-        ):
-        gain_reference_file = project_params.resolve_path(parameters["gain_reference"])
-        gain_file = os.path.basename(gain_reference_file)
-        gain = f"../{gain_file}"
-        if os.path.exists(gain):
-            gain_reference_file = gain
-        else:
-            gain_reference, gain_reference_file = get_gain_reference(
-                parameters, x, y
-            )
-    else:
-        gain_reference_file = None
+    # resolve and stage the per-micrograph gain reference (local gain.mrc with
+    # rotation/flip applied), same path as spr_swarm / align_movie_frames.
+    project_dir = project_params.resolve_project_dir()
+    _, gain_reference_file = get_gain_reference(
+        parameters, x, y,
+        micrograph=micrograph, project_dir=project_dir, source_file=movie,
+    )
 
     if Path(movie).suffix.lower() != ".eer" and parameters.get("data_bin", 1) > 1:
         
@@ -4632,9 +4627,10 @@ def align_movie_frames(parameters, name, suffix, isfirst = False):
             eer_superres_factor = int(parameters["movie_eer_reduce"])
             input = f"{input} -EerSampling {eer_superres_factor} -Group {eer_frames_perimage}"
 
-        if "gain_reference" in parameters.keys() and os.path.exists(
-            project_params.resolve_path(parameters["gain_reference"])
-            ):
+        if (
+            parameters.get("gain_reference")
+            and os.path.exists(project_params.resolve_path(parameters["gain_reference"]))
+        ):
             gain_reference_file = project_params.resolve_path(parameters["gain_reference"])
             gain_file = os.path.basename(gain_reference_file)
             gain = f" -Gain ../{gain_file}"
@@ -4987,9 +4983,10 @@ def align_movie_frames(parameters, name, suffix, isfirst = False):
 
     elif 'unblur' in parameters["movie_ali"]:
 
-        if "gain_reference" in parameters.keys() and os.path.exists(
-            project_params.resolve_path(parameters["gain_reference"])
-            ):
+        if (
+            parameters.get("gain_reference")
+            and os.path.exists(project_params.resolve_path(parameters["gain_reference"]))
+        ):
             gain_reference_file = project_params.resolve_path(parameters["gain_reference"])
             gain_file = os.path.basename(gain_reference_file)
 
@@ -5155,7 +5152,7 @@ EOF
         _, _, total_frames = get_image_dimensions(f"../{movie_file}")
         shifts = np.zeros([total_frames,2])
         np.savetxt(f"../{name}_shifts.txt",shifts,fmt="%.4f")
-        sum_gain_correct_frames(f"../{movie_file}", f"../{aligned_average}", parameters)
+        sum_gain_correct_frames(f"../{movie_file}", f"../{aligned_average}", parameters, micrograph=name)
 
         if parameters.get('tomo_rec_generate_halves'):
             average = Path(movie_file).stem + '.mrc'

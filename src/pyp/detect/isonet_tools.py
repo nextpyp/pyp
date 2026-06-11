@@ -457,8 +457,8 @@ def isonet_train(project_dir, parameters):
 def isonet_predict( name, project_dir, parameters ):
     
     # always try to look for tomograms from parent project
-    if "data_parent" in parameters and os.path.exists(project_params.resolve_path(parameters["data_parent"])):
-        tomogram_source = project_params.resolve_path(parameters["data_parent"])
+    if "data_parent" in parameters and project_params.primary_data_parent(parameters["data_parent"]) and os.path.exists(project_params.primary_data_parent(parameters["data_parent"])):
+        tomogram_source = project_params.primary_data_parent(parameters["data_parent"])
     else:
         tomogram_source = project_dir
         logger.warning("Using current project tomograms for isonet denoising")
@@ -481,7 +481,7 @@ def isonet_predict( name, project_dir, parameters ):
     crop_size = parameters["tomo_denoise_isonet_predict_cropsize"]
 
     if parameters.get("tomo_denoise_isonet_model") == "auto":
-        model = sorted(glob.glob( os.path.join( project_params.resolve_path(parameters.get("data_parent")), "train", "isonet", "*.h5" )))[-1]
+        model = sorted(glob.glob( os.path.join( project_params.primary_data_parent(parameters.get("data_parent")), "train", "isonet", "*.h5" )))[-1]
         parameters["tomo_denoise_isonet_model"] = model
 
     if os.path.exists(project_params.resolve_path(parameters["tomo_denoise_isonet_model"])):
@@ -515,7 +515,7 @@ def isonet2_predict( name, project_dir, parameters ):
     isonet2_generate_star( project_dir, initial_star, parameters, name_list=[name])
 
     if parameters.get("tomo_denoise_isonet2_predict_model") == "auto":
-        model = sorted(glob.glob( os.path.join( project_params.resolve_path(parameters.get("data_parent")), "train", "isonet2", "*.pt" )))[-1]
+        model = sorted(glob.glob( os.path.join( project_params.primary_data_parent(parameters.get("data_parent")), "train", "isonet2", "*.pt" )))[-1]
         parameters["tomo_denoise_isonet2_predict_model"] = model
 
     if os.path.exists(project_params.resolve_path(parameters["tomo_denoise_isonet2_predict_model"])):

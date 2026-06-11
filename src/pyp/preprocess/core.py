@@ -20,7 +20,7 @@ from pyp.inout.image.core import get_gain_reference, get_image_dimensions, get_i
 from pyp.system import local_run, mpi, project_params
 from pyp.system.utils import get_imod_path
 from pyp.system.wrapper_functions import avgstack, cistem_rescale, cistem_resize
-from pyp.system.project_params import resolve_path
+from pyp.system.project_params import resolve_path, resolve_path_list, glob_data_path_mdoc
 from pyp.utils import movie2regex, timer, cuda_info
 from pyp.streampyp.logging import TQDMLogger
 
@@ -180,18 +180,20 @@ def read_tilt_series(
     binning = int(parameters["data_bin"])
     aligned_tilts = []
 
-    data_path = Path(resolve_path(parameters["data_path"])).parent
-    mdoc_path = Path(resolve_path(parameters["data_path_mdoc"])).parent if "data_path_mdoc" in parameters and parameters["data_path_mdoc"] != None else None
+    data_path = Path(project_params.resolve_data_path(parameters["data_path"])).parent
     project_raw_path = Path(filename).parent
 
     name = Path(filename).stem.split('*')[0]
     mdoc_pattern = "*.mdoc"
 
     mdocs = []
-    if mdoc_path is not None:
-        mdoc_pattern = Path(resolve_path(parameters["data_path_mdoc"])).name
-        mdocs = list(mdoc_path.glob(str(mdoc_pattern)))
-        mdocs = [str(file) for file in mdocs if str(file.name).startswith(name) ]
+    mdoc_path_parts = resolve_path_list(parameters.get("data_path_mdoc") or "")
+    if mdoc_path_parts:
+        mdoc_pattern = Path(resolve_path(mdoc_path_parts[0])).name
+        mdocs = [
+            p for p in glob_data_path_mdoc(parameters["data_path_mdoc"])
+            if Path(p).name.startswith(name)
+        ]
 
     if len(mdocs) == 0:
         # get the mdoc files from the path of raw data if it couldn't find them in mdoc path
@@ -646,8 +648,13 @@ def read_tilt_series(
             arguments = []
 
             # generate gain reference
+            project_dir = str(current_path)
+            source_file = project_params.resolve_tilt_series_source_path(
+                name, project_dir, [tilt[0] for tilt in sorted_tilts],
+            )
             gain_reference, gain_reference_file = get_gain_reference(
                 parameters, dims[0], dims[1],
+                micrograph=name, project_dir=project_dir, source_file=source_file,
             )
 
             # use local copy of gain reference and reset transformations since they were already applied
@@ -666,7 +673,10 @@ def read_tilt_series(
                 t = timer.Timer(text="Gain correction + applying frame alignment took: {}", logger=logger.info)
                 t.start()
                 raw_tilts = [sorted_tilt[0] for sorted_tilt in sorted_tilts]
-                regenerate_average_quick(filename, parameters, dims, raw_tilts,make_square=False)
+                regenerate_average_quick(
+                    filename, parameters, dims, raw_tilts,
+                    make_square=False, project_dir=str(current_path),
+                )
                 if os.path.exists(f"{filename}.mrc"):
                     os.rename(f"{filename}.mrc", f"{filename}.avg")
                 t.stop()
@@ -944,7 +954,7 @@ def adjust_eer_frames(total_frames, parameters):
         return parameters["movie_eer_frames"]
 
 def regenerate_average_quick(
-    filename, parameters, dims, frame_list, make_square=True
+    filename, parameters, dims, frame_list, make_square=True, project_dir=None,
 ):
     """Generate single tilt-series file from raw frames using existing frame alignments.
 
@@ -985,8 +995,13 @@ def regenerate_average_quick(
             frame_list = [ i.replace(Path(i).suffix, '.mrc') for i in frame_list ]
 
         # generate gain reference
+        series_stem = Path(filename).stem
+        source_file = project_params.resolve_tilt_series_source_path(
+            series_stem, project_dir, frame_list,
+        )
         _, gain_reference_file = get_gain_reference(
             parameters, dims[0], dims[1],
+            micrograph=series_stem, project_dir=project_dir, source_file=source_file,
         )
 
         if gain_reference_file is not None:

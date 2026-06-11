@@ -158,11 +158,12 @@ def create_settings(parameters):
         extra_options += " --gain_transpose"
         
     # create frame series settings file
-    command = f"{get_warptools_path()}WarpTools create_settings --folder_data {str(Path(project_params.resolve_path(parameters.get('data_path'))).parents[0])} --folder_processing warp_frameseries --output warp_frameseries.settings --extension {str(Path(project_params.resolve_path(parameters.get('data_path'))).suffix)} --angpix {parameters.get('scope_pixel')} --gain_path {parameters.get('gain_reference')} {extra_options} --exposure {parameters.get('scope_dose_rate')}"
+    primary_gain = project_params.primary_gain_reference(parameters.get("gain_reference")) or ""
+    command = f"{get_warptools_path()}WarpTools create_settings --folder_data {str(Path(project_params.resolve_data_path(parameters.get('data_path'))).parents[0])} --folder_processing warp_frameseries --output warp_frameseries.settings --extension {str(Path(project_params.resolve_data_path(parameters.get('data_path'))).suffix)} --angpix {parameters.get('scope_pixel')} --gain_path {primary_gain} {extra_options} --exposure {parameters.get('scope_dose_rate')}"
     local_run.stream_shell_command(command)
     
     # create tilt series settings file
-    command = f"{get_warptools_path()}WarpTools create_settings --output warp_tiltseries.settings --folder_processing warp_tiltseries --folder_data tomostar --extension '*.tomostar' --angpix {parameters.get('scope_pixel')} --gain_path {parameters.get('gain_reference')} {extra_options} --exposure {parameters.get('scope_dose_rate')} --tomo_dimensions 4400x6000x1000"
+    command = f"{get_warptools_path()}WarpTools create_settings --output warp_tiltseries.settings --folder_processing warp_tiltseries --folder_data tomostar --extension '*.tomostar' --angpix {parameters.get('scope_pixel')} --gain_path {primary_gain} {extra_options} --exposure {parameters.get('scope_dose_rate')} --tomo_dimensions 4400x6000x1000"
     local_run.stream_shell_command(command)
 
 def fs_motion_and_ctf(parameters):

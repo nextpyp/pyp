@@ -211,9 +211,9 @@ def find_gain_reference(args, soures):
 
 def get_data_files(args, source):
 
-    files = glob.glob(project_params.resolve_path(args["data_path"]))
+    files = project_params.glob_data_paths(args["data_path"])
     if args["data_path_mdoc"] != None:
-        files = glob.glob(project_params.resolve_path(args["data_path_mdoc"])) + files
+        files = project_params.glob_data_path_mdoc(args["data_path_mdoc"]) + files
     if len(args["stream_transfer_fileset"]) > 0:
         original_files = files.copy()
         for extension in args["stream_transfer_fileset"].split(","):
@@ -498,7 +498,7 @@ def resolve_sources(args):
             logger.warning("No matches found.")
 
     else:
-        resolved_sources = project_params.resolve_path(args["data_path"])
+        resolved_sources = project_params.resolve_data_path(args["data_path"])
 
     return resolved_sources
 
@@ -626,10 +626,12 @@ if __name__ == "__main__":
 
     notify(subject, attach="", body=body, recipient=os.environ["USER"])
 
-    if "gain_reference" in args and args["gain_reference"] != None and os.path.exists(project_params.resolve_path(args["gain_reference"])):
-        copy_to_destination(
-            server=server, file=project_params.resolve_path(args["gain_reference"]), path=os.path.join(target_path, "raw")
-        )
+    if "gain_reference" in args and args["gain_reference"] != None:
+        for gain_file in project_params.resolve_gain_reference_list(args["gain_reference"]):
+            if os.path.exists(gain_file):
+                copy_to_destination(
+                    server=server, file=gain_file, path=os.path.join(target_path, "raw")
+                )
 
     # keep track of transferred files
     scratch = os.path.join(target_path, "txt")

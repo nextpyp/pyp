@@ -280,7 +280,7 @@ def run_tomodrgn_train(project_dir, parameters):
     os.chdir(working_path)
 
     input_path =os.path.join(
-        project_params.resolve_path(parameters["data_parent"]), "relion", "stacks",
+        project_params.primary_data_parent(parameters["data_parent"]), "relion", "stacks",
     )
     name = parameters['data_set']
     starfile = name + "_particles.star"
@@ -394,9 +394,9 @@ def run_tomodrgn_eval(project_dir, parameters,analyze_volumes=False):
     working_path.mkdir(parents=True, exist_ok=True)
     os.chdir(working_path)
 
-    parent_parameters = project_params.load_pyp_parameters(project_params.resolve_path(parameters["data_parent"]))
+    parent_parameters = project_params.load_pyp_parameters(project_params.primary_data_parent(parameters["data_parent"]))
     input_path = os.path.join(
-        project_params.resolve_path(parent_parameters["data_parent"]), "relion", "stacks",
+        project_params.primary_data_parent(parent_parameters["data_parent"]), "relion", "stacks",
     )
     name = parameters['data_set']
     starfile = name + "_particles.star"
@@ -423,9 +423,9 @@ def run_tomodrgn_eval(project_dir, parameters,analyze_volumes=False):
 
     (working_path / "train_output").mkdir(parents=True, exist_ok=True)
     
-    preprocessed = glob.glob(os.path.join(project_params.resolve_path(parameters["data_parent"]), "train", "*_preprocessed.star"))[0]
+    preprocessed = project_params.glob_in_data_parents(parameters["data_parent"], "train/*_preprocessed.star")[0]
     
-    with open(os.path.join(project_params.resolve_path(parameters["data_parent"]), "train","run.log")) as f:
+    with open(os.path.join(project_params.primary_data_parent(parameters["data_parent"]), "train","run.log")) as f:
         run_log = f.readlines()
     for line in run_log:
         if "Loading dataset from" in line:
@@ -435,7 +435,7 @@ def run_tomodrgn_eval(project_dir, parameters,analyze_volumes=False):
     shutil.copy2(preprocessed, old_working_path / "train_output")
     os.symlink(working_path/"input_data", old_working_path/"input_data")
 
-    drgn_path = Path(os.path.join(project_params.resolve_path(parameters["data_parent"])), "train")
+    drgn_path = Path(os.path.join(project_params.primary_data_parent(parameters["data_parent"]), "train"))
 
     # analyze
     saved_folder = Path(project_dir) / "train"
@@ -459,7 +459,7 @@ def run_tomodrgn_eval(project_dir, parameters,analyze_volumes=False):
         if parameters["tomodrgn_eval_vol_use_local_scratch"]:
             logger.warning(f"Generating volumes in local scratch, no volumes will be saved to project directory")
 
-        tomodrgn_eval_vol(parameters, final_output, parent=os.path.join(project_params.resolve_path(parameters["data_parent"]), "train"))
+        tomodrgn_eval_vol(parameters, final_output, parent=os.path.join(project_params.primary_data_parent(parameters["data_parent"]), "train"))
             
         # analyze_volumes
         logger.info("Running tomoDRGN analyze_volumes")
@@ -470,7 +470,7 @@ def run_tomodrgn_eval(project_dir, parameters,analyze_volumes=False):
             parameters=parameters, 
             output_dir=final_output_analysis, 
             vol_dir=final_output, 
-            parent=os.path.join(project_params.resolve_path(parameters["data_parent"]),"train")
+            parent=os.path.join(project_params.primary_data_parent(parameters["data_parent"]),"train")
         )
         
         # generate webp thumbnails

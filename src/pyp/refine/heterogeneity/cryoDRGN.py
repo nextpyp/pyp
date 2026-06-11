@@ -308,7 +308,7 @@ def run_cryodrgn_train(project_dir, parameters):
     os.chdir(working_path)
 
     input_path =os.path.join(
-        project_params.resolve_path(parameters["data_parent"]), "relion", "stacks",
+        project_params.primary_data_parent(parameters["data_parent"]), "relion", "stacks",
     )
     name = parameters['data_set']
     starfile = name + "_particles.star"
@@ -381,7 +381,7 @@ def run_cryodrgn_eval(project_dir, parameters):
     os.chdir(working_path)
 
     input_path =os.path.join(
-        project_params.resolve_path(parameters["data_parent"]), "relion", "stacks",
+        project_params.primary_data_parent(parameters["data_parent"]), "relion", "stacks",
     )
     name = parameters['data_set']
     starfile = name + "_particles.star"

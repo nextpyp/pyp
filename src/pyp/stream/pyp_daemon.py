@@ -362,7 +362,10 @@ def pyp_daemon(args):
 
             # path type re-evaluation
             if "gain_reference" in different_values:
-                if project_params.resolve_path(parameters["gain_reference"]) == project_params.resolve_path(new_parameters["gain_reference"]):
+                if (
+                    project_params.resolve_gain_reference_list(parameters["gain_reference"])
+                    == project_params.resolve_gain_reference_list(new_parameters["gain_reference"])
+                ):
                     different_values.remove("gain_reference")
 
             for key in different_values:
@@ -436,16 +439,25 @@ def pyp_daemon(args):
 
         if True:
             # find list of un-processed data
-            if parameters["movie_source"] == "mdoc" and "data_path_mdoc" in parameters and len(parameters["data_path_mdoc"]) > 0 and Path(project_params.resolve_path(parameters["data_path_mdoc"])).parents[0].exists():
-                all_files = [ Path(s).name for s in glob.glob( os.path.join( session_dir, "raw", "*" + Path(project_params.resolve_path(parameters["data_path_mdoc"])).suffix ) ) ]
+            mdoc_path_parts = project_params.resolve_path_list(parameters.get("data_path_mdoc") or "")
+            mdoc_dirs_exist = mdoc_path_parts and any(
+                Path(project_params.resolve_path(part)).parent.exists() for part in mdoc_path_parts
+            )
+            if parameters["movie_source"] == "mdoc" and mdoc_dirs_exist:
+                mdoc_suffix = Path(project_params.resolve_path(mdoc_path_parts[0])).suffix
+                all_files = [ Path(s).name for s in glob.glob( os.path.join( session_dir, "raw", "*" + mdoc_suffix ) ) ]
             else:
-                all_files = [ Path(s).stem for s in glob.glob( os.path.join( session_dir, "raw", "*" + Path(project_params.resolve_path(parameters["data_path"])).suffix ) ) ]
+                all_files = [ Path(s).stem for s in glob.glob( os.path.join( session_dir, "raw", "*" + Path(project_params.resolve_data_path(parameters["data_path"])).suffix ) ) ]
             if parameters["stream_compress"] != "none" and restart_or_clean:
                 all_files += [ Path(s).stem for s in glob.glob( os.path.join( session_dir, "raw", "*." + parameters["stream_compress"] ) ) ]
 
             for f in all_files:
                 if args["gain_reference"]:
-                    isgain = f == Path(project_params.resolve_path(args["gain_reference"])).stem or "gain" in f.lower()
+                    gain_stems = [
+                        Path(g).stem
+                        for g in project_params.resolve_gain_reference_list(args["gain_reference"])
+                    ]
+                    isgain = f in gain_stems or "gain" in f.lower()
                 else:
                     isgain = False
 
@@ -468,7 +480,7 @@ def pyp_daemon(args):
                                 condition = False
                                 break
                     else:
-                        fileset = [Path(project_params.project_params.resolve_path(args["data_path"])).suffix]
+                        fileset = [Path(project_params.resolve_data_path(args["data_path"])).suffix]
                         if len(args["stream_transfer_fileset"]) > 0:
                             fileset.extend( args["stream_transfer_fileset"].split(",") )
                         for extension in fileset:
@@ -649,7 +661,7 @@ def pyp_daemon_process(args,):
         '''
 
         # extract tilt-angles from dm4 header before compressing, if needed
-        data_path = Path(project_params.resolve_path(parameters["data_path"]))
+        data_path = Path(project_params.resolve_data_path(parameters["data_path"]))
 
         rawtlt_file = os.path.join( raw_dir, name + ".rawtlt" )
         if data_path.suffix == ".dm4" and "tomo" in parameters["data_mode"].lower() and not os.path.exists(rawtlt_file):
