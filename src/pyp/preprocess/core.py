@@ -425,7 +425,7 @@ def read_tilt_series(
             if parameters["movie_source"] != "mdoc":
                 # .rawtlt and .order should be moved to the local scratch at this point
                 assert Path(f"{name}.rawtlt").exists(), "Please provide .rawtlt file containing the initial tilt angles."
-                assert Path(f"{name}.order").exists(), "Please provide .order file containing the acquisition order."
+                assert Path(f"{name}.order").exists(), f"{name}.order file does not exist. Please provide .order file containing the acquisition order."
 
             elif len(mdocs) > 0 and parameters["movie_source"] == "mdoc":
 
@@ -435,8 +435,10 @@ def read_tilt_series(
                 tilt_angles = [_[1] for _ in tilts]
                 order = [_[-1] for _ in tilts]
 
-                np.savetxt(f"{name}.rawtlt", tilt_angles, fmt="%.2f")
-                np.savetxt(f"{name}.order", order, fmt="%d")
+                if not os.path.isfile(f"{name}.rawtlt"):
+                    np.savetxt(f"{name}.rawtlt", tilt_angles, fmt="%.2f")
+                if not os.path.isfile(f"{name}.order"):
+                    np.savetxt(f"{name}.order", order, fmt="%d")
 
             else:
                 raise Exception("Please either provide .rawtlt/.order files or .mdoc file(s) for initial tilt angles and acquisition order.")
