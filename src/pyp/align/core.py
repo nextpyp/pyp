@@ -2478,6 +2478,10 @@ def apply_alignments_and_average(input_name, name, parameters, method="imod",rep
     if len(command) > 0:
         run_shell_command(command)
 
+    _, _, frames = get_image_dimensions(input_name)
+    if frames != t.shape[0]:
+        logger.warning(f"Number of frames in {input_name} ({frames}) does not match number of frames in {name}.xf ({t.shape[0]})")
+
     if parameters.get("data_mode", "") == "tomo":
         fill_option = f"-fill {get_image_mean(name + '.mrc')}"
     else:
