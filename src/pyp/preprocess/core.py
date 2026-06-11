@@ -424,7 +424,7 @@ def read_tilt_series(
 
             if parameters["movie_source"] != "mdoc":
                 # .rawtlt and .order should be moved to the local scratch at this point
-                assert Path(f"{name}.rawtlt").exists(), "Please provide .rawtlt file containing the initial tilt angles."
+                assert Path(f"{name}.rawtlt").exists(), f"{name}.rawtlt file does not exist. Please provide .rawtlt file containing the initial tilt angles."
                 assert Path(f"{name}.order").exists(), f"{name}.order file does not exist. Please provide .order file containing the acquisition order."
 
             elif len(mdocs) > 0 and parameters["movie_source"] == "mdoc":
