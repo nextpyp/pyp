@@ -18,6 +18,12 @@ import time
 import toml
 from pathlib import Path
 
+# prevent matplotlib warning
+os.environ["MPLCONFIGDIR"] = "/tmp"
+import matplotlib
+
+matplotlib.use("Agg")
+
 from pyp.inout.image import mrc
 from pyp.inout.metadata import get_particles_from_par
 from pyp.refine.frealign.frealign import (

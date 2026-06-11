@@ -5,6 +5,8 @@ os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["USE_SIMPLE_THREADED_LEVEL3"] = "1"
 
+# prevent matplotlib warning
+os.environ["MPLCONFIGDIR"] = "/tmp"
 import matplotlib
 
 matplotlib.use("Agg")
