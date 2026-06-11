@@ -1045,7 +1045,7 @@ def csp_run_refinement(
             merged_stack = "frealign/%s_stack.mrc" % (name.split("_r")[0])
             frame_refinement = False
 
-            logger.info(f"Running CSPT (mode {mode}) using exposures {use_images_for_refinement_min} to {use_images_for_refinement_max}")
+            logger.info(f"Running CSPTv{parameters["csp_version"]} (mode {mode}) using exposures {use_images_for_refinement_min} to {use_images_for_refinement_max}")
 
             if not use_frames:
                 if mode != -2 and mode != 7 and mode != 2 and mode != 4:
@@ -1415,7 +1415,7 @@ def csp2_run_refinement(
             merged_stack = "frealign/%s_stack.mrc" % (name.split("_r")[0])
             frame_refinement = False
 
-            logger.info(f"Running CSPT (mode {mode}) using exposures {use_images_for_refinement_min} to {use_images_for_refinement_max}")
+            logger.info(f"Running CSPTv{parameters["csp_version"]} (mode {mode}) using exposures {use_images_for_refinement_min} to {use_images_for_refinement_max}")
 
             if not use_frames:
                 if mode != -2 and mode != 7 and mode != 2 and mode != 4:
@@ -1553,7 +1553,7 @@ def csp2_run_refinement(
                 molecular_mass_kda=parameters.get('particle_mw'),
                 outer_mask_a=parameters.get('particle_rad'),
                 res_limit=(parameters["refine_rlref"], res_rhref),
-                # include_unrefined_projections_in_score=False,
+                include_unrefined_projections_in_score=False,
             )
             config.pixel_size = particle_bin * parameters.get('scope_pixel')
 
@@ -1564,14 +1564,30 @@ def csp2_run_refinement(
                 line_min_interval_width=parameters.get('csp_tomo_coarse_OptimizerStepTolerance'),
             )
 
-            config_search = ConfigSearch(
-                num_trials=parameters.get('csp_tomo_coarse_NumberOfRandomIterations'),
-                pos_factor=parameters.get('csp_tomo_coarse_PosFactor'),
-                particle_shifts_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographShifts'),
-                particle_psi_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesPsi'),
-                particle_theta_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesTheta'),
-                particle_phi_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesPhi'),
-            )
+            if mode == 4:
+                 config_search = ConfigSearch(
+                    defocus_radii=(750,750),
+                    defocus_step=500,
+                    astigmatism_radius=30,
+                    optimize=config_optimize
+                )
+            elif mode == 1:
+                config_search=ConfigSearch(
+                    num_trials=30,
+                    tilt_shifts_radius=100,
+                    tilt_angle_radius=1.5,
+                    tilt_axis_radius=1,
+                    optimize=config_optimize
+                )
+            else:
+                config_search = ConfigSearch(
+                    num_trials=parameters.get('csp_tomo_coarse_NumberOfRandomIterations'),
+                    pos_factor=parameters.get('csp_tomo_coarse_PosFactor'),
+                    particle_shifts_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographShifts'),
+                    particle_psi_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesPsi'),
+                    particle_theta_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesTheta'),
+                    particle_phi_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesPhi'),
+                )
 
             config_filters = ConfigFilters(
                 tilts=IndexRange(
@@ -1603,8 +1619,16 @@ def csp2_run_refinement(
                 # build a joblib pool with threading backend since the global one is not compatible with csp2
                 num_processes = parameters['slurm_tasks']
                 parallel_threads = Parallel(n_jobs=num_processes,backend='threading')
+                
+                match mode:
+                    case 1:
+                        refine_function = tilt_series.refine_tilt_region
+                    case 4:
+                        refine_function = tilt_series.refine_defocus
+                    case _:
+                        refine_function = tilt_series.refine_particle
                 with mpi.tqdm_joblib(tqdm(desc="Progress", total=num_processes, miniters=1, file=TQDMLogger(), disable=False)) as progress_bar:
-                    parallel_threads(delayed(tilt_series.refine_particle)(*arg) for arg in function_arguments)
+                    parallel_threads(delayed(refine_function)(*arg) for arg in function_arguments)
 
             else:
                 mpi.submit_jobs_to_workers(commands)
