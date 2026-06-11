@@ -25,10 +25,53 @@ from pyp.refine.frealign import frealign
 def get_relion_path():
     return '/usr/local/bin'
 
+
+def filament_selection(parameters):
+    """
+    usage: relion_filament_selection [-h] -i INPUT -o OUTPUT [-t THRESHOLD] [-c CLASSMIN] [--pipeline_control PIPELINE_CONTROL]
+
+    options:
+        -h, --help            show this help message and exit
+        -i INPUT, --input INPUT
+                                Input optimiser.star from 2D classification
+        -o OUTPUT, --output OUTPUT
+                                Output directory
+        -t THRESHOLD, --threshold THRESHOLD
+                                Dendrogram threshold
+        -c CLASSMIN, --classmin CLASSMIN
+                                Minimum number of particles per class; write out star files if positive
+        --pipeline_control PIPELINE_CONTROL
+                                Needed to work together with relion GUI
+
+        relion_filament_selection -i ../Tutorial5.0/Select/job009/rank_optimiser.star -o Select/job001/ -t 0.85 -c -1000  --pipeline_control Select/job001/
+    """
+    
+    prefix = "relion_classify_filament_selection"
+    
+    values = [
+        "threshold",
+        "classmin"
+    ]
+    
+    booleans = []
+    
+    strings = []
+
+    opts = build_command_options(parameters, prefix, values, booleans, strings, style="_")
+
+    optimiser_star = sorted(glob.glob(f"Class2D/run_it*_optimiser.star"))[-1]
+    output_dir = f"Select/"
+
+    command = f"{get_relion_path()}/relion_filament_selection{opts} --i {optimiser_star} --o {output_dir}"
+    local_run.stream_shell_command(command)
+    return 0
+
 def find_amyloid(parameters,options):
     """Run relion_find_amyloid using relion_find_amyloid_* options from the project configuration."""
     
     prefix = "detect_relion_find_amyloid"
+    
+    # TODO: MUST USE HELICAL OPTIONS
     
     values = [
         "psi_step",
@@ -263,11 +306,23 @@ def extract(parameters):
     #  star_mics $$input_mics 
     # white_dust         -1 
     
+    # TODO: MUST USE HELICAL OPTIONS
+
     os.makedirs("Extract", exist_ok=True)
+
+    helical_options = " --helix"
+    if parameters.get("detec_relion_helical_bimodal_angular_priors"):
+        helical_options += " --helical_bimodal_angular_priors"
+    if parameters.get("detect_relion_helical_nr_asu"):
+        helical_options += f" --helical_nr_asu {parameters['detect_relion_helical_nr_asu']}"
+    if parameters.get("detect_relion_helical_rise"):
+        helical_options += f" --helical_rise {parameters['detect_relion_helical_rise']}"
+    if parameters.get("detect_relion_helical_tube_outer_diameter"):
+        helical_options += f" --helical_outer_diameter {parameters['detect_relion_helical_tube_outer_diameter']}"
 
     mpi = f"export I_MPI_HYDRA_BOOTSTRAP=ssh && export HYDRA_BOOTSTRAP=ssh && /opt/mpich-3.2.1/bin/mpirun -genv I_MPI_PIN disable -np {parameters['slurm_tasks']} "
     mpi = f"mpirun --oversubscribe -np {parameters['slurm_merge_tasks']} "
-    command = f"{mpi} {get_relion_path()}/relion_preprocess_mpi --i AutoPick/micrographs_autopick.star --coord_list AutoPick/autopick.star --part_star Extract/particles.star --part_dir Extract --extract --extract_size {parameters.get('extract_box')} --float16 --norm --bg_radius 48 --white_dust -1 --black_dust -1 --invert_contrast"
+    command = f"{mpi} {get_relion_path()}/relion_preprocess_mpi --i AutoPick/micrographs_autopick.star --coord_list AutoPick/autopick.star --part_star Extract/particles.star --part_dir Extract --extract --extract_size {parameters.get('extract_box')} --float16 --norm --bg_radius 48 --white_dust -1 --black_dust -1 --invert_contrast {helical_options}"
     local_run.stream_shell_command(command)
 
 # class2d

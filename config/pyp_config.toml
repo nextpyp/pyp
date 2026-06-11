@@ -1240,6 +1240,41 @@ default = 4.2
 advanced = true
 condition = { arg="method", value="amyloid" }
 
+[tabs.detect.relion_helical_nr_asu]
+name = "Number of asu"
+description = "Number of unique assymetrical units"
+type = "int"
+default = 3
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_helical_rise]
+name = "Helical rise (A)"
+description = "Helical rise (in Angstroms)"
+type = "float"
+default = 4.75
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_helical_tube_kappa_max]
+name = "Maximum kappa value"
+description = "Maximum kappa value"
+type = "float"
+default = 0.07
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_helical_tube_length_min ]
+name = "Minimum tube length (A)"
+description = "Minimum tube length"
+type = "float"
+default = 500
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect.relion_helical_tube_outer_diameter]
+name = "Helical outer diameter (A)"
+description = "Outer diameter of helical tubes in Angstroms (for masks of helical references and particles)"
+type = "float"
+default = 200.0
+condition = { arg="method", value="amyloid" }
+
 [tabs.detect_nn2d]
 _name = "Training/Evaluation (pyp)"
 _description = "Settings for particle detection using neural networks"
@@ -10079,6 +10114,22 @@ name = "Center class averages?"
 description = "Re-center classes based on their center-of-mass?"
 type = "bool"
 default = true
+
+[tabs.relion_classify_filament_selection]
+_name = "Filament selection"
+_description = "Filament selection"
+
+[tabs.relion_classify_filament_selection.threshold]
+name = "Filament selection threshold"
+description = "Threshold for filament selection"
+type = "float"
+default = 0.85
+
+[tabs.relion_classify_filament_selection.classmin]
+name = "Minimum number of particles per class"
+description = "Minimum number of particles per class"
+type = "int"
+default = -1000
 
 [tabs.relion_refine_general]
 _name = "General"

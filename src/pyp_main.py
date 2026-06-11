@@ -5337,6 +5337,7 @@ if __name__ == "__main__":
                         
                         from pyp.refine.relion import relion5
                         relion5.classify(parameters)
+                        relion5.filament_selection(parameters)
 
                     logger.info("nextPYP (relion_classify) finished successfully")
                 except:
