@@ -1167,7 +1167,11 @@ def particle_cleaning(parameters: dict):
                                                                 str(clean_parameter_folder.name) + ".bz2", 
                                                                 parameters["slurm_merge_tasks"])
             # cleanup
-            shutil.rmtree(clean_parameter_folder.name)
+            if parameters["clean_check_reconstruction"]:
+                shutil.rmtree(Path(parameter_folder).name, ignore_errors=True)
+                os.rename(clean_parameter_folder.name, Path(parameter_folder).name)
+            else:
+                shutil.rmtree(clean_parameter_folder.name)
             os.chdir(current_dir)
 
             # update film file
