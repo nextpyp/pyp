@@ -121,14 +121,16 @@ def get_gpu_file():
 def needs_gpu(parameters):
     # enable Nvidia GPU?
     
-    gpu_for_movies = parameters.get("movie_force") and parameters.get("movie_ali") == 'motioncor'
-
-    gpu_for_alignment = parameters.get("tomo_ali_force") and "aretomo" in parameters.get("tomo_ali_method")
-    
-    gpu_for_reconstruction = parameters.get("tomo_rec_force") and "aretomo" in parameters.get("tomo_rec_method")
-    
     block = parameters.get("micromon_block")
 
+    block_is_pre_processing = block in ("", "tomo-preprocessing", "tomo-pure-preprocessing", "spr-preprocessing", "spr-pure-preprocessing")
+
+    gpu_for_movies = parameters.get("movie_force") and parameters.get("movie_ali") == 'motioncor' and block_is_pre_processing
+
+    gpu_for_alignment = parameters.get("tomo_ali_force") and "aretomo" in parameters.get("tomo_ali_method") and block_is_pre_processing
+    
+    gpu_for_reconstruction = parameters.get("tomo_rec_force") and "aretomo" in parameters.get("tomo_rec_method") and block_is_pre_processing
+    
     gpu_for_denoising = False
     match block:
         case "tomo-denoising-train":
