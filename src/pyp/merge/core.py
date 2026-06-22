@@ -703,10 +703,8 @@ def reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force
     else:
         logger.warning(f"Skipping reconstruction because {parameters["tomo_rec_method"].lower()} was already used for alignment")
         
-        
-def generate_half_micrographs( frame_name, parameters):
+def convert_eer_and_tif_to_mrc_and_gain_correct(frame_name, parameters):
 
-    # convert eer files to mrc using movie_eer_reduce and movie_eer_frames parameters (flipping in x is required to match unblur/motioncorr convention)
     eer = False
     if frame_name.lower().endswith(".eer"):
         full_frame = get_image_dimensions(frame_name)[2]
@@ -753,6 +751,12 @@ def generate_half_micrographs( frame_name, parameters):
     else:
         z_slices = dims[2] - 1
 
+    return raw_image, z_slices
+
+def generate_half_micrographs( frame_name, parameters):
+
+    raw_image, z_slices = convert_eer_and_tif_to_mrc_and_gain_correct(frame_name, parameters)
+
     # create half stacks
     with open(Path(raw_image).stem+'.xf') as frame_alignments_file:
         frame_alignments = frame_alignments_file.read().split('\n')
@@ -779,6 +783,23 @@ def reconstruct_tomo_halves( name, parameters, project_path):
         logger.debug(f"Calculating half-tomograms from odd/even tilts since no frame data was found")
         reconstruct_tomo_halves_from_odd_even_tilts( name, parameters )
 
+def retrieve_and_prepare_frames( frame_list, parameters, project_path):
+
+    # transfer the raw data
+    arguments = []
+    for f in frame_list:
+        arguments.append((str(project_path) + "/raw/" + f, f))
+    mpi.submit_function_to_workers(shutil.copy2, arguments)
+
+    arguments = []
+    for f in frame_list:
+        arguments.append((f, parameters))
+    mpi.submit_function_to_workers(convert_eer_and_tif_to_mrc_and_gain_correct, arguments)
+
+    raw_image = [Path(f).stem + ".mrc" for f in frame_list if Path(f).suffix.lower() in [".eer", ".tif"]]
+    z_slices = get_image_dimensions(raw_image[0])[2]
+    return raw_image, z_slices
+
 def reconstruct_tomo_halves_from_frames( name, parameters, project_path):
     """
         Generate half tomograms for N2N training
@@ -791,49 +812,9 @@ def reconstruct_tomo_halves_from_frames( name, parameters, project_path):
 
     # retrieve, pre-process, and split the raw frames into even/odd stacks, if needed
     if not os.path.exists(Path(frame_list[0]).stem + "_half1.avg"):
-        arguments = []
-        for f in frame_list:
-            arguments.append((str(project_path) + "/raw/" + f, f))
-        mpi.submit_function_to_workers(shutil.copy2, arguments)
-
-        # convert eer files to mrc using movie_eer_reduce and movie_eer_frames parameters (flipping in x is required to match unblur/motioncorr convention)
-        if frame_list[0].lower().endswith(".eer"):
-            full_frame = get_image_dimensions(frame_list[0])[2]
-            from pyp.preprocess.core import adjust_eer_frames
-            parameters["movie_eer_frames"] = adjust_eer_frames(full_frame, parameters)
-            valid_averages = np.floor(full_frame / parameters['movie_eer_frames'])
-            eer = True
-            arguments = []
-            for f in frame_list:
-                # average eer frames
-                command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} {f} {f.replace('.eer','.mrc')}; rm -f {f}"
-                arguments.append(command)
-            mpi.submit_jobs_to_workers(arguments)
-
-            raw_image = [ Path(i).stem + '.mrc' for i in frame_list ]
-        else:
-            raw_image = frame_list
-            eer = False
-
-        # convert tif movies to mrc files
-        if ".tif" in raw_image[0].lower():
-            commands = [] 
-            for f in raw_image:
-                com = "{0}/bin/newstack -quiet -mode 2 {1} {2}; rm -f {1}".format(
-                    get_imod_path(), f, Path(f).stem + ".mrc"
-                )
-                commands.append(com)
-            mpi.submit_jobs_to_workers(commands)
-            
-            raw_image = [Path(f).stem + ".mrc" for f in frame_list]
+        
+        raw_image, z_slices = retrieve_and_prepare_frames( frame_list, parameters, project_path)
     
-        # get dimensions
-        dims = get_image_dimensions(raw_image[0])
-        if eer:
-            z_slices = int(valid_averages) - 1
-        else:
-            z_slices = dims[2] - 1
-
         # create half stacks
         arguments = []
         for _, f in enumerate(raw_image):

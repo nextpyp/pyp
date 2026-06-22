@@ -2311,6 +2311,39 @@ type = "bool"
 default = false
 hidden = [ "tomo_milo_eval" ]
 
+[tabs.detect_milo.normals]
+name = "Initial particle orientation(s)"
+description = "Strategy to use for assigning particle orientations"
+type = "enum"
+enum = { none="parallel to z-axis", random="random", surface="from segmentation(s)" }
+default = "none"
+hidden = ["tomo_milo_train", "stream_tomo"]
+
+[tabs.detect_milo.segmentation_path]
+name = "Path to segmentation(s)"
+description = "Path to *_seg.rec files containing 3D segmentations (must have same dimensions as tomograms)"
+type = "path"
+path = { type="folders" }
+condition = { arg="normals", value="surface" }
+hidden = ["tomo_milo_train", "stream_tomo"]
+
+[tabs.detect_milo.use_vector_normals]
+name = "Use vector normals"
+description = "Use the difference vector from the closest segmentation vertex rather than the surface normal"
+type = "bool"
+default = false
+condition = { arg="normals", value="surface" }
+hidden = ["tomo_milo_train", "stream_tomo"]
+
+[tabs.detect_milo.rand]
+name = "Randomize in-plane rotations"
+description = "Randomize in-plane particle orientations to reduce mising wegde effects"
+type = "bool"
+default = true
+hidden = ["tomo_milo_train", "stream_tomo"]
+
+
+
 # Particle parameters
 
 [tabs.particle]

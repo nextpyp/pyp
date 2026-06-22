@@ -19,7 +19,7 @@ from pyp.system.utils import get_imod_path
 from pyp.streampyp.logging import TQDMLogger
 from pyp.inout.image import mrc
 from pyp.inout.metadata import frealign_parfile, cistem_star_file
-from pyp.analysis.geometry import getRelionMatrix, spk2Relion, relion2Spk, alignment2Relion,eulerZXZtoZYZ, eulerZYZtoZXZ, cistem2_alignment2Relion
+from pyp.analysis.geometry import getRelionMatrix, spk2Relion, relion2Spk, eulerZYZtoZXZ, cistem2_alignment2Relion
 from pyp.analysis.geometry import transformations as vtk
 
 from pyp.system.logging import logger

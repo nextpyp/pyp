@@ -18,6 +18,7 @@ from pyp.system.db_comm import save_tiltseries_to_website
 from pyp.system.utils import get_gpu_ids
 from pyp.system.logging import logger
 
+from pyp.utils.core import symlink_relative
 from skimage.color import rgb2hsv, hsv2rgb
 
 milopyp_path = '/opt/pixi/milopyp/.pixi/envs/default'
@@ -960,7 +961,7 @@ def milotrain(args):
     plt.savefig( os.path.join( train_folder, "milo_training.svgz"), bbox_inches="tight")
     plt.close()
 
-def generate_3d_plots(rec_file, train_folder, args, project_dir ):
+def generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates ):
 
     import pandas as pd
     import matplotlib.image
@@ -1015,6 +1016,10 @@ def generate_3d_plots(rec_file, train_folder, args, project_dir ):
     [os.remove(image) for image in image_list]
 
     # TODO: send tilt-series to website (may not need to send the CTF data, try with and without)
+    from pyp.inout.utils import pyp_edit_box_files as imod
+    from pyp.detect import tomo as detect_tomo
+    from pyp import merge
+    os.makedirs( os.path.join(project_dir, "sva"), exist_ok=True)
     if os.path.exists(rec_output):
         # convert metadata to files
         pkl_file = f"{os.path.join(project_dir,'pkl',name)}.pkl"
@@ -1024,15 +1029,100 @@ def generate_3d_plots(rec_file, train_folder, args, project_dir ):
         metadata_object.meta2PYP(path=os.getcwd(),data_path=os.path.join(project_dir,"raw/"))
         os.remove(f'{name}_avgrot.txt')
 
+        # process coordinates
+        coordinates = coordinates[:,[0,2,1]]
+        
+        # calculate unbinned coordinates
+        coordinates *= int(args.get("tomo_rec_binning"))
+        
+        # add radius (unbinned)
+        unbinned_radius = args.get("tomo_spk_rad") / args.get("scope_pixel") / args.get("data_bin")
+        binned_spike_radius = int(unbinned_radius / args.get("tomo_rec_binning"))
+        coordinates = np.hstack( ( coordinates.copy(), unbinned_radius * np.ones((coordinates.shape[0],1)) ) )
+
+        # pack all metadata and save into one pickle file
+        pyp_coordinates = coordinates[:,[0,2,1,3]] / args.get("tomo_rec_binning")
+        imod.coordinates_to_model_file( pyp_coordinates, f"{name}.spk", radius=binned_spike_radius)
+        metadata_object.loadFiles()
+
+        tltfile = name + ".tlt"
+        tilt_angles = np.loadtxt(tltfile) if os.path.exists(tltfile) else metadata_object.data["tlt"].to_numpy()
+
+        # determine excluded views from user input
+        exclude_views = merge.do_exclude_views(name)
+
+        tilt_options = merge.get_tilt_options(args,exclude_views)
+        zfact = ""
+        x, y = metadata_object.data['global_ctf'].to_numpy().astype('int')[6:8,0]
+        binning = args.get("tomo_rec_binning")
+        symlink_relative(os.path.join(project_dir, "mrc", name + ".rec"), name + ".rec")
+
+        current_path = Path(os.getcwd())
+
+        # if we need to extract particles
+        from pyp.detect import tomo_subvolume_extract_is_required
+        if tomo_subvolume_extract_is_required(args):
+    
+            with open("frame_list.txt", "r") as f:
+                frame_list = f.read().split("\n")
+
+            # transfer the raw data
+            arguments = []
+            for f in frame_list:
+                arguments.append((str(project_dir) + "/raw/" + f, f))
+            mpi.submit_function_to_workers(shutil.copy2, arguments)
+
+            # calculate corrected frame averages
+            dims = get_image_dimensions(frame_list[0])
+
+            # generate single-file tilt-series from frame list
+            from pyp import preprocess
+            preprocess.regenerate_average_quick(
+                name,
+                args,
+                dims,
+                frame_list,
+                make_square=False,
+                project_dir=str(current_path),
+            )
+
+            if args["tomo_ali_format"]:
+                squarex = math.ceil(x / 512.0) * 512
+                squarey = math.ceil(y / 512.0) * 512
+            else:
+                squarex = x
+                squarey = y
+
+            square = max(squarex, squarey)
+            aligned_tilts = [Path(frame).stem+".avg" for frame in frame_list]
+            import pyp.inout.image as imageio
+            imageio.tiltseries_to_squares(name, args, aligned_tilts, dims[2], square, binning=1)
+
+            # regenerate aligned tilt-series
+            from pyp.inout.image.core import generate_aligned_tiltseries
+            generate_aligned_tiltseries(name, args, dims[0], dims[1])
+
+            detect_tomo.extract_spk_direct(
+                args, name, x, y, binning, zfact, tilt_angles, tilt_options, calculate_normals = True
+            )
+
+            # save results to sva/ folder in project directory
+            shutil.copy2( name + "_vir0000.txt", os.path.join(project_dir, "sva",name+"_vir0000.txt"))
+            [shutil.copy2(f, os.path.join(project_dir, "sva", f)) for f in glob.glob(name+"_spk????.rec")]
+
+
         tilt_metadata = pd.read_pickle(pkl_file)
+        tilt_metadata["web"]["spike_coordinates"] = coordinates
         save_tiltseries_to_website(name, tilt_metadata['web'])
+
+        [ os.remove(f) for f in glob.glob(name+'.*') ]
 
 def miloeval(args):
 
     project_dir = os.getcwd()
     train_folder = os.path.join( os.getcwd(), "train" ) 
     rec_folder = os.path.join( os.getcwd(), "mrc" ) 
-    imgs_file = os.path.join( project_params.primary_data_parent(args.get("data_parent")), "train",  "train_images.txt" )
+    imgs_file = os.path.join( project_params.primary_data_parent(args.get("data_parent")), "train", "train_images.txt" )
 
     # if training file doesn't exist, create one from the list of micrographs
     if not os.path.exists(imgs_file):
@@ -1091,6 +1181,9 @@ def miloeval(args):
 
         # make sure all output stays under the train folder
         os.chdir(scratch_train)
+
+        # copy parameters file to scratch area
+        shutil.copy2(os.path.join(project_dir, ".pyp_config.toml"), os.path.join(scratch_train, ".pyp_config.toml"))
 
         if args.get("detect_milo_compress"):
             compress = "--compress"
@@ -1318,10 +1411,10 @@ def miloeval(args):
 
         rec_files = glob.glob(str(Path(output_file).parent / '*_rec3d.npy'))
 
-        arguments = []
+        # we can't parallelize here because the generate_3d_plots is in turn multithreaded 
         for rec_file in rec_files:
-            arguments.append((rec_file, train_folder, args, project_dir ))
-        mpi.submit_function_to_workers(generate_3d_plots, arguments)
+            name = Path(rec_file).stem.replace('_rec3d','')
+            generate_3d_plots(rec_file, train_folder, args, project_dir, name_to_coordinates[name] )
 
         return name_to_coordinates
 

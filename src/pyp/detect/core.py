@@ -26,6 +26,7 @@ def tomo_spk_is_required(parameters):
             "tomo_spk_rad" in parameters and parameters["tomo_spk_rad"] > 0 
             or parameters.get("tomo_vir_detect_method") != "none"
             or parameters.get("micromon_block") == "tomo-picking"
+            or parameters.get("micromon_block") == "tomo-milo"
             or ( parameters.get("tomo_pick_rad") > 0 and parameters.get("tomo_pick_method") == "manual" )
     )
 

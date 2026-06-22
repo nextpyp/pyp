@@ -1745,6 +1745,8 @@ def generate_list_of_all_subvolumes(parameters):
 
         if parameters.get("micromon_block") == "tomo-particles-eval":
             randomize_from_block = parameters.get("detect_nn3d_rand")
+        elif parameters.get("micromon_block") == "tomo-milo":
+            randomize_from_block = parameters.get("detect_milo_rand")
         else:
             randomize_from_block = parameters.get("tomo_pick_rand")
 
@@ -6838,8 +6840,19 @@ if __name__ == "__main__":
                     clear_scratch(Path(os.environ["PYP_SCRATCH"]).parents[0])
                     get_free_space(Path(os.environ["PYP_SCRATCH"]).parents[0])
 
+                    project_path = Path.cwd()
+
                     args = project_params.load_pyp_parameters()
-                    joint.miloeval(args)
+                    all_coordinates = joint.miloeval(args)
+
+                    os.chdir(os.environ["PYP_SCRATCH"])
+
+                    os.chdir(project_path)
+                    generate_list_of_all_subvolumes(args)
+                    args['tomo_spk_method'] = 'pyp-eval'
+                    args['tomo_spk_rad'] = args["detect_milo_bbox"] / 2 * args["tomo_rec_binning"] / args["scope_pixel"] * args["data_bin"]
+                    project_params.save_parameters(args)
+
                     logger.info("nextPYP (miloeval) finished successfully")
                 except:
                     logger.error("nextPYP (miloeval) failed")
