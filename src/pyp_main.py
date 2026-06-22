@@ -7336,6 +7336,7 @@ if __name__ == "__main__":
                     get_free_space(Path(os.environ["PYP_SCRATCH"]).parents[0])
 
                     # prepare frealign directory
+                    os.makedirs("csp", exist_ok=True)
                     os.makedirs("frealign", exist_ok=True)
                     os.chdir("frealign")
                     prepare_frealign_dir()
