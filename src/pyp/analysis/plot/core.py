@@ -797,17 +797,22 @@ def generate_plots(
     try:
         if is_tomo:
             mean_score = []
+            mean_occ = []
             for tilt_series_index in set(input[:,film_id].tolist()):
-                used_mask = np.logical_and(
+                used_mask_occ = np.logical_and(
                     input[:, film_id] == tilt_series_index,
-                    input[:, occ_col] > 50
+                    # TODO: this threshold is causing plots to be empty because the occupancies are very low, need to investigate further
+                    input[:, occ_col] == 100
                 )
-                if np.count_nonzero(used_mask) > 0:
-                    used_sub_data = pd.DataFrame(input[used_mask], columns=cistem_star_file.Parameters.HEADER_STRS)
-                    current_mean_score = used_sub_data.groupby(["IMAGE_IS_ACTIVE","PIND"])["SCORE"].mean().to_list()
-                    mean_score += current_mean_score
+                used_mask = input[:, film_id] == tilt_series_index
+                used_sub_data = pd.DataFrame(input[used_mask], columns=cistem_star_file.Parameters.HEADER_STRS)
+                mean_score += used_sub_data.groupby(["IMAGE_IS_ACTIVE","PIND"])["SCORE"].mean().to_list()
+                mean_occ += used_sub_data.groupby(["IMAGE_IS_ACTIVE","PIND"])["OCCUPANCY"].mean().to_list()
+            if np.count_nonzero(used_mask_occ) == np.count_nonzero(used_mask):
+                histogram_particle_tomo(mean_score, threshold=0, tiltseries=output_name, save_path="../maps")
+            else:
+                histogram_particle_tomo_2d(mean_score, mean_occ, threshold=0, tiltseries=output_name, save_path="../maps")
 
-            histogram_particle_tomo(mean_score, threshold=0, tiltseries=output_name, save_path="../maps")
     except:
         logger.info("Unable to produce particle score plot, too few particles maybe?")
         pass
@@ -1869,7 +1874,42 @@ def histogram_particle_tomo(scores: list, threshold: float, tiltseries: str, sav
     else:
         logger.warning("No valid projections for tilt-series %s are left" % tiltseries)
 
+def histogram_particle_tomo_2d(scores: list, occupancies: list, threshold: float, tiltseries: str, save_path: str):
 
+    # filter out invalid scores (same as 1D histogram) and apply same filter to occupancies
+    pairs = [(s, o) for s, o in zip(scores, occupancies) if s >= 0.0]
+    scores = [s for s, _ in pairs]
+    occupancies = [o for _, o in pairs]
+
+    if len(scores) > 0:
+        good_scores = [_ for _ in scores if _ >= 0.0 and _ >= threshold]
+        bad_scores = [_ for _ in scores if _ >= 0.0 and _ < threshold]
+
+        bins = 80
+        interval = (max(scores) - min(scores)) / bins 
+        good_bins = int((max(good_scores) - min(good_scores)) / interval) if len(good_scores) > 0 and np.fabs(interval) > np.finfo(float).eps else 0
+        bad_bins = int((max(bad_scores) - min(bad_scores)) / interval) if len(bad_scores) > 0 and np.fabs(interval) > np.finfo(float).eps else 0
+
+        fig, axs =  plt.subplots(1, 1, tight_layout=True)
+        axs.set_xlim([-0.5, max(max(scores)+1, threshold)])
+        if len(good_scores) > 0 and good_bins > 0:
+            y_good, _, _ = axs.hist(good_scores, bins=good_bins, color="royalblue", alpha=1.0)
+        else:
+            y_good = np.array([0])
+        if len(bad_scores) > 0 and bad_bins > 0:
+            y_bad, _, _ = axs.hist(bad_scores, bins=bad_bins, color="royalblue", alpha=0.5)
+        else:
+            y_bad = np.array([0])
+
+        import seaborn as sns
+        sns.set_theme(style="ticks")
+        plot_obj = sns.jointplot(x=scores, y=occupancies, kind="reg", color="royalblue")
+        plot_obj.ax_joint.axvline(x=threshold, ymin=0, ymax=max(y_good.max(),y_bad.max()), linestyle="dashed", linewidth=2.0, color='black')
+        plot_obj.set_axis_labels('Score', 'Occupancy')
+        plot_obj.savefig(f"{save_path}/{tiltseries}_scores.svgz")
+        plot_obj.close()
+    else:
+        logger.warning("No valid projections for tilt-series %s are left" % tiltseries)
 
 def get_scale_for_trajectory(local_trajectories, coordinates) -> float:
 
