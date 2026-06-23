@@ -807,7 +807,7 @@ def run_reconstruction(
 
     if mp["reconstruct_dose_weighting_enable"]:
         if os.path.exists("weights.txt"):
-            pyp_frealign_plot_weights.plot_weights(name, "weights.txt", num_tilts, frames_per_tilt, mp["extract_box"], mp["scope_pixel"] * mp["extract_bin"])
+            pyp_frealign_plot_weights.plot_weights_new(name, "weights.txt", num_tilts, frames_per_tilt, mp["extract_box"], mp["scope_pixel"] * mp["extract_bin"])
         else:
             logfile = commands[0].splitlines()[0].split(" ")[-2].replace(" ","")
             if os.path.exists(logfile):

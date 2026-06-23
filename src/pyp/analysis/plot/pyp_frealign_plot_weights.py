@@ -7,6 +7,79 @@ import seaborn as sns
 from pyp.analysis import plot
 import matplotlib.pyplot as plt
 
+def cistem_pixels_per_frame(boxsize):
+    """Fourier weights per frame written by reconstruct3d (even box)."""
+    n = int(boxsize)
+    half = n // 2
+    return half * n + half  # loop1: half*n + loop2: half
+
+def infer_boxsize(pixels_per_frame):
+    """Solve n*(n+1)/2 = pixels_per_frame for even reconstruction box."""
+    import math
+    n = int((math.sqrt(8 * pixels_per_frame + 1) - 1) // 2)
+    if cistem_pixels_per_frame(n) == pixels_per_frame:
+        return n
+    raise ValueError(
+        f"Cannot infer box size: {pixels_per_frame} values/frame "
+        f"(expected n*(n+1)/2 for even n)"
+    )
+
+def plot_weights_new(name, input, frames, frames_per_tilt, boxsize, pixel):
+    
+    A = numpy.loadtxt(input)
+    
+    # Prefer scores.txt for frame count (matches reconstruct3d)
+    if os.path.exists("scores.txt"):
+        scores = numpy.loadtxt("scores.txt", ndmin=2)
+        if scores.ndim == 1:
+            scores = scores.reshape(-1, 1)
+        num_frames = scores.shape[0]
+    elif frames is not None and int(frames) > 0:
+        num_frames = int(frames)
+    else:
+        num_frames = int(A.shape[0] / cistem_pixels_per_frame(boxsize))
+
+    pixels_per_frame = A.shape[0] // num_frames
+    if A.shape[0] % num_frames != 0:
+        raise ValueError(
+            f"weights.txt length {A.shape[0]} not divisible by "
+            f"{num_frames} frames"
+        )
+    
+    # Use reconstruction box, not extract_box, if they differ
+    recon_box = infer_boxsize(pixels_per_frame)
+    if int(boxsize) != recon_box:
+        print(
+            f"Warning: extract_box={boxsize} but weights imply "
+            f"reconstruction box_size={recon_box}; using {recon_box}"
+        )
+    
+    boxsize = recon_box
+    half = int(boxsize // 2)
+    W = numpy.zeros([num_frames, half + 1, boxsize])
+    count = 0
+    for frame in range(num_frames):
+        # Match reconstruct3d.cpp: j = -half..half-1, i = 1..half
+        for j_logical in range(-half, half):
+            j_store = j_logical + half
+            for i in range(1, half + 1):
+                W[frame, i, j_store] = A[count]
+                count += 1
+        # Second loop: j = 0..half-1, i = 0
+        for j_store in range(half):
+            W[frame, 0, j_store] = A[count]
+            count += 1
+    
+    weights = numpy.swapaxes(W, 2, 1) / W.sum(axis=0).mean()
+    
+    plot.guinier_plot(weights, f"{name}_weights.svgz", pixel)
+    
+    if os.path.exists("scores.txt"):
+        plot_mean_score_tomo(
+            f"{name}_scores.svgz", scores, num_frames=frames_per_tilt
+        )
+        os.rename("scores.txt", f"{name}_scores.txt")
+
 def plot_weights(name, input, frames, frames_per_tilt, boxsize, pixel):
 
     A = numpy.loadtxt(input)
