@@ -1026,7 +1026,7 @@ def csp_run_refinement(
         # Mode 2 - Particle shifts ( pX, pY, pZ )
         # Mode 3 - Micrograph shifts ( mX, mY )     ## note: global
         # Mode 4 - Micrograph defocus ( defocus offset ) under construction
-
+        logger.info(f"CSPT modes to run: {csp_modes}")
         for mode in csp_modes:
 
             outputs_pattern = "_??????_??????"
@@ -1548,12 +1548,14 @@ def csp2_run_refinement(
                 #params_path_out=f"{parameter_file.strip(".cistem")}_output.cistem",
                 #extended_params_path_out=f"{parameter_file.strip(".cistem")}_output_extended.cistem",
                 particle_bin=particle_bin,
-                pixel_size=0.0,
+                pixel_size=parameters.get('scope_pixel'),
                 box_size=parameters.get('extract_box'),
                 molecular_mass_kda=parameters.get('particle_mw'),
-                outer_mask_a=parameters.get('particle_rad'),
+                particle_radius_a=parameters.get('particle_rad'),
                 res_limit=(parameters["refine_rlref"], res_rhref),
                 include_unrefined_projections_in_score=False,
+                write_scores_for_unrefined_projections=True,
+                match_csp1=True, # TODO: Things do not work without this option
             )
             config.pixel_size = particle_bin * parameters.get('scope_pixel')
 
@@ -1566,24 +1568,24 @@ def csp2_run_refinement(
 
             if mode == 4:
                  config_search = ConfigSearch(
-                    defocus_radii=(750,750),
+                    defocus_radii=(parameters.get('csp_tomo_coarse_ToleranceMicrographDefocus1'),parameters.get('csp_tomo_coarse_ToleranceMicrographDefocus2')),
                     defocus_step=500,
-                    astigmatism_radius=30,
+                    astigmatism_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographAstigmatism'),
                     optimize=config_optimize
                 )
             elif mode == 1:
                 config_search=ConfigSearch(
                     num_trials=30,
-                    tilt_shifts_radius=100,
-                    tilt_angle_radius=1.5,
-                    tilt_axis_radius=1,
+                    tilt_shifts_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographShifts'),
+                    tilt_angle_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographTiltAngles'),
+                    tilt_axis_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographTiltAxisAngles'),
                     optimize=config_optimize
                 )
             else:
                 config_search = ConfigSearch(
                     num_trials=parameters.get('csp_tomo_coarse_NumberOfRandomIterations'),
                     pos_factor=parameters.get('csp_tomo_coarse_PosFactor'),
-                    particle_shifts_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographShifts'),
+                    particle_shifts_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesShifts'),
                     particle_psi_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesPsi'),
                     particle_theta_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesTheta'),
                     particle_phi_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesPhi'),
@@ -1606,10 +1608,10 @@ def csp2_run_refinement(
                 config_optimize=config_optimize
             )
 
-            if not (extract_only and current_class > 1):
-                n = len(ptlind_list)
+            if mode != -2 and not (extract_only and current_class > 1):
                 function_arguments = []
                 particle_indexes = cistem_star_file.Parameters.from_file(parameter_file).get_data()[:,26]
+                n = int(particle_indexes.max()) + 1
                 for i in range(n):
                     params_path_out = f"{parameter_file.strip(".cistem")}_{i:06d}_{i:06d}.cistem"
                     extended_params_path_out = params_path_out.replace(".cistem", "_extended.cistem")
@@ -1632,6 +1634,25 @@ def csp2_run_refinement(
 
             else:
                 mpi.submit_jobs_to_workers(commands)
+
+                # first check if every stack exists since we discard some particles in parfile
+                merged_stack = "frealign/%s_stack.mrc" % (name.split("_r")[0]) if mode == -2 else "frealign/%s_stack_weighted_average.mrc" % (name.split("_r")[0])
+                movie_list = [stack for stack in movie_list if os.path.exists(stack)]
+
+                try:
+                    mrc.merge_fast(movie_list,merged_stack,remove=True)
+                except:
+                    raise Exception(f"Particle extraction failed. If this is caused by not having enough memory, increasing the current value of {parameters['slurm_memory']} GB may help")
+                [
+                    os.remove(f)
+                    for f in glob.glob(
+                        "%s_csp%s.log" % (name.split("_r")[0], outputs_pattern)
+                    )
+                ]
+                t.stop()
+
+                # stop here if extracting particle stacks
+                continue
 
             # collate log files
             for f in sorted(
