@@ -547,7 +547,7 @@ def link_raw_from_project_roots(
         raw_names = [p.name for p in files]
         if path_idx == 0 and allowed_stems is None and not parent_micrograph_map:
             before = set(os.listdir(raw_dest))
-            symlink_relative_pattern(str(src_dir / "*"), str(raw_dest), exclude_substring="Gain")
+            symlink_relative_pattern(str(src_dir / "*.*"), str(raw_dest), exclude_substring="Gain")
             linked_names = [n for n in os.listdir(raw_dest) if n not in before] or raw_names
             if gain_stem_map is not None and gain_list:
                 project_params.assign_gain_reference_for_raw_names(
