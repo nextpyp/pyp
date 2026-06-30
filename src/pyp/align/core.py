@@ -2503,10 +2503,7 @@ def apply_alignments_and_average(input_name, name, parameters, method="imod",rep
     if frames != t.shape[0]:
         logger.warning(f"Number of frames in {input_name} ({frames}) does not match number of frames in {name}.xf ({t.shape[0]})")
 
-    if parameters.get("data_mode", "") == "tomo":
-        fill_option = f"-fill {get_image_mean(name + '.mrc')}"
-    else:
-        fill_option = ""
+    fill_option = f"-fill {get_image_mean(name + '.mrc')}"
     
     if method == "imod" and not parameters["movie_weights"]:
 
