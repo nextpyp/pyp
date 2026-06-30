@@ -396,12 +396,12 @@ def save_spr_results(name, parameters, project_path, has_frames):
     if has_frames and parameters.get("movie_save_averages"):
         files[
             "mrc"
-        ] = [ '.mrc', '_DW.mrc', '_DW.tif', '_half1.mrc', '_half2.mrc' ]
+        ] = [ '.mrc', '_den.mrc', '_DW.mrc', '_DW.tif', '_half1.mrc', '_half2.mrc' ]
 
     # files['ali'] = '{0}_xray.mod {0}.xf {0}.prexgraw {0}.ccc {0}.blr {0}.mrc {0}_weights.txt {0}_P????_frames.xf {0}_P????_frames_ccc.png {0}_P????_frames.blr {0}_P????_frames_frc.png {0}_frames_matches.gif {0}_P0000_frames_weights_new.png {0}_field.pdf'.format(name)
     files[
         "webp"
-    ] = [ '.webp', '_boxed.webp', '_ctffit.webp' ]
+    ] = [ '.webp', '_den.webp', '_boxed.webp', '_ctffit.webp' ]
 
     save_results(name, files, project_path)
 
@@ -411,11 +411,16 @@ def save_spr_results_lean(name, parameters, project_path, has_frames):
     # TODO: reorganize in a similar way to load_spr_results
     files = dict()
 
-    files["webp"] = [ '.webp',  '_amyloid.webp',  '_ctffit.webp' ]
+    files["webp"] = [ '.webp',  '_den.webp', '_amyloid.webp',  '_ctffit.webp' ]
+
+    if parameters.get('micromon_block') == 'sp-denoising':
+        files["mrc"] = [ '_den.mrc' ]
+    else:
+        files["mrc"] = []
 
     # save frame averages only if raw data has frames
     if has_frames and parameters.get("movie_save_averages"):
-        files["mrc"] = [ '.mrc', '_half1.mrc', '_half2.mrc' ]
+        files["mrc"] += [ '.mrc', '_half1.mrc', '_half2.mrc' ]
     files["pkl"] = [ '.pkl' ]
 
     save_results(name, files, project_path)

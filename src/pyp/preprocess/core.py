@@ -990,11 +990,14 @@ def regenerate_average_quick(
         for f in frame_list:
             if f.lower().endswith(".eer"):
                 # average eer frames
-                command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} {f} {f.replace(Path(f).suffix, '.mrc')}; rm -f {f}"
+                command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} {f} {Path(f).with_suffix('.mrc').name}"
+                if os.path.exists(Path(f).name):
+                    command += f"; rm -f {f}"
                 arguments.append(command)
-        mpi.submit_jobs_to_workers(arguments)
+        if len(arguments) > 0:
+            mpi.submit_jobs_to_workers(arguments)
         if frame_list[0].lower().endswith(".eer"):
-            frame_list = [ i.replace(Path(i).suffix, '.mrc') for i in frame_list ]
+            frame_list = [ Path(i).with_suffix('.mrc').name for i in frame_list ]
 
         # generate gain reference
         series_stem = Path(filename).stem
@@ -1010,12 +1013,15 @@ def regenerate_average_quick(
             commands = []
 
             for movie in frame_list:
-                com = '{0}/bin/clip multiply -m 2 {1} "{2}" {1}~; mv {1}~ {1}'.format(
-                    get_imod_path(), movie, gain_reference_file,
+                com = '{0}/bin/clip multiply -m 2 {1} "{2}" {3}~; mv {3}~ {3}'.format(
+                    get_imod_path(), movie, gain_reference_file, Path(movie).with_suffix(".mrc").name
                 )
                 commands.append(com)
 
-            mpi.submit_jobs_to_workers(commands)
+            if len(commands) > 0:
+                mpi.submit_jobs_to_workers(commands)
+
+            frame_list = [ Path(i).with_suffix('.mrc').name for i in frame_list ]
 
         # regenerate average in each tilt
         t = timer.Timer(text="Gain correction + applying frame alignments took: {}", logger=logger.info)
@@ -1026,7 +1032,8 @@ def regenerate_average_quick(
             m_name = Path(movie).stem
             arguments.append((movie, m_name, parameters, "imod"))
     
-        mpi.submit_function_to_workers(align.apply_alignments_and_average, arguments)
+        if len(arguments) > 0:
+            mpi.submit_function_to_workers(align.apply_alignments_and_average, arguments)
 
         t.stop()
 

@@ -36,13 +36,19 @@ tabs = [ "slurm" ]
 [blocks.spr_pre_process]
 name = "SPA pre-processing (legacy)"
 description = "Frame alignment, CTF, and particle picking"
-tabs = [ "movie", "ctf", "detect", "detect_nn2d", "detect_topaz2d", "prism", "slurm" ]
+tabs = [ "movie", "ctf", "detect", "detect_nn2d", "detect_topaz2d", "slurm" ]
 forwarded_tabs = [ "data", "scope", "gain" ]
 
 [blocks.spr_pure_preprocess]
 name = "SPA pre-processing"
-description = "Frame alignment, CTF, and particle picking"
+description = "Frame alignment and CTF estimation"
 tabs = [ "movie", "ctf", "slurm" ]
+forwarded_tabs = [ "data", "scope", "gain" ]
+
+[blocks.spr_prismpyp]
+name = "prismPYP"
+description = "Self-supervised micrograph evaluation"
+tabs = [ "prism", "slurm" ]
 forwarded_tabs = [ "data", "scope", "gain" ]
 
 [blocks.spr_class_refine]
@@ -75,10 +81,25 @@ name = "SPA Denoising"
 description = "Denoising"
 tabs = [ "denoise2d", "slurm", "micromon" ] # TODO
 
+[blocks.spr_segment]
+name = "SPA Segmentation"
+description = "Segmentation"
+tabs = [ "slurm" ] # TODO
+
 [blocks.spr_picking]
 name = "SPA Particle-picking"
 description = "Particle picking"
-tabs = [ "detect", "detect_nn2d", "detect_topaz2d", "slurm" ] # TODO
+tabs = [ "detect2d", "slurm" ]
+
+[blocks.spr_picking_train]
+name = "SPA Particle-picking (train)"
+description = "Particle picking (train)"
+tabs = [ "detect2d_nn", "slurm" ]
+
+[blocks.spr_picking_eval]
+name = "SPA Particle-picking (eval)"
+description = "Particle picking (eval)"
+tabs = [ "detect2d_nn", "slurm" ]
 
 [blocks.spr_map_clean]
 name = "Particle Filtering"
@@ -1039,6 +1060,172 @@ enum = { unet-3d-10a="unet-3d-10a", unet-3d="unet-3d", unet-3d-20a="unet-3d-20a"
 default = "unet-3d-10a"
 condition = { arg="method", value="topaz" }
 
+[tabs.denoise2d.topaz_device]
+name = "Device"
+description = "Which device to use, set to -1 to force CPU"
+type = "int"
+default = 0
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_normalize]
+name = "Normalize"
+description = "Normalize the micrographs"
+type = "bool"
+default = false
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_dir_a]
+name = "Training images part A"
+description = "Directory of training images part A"
+type = "path"
+path = { type="folders" }
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_dir_b]
+name = "Training images part B"
+description = "Directory of training images part B"
+type = "path"
+path = { type="folders" }
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_preload]
+name = "Preload"
+description = "Preload micrographs into RAM"
+type = "bool"
+default = false
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_holdout]
+name = "Holdout fraction"
+description = "Fraction of training micrograph pairs to holdout for validation"
+type = "float"
+default = 0.1
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_lowpass]
+name = "Lowpass"
+description = "Lowpass filter micrographs by this amount (in pixels) before applying the denoising filter. Uses a hard lowpass filter (i.e. sinc)"
+type = "float"
+default = 1
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_gaussian]
+name = "Gaussian filter"
+description = "Gaussian filter micrographs with this standard deviation (in pixels) before applying the denoising filter"
+type = "float"
+default = 0
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_inv_gaussian]
+name = "Inverse Gaussian filter"
+description = "Inverse Gaussian filter micrographs with this standard deviation (in pixels) before applying the denoising filter"
+type = "float"
+default = 0
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_deconvolve]
+name = "Deconvolve"
+description = "Apply optimal Gaussian deconvolution filter to each micrograph before denoising"
+type = "bool"
+default = false
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_deconv_patch]
+name = "Deconvolution patches"
+description = "Apply spatial covariance correction to micrograph to this many patches"
+type = "int"
+default = 1
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_pixel_cutoff]
+name = "Pixel cutoff"
+description = "Set pixels >= this number of standard deviations away from the mean to the mean. Only used when set > 0"
+type = "float"
+default = 0
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_patch_size]
+name = "Patch size"
+description = "Denoises micrographs in patches of this size. Not used if < 1"
+type = "int"
+default = 1024
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_patch_padding]
+name = "Patch padding"
+description = "Padding around each patch to remove edge artifacts"
+type = "int"
+default = 500
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_method]
+name = "Training method"
+description = "Denoising training method"
+type = "enum"
+enum = { noise2noise="noise2noise", masked="masked" }
+default = "noise2noise"
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_arch]
+name = "Architecture"
+description = "Denoising model architecture"
+type = "enum"
+enum = { unet="unet", unet-small="unet-small", unet2="unet2", unet3="unet3", fcnet="fcnet", fcnet2="fcnet2", affine="affine" }
+default = "unet"
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_optim]
+name = "Optimizer"
+description = "Optimizer"
+type = "enum"
+enum = { adam="adam", adagrad="adagrad", sgd="sgd" }
+default = "adagrad"
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_lr]
+name = "Learning rate"
+description = "Learning rate for the optimizer"
+type = "float"
+default = 0.001
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_criteria]
+name = "Training criteria"
+description = "Training criteria"
+type = "enum"
+enum = { L0="L0", L1="L1", L2="L2" }
+default = "L2"
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_crop]
+name = "Crop size"
+description = "Training crop size"
+type = "int"
+default = 800
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_batch_size]
+name = "Batch size"
+description = "Training batch size"
+type = "int"
+default = 4
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_num_epochs]
+name = "Number of epochs"
+description = "Number of training epochs"
+type = "int"
+default = 100
+condition = { arg="method", value="topaz" }
+
+[tabs.denoise2d.topaz_num_workers]
+name = "Number of workers"
+description = "Number of threads to use for loading data during training"
+type = "int"
+default = 16
+condition = { arg="method", value="topaz" }
+
+
 # Particle detection parameters
 
 [tabs.detect]
@@ -1279,6 +1466,252 @@ default = 500
 condition = { arg="method", value="amyloid" }
 
 [tabs.detect.relion_helical_tube_outer_diameter]
+name = "Helical outer diameter (A)"
+description = "Outer diameter of helical tubes in Angstroms (for masks of helical references and particles)"
+type = "float"
+default = 200.0
+condition = { arg="method", value="amyloid" }
+
+# Particle detection parameters
+
+[tabs.detect2d]
+_name = "Particle detection"
+_description = "Settings for particle detection"
+
+[tabs.detect2d.rad]
+name = "Particle radius (A)"
+description = "Radius to use for picking"
+type = "float"
+
+[tabs.detect2d.force]
+name = "Force particle detection"
+description = "Force particle detection"
+type = "bool"
+default = false
+hidden = true
+
+[tabs.detect2d.method]
+name = "Method"
+description = "Strategy to use for particle detection"
+type = "enum"
+enum = { auto="auto", all="all", manual="manual (list of positions required)", import="import (path to particle coordinates required)", amyloid="amyloid (relion)" }
+default = "auto"
+
+[tabs.detect2d.files]
+name = "Import particle coordinates (*.box, *.spk)"
+description = "Location of files containing particle coordinates to import"
+type = "path"
+path = { type="folders" }
+hidden = ["stream_spa", "stream_tomo", "stream_spr"]
+condition = { arg="method", value="import" }
+
+[tabs.detect2d.ref]
+name = "Template for reference-based picking (*.mrc)"
+description = "Path to 3D template"
+type = "path"
+path = { type="files" }
+input = { type="initialModel" }
+hidden = [ "stream_tomo", "stream_spr", "spr_pre_process", "spr_picking", "spr_import" ]
+
+[tabs.detect2d.dist]
+name = "Min distance (pixels)"
+description = "Minimum distance between detected particles (smaller values produce more particles)"
+type = "int"
+default = 20
+condition = { arg="method", value=["auto", "all"] }
+
+[tabs.detect2d.thre]
+name = "Min correlation"
+description = "Minimum correlation value used for detection (larger values produce fewer particles)"
+type = "float"
+default = 0.2
+condition = { arg="method", value="auto" }
+
+[tabs.detect2d.ignore_contamination]
+name = "Skip contamination detection"
+description = "Skip generation of binary contamination mask"
+type = "bool"
+default = false
+condition = { arg="method", value=["auto", "all"] }
+
+[tabs.detect2d.offset]
+name = "Height offset for 3D picking (binned voxels)"
+description = "Offset particle positions above membrane by this amount. Useful when the segmentation is not located at the base of the particles"
+type = "int"
+default = 0
+hidden = [ "spr_pre_process", "spr_picking", "stream_spr", "spr_import" ]
+
+[tabs.detect2d.rand]
+name = "Randomize in-plane particle rotation"
+description = "Randomize particle orientations around surface normal to reduce missing wegde effects"
+type = "bool"
+default = true
+hidden = [ "spr_pre_process", "spr_picking", "stream_spr", "spr_import" ]
+
+###########################
+# Find amyloid parameters
+###########################
+
+#====== Filament searching options =====
+#                    --psi_step (5.) : Angular sampling rate (in degrees)
+#                   --shift_step (5) : Step in shifts to search (in downscaled pixels)
+#       --search_filament_width (50) : Width of searching image (in A)
+#     --search_filament_length (250) : Length of searching image (in A)
+#                 --skip_fom (false) : Skip FOM calculation.
+#====== Filament tracing options =====
+#                  --threshold (0.5) : Threshold in Z-scores for coordinate picking
+#       --trace_filament_width (100) : Minimum width occupied by a traced filaments (in A)
+#      --trace_filament_length (300) : Minimum length of traced filaments (in A)
+#          --psi_jump_threshold (45) : Maximum difference in PSI values between consecutive elements of a skeletonised branch (in degrees)
+#                     --plot (false) : Display images with intermediate tracing results for each micrograph
+#  --exe (relion_python_trace_amyloids) : Name of python script for filament tracing
+#                    --other_args () : Other arguments for the python script
+#      --model_path (amytracer-v2.0) : Name of the model to execute for filament tracing
+#            --detect_carbon (false) : Detect carbon and ignore filaments on there.
+#  --carbon_model_path (carbonpicker-v1.0) : Name of the model to execute for carbon detection
+#           --carbon_threshold (0.9) : Threshold for carbon detection
+#             --skip_tracing (false) : Skip tracing.
+#                      --gpu (false) : Use GPU acceleration when available
+#====== Expert options (typically no need to change) =====
+#             --signal_minres (4.85) : Minimum resolution value for signal (in A)
+#             --signal_maxres (4.65) : Maximum resolution value for signal (in A)
+#           --nonsignal_minres (4.4) : Minimum resolution value for non-signal (in A)
+#           --nonsignal_maxres (4.2) : Maximum resolution value for non-signal (in A)
+#                --down_angpix (2.1) : Pixel size for downscaled images (needs to include signal frequency!)
+#                --force_angpix (-1) : Force this pixel size, regardless of what is in the image header
+#                         --verb (1) : Verbosity
+
+[tabs.detect2d.relion_find_amyloid_psi_step]
+name = "Psi step (deg)"
+description = "Angular sampling rate (in degrees)"
+type = "float"
+default = 5.0
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_shift_step]
+name = "Shift step (px)"
+description = "Step in shifts to search (in downscaled pixels)"
+type = "int"
+default = 5
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_search_filament_width]
+name = "Search filament width (A)"
+description = "Width of searching image (in A)"
+type = "int"
+default = 50
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_search_filament_length]
+name = "Search filament length (A)"
+description = "Length of searching image (in A)"
+type = "int"
+default = 250
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_threshold]
+name = "Threshold"
+description = "Threshold in Z-scores for coordinate picking"
+type = "float"
+default = 0.5
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_trace_filament_width]
+name = "Trace filament width (A)"
+description = "Minimum width occupied by a traced filament (in A)"
+type = "int"
+default = 100
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_trace_filament_length]
+name = "Trace filament length (A)"
+description = "Minimum length of traced filaments (in A)"
+type = "int"
+default = 300
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_psi_jump_threshold]
+name = "Psi jump threshold (deg)"
+description = "Maximum difference in PSI values between consecutive elements of a skeletonised branch (in degrees)"
+type = "int"
+default = 45
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_detect_carbon]
+name = "Detect carbon"
+description = "Detect carbon and ignore filaments on there"
+type = "bool"
+default = false
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_carbon_threshold]
+name = "Carbon threshold"
+description = "Threshold for carbon detection"
+type = "float"
+default = 0.9
+condition = { arg="relion_find_amyloid_detect_carbon", value="true" }
+
+[tabs.detect2d.relion_find_amyloid_signal_minres]
+name = "Signal min resolution (A)"
+description = "Minimum resolution value for signal (in A)"
+type = "float"
+default = 4.85
+advanced = true
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_signal_maxres]
+name = "Signal max resolution (A)"
+description = "Maximum resolution value for signal (in A)"
+type = "float"
+default = 4.65
+advanced = true
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_nonsignal_minres]
+name = "Non-signal min resolution (A)"
+description = "Minimum resolution value for non-signal (in A)"
+type = "float"
+default = 4.4
+advanced = true
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_find_amyloid_nonsignal_maxres]
+name = "Non-signal max resolution (A)"
+description = "Maximum resolution value for non-signal (in A)"
+type = "float"
+default = 4.2
+advanced = true
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_helical_nr_asu]
+name = "Number of asu"
+description = "Number of unique assymetrical units"
+type = "int"
+default = 3
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_helical_rise]
+name = "Helical rise (A)"
+description = "Helical rise (in Angstroms)"
+type = "float"
+default = 4.75
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_helical_tube_kappa_max]
+name = "Maximum kappa value"
+description = "Maximum kappa value"
+type = "float"
+default = 0.07
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_helical_tube_length_min ]
+name = "Minimum tube length (A)"
+description = "Minimum tube length"
+type = "float"
+default = 500
+condition = { arg="method", value="amyloid" }
+
+[tabs.detect2d.relion_helical_tube_outer_diameter]
 name = "Helical outer diameter (A)"
 description = "Outer diameter of helical tubes in Angstroms (for masks of helical references and particles)"
 type = "float"
@@ -1599,6 +2032,343 @@ description = "Save file with output coordinates to train/ folder"
 type = "bool"
 default = false
 advanced = true
+
+[tabs.detect2d_nn]
+_name = "Training/Evaluation"
+_description = "Settings for particle detection using neural networks"
+
+[tabs.detect2d_nn.rad]
+name = "Particle radius (A)"
+description = "Radius to use for picking"
+type = "float"
+
+[tabs.detect2d_nn.ref]
+name = "Trained model (*.training)"
+description = "Path to trained model"
+type = "path"
+path = { type="files" }
+input = { type="trainedModel2D" }
+
+[tabs.detect2d_nn.bin]
+name = "Image downsampling factor"
+description = "Downsample images by this factor for training and evaluation"
+type = "int"
+default = 8
+
+[tabs.detect2d_nn.num_particles]
+name = "Expected number of particles per micrograph"
+description = "Expected number of particles per micrograph (>0). Either this parameter or pi must be set"
+type = "int"
+default = 300
+
+[tabs.detect2d_nn.debug]
+name = "Debug mode"
+description = "Save intermediate results to output folder"
+type = "bool"
+default = false
+advanced = true
+
+[tabs.detect2d_nn.method]
+name = "Method"
+description = "Neural network method to use for particle detection"
+type = "enum"
+enum = { topaz="topaz", spr_pick="spr_pick" }
+default = "topaz"
+
+# ===== spr_pick (pyp neural network) parameters =====
+
+[tabs.detect2d_nn.iterations]
+name = "Iterations"
+description = "Number of iterations to use for NN training" 
+type = "int"
+default = 120000
+hidden = ["tomo_pre_process", "stream_spr"]
+condition = { arg="method", value="spr_pick" }
+
+[tabs.detect2d_nn.alpha]
+name = "Alpha"
+description = "Weighting coefficient to use for loss function" 
+type = "float"
+default = 0.95
+hidden = ["tomo_pre_process", "stream_spr"]
+condition = { arg="method", value="spr_pick" }
+
+[tabs.detect2d_nn.batch_size]
+name = "Batch size"
+description = "Number of training samples to use before the model parameters are updated" 
+type = "int"
+default = 32
+hidden = ["tomo_pre_process", "stream_spr"]
+condition = { arg="method", value="spr_pick" }
+
+[tabs.detect2d_nn.tau]
+name = "Percentage of positives"
+description = "Value for positive unlabeled learning (Tau)" 
+type = "float"
+default = 0.08
+hidden = ["tomo_pre_process", "stream_spr"]
+condition = { arg="method", value="spr_pick" }
+
+[tabs.detect2d_nn.patch_size]
+name = "Patch size"
+description = "Patch size to use during training"
+type = "int"
+default = 64
+hidden = ["tomo_pre_process", "stream_spr"]
+condition = { arg="method", value="spr_pick" }
+
+[tabs.detect2d_nn.thresh]
+name = "Threshold for soft/hard positives"
+description = "Threshold for soft/hard positives"
+type = "float"
+default = 0
+condition = { arg="method", value="spr_pick" }
+
+[tabs.detect2d_nn.algorithm]
+name = "Training algorithm"
+description = "Algorithm used for training" 
+type = "str"
+default = "ssdn"
+hidden = ["tomo_pre_process", "stream_spr"]
+advanced = true
+condition = { arg="method", value="spr_pick" }
+
+[tabs.detect2d_nn.noise_value]
+name = "Noise estimation"
+description = "Whether the noise value should be estimated" 
+type = "str"
+default = "var"
+hidden = ["tomo_pre_process", "stream_spr"]
+advanced = true
+condition = { arg="method", value="spr_pick" }
+
+[tabs.detect2d_nn.num]
+name = "Evaluation samples"
+description = "Number of eval samples during training" 
+type = "int"
+default = 1
+hidden = ["tomo_pre_process", "stream_spr"]
+advanced = true
+condition = { arg="method", value="spr_pick" }
+
+[tabs.detect2d_nn.noise_style]
+name = "Noise model"
+description = "Noise model using a string configuration in the format: {noise_type}{args} where {args} are the arguments passed to the noise function"
+type = "str"
+default = "gaussian"
+hidden = ["tomo_pre_process", "stream_spr"]
+advanced = true
+condition = { arg="method", value="spr_pick" }
+
+[tabs.detect2d_nn.bb]
+name = "Double b"
+description = "Parameter used during training"
+type = "int"
+default = 28
+hidden = ["tomo_pre_process", "stream_spr"]
+advanced = true
+condition = { arg="method", value="spr_pick" }
+
+# ===== topaz parameters =====
+
+[tabs.detect2d_nn.pretrained]
+name = "Use pretrained initialization"
+description = "Initialize parameters using a pretrained model"
+type = "bool"
+default = false
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.pretrained_model]
+name = "Pre-train model (Topaz extract)"
+description = "Pre-trained model to use for particle picking"
+type = "enum"
+enum = { none="none", resnet8_u32="resnet8_u32", resnet8_u64="resnet8_u64", resnet16_u32="resnet16_u32", resnet16_u64="resnet16_u64" }
+default = "resnet16_u64"
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.epochs]
+name = "Number of epochs for training"
+description = "Maximum number of training epochs"
+type = "int"
+default = 10
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.train_rad]
+name = "Training radius in pixels"
+description = "Pixel radius around particle centers to consider positive"
+type = "int"
+default = 3
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.extract_rad]
+name = "Radius of extracted regions"
+description = "Radius of regions to extract (increase if particles are double-picked, decrease if particles are missed)"
+type = "int"
+default = 10
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.train_method]
+name = "Loss function"
+description = "Objective function to use for learning the region classifier"
+type = "enum"
+enum = { PN="PN", GE-KL="GE-KL", GE-binomial="GE-binomial", PU="PU" }
+default = "GE-binomial"
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.train_slack]
+name = "Slack"
+description = "Weight on GE penalty (default: 10 for GE-KL, 1 for GE-binomial)"
+type = "float"
+default = -1
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.train_autoencoder]
+name = "Autoencoder weight"
+description = "Option to augment method with autoencoder. Weight on reconstruction error"
+type = "float"
+default = 0
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.train_reg]
+name = "Regularization"
+description = "L2 regularizer on the model parameters"
+type = "float"
+default = 0
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.train_learn_rate]
+name = "Learning rate"
+description = "Learning rate for the optimizer"
+type = "float"
+default = 0.0002
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.train_batchsize]
+name = "Minibatch size"
+description = "Number of data points per minibatch"
+type = "int"
+default = 256
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.train_batchbalance]
+name = "Minibatch balance"
+description = "Fraction of minibatch that is positive data points"
+type = "float"
+default = 0.0625
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.train_epochsize]
+name = "Epoch size"
+description = "Number of parameter updates per epoch"
+type = "int"
+default = 1000
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.model]
+name = "Model architecture"
+description = "Model type to fit"
+type = "enum"
+enum = { resnet8="resnet8" }
+default = "resnet8"
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.units]
+name = "Number of units in base layer"
+description = "Number of units model parameter"
+type = "int"
+default = 32
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.dropout]
+name = "Dropout rate"
+description = "Dropout rate model parameter"
+type = "float"
+default = 0.0
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.bn]
+name = "Batch normalization"
+description = "Use batch norm in the model"
+type = "bool"
+default = true
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.pooling]
+name = "Pooling method"
+description = "Pooling method to use"
+type = "enum"
+enum = { none="none" }
+default = "none"
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.unit_scale]
+name = "Unit scaling"
+description = "Scale the number of units up by this factor every pool/stride layer"
+type = "int"
+default = 2
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.network_unit_scale]
+name = "Encode network unit scaling"
+description = "Scaled number of units per layer in generative model, only used if autoencoder > 0"
+type = "int"
+default = 32
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.extract_thres]
+name = "Extraction threshold"
+description = "Log-likelihood score threshold at which to terminate region extraction (-6 is p>=0.0025)"
+type = "float"
+default = 0
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.extract_assign_rad]
+name = "Max assignment radius"
+description = "Maximum distance between prediction and labeled target allowed for considering them a match"
+type = "int"
+default = 10
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.extract_min_rad]
+name = "Min extraction radius"
+description = "Minimum radius for region extraction when tuning radius parameter"
+type = "int"
+default = 5
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.extract_max_rad]
+name = "Max extraction radius"
+description = "Maximum radius for region extraction when tuning radius parameters"
+type = "int"
+default = 100
+advanced = true
+condition = { arg="method", value="topaz" }
+
+[tabs.detect2d_nn.extract_step_rad]
+name = "Step radius"
+description = "Grid size when searching for optimal radius parameter"
+type = "int"
+default = 5
+advanced = true
+condition = { arg="method", value="topaz" }
 
 [tabs.detect_nn3d]
 _name = "Training/Evaluation"
@@ -11491,7 +12261,8 @@ _description = "Parameters to control prismPYP"
 name = "Sort using prismPYP"
 description = "Whether prismPYP should be executed or not"
 type = "bool"
-default = false
+default = true
+hidden = true
 
 # --- prismpyp train — SimSiam training parameters for prismpyp train ---
 # See: https://nextpyp.app/prismpyp/ref_train/
@@ -11503,28 +12274,24 @@ type = "path"
 path = { type="files" }
 input = { type="csfile" }
 advanced = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_epochs]
 name = "Epochs"
 description = "Number of total epochs to run"
 type = "int"
 default = 100
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_batch_size]
 name = "Batch size"
 description = "Mini-batch size (total across GPUs)"
 type = "int"
 default = 512
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_lr]
 name = "Learning rate"
 description = "Initial (base) learning rate"
 type = "float"
 default = 0.05
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_resume]
 name = "Resume from trained model (*.pth.tar)"
@@ -11532,7 +12299,6 @@ description = "Path to latest checkpoint to resume from"
 type = "path"
 path = { type="files" }
 input = { type="pthtarfile" }
-condition = {arg="enable", value="true"}
 
 # --- Less commonly changed (advanced) ---
 
@@ -11542,7 +12308,6 @@ description = "Number of data loading workers"
 type = "int"
 default = 1
 advanced = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_momentum]
 name = "Momentum"
@@ -11550,7 +12315,6 @@ description = "Momentum of SGD solver"
 type = "float"
 default = 0.9
 advanced = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_weight_decay]
 name = "Weight decay"
@@ -11558,7 +12322,6 @@ description = "Weight decay"
 type = "float"
 default = 0.0001
 advanced = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_print_freq]
 name = "Print frequency"
@@ -11566,7 +12329,6 @@ description = "Print frequency"
 type = "int"
 default = 10
 advanced = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_feature_extractor_weights]
 name = "Feature extractor weights"
@@ -11574,7 +12336,6 @@ description = "Path to pre-trained feature extractor weights"
 type = "path"
 path = { type = "files" }
 advanced = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_world_size]
 name = "World size"
@@ -11605,7 +12366,6 @@ name = "Random seed"
 description = "Random seed"
 type = "int"
 advanced = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_multiprocessing_distributed]
 name = "Multiprocessing distributed"
@@ -11629,7 +12389,6 @@ description = "Hidden dimension of the predictor"
 type = "int"
 default = 512
 advanced = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_fix_pred_lr]
 name = "Fix predictor LR"
@@ -11637,21 +12396,18 @@ description = "Fix learning rate for predictor"
 type = "bool"
 default = true
 advanced = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_real]
 name = "Use real space images"
 description = "Train model using images as input"
 type = "bool"
 default = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_fft]
 name = "Use power spectra"
 description = "Train model using FFT of images as input"
 type = "bool"
 default = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_add_datetime]
 name = "Add datetime"
@@ -11659,7 +12415,6 @@ description = "Append datetime to output directory name"
 type = "bool"
 advanced = true
 hidden = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_evaluate]
 name = "Evaluate"
@@ -11667,49 +12422,42 @@ description = "Evaluate model on validation set"
 type = "bool"
 default = true
 advanced = true
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_n_clusters]
 name = "KMeans clusters"
 description = "Number of clusters for KMeans"
 type = "int"
 default = 10
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_num_neighbors]
 name = "UMAP neighbors"
 description = "Number of neighbors for UMAP"
 type = "int"
 default = 10
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_min_dist_umap]
 name = "UMAP min distance"
 description = "Minimum distance for UMAP"
 type = "float"
 default = 0.0
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_n_components]
 name = "UMAP components"
 description = "Number of UMAP components"
 type = "int"
 default = 2
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_matrix_num_references]
 name = "Number of images to show nearest neighbors"
 description = "How many sample images to use for showing nearest neighbors"
 type = "int"
 default = 5
-condition = {arg="enable", value="true"}
 
 [tabs.prism.train_matrix_num_neighbors]
 name = "Number of nearest neighbors"
 description = "How many nearest neighbors to show for each reference image"
 type = "int"
 default = 9
-condition = {arg="enable", value="true"}
 
 ##################
 # Slurm parameters
