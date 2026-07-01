@@ -260,7 +260,7 @@ def topaz_tomo_denoise(name,parameters,raw_rec_location,working_path):
     assert os.path.exists(output), "Topaz denoise produced no output!"
     return output
 
-def topaz_spr_denoise(name,parameters,raw_rec_location,working_path):
+def topaz_spr_denoise(name,parameters,raw_rec_location,working_path=None,training=False):
     """
     usage: denoise [-h] [-d DEVICE] [-o OUTPUT] [--suffix SUFFIX]
                 [--format FORMAT_] [--normalize] [--stack]
@@ -408,23 +408,121 @@ def topaz_spr_denoise(name,parameters,raw_rec_location,working_path):
 
     time_stamp = datetime.datetime.fromtimestamp(time.time()).strftime("%Y%m%d_%H%M%S")
 
-    # create a copy of the micrograph to denoise
-    shutil.copy2(os.path.join(raw_rec_location,name + ".avg"), os.path.join(raw_rec_location, name + "_den.mrc"))
+    if training:
 
-    logger.info("Denoising micrograph using: Topaz")
-    command = f"{utils.get_topaz_path()} topaz denoise \
+        os.makedirs(working_path, exist_ok=True)
+        os.makedirs(os.path.join(working_path, "train_A"), exist_ok=True)
+        os.makedirs(os.path.join(working_path, "train_B"), exist_ok=True)
+
+        import glob
+        for i in glob.glob(os.path.join(raw_rec_location, "mrc", f"*_half1.mrc")):
+            symlink_force(i, os.path.join(working_path, "train_A", Path(i).name))
+            half2 = i.replace("_half1","_half2")
+            symlink_force(half2, os.path.join(working_path, "train_B", Path(i).name))
+
+        os.chdir(working_path)
+
+        logger.info("Training denoising model using: Topaz")
+        command = f"{utils.get_topaz_path()} topaz denoise \
+-a train_A \
+-b train_B \
+--save-prefix denoise_model \
+--num-epochs {parameters['denoise2d_topaz_num_epochs']} \
+--method {parameters['denoise2d_topaz_method']} \
+--arch {parameters['denoise2d_topaz_arch']} \
+--optim {parameters['denoise2d_topaz_optim']} \
+--lr {parameters['denoise2d_topaz_lr']} \
+--criteria {parameters['denoise2d_topaz_criteria']} \
+--crop {parameters['denoise2d_topaz_crop']} \
+--batch-size {parameters['denoise2d_topaz_batch_size']} \
+--num-workers {parameters['slurm_tasks']} \
+--holdout {parameters['denoise2d_topaz_holdout']} \
+--save-interval {parameters['denoise2d_topaz_save_interval']} \
+--device {devices} \
+--num-threads {parameters['slurm_tasks']} \
+--output {working_path} \
+2>&1 | tee {time_stamp}_topaz_denoise_train.log"
+
+    else:
+
+        # create a copy of the micrograph to denoise
+        shutil.copy2(os.path.join(raw_rec_location,name + ".avg"), os.path.join(raw_rec_location, name + "_den.mrc"))
+
+        if parameters.get("denoise2d_topaz_use_pretrained_model"):
+            model = parameters['denoise2d_topaz_model']
+        else:
+            model = parameters['denoise2d_topaz_trained_model']
+
+        logger.info("Denoising micrograph using: Topaz")
+        command = f"{utils.get_topaz_path()} topaz denoise \
 {os.path.join(raw_rec_location, name + "_den.mrc")} \
---model {parameters['denoise2d_topaz_model']} \
+--model {model} \
 --device {devices} \
 --gaussian {parameters['denoise2d_topaz_gaussian']} \
 --patch-size {parameters['denoise2d_topaz_patch_size']} \
 --patch-padding {parameters['denoise2d_topaz_patch_padding']} \
 --num-threads {parameters['slurm_tasks']} \
 --output {working_path} \
-2>&1 | tee {time_stamp}_topaz_denoise.log"
+2>&1 | tee {time_stamp}_topaz_denoise_eval.log"
 
-    local_run.stream_shell_command(command)
-    
-    output = os.path.join( working_path, name + "_den.mrc")
-    assert os.path.exists(output), "Topaz denoise produced no output!"
-    return output
+    output = []
+    def obs(line):
+        output.append(line)
+
+    local_run.stream_shell_command(command, observer=obs)
+
+    if training:
+        assert len(list(Path(working_path).glob('*.sav'))) > 0, "Topaz denoise produced no output!"
+        for f in Path(working_path).glob('*.sav'):
+            shutil.copy2(f, os.path.join(raw_rec_location, "train"))
+
+        # parse training output and plot the loss function
+        # the command reports progress using the header row:
+        # Epoch   Train Loss      Val Loss        Best Val Loss
+        # followed by data rows of the form:
+        # # [0/10]  1.22719 1.11552 1.11552
+        epoch, train_loss, val_loss, best_val_loss = [], [], [], []
+        header_found = False
+        for line in output:
+            if "Train Loss" in line and "Val Loss" in line:
+                header_found = True
+                continue
+            if not header_found:
+                continue
+            fields = line.split()
+            # drop the leading comment marker if present
+            if fields and fields[0] == "#":
+                fields = fields[1:]
+            if len(fields) != 4:
+                continue
+            try:
+                # epoch is reported as [current/total]
+                current_epoch = int(fields[0].strip("[]").split("/")[0])
+                values = [float(f) for f in fields[1:]]
+            except ValueError:
+                continue
+            epoch.append(current_epoch)
+            train_loss.append(values[0])
+            val_loss.append(values[1])
+            best_val_loss.append(values[2])
+
+        if len(epoch) > 0:
+            import matplotlib.pyplot as plt
+            import seaborn as sns
+            sns.set_style("dark")
+
+            fig, ax = plt.subplots(nrows=1, ncols=1, figsize=[8, 6])
+
+            ax.set_title("Topaz denoise training loss")
+            ax.plot(epoch, train_loss, ".-", color="blue", label="Train Loss")
+            ax.plot(epoch, val_loss, ".-", color="red", label="Val Loss")
+            ax.plot(epoch, best_val_loss, ".-", color="green", label="Best Val Loss")
+            ax.set_ylabel("Loss")
+            ax.set_xlabel("Epoch")
+            ax.legend()
+            plt.savefig(os.path.join(raw_rec_location, "train", "training_loss.svgz"), bbox_inches="tight")
+            plt.close()
+    else:
+        output = os.path.join( working_path, name + "_den.mrc")
+        assert os.path.exists(output), "Topaz denoise produced no output!"
+        return output

@@ -133,6 +133,9 @@ def needs_gpu(parameters):
     
     gpu_for_denoising = False
     match block:
+        case "sp-denoising-train" | "sp-denoising-eval":
+            if parameters.get("denoise2d_topaz_use_gpu"):
+                gpu_for_denoising = True
         case "tomo-denoising-train":
             if not (
                 parameters.get("tomo_denoise_method_train") == "cryocare" 

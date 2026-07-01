@@ -78,8 +78,18 @@ tabs = [ "refine", "csp", "reconstruct", "slurm" ]
 
 [blocks.spr_denoise]
 name = "SPA Denoising"
-description = "Denoising"
+description = "Topaz denoising"
 tabs = [ "denoise2d", "slurm", "micromon" ] # TODO
+
+[blocks.spr_denoise_train]
+name = "SPA Denoising"
+description = "Topaz denoising (train)"
+tabs = [ "denoise2d", "slurm" ] # TODO
+
+[blocks.spr_denoise_eval]
+name = "SPA Denoising"
+description = "Topaz denoising (eval)"
+tabs = [ "denoise2d", "slurm" ] # TODO
 
 [blocks.spr_segment]
 name = "SPA Segmentation"
@@ -1042,15 +1052,23 @@ default = 0.0
 condition={ arg="known_ast", value="true" }
 
 [tabs.denoise2d]
-_name = "Micrograph denoising"
-_description = "Parameters to denoise micrographs"
+_name = "Topaz denoising"
+_description = "Parameters to denoise micrographs using Topaz"
 
 [tabs.denoise2d.method]
 name = "Method"
 description = "Denoise tomograms with selected method"
 type = "enum"
 enum = {none="none", topaz="topaz"}
-default = "none"
+default = "topaz"
+hidden = true
+
+[tabs.denoise2d.topaz_use_pretrained_model]
+name = "Use pre-trained model"
+description = "Pre-trained model to use for denoising"
+type = "bool"
+default = true
+hidden = [ "spr_denoise_train" ]
 
 [tabs.denoise2d.topaz_model]
 name = "Pre-trained model"
@@ -1058,105 +1076,113 @@ description = "Pre-trained model to use for denoising"
 type = "enum"
 enum = { unet-3d-10a="unet-3d-10a", unet-3d="unet-3d", unet-3d-20a="unet-3d-20a" }
 default = "unet-3d-10a"
-condition = { arg="method", value="topaz" }
+condition = { arg="topaz_use_pretrained_model", value="true" }
+hidden = [ "spr_denoise_train" ]
 
-[tabs.denoise2d.topaz_device]
-name = "Device"
-description = "Which device to use, set to -1 to force CPU"
-type = "int"
-default = 0
-condition = { arg="method", value="topaz" }
+[tabs.denoise2d.topaz_trained_model]
+name = "Trained model (*.sav)"
+description = "Path to trained model"
+type = "path"
+path = { type="files" }
+input = { type="topazTrainedModel" }
+condition = { arg="topaz_use_pretrained_model", value="false" }
+hidden = [ "spr_denoise_train" ]
 
 [tabs.denoise2d.topaz_normalize]
 name = "Normalize"
 description = "Normalize the micrographs"
 type = "bool"
 default = false
-condition = { arg="method", value="topaz" }
 
 [tabs.denoise2d.topaz_dir_a]
 name = "Training images part A"
 description = "Directory of training images part A"
 type = "path"
 path = { type="folders" }
-condition = { arg="method", value="topaz" }
+hidden = true
 
 [tabs.denoise2d.topaz_dir_b]
 name = "Training images part B"
 description = "Directory of training images part B"
 type = "path"
 path = { type="folders" }
-condition = { arg="method", value="topaz" }
+hidden = true
 
 [tabs.denoise2d.topaz_preload]
 name = "Preload"
 description = "Preload micrographs into RAM"
 type = "bool"
 default = false
-condition = { arg="method", value="topaz" }
 
 [tabs.denoise2d.topaz_holdout]
 name = "Holdout fraction"
 description = "Fraction of training micrograph pairs to holdout for validation"
 type = "float"
 default = 0.1
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_eval" ]
+
+[tabs.denoise2d.topaz_save_interval]
+name = "Save interval"
+description = "Save interval for training"
+type = "int"
+default = 10
+hidden = [ "spr_denoise_eval" ]
 
 [tabs.denoise2d.topaz_lowpass]
 name = "Lowpass"
 description = "Lowpass filter micrographs by this amount (in pixels) before applying the denoising filter. Uses a hard lowpass filter (i.e. sinc)"
 type = "float"
 default = 1
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_train" ]
 
 [tabs.denoise2d.topaz_gaussian]
 name = "Gaussian filter"
 description = "Gaussian filter micrographs with this standard deviation (in pixels) before applying the denoising filter"
 type = "float"
 default = 0
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_train" ]
 
 [tabs.denoise2d.topaz_inv_gaussian]
 name = "Inverse Gaussian filter"
 description = "Inverse Gaussian filter micrographs with this standard deviation (in pixels) before applying the denoising filter"
 type = "float"
 default = 0
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_train" ]
 
 [tabs.denoise2d.topaz_deconvolve]
 name = "Deconvolve"
 description = "Apply optimal Gaussian deconvolution filter to each micrograph before denoising"
 type = "bool"
 default = false
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_train" ]
 
 [tabs.denoise2d.topaz_deconv_patch]
 name = "Deconvolution patches"
 description = "Apply spatial covariance correction to micrograph to this many patches"
 type = "int"
 default = 1
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_train" ]
 
 [tabs.denoise2d.topaz_pixel_cutoff]
 name = "Pixel cutoff"
 description = "Set pixels >= this number of standard deviations away from the mean to the mean. Only used when set > 0"
 type = "float"
 default = 0
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_train" ]
 
 [tabs.denoise2d.topaz_patch_size]
 name = "Patch size"
 description = "Denoises micrographs in patches of this size. Not used if < 1"
 type = "int"
 default = 1024
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_train" ]
 
 [tabs.denoise2d.topaz_patch_padding]
 name = "Patch padding"
 description = "Padding around each patch to remove edge artifacts"
 type = "int"
 default = 500
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_train" ]
 
 [tabs.denoise2d.topaz_method]
 name = "Training method"
@@ -1164,7 +1190,7 @@ description = "Denoising training method"
 type = "enum"
 enum = { noise2noise="noise2noise", masked="masked" }
 default = "noise2noise"
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_eval" ]
 
 [tabs.denoise2d.topaz_arch]
 name = "Architecture"
@@ -1172,7 +1198,7 @@ description = "Denoising model architecture"
 type = "enum"
 enum = { unet="unet", unet-small="unet-small", unet2="unet2", unet3="unet3", fcnet="fcnet", fcnet2="fcnet2", affine="affine" }
 default = "unet"
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_eval" ]
 
 [tabs.denoise2d.topaz_optim]
 name = "Optimizer"
@@ -1180,14 +1206,14 @@ description = "Optimizer"
 type = "enum"
 enum = { adam="adam", adagrad="adagrad", sgd="sgd" }
 default = "adagrad"
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_eval" ]
 
 [tabs.denoise2d.topaz_lr]
 name = "Learning rate"
 description = "Learning rate for the optimizer"
 type = "float"
 default = 0.001
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_eval" ]
 
 [tabs.denoise2d.topaz_criteria]
 name = "Training criteria"
@@ -1195,36 +1221,40 @@ description = "Training criteria"
 type = "enum"
 enum = { L0="L0", L1="L1", L2="L2" }
 default = "L2"
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_eval" ]
 
 [tabs.denoise2d.topaz_crop]
 name = "Crop size"
 description = "Training crop size"
 type = "int"
 default = 800
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_eval" ]
 
 [tabs.denoise2d.topaz_batch_size]
 name = "Batch size"
 description = "Training batch size"
 type = "int"
 default = 4
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_eval" ]
 
 [tabs.denoise2d.topaz_num_epochs]
 name = "Number of epochs"
 description = "Number of training epochs"
 type = "int"
 default = 100
-condition = { arg="method", value="topaz" }
+hidden = [ "spr_denoise_eval" ]
 
 [tabs.denoise2d.topaz_num_workers]
 name = "Number of workers"
 description = "Number of threads to use for loading data during training"
 type = "int"
 default = 16
-condition = { arg="method", value="topaz" }
 
+[tabs.denoise2d.topaz_use_gpu]
+name = "Use GPU"
+description = "Run topaz denoising on GPU"
+type = "bool"
+default = false
 
 # Particle detection parameters
 

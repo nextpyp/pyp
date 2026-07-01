@@ -413,7 +413,7 @@ def save_spr_results_lean(name, parameters, project_path, has_frames):
 
     files["webp"] = [ '.webp',  '_den.webp', '_amyloid.webp',  '_ctffit.webp' ]
 
-    if parameters.get('micromon_block') == 'sp-denoising':
+    if parameters.get('micromon_block') == 'sp-denoising-eval':
         files["mrc"] = [ '_den.mrc' ]
     else:
         files["mrc"] = []

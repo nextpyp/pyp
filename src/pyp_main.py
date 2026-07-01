@@ -2009,6 +2009,7 @@ def split(parameters):
                 pass
 
         spr_train = parameters["data_mode"] == "spr" and ( "train" in parameters["detect_method"] or parameters.get("micromon_block") == "sp-particles-train" )
+        spr_denoise_train = parameters["data_mode"] == "spr" and parameters.get("micromon_block") in "sp-denoising-train" and parameters.get("denoise2d_topaz_use_gpu")
         prism_train = parameters["data_mode"] == "spr" and parameters.get("micromon_block") == "sp-prismpyp"
         tomo_train = parameters["data_mode"] == "tomo" and ( parameters["micromon_block"] == "tomo-particles-train" or parameters["tomo_vir_method"] == "pyp-train" or parameters["tomo_spk_method"] == "pyp-train" and parameters["tomo_vir_method"] == "none" )
         milo_train = parameters["data_mode"] == "tomo" and parameters["micromon_block"] == "tomo-milo-train"
@@ -2028,7 +2029,7 @@ def split(parameters):
             partition_name = parameters["slurm_queue"]
             job_name = "Split (cpu)"
 
-        if ( tomo_train or spr_train or isonet_train or isonet2_train or cryocare_train or heterogeneity or milo_train ):
+        if ( tomo_train or spr_train or spr_denoise_train or isonet_train or isonet2_train or cryocare_train or heterogeneity or milo_train ):
 
             if not heterogeneity:
                 # operate on all files in the .micrographs list since this is now a standalone block
@@ -2051,6 +2052,9 @@ def split(parameters):
                     elif cryocare_train:
                         train_type = "cryocare"
                         train_jobtype = "cryocaretrain"
+                    elif spr_denoise_train:
+                        train_type = "sprdenoise"
+                        train_jobtype = "sprdenoisetrain"
                     else:
                         train_type = parameters["data_mode"]
                         train_jobtype = parameters["data_mode"] + "train"
@@ -2449,7 +2453,7 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
     the tomography swarm functions which share tomoswarm_prologue/tomoswarm_epilogue):
 
     1. pre-processing (sp-pure-preprocessing): movie-frame alignment + CTF estimation
-    2. denoising (sp-denoising)
+    2. denoising (sp-denoising-eval): eval a denoising model using Topaz
     3. particle picking (sp-picking)
 
     The legacy combined block (sp-preprocessing) and any other block run frame alignment,
@@ -2497,7 +2501,7 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
     # note: for the denoising and picking blocks the frame alignment and CTF estimation steps
     # below are skipped automatically since valid results are loaded from the parent block
     block = parameters.get("micromon_block", "")
-    is_denoising = block == "sp-denoising"
+    is_denoising = block == "sp-denoising-eval"
     is_picking = block == "sp-picking"
     is_pure_preprocessing = block == "sp-pure-preprocessing"
     do_picking = is_picking or ( not is_denoising and not is_pure_preprocessing )
@@ -2617,10 +2621,9 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
 
     if is_denoising:
         # === denoising phase ===
-        output = topaz.topaz_spr_denoise(name, parameters, raw_rec_location=Path.cwd(), working_path=working_path)
+        output = topaz.topaz_spr_denoise(name, parameters, raw_rec_location=Path.cwd(), working_path=working_path, training=False)
         align.generate_thumbnail(mrc.read(output), name + '_den', parameters)
-        # shutil.copy2(output, name + ".avg")
-        logger.warning(f"WEBPs = {glob.glob('*.webp')}")
+
     elif do_picking:
         # === particle picking phase ===
         # pick and extract particles
@@ -6920,6 +6923,28 @@ if __name__ == "__main__":
                     logger.info("nextPYP (sprtrain) finished successfully")
                 except:
                     logger.error("nextPYP (sprtrain) failed")
+                    raise
+
+            elif "sprdenoisetrain" in os.environ:
+                
+                try:
+                    del os.environ["sprdenoisetrain"]
+
+                    args = project_params.load_pyp_parameters()
+
+                    # clear local scratch and report free space
+                    clear_scratch(Path(os.environ["PYP_SCRATCH"]).parents[0],args["slurm_zombie"])
+                    get_free_space(Path(os.environ["PYP_SCRATCH"]).parents[0])
+
+                    working_path = os.environ["PYP_SCRATCH"]
+                    os.makedirs(working_path, exist_ok=True)
+
+                    # === denoising phase ===
+                    output = topaz.topaz_spr_denoise(name=None, parameters=args, raw_rec_location=Path.cwd(), working_path=working_path, training=True)
+
+                    logger.info("nextPYP (sprdenoisetrain) finished successfully")
+                except:
+                    logger.error("nextPYP (sprdenoisetrain) failed")
                     raise
 
             elif "tomotrain" in os.environ:
