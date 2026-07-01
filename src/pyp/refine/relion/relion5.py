@@ -158,7 +158,25 @@ _rlnDefocusAngle #7
 """
     if not os.path.exists(f"{name}.mrc"):
         os.symlink(f"{name}.avg", f"{name}.mrc")
-    logger.warning(f"{star_file}")
+    
+    # set correct pixel size in mrc header because relion uses this value
+    command = """
+%s/bin/alterheader << EOF
+%s.mrc
+del
+%s,%s,%s
+done
+EOF
+""" % (
+        get_imod_path(),
+        name,
+        pixel,
+        pixel,
+        pixel,
+    )
+    local_run.run_shell_command(command)
+
+    logger.debug(f"{star_file}")
     with open("micrographs_ctf.star", "w") as f:
         f.write(star_file)
     options = f" --plot --i micrographs_ctf.star --odir fom --skip_tracing"
