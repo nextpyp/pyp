@@ -3260,6 +3260,41 @@ type = "float"
 default = 0.0
 hidden = true
 
+[tabs.extract.relion_helical]
+name = "Extract helical segments"
+description = "Extract helical segments"
+type = "bool"
+default = false
+hidden = [ "spr_coarse_refine", "spr_flexible_refine", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "stream_spa", "stream_tomo", "spr_map_clean", "tomo_map_clean"]
+
+[tabs.extract.relion_helical_tube_outer_diameter]
+name = "Tube diameter (A)"
+description = "Outer diameter of helical tubes in Angstroms (for masks of helical segments)"
+type = "float"
+default = -1.0
+condition = { arg="relion_helical", value="true" }
+
+[tabs.extract.relion_helical_bimodal_angular_priors]
+name = "Use bimodal angular priors"
+description = "Add bimodal angular priors for helical segments"
+type = "bool"
+default = false
+condition = { arg="relion_helical", value="true" }
+
+[tabs.extract.relion_helical_nr_asu]
+name = "Number of unique asymmetrical units"
+description = "Number of helical asymmetrical units"
+type = "int"
+default = 1
+condition = { arg="relion_helical", value="true" }
+
+[tabs.extract.relion_helical_rise]
+name = "Helical rise (A)"
+description = "Helical rise (in Angstroms)"
+type = "float"
+default = 0.0
+condition = { arg="relion_helical", value="true" }
+
 [tabs.extract.stacks]
 name = "Save particle stacks"
 description = "Store particle stacks in project directory"
@@ -10782,7 +10817,7 @@ default = 0
 #        --ctf_intact_first_peak (false) : Ignore CTFs until their first peak?
 
 [tabs.relion_classify_general]
-_name = "Search parameters"
+_name = "CTF/Sampling/Helix"
 _description = "General options"
 
 [tabs.relion_classify_general.ctf]
@@ -10850,7 +10885,7 @@ condition = { arg="skip_align", value="false" }
 name = "Classify 2D helical segments?"
 description = "Perform 3D classification or refinement for helices?"
 type = "bool"
-default = true
+default = false
 
 [tabs.relion_classify_general.helical_outer_diameter]
 name = "Tube diameter (A)"
@@ -10885,7 +10920,28 @@ name = "Helical rise (A)"
 description = "Helical rise (in Angstroms)"
 type = "int"
 default = 10
+condition = { arg="ignore_helical_symmetry", value="true" }
+
+[tabs.relion_classify_general.helical_selection_by_dendrogram]
+name = "Select filaments by dendrogram?"
+description = "Select filaments by dendrogram?"
+type = "bool"
+default = false
 condition = { arg="helix", value="true" }
+
+[tabs.relion_classify_general.helical_selection_threshold]
+name = "Filament selection threshold"
+description = "Threshold for filament selection"
+type = "float"
+default = 0.85
+condition = { arg="helical_selection_by_dendrogram", value="true" }
+
+[tabs.relion_classify_general.helical_selection_classmin]
+name = "Minimum class size"
+description = "Minimum number of particles per class"
+type = "int"
+default = -1000
+condition = { arg="helical_selection_by_dendrogram", value="true" }
 
 #    ====== Optimization =====
 #                              --K (1) : Number of references to be refined
@@ -10957,22 +11013,6 @@ name = "Center class averages?"
 description = "Re-center classes based on their center-of-mass?"
 type = "bool"
 default = true
-
-[tabs.relion_classify_filament_selection]
-_name = "Filament selection"
-_description = "Filament selection"
-
-[tabs.relion_classify_filament_selection.threshold]
-name = "Filament selection threshold"
-description = "Threshold for filament selection"
-type = "float"
-default = 0.85
-
-[tabs.relion_classify_filament_selection.classmin]
-name = "Minimum number of particles per class"
-description = "Minimum number of particles per class"
-type = "int"
-default = -1000
 
 [tabs.relion_refine_general]
 _name = "General"

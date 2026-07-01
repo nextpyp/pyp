@@ -46,7 +46,7 @@ def filament_selection(parameters):
         relion_filament_selection -i ../Tutorial5.0/Select/job009/rank_optimiser.star -o Select/job001/ -t 0.85 -c -1000  --pipeline_control Select/job001/
     """
     
-    prefix = "relion_classify_filament_selection"
+    prefix = "relion_classify_general_helical_selection"
     
     values = [
         "threshold",
@@ -328,15 +328,29 @@ def extract(parameters):
 
     os.makedirs("Extract", exist_ok=True)
 
-    helical_options = " --helix"
-    if parameters.get("detec_relion_helical_bimodal_angular_priors"):
-        helical_options += " --helical_bimodal_angular_priors"
-    if parameters.get("detect_relion_helical_nr_asu"):
-        helical_options += f" --helical_nr_asu {parameters['detect_relion_helical_nr_asu']}"
-    if parameters.get("detect_relion_helical_rise"):
-        helical_options += f" --helical_rise {parameters['detect_relion_helical_rise']}"
-    if parameters.get("detect_relion_helical_tube_outer_diameter"):
-        helical_options += f" --helical_outer_diameter {parameters['detect_relion_helical_tube_outer_diameter']}"
+    """
+    ===== Helix extraction =====
+                             --helix (false) : Extract helical segments
+              --helical_outer_diameter (-1.) : Outer diameter of helical tubes in Angstroms (for masks of helical segments)
+                     --from_startend (false) : Extract helical segments from tube start-end coordinates
+                        --from_lines (false) : Extract helical segments from picked lines
+                        --helical_nr_asu (1) : Number of helical asymmetrical units
+                         --helical_rise (0.) : Helical rise (in Angstroms)
+    --helical_bimodal_angular_priors (false) : Add bimodal angular priors for helical segments
+         --helical_cut_into_segments (false) : Cut helical tubes into segments
+    """
+
+    helical_options = ""
+    if parameters.get("extract_relion_helical"):
+        helical_options = " --helix"
+        if parameters.get("extract_relion_helical_tube_outer_diameter"):
+            helical_options += f" --helical_outer_diameter {parameters['extract_relion_helical_tube_outer_diameter']}"
+        if parameters.get("extract_relion_helical_bimodal_angular_priors"):
+            helical_options += " --helical_bimodal_angular_priors"        
+        if parameters.get("extract_relion_helical_nr_asu"):
+            helical_options += f" --helical_nr_asu {parameters['extract_relion_helical_nr_asu']}"
+        if parameters.get("extract_relion_helical_rise"):
+            helical_options += f" --helical_rise {parameters['extract_relion_helical_rise']}"
 
     mpi = f"export I_MPI_HYDRA_BOOTSTRAP=ssh && export HYDRA_BOOTSTRAP=ssh && /opt/mpich-3.2.1/bin/mpirun -genv I_MPI_PIN disable -np {parameters['slurm_tasks']} "
     mpi = f"mpirun --oversubscribe -np {parameters['slurm_merge_tasks']} "
