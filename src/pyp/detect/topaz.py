@@ -415,7 +415,10 @@ def topaz_spr_denoise(name,parameters,raw_rec_location,working_path=None,trainin
         os.makedirs(os.path.join(working_path, "train_B"), exist_ok=True)
 
         import glob
-        for i in glob.glob(os.path.join(raw_rec_location, "mrc", f"*_half1.mrc")):
+        half_micrographs = glob.glob(os.path.join(raw_rec_location, "mrc", f"*_half*.mrc"))
+        assert len(half_micrographs) > 0, "Half micrographs are required for training Topaz denoising model!"
+
+        for i in half_micrographs:
             symlink_force(i, os.path.join(working_path, "train_A", Path(i).name))
             half2 = i.replace("_half1","_half2")
             symlink_force(half2, os.path.join(working_path, "train_B", Path(i).name))
