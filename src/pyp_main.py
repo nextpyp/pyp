@@ -2509,6 +2509,8 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
     # align, pick, extract              -> image_boxed.png                        \__ montage
     # periodogram averaging, ctffind3   -> powers.png + radial.png + ctffind3.png /
 
+    parameters_copy = parameters.copy()
+
     # ali step
     if not parameters["movie_force"] and project_params.spr_is_done(name) and os.path.exists(f"{name}.avg"):
         logger.info("Skipping frame alignment and using existing frame displacements")
@@ -2578,7 +2580,7 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
         if not os.path.exists(name + extension):
             raw_name, extension = get_input_micrograph(current_path, filename, parameters)
             shutil.copy2(raw_name, os.getcwd())
-        generate_half_micrographs(raw_name, parameters)
+        generate_half_micrographs(raw_name, parameters_copy)
 
     auto_binning = align.generate_thumbnail(aligned_average, name, parameters)
 

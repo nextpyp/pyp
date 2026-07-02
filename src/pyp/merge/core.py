@@ -769,7 +769,10 @@ def generate_half_micrographs( frame_name, parameters):
                 for index in subset:
                     output_half_xf.write(f"{frame_alignments[index]}\n")
             align.apply_alignments_and_average(f"{Path(raw_image).stem}_half{half}.mrc", f"{Path(raw_image).stem}_half{half}", parameters, "imod")
-            os.replace(f"{Path(raw_image).stem}_half{half}.avg", f"{Path(raw_image).stem}_half{half}.mrc")              
+            os.replace(f"{Path(raw_image).stem}_half{half}.avg", f"{Path(raw_image).stem}_half{half}.mrc")
+
+            aligned_average = mrc.read(f"{Path(raw_image).stem}_half{half}.mrc")
+            align.generate_thumbnail(aligned_average, f"{Path(raw_image).stem}_half{half}", parameters)
 
 def reconstruct_tomo_halves( name, parameters, project_path):
     """

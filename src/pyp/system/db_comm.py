@@ -411,7 +411,7 @@ def save_spr_results_lean(name, parameters, project_path, has_frames):
     # TODO: reorganize in a similar way to load_spr_results
     files = dict()
 
-    files["webp"] = [ '.webp',  '_den.webp', '_amyloid.webp',  '_ctffit.webp' ]
+    files["webp"] = [ '.webp',  '_half1.webp', '_half2.webp',  '_den.webp', '_amyloid.webp',  '_ctffit.webp' ]
 
     if parameters.get('micromon_block') == 'sp-denoising-eval':
         files["mrc"] = [ '_den.mrc' ]
