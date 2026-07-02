@@ -1545,8 +1545,6 @@ def csp2_run_refinement(
                 extended_params_path=extended_parameter_file,
                 tilts_path=os.path.join(os.getcwd(),name.split("_r")[0]+".mrc"),
                 volume_path=source,
-                #params_path_out=f"{parameter_file.strip(".cistem")}_output.cistem",
-                #extended_params_path_out=f"{parameter_file.strip(".cistem")}_output_extended.cistem",
                 particle_bin=particle_bin,
                 pixel_size=parameters.get('scope_pixel'),
                 box_size=parameters.get('extract_box'),
@@ -1557,7 +1555,6 @@ def csp2_run_refinement(
                 write_scores_for_unrefined_projections=True,
                 match_csp1=True, # TODO: Things do not work without this option
             )
-            config.pixel_size = particle_bin * parameters.get('scope_pixel')
 
             config_optimize = ConfigOptimize(
                 max_iterations=parameters.get('csp_tomo_coarse_OptimizerMaxIter'),
@@ -1629,7 +1626,7 @@ def csp2_run_refinement(
                         refine_function = tilt_series.refine_defocus
                     case _:
                         refine_function = tilt_series.refine_particle
-                with mpi.tqdm_joblib(tqdm(desc="Progress", total=num_processes, miniters=1, file=TQDMLogger(), disable=False)) as progress_bar:
+                with mpi.tqdm_joblib(tqdm(desc="Progress", total=len(function_arguments), miniters=1, file=TQDMLogger(), disable=False)) as progress_bar:
                     parallel_threads(delayed(refine_function)(*arg) for arg in function_arguments)
 
             else:
