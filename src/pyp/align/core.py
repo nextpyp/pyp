@@ -2489,7 +2489,7 @@ def apply_alignments_and_average(input_name, name, parameters, method="imod",rep
                 get_imod_path(), input_name, name
             )
     else:
-        command = env + "{0}/bin/newstack -quiet -mode 2 {1} {2}.mrc && rm -f {1}~".format(
+        command = env + "{0}/bin/newstack -quiet -mode 2 {1} {2}.mrc && rm -f {2}~".format(
             get_imod_path(), input_name, name
         )
         input_name = name + ".mrc"
