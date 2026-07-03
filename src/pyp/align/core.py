@@ -1540,10 +1540,16 @@ def csp2_run_refinement(
             particle_bin = parameters.get('extract_bin') * parameters.get('data_bin')
             res_rhref = float(project_params.param(parameters["refine_rhref"], iteration))
 
+            if parameters.get("extract_bin") > 1 and not os.path.exists(name.split("_r")[0]+"_bin.mrc"):
+                logger.debug(f"Binning stack {name.split('_r')[0]}.mrc with binning factor {parameters.get('extract_bin')}")
+                bin_stack(name.split("_r")[0]+".mrc", name.split("_r")[0]+"_bin.mrc", parameters.get("extract_bin"), "imod")
+            else:
+                symlink_force(name.split("_r")[0]+".mrc", name.split("_r")[0]+"_bin.mrc")
+
             config = Config(
                 params_path=parameter_file,
                 extended_params_path=extended_parameter_file,
-                tilts_path=os.path.join(os.getcwd(),name.split("_r")[0]+".mrc"),
+                tilts_path=os.path.join(os.getcwd(),name.split("_r")[0]+"_bin.mrc"),
                 volume_path=source,
                 particle_bin=particle_bin,
                 pixel_size=parameters.get('scope_pixel'),
