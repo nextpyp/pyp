@@ -840,7 +840,8 @@ class GlobalMetadata:
             self.MergePickle(imagelist, path)
 
         if parfile:
-            self.Read_GlobalParfile(parfile)
+            par_imagelist = imagelist if isinstance(imagelist, list) and len(imagelist) > 0 else None
+            self.Read_GlobalParfile(parfile, imagelist=par_imagelist)
         else:
             logger.info(
                 "Only global metadata will be exported"
@@ -1006,7 +1007,7 @@ class GlobalMetadata:
             self.data[imagename]["box"] = pd.DataFrame(box, columns=boxx)  
 
 
-    def Read_GlobalParfile(self, parfile):
+    def Read_GlobalParfile(self, parfile, imagelist=None):
         """
         Read global refinement parfile to standard metadata
         """
@@ -1014,7 +1015,9 @@ class GlobalMetadata:
         
         parameter_list = [image_name for image_name in glob.glob(os.path.join(parfile, "*.cistem")) if not "_extended" in image_name and not "_stat.cistem" in image_name]
 
-        par_data, tilt_dict, particles_dict = cistem_star_file.merge_all_binary_with_filmid(parameter_list, read_extend=True, intact=True)
+        par_data, tilt_dict, particles_dict = cistem_star_file.merge_all_binary_with_filmid(
+            parameter_list, read_extend=True, intact=True, imagelist=imagelist
+        )
 
         self.refinement = pd.DataFrame(par_data, columns=cistem_star_file.Parameters.HEADER_STRS)
         self.extended = [tilt_dict, particles_dict]
@@ -1395,7 +1398,7 @@ _rlnOriginZAngst #3
                         # add csp tilt parameters to xf
                         dx_tilt = dy_tilt = 0.0
                         condition = np.where(
-                                        (self.refinement["IMAGE_IS_ACTIVE"].to_numpy() == film_index) & \
+                                        (self.refinement["IMAGE_IS_ACTIVE"].to_numpy() == micrograph) & \
                                         (self.refinement["TIND"].to_numpy() == scanord)
                                     )
                         if condition[0].size != 0:
@@ -1554,8 +1557,7 @@ _rlnOriginZAngst #3
                             
                             # find indexes of all particle projections and get their occupancy
                             current_particle_index = self.refinement["PIND"].to_numpy() == particle_index
-                            condition = np.where( current_film_index & current_particle_index )
-                            # logger.warning(f"Number of projections for particle {particle_index}: {np.count_nonzero(condition)}")
+                            condition = np.where( np.logical_and(current_film_index, current_particle_index) )
 
                             # set available projection indexes to 1
                             # tomo_visible_frames[ self.refinement["TIND"].to_numpy()[condition[0]].astype('int') ] = 1
