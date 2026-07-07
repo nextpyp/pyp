@@ -42,7 +42,7 @@ class WebLogHandler(logging.Handler):
         level = record.levelno
         path = "\x1b[1m" + sanitize_path(record.pathname) + "\x1b[0m" # usually a path to a python script
         line = record.lineno
-        msg = record.msg
+        msg = record.getMessage()
 
         Web().log(timestamp, level, path, line, msg)
 
