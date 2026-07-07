@@ -3268,3 +3268,492 @@ def global_par2cistem(refinement, parameters):
      
     mpi.submit_function_to_workers(mpi_funcs, mpi_args, log_level=logging.NOTSET)
 
+
+def _symlink_upstream_asset(parameters, relative_path):
+    local = Path(relative_path)
+    if local.exists():
+        return local
+    found = project_params.find_in_data_ancestors(
+        parameters.get("data_parent"), *relative_path.split("/")
+    )
+    if found is None:
+        return None
+    local.parent.mkdir(parents=True, exist_ok=True)
+    symlink_relative(str(Path(found).resolve()), str(local))
+    return local
+
+
+def _find_picking_volumes_file(parameters):
+    data_set = parameters["data_set"]
+    volumes_file = project_params.find_in_data_ancestors(
+        parameters.get("data_parent"), "frealign", f"{data_set}_original_volumes.txt"
+    )
+    if volumes_file is not None:
+        return str(volumes_file)
+    matches = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "frealign/*_original_volumes.txt"
+    )
+    if matches:
+        return matches[-1]
+    local = os.path.join("frealign", f"{data_set}_original_volumes.txt")
+    if os.path.exists(local):
+        return local
+    return None
+
+
+def _upstream_particle_export_root(parameters):
+    for root in project_params.iter_data_ancestor_roots(
+        parameters.get("data_parent") or ""
+    ):
+        if glob.glob(os.path.join(root, "frealign", "*_original_volumes.txt")):
+            return root
+        if os.path.isdir(os.path.join(root, "frealign", "maps")):
+            return root
+        if os.path.isdir(os.path.join(root, "mod")) and os.path.isdir(
+            os.path.join(root, "pkl")
+        ):
+            return root
+    return project_params.primary_data_parent(parameters.get("data_parent") or "")
+
+
+def _merge_project_params(export_parameters, project_path):
+    parent_params = project_params.load_parameters(project_path)
+    if not parent_params or parent_params == 0:
+        return export_parameters
+    merged = export_parameters.copy()
+    for key, value in parent_params.items():
+        if key not in merged or merged.get(key) in (None, 0, "", "none"):
+            if value not in (None, "", "none"):
+                merged[key] = value
+    return merged
+
+
+def _symlink_upstream_tilt_series_assets(parameters, micrograph):
+    for rel_path in (
+        f"pkl/{micrograph}.pkl",
+        f"mrc/{micrograph}.rec",
+        f"mrc/{micrograph}.mrc",
+        f"mrc/{micrograph}_bin.ali",
+        f"mrc/{micrograph}.ali",
+        f"mod/{micrograph}.spk",
+        f"mod/{micrograph}.txt",
+        f"mod/{micrograph}.openmod",
+        f"mod/{micrograph}.vir",
+    ):
+        _symlink_upstream_asset(parameters, rel_path)
+
+    picking_root = _upstream_particle_export_root(parameters)
+    if picking_root and os.path.isdir(os.path.join(picking_root, "sva")):
+        os.makedirs("sva", exist_ok=True)
+        for src in glob.glob(os.path.join(picking_root, "sva", f"{micrograph}_vir*.txt")):
+            dst = os.path.join("sva", os.path.basename(src))
+            if not os.path.exists(dst):
+                symlink_relative(str(Path(src).resolve()), dst)
+
+
+def _find_upstream_ali(project_path, micrograph):
+    for candidate in (
+        os.path.join(project_path, "mrc", f"{micrograph}_bin.ali"),
+        os.path.join(project_path, "mrc", f"{micrograph}.ali"),
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def _write_spk_from_box(metadata, micrograph, ext_params, binning):
+    if "box" not in metadata.data:
+        return False
+
+    box = metadata.data["box"].to_numpy()
+    if box.size == 0:
+        return False
+
+    spike_radius = (
+        ext_params.get("tomo_pick_rad")
+        or ext_params.get("tomo_spk_rad")
+        or ext_params.get("particle_rad")
+        or 50
+    )
+    binned_spike_radius = spike_radius / (
+        float(ext_params["scope_pixel"])
+        * float(ext_params.get("data_bin", 1))
+        * float(binning)
+    )
+    coords = box[:, :3] / float(binning)
+    if box.shape[1] > 3:
+        radius_col = box[:, 3:4]
+    else:
+        radius_col = np.full((box.shape[0], 1), binned_spike_radius)
+    pyp_coordinates = np.hstack([coords, radius_col])[:, [0, 2, 1, 3]]
+    imod.coordinates_to_model_file(
+        pyp_coordinates, f"{micrograph}.spk", radius=binned_spike_radius
+    )
+    return os.path.exists(f"{micrograph}.spk")
+
+
+def _merge_rec_subtomograms_to_stack(micrograph, extraction_size):
+    from pyp.inout.image.core import get_image_dimensions
+
+    local_stack = f"{micrograph}_stack.mrc"
+    rec_files = sorted(glob.glob(f"{micrograph}_spk*.rec"))
+    if not rec_files:
+        return None
+
+    proj_stack = []
+    for rec_file in rec_files:
+        if get_image_dimensions(rec_file)[0:2] != [extraction_size, extraction_size]:
+            continue
+        proj_file = rec_file.replace(".rec", "_proj.mrc")
+        command = (
+            f"{get_imod_path()}/bin/xyzproj -input '{rec_file}' -axis Y "
+            f"-angles 0,0,0 -output '{proj_file}'; rm -f '{rec_file}'"
+        )
+        local_run.run_shell_command(command, log_level=logging.TRACE)
+        if os.path.exists(proj_file):
+            proj_stack.append(proj_file)
+
+    if not proj_stack:
+        return None
+
+    mrc.merge_fast(proj_stack, local_stack, remove=True)
+    return local_stack if os.path.exists(local_stack) else None
+
+
+def _extract_particle_stack(project_path, micrograph, export_parameters, stack_mrcs):
+    from pyp import merge
+    from pyp.detect import tomo as detect_tomo
+
+    pkl_file = os.path.join(project_path, "pkl", f"{micrograph}.pkl")
+    if not os.path.exists(pkl_file):
+        logger.warning(f"Missing upstream {pkl_file}")
+        return None
+
+    ali_file = _find_upstream_ali(project_path, micrograph)
+    if ali_file is None:
+        logger.warning(f"Missing aligned tilt-series for {micrograph}")
+        return None
+
+    ext_params = _merge_project_params(export_parameters, project_path)
+    if ext_params.get("tomo_ext_fmt", "none") == "none":
+        ext_params["tomo_ext_fmt"] = "3DAVG"
+    if ext_params.get("tomo_ext_size", 0) <= 0:
+        ext_params["tomo_ext_size"] = ext_params.get("extract_box") or 128
+    if ext_params.get("tomo_ext_binn", 0) <= 0:
+        ext_params["tomo_ext_binn"] = 1
+    ext_params["data_mode"] = "tomo"
+
+    metadata = pyp_metadata.LocalMetadata(pkl_file, is_spr=False)
+    binning = int(ext_params.get("tomo_rec_binning", 1) or 1)
+    tomo_x, tomo_y = metadata.data["tomo"].to_numpy().astype(int)[0, 0:2]
+    x, y = int(tomo_x), int(tomo_y)
+    excluded_views = []
+    if "exclude" in metadata.data:
+        excluded_views = [int(f) + 1 for f in metadata.data["exclude"].to_numpy()[:, -1]]
+    tilt_options = merge.get_tilt_options(ext_params, excluded_views)
+    extraction_size = int(ext_params.get("tomo_ext_size", 128))
+
+    scratch = os.path.join(
+        os.environ.get("PYP_SCRATCH", "/tmp"), f"relion_export_{micrograph}"
+    )
+    os.makedirs(scratch, exist_ok=True)
+    current_dir = os.getcwd()
+    try:
+        os.chdir(scratch)
+        if not os.environ.get("PYP_SCRATCH"):
+            os.environ["PYP_SCRATCH"] = scratch
+
+        metadata.meta2PYP(path=scratch, data_path=os.path.join(project_path, "raw/"))
+
+        rec = os.path.join(project_path, "mrc", f"{micrograph}.rec")
+        if os.path.exists(rec):
+            symlink_relative(str(Path(rec).resolve()), f"{micrograph}.rec")
+        else:
+            logger.warning(f"Missing upstream tomogram {rec}")
+            return None
+
+        symlink_relative(str(Path(ali_file).resolve()), f"{micrograph}.ali")
+
+        has_coords = False
+        for suffix in (".spk", ".txt", ".openmod"):
+            src = os.path.join(project_path, "mod", f"{micrograph}{suffix}")
+            if os.path.exists(src):
+                symlink_relative(str(Path(src).resolve()), f"{micrograph}{suffix}")
+                has_coords = True
+        if not has_coords:
+            has_coords = _write_spk_from_box(metadata, micrograph, ext_params, binning)
+        if not has_coords:
+            logger.warning(
+                f"No particle coordinates available for {micrograph} in picking export"
+            )
+            return None
+
+        extract_params = ext_params.copy()
+        extract_params["micromon_block"] = "tomo-picking"
+        detect_tomo.extract_spk_direct(
+            parameters=extract_params,
+            name=micrograph,
+            x=x,
+            y=y,
+            binning=binning,
+            zfact="",
+            tilt_angles=metadata.data["tlt"].to_numpy(),
+            tilt_options=tilt_options,
+            calculate_normals=True,
+        )
+
+        local_stack = f"{micrograph}_stack.mrc"
+        if not os.path.exists(local_stack):
+            local_stack = _merge_rec_subtomograms_to_stack(micrograph, extraction_size)
+
+        if local_stack and os.path.exists(local_stack):
+            shutil.copy2(local_stack, stack_mrcs)
+            return stack_mrcs
+
+        logger.warning(f"Sub-tomogram extraction produced no stack for {micrograph}")
+        return None
+    finally:
+        os.chdir(current_dir)
+
+
+def _crop_particle_from_frame(frame, x, y, boxsize):
+    """Extract a square box centered at (x, y), matching extract_particles_non_mpi."""
+    min_row = int(math.floor(x - boxsize / 2.0))
+    max_row = min_row + boxsize
+    min_col = int(math.floor(y - boxsize / 2.0))
+    max_col = min_col + boxsize
+
+    pad_row = pad_col = 0
+    pad_row_end = pad_col_end = boxsize
+    nx, ny = frame.shape[0], frame.shape[1]
+
+    if min_row < 0:
+        pad_row = -min_row
+        min_row = 0
+    elif max_row > nx:
+        pad_row_end = boxsize - (max_row - nx)
+        max_row = nx
+
+    if min_col < 0:
+        pad_col = -min_col
+        min_col = 0
+    elif max_col > ny:
+        pad_col_end = boxsize - (max_col - ny)
+        max_col = ny
+
+    inside = frame[min_row:max_row, min_col:max_col]
+    if inside.size == 0:
+        return None
+
+    raw = np.zeros((boxsize, boxsize), dtype=np.float32)
+    raw[pad_row:pad_row_end, pad_col:pad_col_end] = inside
+    return raw
+
+
+def _resolve_aligned_tilt_series(micrograph):
+    for candidate in (
+        f"mrc/{micrograph}_bin.ali",
+        f"mrc/{micrograph}.ali",
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def _build_relion_tomo_stack_from_parfile(
+    micrograph, par_binary, extended_binary, export_parameters
+):
+    """Build relion/stacks/{micrograph}_stack.mrcs (one section per parfile projection)."""
+    if not os.path.exists(par_binary):
+        return None
+
+    ali_path = _resolve_aligned_tilt_series(micrograph)
+    if ali_path is None:
+        logger.warning(f"No aligned tilt-series found for {micrograph}")
+        return None
+
+    params = cistem_star_file.Parameters(
+        input_file=par_binary, extended_input_file=extended_binary
+    )
+    data = params.get_data()
+    if data is None or len(data) == 0:
+        return None
+
+    boxsize = int(
+        export_parameters.get("extract_box")
+        or export_parameters.get("tomo_ext_size")
+        or 128
+    )
+    pos_col = params.get_index_of_column(POSITION_IN_STACK)
+    pind_col = params.get_index_of_column(PIND)
+    imind_col = params.get_index_of_column(IMIND)
+    x_col = params.get_index_of_column(ORIGINAL_X_POSITION)
+    y_col = params.get_index_of_column(ORIGINAL_Y_POSITION)
+
+    particle_ids = []
+    if params._extended is not None:
+        particle_ids = list(params._extended.get_particles().keys())
+    if not particle_ids:
+        particle_ids = sorted(np.unique(data[:, pind_col]).astype(int))
+
+    stacks_dir = os.path.join("relion", "stacks")
+    os.makedirs(stacks_dir, exist_ok=True)
+    stack_mrcs = os.path.abspath(os.path.join(stacks_dir, f"{micrograph}_stack.mrcs"))
+    if os.path.exists(stack_mrcs):
+        os.remove(stack_mrcs)
+
+    count = 0
+    for particle_index in particle_ids:
+        ptl_rows = data[data[:, pind_col] == particle_index]
+        ptl_rows = ptl_rows[np.argsort(ptl_rows[:, pos_col])]
+        for row in ptl_rows:
+            frame_idx = int(row[imind_col])
+            particle = _crop_particle_from_frame(
+                mrc.readframe(ali_path, frame_idx),
+                float(row[x_col]),
+                float(row[y_col]),
+                boxsize,
+            )
+            if particle is None:
+                continue
+            if count == 0:
+                mrc.write(particle, stack_mrcs)
+            else:
+                mrc.append(particle, stack_mrcs)
+            count += 1
+
+    if count == 0:
+        if os.path.exists(stack_mrcs):
+            os.remove(stack_mrcs)
+        return None
+
+    logger.info(
+        f"Built Relion stack for {micrograph} with {count:,} tilt projection(s)"
+    )
+    return stack_mrcs
+
+
+def _ensure_particle_stack(parameters, micrograph, export_parameters):
+    stacks_dir = os.path.join("relion", "stacks")
+    os.makedirs(stacks_dir, exist_ok=True)
+    stack_mrcs = os.path.abspath(os.path.join(stacks_dir, f"{micrograph}_stack.mrcs"))
+    if os.path.exists(stack_mrcs):
+        return stack_mrcs
+
+    for rel_path in (
+        f"sva/{micrograph}_stack.mrc",
+        f"frealign/{micrograph}_stack.mrc",
+    ):
+        found = project_params.find_in_data_ancestors(
+            parameters.get("data_parent"), *rel_path.split("/")
+        )
+        if found and Path(found).exists():
+            shutil.copy2(found, stack_mrcs)
+            return stack_mrcs
+
+    picking_root = _upstream_particle_export_root(parameters)
+    if picking_root and os.path.exists(picking_root):
+        return _extract_particle_stack(
+            picking_root, micrograph, export_parameters, stack_mrcs
+        )
+
+    logger.warning(f"Cannot locate upstream particle assets for {micrograph}")
+    return None
+
+
+@timer.Timer(
+    "export_picking_relion",
+    text="Export picking to Relion STAR took: {}",
+    logger=logger.info,
+)
+def export_picking_relion_star(parameters, imagelist):
+    """Build initial cistem parfiles from picking volumes and export Relion tomography STAR."""
+    data_set = parameters["data_set"]
+    volumes_file = _find_picking_volumes_file(parameters)
+    if not volumes_file:
+        raise FileNotFoundError(
+            f"No frealign/*_original_volumes.txt found for Relion tomography export"
+        )
+
+    export_parameters = parameters.copy()
+    picking_root = _upstream_particle_export_root(parameters)
+    if picking_root:
+        export_parameters = _merge_project_params(export_parameters, picking_root)
+    export_parameters["refine_parfile_tomo"] = volumes_file
+
+    parfile_dir = os.path.join("frealign", "maps", f"{data_set}_r01_01")
+    os.makedirs(parfile_dir, exist_ok=True)
+
+    os.makedirs("relion", exist_ok=True)
+    os.makedirs(os.path.join("relion", "stacks"), exist_ok=True)
+    os.makedirs("pkl", exist_ok=True)
+
+    scratch = os.path.join(
+        os.environ.get("PYP_SCRATCH", "/tmp"), f"relion_export_{data_set}"
+    )
+    os.makedirs(scratch, exist_ok=True)
+    os.environ["PYP_SCRATCH"] = scratch
+
+    if not export_parameters.get("extract_box"):
+        if export_parameters.get("particle_rad") and export_parameters.get("scope_pixel"):
+            export_parameters["extract_box"] = int(
+                round(
+                    2
+                    * float(export_parameters["particle_rad"])
+                    / float(export_parameters["scope_pixel"])
+                )
+            )
+
+    exported_micrographs = []
+    for micrograph in sorted(imagelist):
+        _symlink_upstream_tilt_series_assets(parameters, micrograph)
+
+        allparxs = tomo_extract_coordinates(
+            micrograph, export_parameters, use_frames=False
+        )
+        if isinstance(allparxs, np.ndarray) and allparxs.size == 0:
+            continue
+        if not allparxs:
+            continue
+
+        alignment_parameters = allparxs[0]
+        par_binary = os.path.join(parfile_dir, f"{micrograph}_r01.cistem")
+        extended_binary = os.path.join(parfile_dir, f"{micrograph}_r01_extended.cistem")
+        alignment_parameters.to_binary(par_binary, extended_output=extended_binary)
+
+        stack_mrcs = _build_relion_tomo_stack_from_parfile(
+            micrograph, par_binary, extended_binary, export_parameters
+        )
+        if not stack_mrcs:
+            stack_mrcs = _ensure_particle_stack(
+                parameters, micrograph, export_parameters
+            )
+        if not stack_mrcs:
+            logger.warning(
+                f"No particle stack for {micrograph}; skipping in Relion export"
+            )
+            continue
+
+        exported_micrographs.append(micrograph)
+
+    if len(exported_micrographs) == 0:
+        raise Exception("No particles exported to Relion STAR format")
+
+    globalmeta = pyp_metadata.GlobalMetadata(
+        data_set,
+        parameters,
+        imagelist=exported_micrographs,
+        mode="tomo",
+        getpickle=True,
+        parfile=parfile_dir,
+        path="./pkl",
+    )
+    globalmeta.meta2Star(
+        f"{data_set}.star",
+        exported_micrographs,
+        select=1,
+        stack="stack.mrc",
+        parfile=parfile_dir,
+        output_path=".",
+    )
+

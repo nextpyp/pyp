@@ -193,6 +193,8 @@ def needs_gpu(parameters):
     
     gpu_for_heterogeneity = "drgn" in block
 
+    gpu_for_mcore = block == "tomo-mcore-refine"
+
     return (
         gpu_for_movies
         or gpu_for_alignment
@@ -202,6 +204,7 @@ def needs_gpu(parameters):
         or gpu_for_mining
         or gpu_for_picking
         or gpu_for_heterogeneity
+        or gpu_for_mcore
     ) 
 
 def get_gpu_queue(parameters):

@@ -22,4 +22,5 @@ from .core import (
     compute_global_weights_from_par,
     generate_ministar,
     global_par2cistem,
+    export_picking_relion_star,
 )

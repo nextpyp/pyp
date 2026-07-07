@@ -1175,6 +1175,31 @@ def record_gain_reference_in_metadata(metadata, parameters, project_dir=None):
         metadata.data.pop("gain_reference", None)
 
 
+def iter_data_ancestor_roots(parameter, max_depth=8):
+    """Yield cwd, data_parent path(s), and each ancestor block via chained data_parent."""
+    seen = set()
+    queue = [os.getcwd()]
+    for parent in resolve_path_list(parameter):
+        if parent not in queue:
+            queue.append(parent)
+    depth = 0
+    while queue and depth < max_depth:
+        next_queue = []
+        for root in queue:
+            if root in seen:
+                continue
+            seen.add(root)
+            yield root
+            parent_params = load_parameters(root)
+            if not parent_params or parent_params == 0:
+                continue
+            for parent in resolve_path_list(parent_params.get("data_parent") or ""):
+                if parent not in seen:
+                    next_queue.append(parent)
+        queue = next_queue
+        depth += 1
+
+
 def find_in_data_parents(parameter, *relative_parts):
     """Find a file under the current project or any comma-separated data_parent path."""
     local = Path(os.getcwd()).joinpath(*relative_parts)
@@ -1187,11 +1212,32 @@ def find_in_data_parents(parameter, *relative_parts):
     return None
 
 
+def find_in_data_ancestors(parameter, *relative_parts):
+    """Find a file under the project or any ancestor block in the data_parent chain."""
+    for root in iter_data_ancestor_roots(parameter):
+        candidate = Path(root).joinpath(*relative_parts)
+        if candidate.exists():
+            return candidate
+    return None
+
+
 def glob_in_data_parents(parameter, pattern):
     """Glob across the current project and comma-separated data_parent paths."""
     matches = []
     seen = set()
     for root in [os.getcwd()] + resolve_path_list(parameter):
+        for match in sorted(glob.glob(os.path.join(root, pattern))):
+            if match not in seen:
+                seen.add(match)
+                matches.append(match)
+    return matches
+
+
+def glob_in_data_ancestors(parameter, pattern):
+    """Glob across the project and ancestor blocks in the data_parent chain."""
+    matches = []
+    seen = set()
+    for root in iter_data_ancestor_roots(parameter):
         for match in sorted(glob.glob(os.path.join(root, pattern))):
             if match not in seen:
                 seen.add(match)
