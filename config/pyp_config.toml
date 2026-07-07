@@ -238,10 +238,24 @@ description = "3D refinement (relion)"
 tabs = [ "particle", "extract", "relion_refine_general", "relion_refine_init", "relion_refine_orientations", "relion_refine_corrections", "relion_refine_stochastic_grad_desc", "relion_refine_subtomogram_averaging", "relion_refine_computation", "relion_refine_expert", "slurm" ]
 forwarded_tabs = [ "data", "scope" ]
 
+[blocks.tomo_initial_refine_relion]
+name = "Relion initial refinement"
+description = "De novo 3D model generation"
+tabs = [ "particle", "relion_refine_general", "relion_refine_init", "relion_refine_orientations", "relion_refine_corrections", "relion_refine_stochastic_grad_desc", "relion_refine_subtomogram_averaging", "relion_refine_computation", "relion_refine_expert", "slurm" ]
+forwarded_tabs = [ "data", "scope" ]
+
 [blocks.tomo_mcore_refine]
 name = "TOMO MCore Refinement"
-description = "Refinement using MCore"
+description = "M-refinement using MCore"
 tabs = [ "mcore_refine", "mcore_ctf", "mcore_resources", "slurm" ]
+forwarded_tabs = [ "data", "scope", "particle" ]
+
+[blocks.tomo_mcore_refine.mcore_skip_mtools_setup]
+name = "Skip MTools setup"
+description = "Set automatically when continuing from an upstream M-core block"
+type = "bool"
+default = false
+hidden = true
 
 [blocks.tomo_drgn_vae]
 name = "tomoDRGN VAE"
@@ -10023,7 +10037,7 @@ default = 14300
 name = "Space-separated list of GPU IDs to use for processing"
 description = "Default: all GPUs in the system"
 type = "str"
-default = ""
+default = "0"
 
 [tabs.mcore_resources.perdevice_preprocess]
 name = "Processes per PGU for processing"

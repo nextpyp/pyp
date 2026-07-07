@@ -246,6 +246,18 @@ def create_relion_refine_swarm_file(parameters, swarm_file="relion_refine.swarm"
 
     return swarm_file
 
+def create_relion_initial_refine_swarm_file(parameters, swarm_file="relion_initial_refine.swarm"):
+    f = open(swarm_file, "w")
+    f.write("cd '{0}'; export relion_initial_refine=relion_initial_refine; {1} 2>&1 | tee ../log/relion_initial_refine.log\n".format(
+                    os.getcwd(),
+                    run_pyp(command="rli", script=True, cpus=parameters["slurm_tasks"])
+                )
+    )
+    f.close()
+
+    return swarm_file
+
+
 def create_mcore_refine_swarm_file(parameters, swarm_file="mcore_refine.swarm"):
     f = open(swarm_file, "w")
     f.write(
@@ -872,6 +884,39 @@ def launch_relion_refine(parameters: dict):
         csp_no_stacks=parameters["csp_no_stacks"],
         use_gpu=parameters.get('relion_refine_computation_gpu',False)
     )
+
+def launch_relion_initial_refine(parameters: dict):
+    """Launch Relion tomography de novo initial model generation."""
+
+    swarm_file = create_relion_initial_refine_swarm_file(
+        parameters, "relioninitialrefine.swarm"
+    )
+
+    jobtype = "relion_initial_refine"
+    if Web.exists:
+        if parameters.get('relion_refine_computation_gpu', False):
+            jobname = "Relion initial refine (gpu)"
+        else:
+            jobname = "Relion initial refine"
+    else:
+        jobname = "relion_initial_refine"
+
+    id = submit_jobs(
+        ".",
+        swarm_file,
+        jobtype,
+        jobname,
+        queue=parameters["slurm_queue"] if "slurm_queue" in parameters else "",
+        threads=parameters["slurm_tasks"],
+        memory=parameters["slurm_tasks"]*parameters["slurm_memory_per_task"],
+        gres=parameters["slurm_gres"],
+        account=parameters.get("slurm_account"),
+        walltime=parameters["slurm_walltime"],
+        tasks_per_arr=parameters["slurm_bundle_size"],
+        csp_no_stacks=parameters["csp_no_stacks"],
+        use_gpu=parameters.get('relion_refine_computation_gpu', False)
+    )
+
 
 def launch_mcore_refine(parameters: dict):
     """Launch Warp/M M-core refinement on GPU after Launch job setup."""

@@ -6214,6 +6214,25 @@ if __name__ == "__main__":
                     logger.error("nextPYP (relion_classify) failed")
                     raise
 
+            elif "relion_initial_refine" in os.environ:
+
+                try:
+                    del os.environ["relion_initial_refine"]
+
+                    parameters = parse_arguments("tomo_initial_refine_relion")
+
+                    if parameters != 0:
+
+                        from pyp.refine.relion import relion5
+                        os.chdir("relion")
+                        os.makedirs("InitialModel/job001", exist_ok=True)
+                        relion5.initial_refine_relion(parameters)
+
+                    logger.info("nextPYP (relion_initial_refine) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_initial_refine) failed")
+                    raise
+
             elif "relion_refine" in os.environ:
                 
                 try:
@@ -6231,7 +6250,14 @@ if __name__ == "__main__":
                         from pyp.refine.relion import relion5
                         os.chdir("relion")
                         os.makedirs("Refine3D/job001", exist_ok=True)
-                        relion5.relion_refine(parameters)
+                        if (
+                            parameters.get("data_mode") == "tomo"
+                            or parameters.get("micromon_block") == "tomo-relion-refinement"
+                            or Path("matching_optimisation_set.star").exists()
+                        ):
+                            relion5.auto_refine_relion(parameters)
+                        else:
+                            relion5.relion_refine(parameters)
 
                     logger.info("nextPYP (relion_refine) finished successfully")
                 except:
@@ -6508,15 +6534,20 @@ if __name__ == "__main__":
                             # also update .films file
                             symlink_force(micrograph_file,films_file)    
                             
-                        # check if relion stacks exist
-                        relion_stacks_exist = len(glob.glob("relion/stacks/*.mrcs")) > 0
-
                         if parameters.get("micromon_block") == "tomo-relion-refinement":
-                            parameters["refine_model"] = project_params.resolve_path(parameters.get("relion_refine_init_ref"))
+                            from pyp.refine.relion import relion5
+
+                            relion5.prepare_tomo_relion_refine_upstream(parameters)
+                            parameters["refine_model"] = project_params.resolve_path(
+                                parameters.get("relion_refine_init_ref")
+                            )
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
                             parameters["reconstruct_export_enable"] = True
                             parameters["refine_iter"] = 2
+
+                        # check if relion stacks exist
+                        relion_stacks_exist = len(glob.glob("relion/stacks/*.mrcs")) > 0
 
                         # transfer metric parameters from new tomo pipeline to old one
                         if parameters.get("data_mode") == "tomo" and parameters.get("micromon_block") != "tomo_coarse_refinement":
@@ -6595,9 +6626,25 @@ if __name__ == "__main__":
                         # ensure backwards compatibility
                         parameters = sync_parameters(parameters=parameters)
 
-                        project_params.save_parameters(parameters)
+                        if parameters.get("micromon_block") == "tomo-initial-refine-relion":
+                            from pyp.refine.relion import relion5
 
-                        if parameters.get("refine_model") is None:
+                            relion5.validate_tomo_relion_upstream(parameters)
+                            relion5.prepare_relion_tomo_star(parameters)
+                            project_params.save_parameters(parameters)
+                            slurm.launch_relion_initial_refine(parameters)
+                        elif parameters.get("micromon_block") == "tomo-relion-refinement":
+                            from pyp.refine.relion import relion5
+
+                            relion5.prepare_tomo_relion_refine_upstream(parameters)
+                            if not glob.glob("relion/stacks/*.mrcs"):
+                                raise Exception(
+                                    "Relion particle stacks missing in relion/stacks/; "
+                                    "ensure upstream Relion export completed"
+                                )
+                            project_params.save_parameters(parameters)
+                            slurm.launch_relion_refine(parameters)
+                        elif parameters.get("refine_model") is None:
                             raise Exception(
                                 "No reference provided. Cannot run refinement without an initial reference."
                             )
@@ -6606,6 +6653,8 @@ if __name__ == "__main__":
                                 f"Reference {parameters['refine_model']} not found."
                             )
                         else:
+                            project_params.save_parameters(parameters)
+
                             try:
                                 data_set = parameters["data_set"]
                             except KeyError:
@@ -8012,14 +8061,32 @@ EOF
                     logger.error("nextPYP (warptools_picking) failed")
                     raise
                 
+            elif "warptools_mcore_launch" in os.environ:
+
+                try:
+                    del os.environ["warptools_mcore_launch"]
+
+                    parameters = parse_arguments("tomo_mcore_refine")
+
+                    if parameters != 0:
+                        warptools.prepare_mcore_refine(parameters)
+                        project_params.save_parameters(parameters)
+                        slurm.launch_mcore_refine(parameters)
+
+                    logger.info("nextPYP (warptools_mcore_launch) finished successfully")
+                except:
+                    logger.error("nextPYP (warptools_mcore_launch) failed")
+                    raise
+
             elif "warptools_refine" in os.environ:
                 
                 try:
                     del os.environ["warptools_refine"]
 
-                    args = project_params.parse_arguments("tomo_mcore_refine")
+                    parameters = parse_arguments("tomo_mcore_refine")
 
-                    warptools.refine()
+                    if parameters != 0:
+                        warptools.refinement(parameters)
                 
                     logger.info("nextPYP (warptools_refine) finished successfully")
                 except:

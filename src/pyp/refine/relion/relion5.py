@@ -1,4 +1,5 @@
 import os
+import re
 import numpy as np
 from pathlib import Path
 import pickle
@@ -548,14 +549,1055 @@ def classify(parameters):
 
     local_run.stream_shell_command(command, observer=obs)
 
-def relion_refine(parameters):
-    
-    radius = (
+
+def inherit_upstream_tomo_relion_params(parameters):
+    """Copy particle and extraction settings from upstream reconstruction when unset."""
+    prefixes = (
+        "extract_",
+        "tomo_ext_",
+        "tomo_rec_",
+        "tomo_spk_",
+        "tomo_pick_",
+        "tomo_vir_",
+        "scope_",
+        "particle_",
+        "data_bin",
+        "data_invert",
+        "reconstruct_",
+        "refine_",
+    )
+    for root in project_params.iter_data_ancestor_roots(
+        parameters.get("data_parent") or ""
+    ):
+        if not root or not os.path.exists(root):
+            continue
+        parent_params = project_params.load_parameters(root)
+        if not parent_params or parent_params == 0:
+            continue
+
+        for key, value in parent_params.items():
+            if not key.startswith(prefixes):
+                continue
+            if key not in parameters or parameters.get(key) in (None, 0, "", "none"):
+                if value not in (None, 0, "", "none"):
+                    parameters[key] = value
+
+        if not parameters.get("particle_rad"):
+            for fallback in ("tomo_spk_rad", "tomo_pick_rad", "tomo_vir_rad"):
+                if parent_params.get(fallback):
+                    parameters["particle_rad"] = parent_params[fallback]
+                    break
+
+        if not parameters.get("extract_box"):
+            if parameters.get("tomo_ext_size"):
+                parameters["extract_box"] = parameters["tomo_ext_size"]
+            elif parent_params.get("tomo_ext_size"):
+                parameters["extract_box"] = parent_params["tomo_ext_size"]
+            elif parameters.get("particle_rad") and parameters.get("scope_pixel"):
+                parameters["extract_box"] = int(
+                    round(
+                        2
+                        * float(parameters["particle_rad"])
+                        / float(parameters["scope_pixel"])
+                    )
+                )
+
+    return parameters
+
+
+def validate_tomo_relion_upstream(parameters):
+    """Ensure upstream calculate-reconstruction outputs and particle dimensions are available."""
+    volumes = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "frealign/*_original_volumes.txt"
+    )
+    local_volumes = Path("frealign") / f"{parameters['data_set']}_original_volumes.txt"
+    relion_star = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "relion/matching_optimisation_set.star"
+    )
+    if (
+        not volumes
+        and not local_volumes.exists()
+        and not relion_star
+        and not (Path("relion") / "matching_optimisation_set.star").exists()
+    ):
+        raise Exception(
+            "Cannot find particle alignments from upstream calculate reconstruction "
+            "(frealign/*_original_volumes.txt or relion/matching_optimisation_set.star)"
+        )
+
+    if not parameters.get("particle_rad"):
+        raise Exception(
+            "Particle radius must be set in the particle tab or inherited from upstream reconstruction"
+        )
+
+    if not parameters.get("extract_box"):
+        raise Exception(
+            "Box size is required for Relion export; set extract_box or inherit "
+            "tomo_ext_size from an upstream block"
+        )
+
+
+def validate_tomo_relion_picking(parameters):
+    """Backward-compatible alias for validate_tomo_relion_upstream."""
+    return validate_tomo_relion_upstream(parameters)
+
+
+RELION_JOB_OUTPUT_DIRS = frozenset(
+    {
+        "Refine3D",
+        "InitialModel",
+        "Class2D",
+        "Class3D",
+        "Init3D",
+        "PostProcess",
+        "Polish3D",
+        "LocalRefine3D",
+    }
+)
+
+
+def link_upstream_relion_tomo(parameters):
+    """Symlink Relion tomography STAR inputs from upstream blocks into relion/."""
+    relion_dir = Path("relion")
+    relion_dir.mkdir(exist_ok=True)
+
+    if (relion_dir / "matching_optimisation_set.star").exists():
+        return
+
+    matches = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "relion/matching_optimisation_set.star"
+    )
+    if not matches:
+        raise FileNotFoundError(
+            "Cannot find relion/matching_optimisation_set.star in upstream blocks"
+        )
+
+    upstream_relion = Path(matches[-1]).parent
+    for src in upstream_relion.iterdir():
+        if src.name in RELION_JOB_OUTPUT_DIRS:
+            continue
+        dst = relion_dir / src.name
+        if dst.exists():
+            continue
+        symlink_relative(str(src.resolve()), str(dst))
+
+
+def _symlink_upstream_relion_subtree(parameters, relative_path):
+    """Symlink a relion/ subdirectory from upstream when missing locally."""
+    local = Path(relative_path)
+    if local.exists():
+        return
+    found = project_params.find_in_data_ancestors(
+        parameters.get("data_parent"), *relative_path.split("/")
+    )
+    if found is None:
+        matches = project_params.glob_in_data_ancestors(
+            parameters.get("data_parent"), relative_path.rstrip("/") + "/*"
+        )
+        if not matches:
+            return
+        found = Path(matches[-1]).parent
+    local.parent.mkdir(parents=True, exist_ok=True)
+    symlink_relative(str(Path(found).resolve()), str(local))
+
+
+def _ensure_local_relion_job_dir(relative_path):
+    """Ensure a relion job output directory is local, not a symlink to upstream."""
+    local = Path(relative_path)
+    parent = local.parent
+    if parent.is_symlink():
+        parent.unlink()
+    if local.is_symlink():
+        local.unlink()
+    local.mkdir(parents=True, exist_ok=True)
+
+
+def _ensure_local_films(parameters):
+    data_set = parameters["data_set"]
+    local_films = Path(f"{data_set}.films")
+    if local_films.exists():
+        return str(local_films)
+
+    matches = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "*.films"
+    )
+    if not matches:
+        raise FileNotFoundError(
+            f"Cannot find .films list in upstream blocks for {data_set}"
+        )
+
+    symlink_relative(str(Path(matches[-1]).resolve()), str(local_films))
+    return str(local_films)
+
+
+def _default_relion_refine_init_model(parameters):
+    init_ref = parameters.get("relion_refine_init_ref")
+    if init_ref not in (None, "", "auto", "none"):
+        resolved = project_params.resolve_path(init_ref)
+        if resolved and Path(resolved).exists():
+            return resolved
+
+    for pattern in (
+        "relion/Refine3D/job001/run_class001.mrc",
+        "relion/Refine3D/*/run_class001.mrc",
+        "relion/InitialModel/job001/run_it*_class001.mrc",
+    ):
+        matches = project_params.glob_in_data_ancestors(
+            parameters.get("data_parent"), pattern
+        )
+        if matches:
+            return matches[-1]
+
+    local_matches = sorted(
+        glob.glob("relion/Refine3D/job001/run_class001.mrc")
+        + glob.glob("relion/Refine3D/*/run_class001.mrc")
+    )
+    if local_matches:
+        return local_matches[-1]
+    return None
+
+
+def _default_auto_refine_initial_model(parameters):
+    """Resolve the de novo initial model for Refine3D auto-refine."""
+    init_ref = parameters.get("relion_refine_init_ref") or parameters.get("refine_model")
+    if init_ref not in (None, "", "auto", "none"):
+        resolved = project_params.resolve_path(init_ref)
+        if resolved and Path(resolved).exists():
+            return resolved
+
+    iter_count = int(parameters.get("relion_refine_general_iter", 200))
+    for pattern in (
+        f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc",
+        "InitialModel/job001/run_it*_class001.mrc",
+        "relion/InitialModel/job001/run_it*_class001.mrc",
+    ):
+        local_matches = sorted(glob.glob(pattern))
+        if local_matches:
+            return local_matches[-1]
+
+    matches = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "relion/InitialModel/job001/run_it*_class001.mrc"
+    )
+    if matches:
+        return matches[-1]
+
+    return _default_relion_refine_init_model(parameters)
+
+
+def prepare_tomo_relion_refine_upstream(parameters):
+    """Symlink upstream .films and relion/ assets for tomo_relion_refine."""
+    _ensure_local_films(parameters)
+
+    if not (Path("relion") / "matching_optimisation_set.star").exists():
+        if project_params.glob_in_data_ancestors(
+            parameters.get("data_parent"), "relion/matching_optimisation_set.star"
+        ):
+            link_upstream_relion_tomo(parameters)
+
+    _symlink_upstream_relion_subtree(parameters, "relion/stacks")
+    _symlink_upstream_relion_subtree(parameters, "relion/InitialModel")
+    _ensure_local_relion_job_dir("relion/Refine3D/job001")
+
+    init_model = _default_auto_refine_initial_model(parameters)
+    if init_model:
+        parameters["relion_refine_init_ref"] = init_model
+        parameters["refine_model"] = init_model
+
+    return parameters
+
+
+def prepare_relion_tomo_star(parameters):
+    """Symlink or export Relion tomography STAR inputs before initial refinement."""
+    relion_dir = Path("relion")
+    relion_ios = relion_dir / "matching_optimisation_set.star"
+    if relion_ios.exists():
+        return
+
+    if project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "relion/matching_optimisation_set.star"
+    ):
+        link_upstream_relion_tomo(parameters)
+        return
+
+    from pyp.inout.metadata.core import export_picking_relion_star
+
+    data_set = parameters["data_set"]
+    films_path = project_params.find_in_data_ancestors(
+        parameters.get("data_parent"), f"{data_set}.films"
+    )
+    if films_path is None:
+        films_path = project_params.find_in_data_ancestors(
+            parameters.get("data_parent"), "*.films"
+        )
+    if films_path is None:
+        films_path = Path(f"{data_set}.films")
+    if not Path(films_path).exists():
+        raise FileNotFoundError(
+            f"Cannot find {data_set}.films for Relion tomography export"
+        )
+
+    with open(films_path) as f:
+        imagelist = [line.strip() for line in f if line.strip()]
+    if not imagelist:
+        raise Exception("No tilt-series in .films file for Relion export")
+
+    export_picking_relion_star(parameters, imagelist)
+
+
+def _relion_gpu_options(parameters):
+    """Return Relion --gpu CLI flags when GPU refinement is enabled."""
+    if not parameters.get("relion_refine_computation_gpu", False):
+        return ""
+    options = " --gpu"
+    free_memory = parameters.get("relion_refine_computation_free_gpu_memory", 0)
+    if free_memory and free_memory > 0:
+        options += f" --free_gpu_memory {free_memory}"
+    return options
+
+
+def _new_relion_command_log_state():
+    return {
+        "current_iteration": None,
+        "pre_iteration_lines": [],
+        "iteration_lines": {},
+    }
+
+
+def _peek_relion_iteration(line):
+    iter_match = re.search(r"Auto-refine:\s*Iteration=\s*(\d+)", line)
+    if iter_match:
+        return int(iter_match.group(1))
+    iter_match = re.search(r"3D refinement,\s*iteration\s+(\d+)", line, re.IGNORECASE)
+    if iter_match:
+        return int(iter_match.group(1))
+    return None
+
+
+def _relion_log_append_line(line, log_state):
+    iteration = _peek_relion_iteration(line)
+    if iteration is not None:
+        log_state["current_iteration"] = iteration
+
+    current_iteration = log_state.get("current_iteration")
+    if current_iteration is None:
+        log_state["pre_iteration_lines"].append(line)
+    else:
+        log_state["iteration_lines"].setdefault(current_iteration, []).append(line)
+
+
+def _relion_log_lines_through_iteration(log_state, iteration):
+    lines = list(log_state.get("pre_iteration_lines", []))
+    for iter_num in sorted(log_state.get("iteration_lines", {})):
+        if iter_num <= iteration:
+            lines.extend(log_state["iteration_lines"][iter_num])
+    return lines
+
+
+def _write_relion_reconstruction_log(name, iteration, log_state):
+    """Write Relion stdout for this iteration to frealign/log (Log tab)."""
+    if log_state is None:
+        return
+    lines = _relion_log_lines_through_iteration(log_state, iteration)
+    if not lines:
+        return
+    log_dir = Path("../frealign/log")
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"{name}_mreconst.log"
+    with open(log_path, "w") as f:
+        f.write("\n".join(lines))
+        f.write("\n")
+
+
+def _stream_relion_shell_command(command, inner_obs, resolution_tracker, log_state):
+    """Run a Relion command, teeing stdout to the per-iteration log state."""
+
+    def log(line):
+        _relion_log_append_line(line, log_state)
+        local_run._log_shell_message(logging.INFO, line)
+
+    return local_run.stream_shell_command(
+        command,
+        log=log,
+        observer=_make_relion_observer(inner_obs, resolution_tracker),
+    )
+
+
+def _new_relion_resolution_tracker():
+    return {"iteration": None, "iterations": [], "resolutions": []}
+
+
+def _parse_relion_resolution_log_line(line, tracker):
+    """Track Relion iteration and CurrentResolution= values from stdout."""
+    iter_match = re.search(r"Auto-refine:\s*Iteration=\s*(\d+)", line)
+    if iter_match:
+        tracker["iteration"] = int(iter_match.group(1))
+        return
+
+    iter_match = re.search(r"3D refinement,\s*iteration\s+(\d+)", line, re.IGNORECASE)
+    if iter_match:
+        tracker["iteration"] = int(iter_match.group(1))
+        return
+
+    if "CurrentResolution=" not in line:
+        return
+
+    res_match = re.search(r"CurrentResolution=\s*([0-9.+-eE]+)", line)
+    if not res_match:
+        return
+
+    resolution = float(res_match.group(1))
+    iteration = tracker.get("iteration")
+    if iteration is None:
+        iteration = len(tracker["iterations"]) + 1
+
+    if tracker["iterations"] and tracker["iterations"][-1] == iteration:
+        tracker["resolutions"][-1] = resolution
+    else:
+        tracker["iterations"].append(iteration)
+        tracker["resolutions"].append(resolution)
+
+
+def _attach_relion_resolution_history(plots, resolution_tracker):
+    if resolution_tracker is None:
+        return plots
+    plots = dict(plots)
+    plots["relion_resolution_history"] = {
+        "iterations": list(resolution_tracker["iterations"]),
+        "resolutions": list(resolution_tracker["resolutions"]),
+    }
+    return plots
+
+
+def _make_relion_observer(inner_obs, resolution_tracker):
+    def obs(line):
+        _parse_relion_resolution_log_line(line, resolution_tracker)
+        inner_obs(line)
+
+    return obs
+
+
+def _empty_histogram():
+    return {"n": [0, 0], "bins": [0, 1]}
+
+
+def _empty_reconstruction_payload():
+    """Minimal plots/metadata/FSC for de novo initial-model iterations."""
+    plots = {
+        "def_rot_histogram": [[0]],
+        "def_rot_scores": [[0]],
+        "rot_hist": _empty_histogram(),
+        "def_hist": _empty_histogram(),
+        "scores_hist": _empty_histogram(),
+        "occ_hist": _empty_histogram(),
+        "logp_hist": _empty_histogram(),
+        "sigma_hist": _empty_histogram(),
+        "relion_resolution_history": {"iterations": [], "resolutions": []},
+    }
+    metadata = {
+        "particles_total": 0,
+        "particles_used": 0,
+        "phase_residual": 0,
+        "occ": 0,
+        "logp": 0,
+        "sigma": 0,
+    }
+    fsc = np.array([[0, 0]], dtype=float)
+    return plots, metadata, fsc
+
+
+def _initial_model_map_radius(parameters):
+    return (
         float(parameters["particle_rad"])
         / float(parameters["extract_bin"])
         / float(parameters["data_bin"])
         / float(parameters["scope_pixel"])
     )
+
+
+def _initial_model_angdist_bild(class_num):
+    """Return the shared de novo angular distribution BILD for a class."""
+    return Path(f"InitialModel/job001/run_it000_class{class_num:03d}_angdist.bild")
+
+
+def _load_initial_model_plots_and_metadata(iteration, name):
+    """Build orientation plots/metadata for one InitialModel iteration."""
+    job_dir = Path("InitialModel/job001")
+    refine_star_file = job_dir / f"run_it{iteration:03d}_data.star"
+
+    if not refine_star_file.exists():
+        plots, metadata, _ = _empty_reconstruction_payload()
+        return plots, metadata
+
+    particles_star_file = _find_relion_tomo_particles_star()
+    if particles_star_file:
+        try:
+            plot.generate_plots_relion_tomo(
+                str(refine_star_file), particles_star_file, name
+            )
+
+            with open(f"{name}_temp.pkl", "rb") as f1:
+                plot_outputs = pickle.load(f1)
+            with open(f"{name}_meta_temp.pkl", "rb") as f2:
+                metadata = pickle.load(f2)
+
+            consolidated_plot_outputs = plot_outputs.copy()
+            consolidated_plot_outputs["def_rot_histogram"] = plot_outputs[
+                "def_rot_histogram"
+            ]
+            consolidated_plot_outputs["def_rot_scores"] = plot_outputs[
+                "def_rot_scores"
+            ]
+
+            consolidated_metadata = metadata.copy()
+            consolidated_metadata["particles_used"] = metadata["particles_used"]
+            consolidated_metadata["phase_residual"] = 0
+            return consolidated_plot_outputs, consolidated_metadata
+        except Exception as exc:
+            logger.warning(
+                "Initial-model tomography plots failed for iteration %s; continuing without them: %s",
+                iteration,
+                exc,
+            )
+
+    return _metadata_from_refine_star(refine_star_file)
+
+
+def _publish_initial_model_map(
+    map_file, class_num, iteration, radius, resolution_tracker=None, log_state=None
+):
+    """Build webp/map assets and notify the website for one de novo class map."""
+    dataset_name = Path.cwd().parent.stem
+    name = f"{dataset_name}_r{class_num:02d}_{iteration:02d}"
+
+    maps_dir = Path("../frealign/maps")
+    maps_dir.mkdir(parents=True, exist_ok=True)
+
+    output_png = maps_dir / f"{name}_map.png"
+    lim = frealign.build_map_montage(map_file, radius, str(output_png))
+    img2webp(str(output_png), str(output_png).replace(".png", ".webp"), "-resize 1024x")
+    os.remove(output_png)
+
+    rec = mrc.read(map_file)
+    cropped_volume = rec[lim:-lim, lim:-lim, lim:-lim]
+    mrc.write(cropped_volume, maps_dir / f"{name}_crop.mrc")
+
+    target_map = maps_dir / f"{name}.mrc"
+    if target_map.exists():
+        os.remove(target_map)
+    symlink_relative(map_file, str(target_map))
+
+    source_bld = _initial_model_angdist_bild(class_num)
+    target_bld = maps_dir / f"{name}.bild"
+    if source_bld.exists():
+        if target_bld.exists():
+            os.remove(target_bld)
+        symlink_relative(str(source_bld), str(target_bld))
+
+    plots, metadata = _load_initial_model_plots_and_metadata(iteration, name)
+    _, _, fsc = _empty_reconstruction_payload()
+    plots = _attach_relion_resolution_history(plots, resolution_tracker)
+    _write_relion_reconstruction_log(name, iteration, log_state)
+    save_reconstruction_to_website(name=name, fsc=fsc, plots=plots, metadata=metadata)
+
+
+def _publish_ready_initial_model_iterations(
+    parameters, published_iterations, final=False, resolution_tracker=None, log_state=None
+):
+    """Publish class maps for each finished de novo iteration."""
+    num_classes = int(parameters["relion_refine_general_k"])
+    radius = _initial_model_map_radius(parameters)
+    job_dir = Path("InitialModel/job001")
+
+    iterations = sorted(
+        {
+            int(path.stem.split("_class")[0].replace("run_it", ""))
+            for path in job_dir.glob("run_it*_class001.mrc")
+            if int(path.stem.split("_class")[0].replace("run_it", "")) > 0
+        }
+    )
+
+    for iteration in iterations:
+        if iteration in published_iterations:
+            continue
+
+        class_files = [
+            job_dir / f"run_it{iteration:03d}_class{class_num:03d}.mrc"
+            for class_num in range(1, num_classes + 1)
+        ]
+        existing = [path for path in class_files if path.exists()]
+        if not existing:
+            continue
+
+        next_iter_started = (job_dir / f"run_it{iteration + 1:03d}_class001.mrc").exists()
+        max_iteration = iterations[-1]
+        iteration_finished = (
+            len(existing) == num_classes
+            or next_iter_started
+            or (final and iteration == max_iteration)
+        )
+        if not iteration_finished:
+            continue
+
+        published_iterations.add(iteration)
+        for map_path in existing:
+            class_num = int(map_path.stem.split("_class")[-1])
+            _publish_initial_model_map(
+                str(map_path),
+                class_num,
+                iteration,
+                radius,
+                resolution_tracker=resolution_tracker,
+                log_state=log_state,
+            )
+
+
+def _relion_refine_angpix(parameters):
+    return (
+        float(parameters["scope_pixel"])
+        * float(parameters["data_bin"])
+        * float(parameters["extract_bin"])
+    )
+
+
+def _average_relion_half_maps(half1_path, half2_path, output_path):
+    """Write the mean of two Relion half maps."""
+    output_path = Path(output_path)
+    if output_path.exists():
+        return str(output_path)
+    rec1 = mrc.read(half1_path)
+    rec2 = mrc.read(half2_path)
+    mrc.write((rec1 + rec2) / 2.0, str(output_path))
+    return str(output_path)
+
+
+def _update_relion_fsc_file(fsc_file, iteration_col, current_fsc):
+    """Append or update one iteration column in a multi-column FSC file."""
+    if os.path.isfile(fsc_file):
+        old_fscs = np.loadtxt(fsc_file, ndmin=2, dtype=float)
+        if current_fsc.shape[0] == old_fscs.shape[0]:
+            if old_fscs.shape[1] < iteration_col + 1:
+                fscs = np.zeros([old_fscs.shape[0], iteration_col + 1])
+                fscs[:, : old_fscs.shape[1]] = old_fscs
+            else:
+                fscs = old_fscs
+        else:
+            logger.warning(
+                "Size of FSC curve has changed from {0} to {1}. Not plotting past results.".format(
+                    current_fsc.shape[0], old_fscs.shape[0]
+                )
+            )
+            fscs = np.zeros([current_fsc.shape[0], iteration_col + 1])
+            fscs[:, 0] = current_fsc[:, 0]
+            if iteration_col > 1:
+                fscs[:, 1:iteration_col] = old_fscs[: current_fsc.shape[0], 1:iteration_col]
+        fscs[:, iteration_col] = current_fsc[:, 1]
+    else:
+        fscs = current_fsc
+    np.savetxt(fsc_file, fscs, fmt="%10.5f")
+    return fscs
+
+
+def _find_relion_tomo_particles_star():
+    """Locate the tomography particles STAR file for Relion refinement plots."""
+    ios = Path("matching_optimisation_set.star")
+    if ios.exists():
+        with open(ios) as f:
+            for line in f:
+                if "TomoParticlesFile" in line:
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        candidate = Path("stacks") / parts[-1].strip()
+                        if candidate.exists():
+                            return str(candidate)
+
+    matches = sorted(Path("stacks").glob("*_particles.star"))
+    if matches:
+        return str(matches[-1])
+
+    return None
+
+
+def _metadata_from_refine_star(refine_star_file):
+    """Best-effort metadata when orientation plots cannot be generated."""
+    consolidated_plot_outputs, consolidated_metadata, _ = _empty_reconstruction_payload()
+    try:
+        star_metadata = pyp_metadata.parse_star_tables(str(refine_star_file))
+        refinemeta = star_metadata[Relion.PARTICLEDATA]
+        particle_count = int(refinemeta.shape[0])
+        consolidated_metadata["particles_used"] = particle_count
+        consolidated_metadata["particles_total"] = particle_count
+    except Exception as exc:
+        logger.warning("Could not read particle count from %s: %s", refine_star_file, exc)
+    return consolidated_plot_outputs, consolidated_metadata
+
+
+def _load_auto_refine_plots_and_fsc(iteration, class_num, name, half1_path, parameters):
+    """Build plots, metadata, and FSC for one Refine3D auto-refine iteration."""
+    job_dir = Path("Refine3D/job001")
+    refine_star_file = job_dir / f"run_it{iteration:03d}_data.star"
+    block_params = project_params.load_parameters("..")
+
+    if refine_star_file.exists():
+        particles_star_file = _find_relion_tomo_particles_star()
+        if particles_star_file:
+            try:
+                plot.generate_plots_relion_tomo(
+                    str(refine_star_file), particles_star_file, name
+                )
+
+                with open(f"{name}_temp.pkl", "rb") as f1:
+                    plot_outputs = pickle.load(f1)
+                with open(f"{name}_meta_temp.pkl", "rb") as f2:
+                    metadata = pickle.load(f2)
+
+                consolidated_plot_outputs = plot_outputs.copy()
+                consolidated_plot_outputs["def_rot_histogram"] = plot_outputs[
+                    "def_rot_histogram"
+                ]
+                consolidated_plot_outputs["def_rot_scores"] = plot_outputs[
+                    "def_rot_scores"
+                ]
+
+                consolidated_metadata = metadata.copy()
+                consolidated_metadata["particles_used"] = metadata["particles_used"]
+                consolidated_metadata["phase_residual"] = 0
+            except Exception as exc:
+                logger.warning(
+                    "Relion tomography plots failed for iteration %s; continuing without them: %s",
+                    iteration,
+                    exc,
+                )
+                consolidated_plot_outputs, consolidated_metadata = _metadata_from_refine_star(
+                    refine_star_file
+                )
+        else:
+            logger.warning(
+                "No tomography particles STAR found under stacks/; skipping orientation plots"
+            )
+            consolidated_plot_outputs, consolidated_metadata = _metadata_from_refine_star(
+                refine_star_file
+            )
+    else:
+        consolidated_plot_outputs, consolidated_metadata, _ = _empty_reconstruction_payload()
+
+    current_dir = os.getcwd()
+    os.chdir(os.environ["PYP_SCRATCH"])
+    try:
+        angpix = _relion_refine_angpix(parameters)
+        postprocess_cmd = (
+            f"/usr/local/bin/relion_postprocess"
+            f" --i {current_dir}/{half1_path}"
+            f" --angpix {angpix}"
+        )
+        local_run.run_shell_command(postprocess_cmd, log_level=logging.NOTSET)
+
+        fsc_star_metadata = pyp_metadata.parse_star_tables("postprocess.star")
+        current_fsc = fsc_star_metadata["data_fsc"].to_numpy()[:, -2:]
+    finally:
+        for file in glob.glob("postprocess*"):
+            try:
+                os.remove(file)
+            except OSError:
+                pass
+        os.chdir(current_dir)
+
+    fsc_file = os.path.join(
+        "../frealign/maps",
+        f"{block_params['data_set']}_r{class_num:02d}_fsc.txt",
+    )
+    fscs = _update_relion_fsc_file(fsc_file, iteration, current_fsc)
+    return consolidated_plot_outputs, consolidated_metadata, fscs
+
+
+def _publish_auto_refine_class_map(
+    iteration, class_num, parameters, radius, resolution_tracker=None, log_state=None
+):
+    """Publish one Refine3D class map (half-map average) to frealign/maps and the website."""
+    job_dir = Path("Refine3D/job001")
+    half1_path = job_dir / f"run_it{iteration:03d}_half1_class{class_num:03d}.mrc"
+    half2_path = job_dir / f"run_it{iteration:03d}_half2_class{class_num:03d}.mrc"
+    if not half1_path.exists() or not half2_path.exists():
+        return
+
+    dataset_name = Path.cwd().parent.stem
+    name = f"{dataset_name}_r{class_num:02d}_{iteration:02d}"
+    maps_dir = Path("../frealign/maps")
+    maps_dir.mkdir(parents=True, exist_ok=True)
+
+    avg_map_path = job_dir / f"run_it{iteration:03d}_avg_class{class_num:03d}.mrc"
+    avg_map = _average_relion_half_maps(str(half1_path), str(half2_path), avg_map_path)
+
+    output_png = maps_dir / f"{name}_map.png"
+    lim = frealign.build_map_montage(avg_map, radius, str(output_png))
+    img2webp(str(output_png), str(output_png).replace(".png", ".webp"), "-resize 1024x")
+    os.remove(output_png)
+
+    rec = mrc.read(avg_map)
+    mrc.write(rec[lim:-lim, lim:-lim, lim:-lim], maps_dir / f"{name}_crop.mrc")
+
+    target_map = maps_dir / f"{name}.mrc"
+    if target_map.exists():
+        os.remove(target_map)
+    symlink_relative(avg_map, str(target_map))
+
+    source_bld = str(half1_path).replace(".mrc", "_angdist.bild")
+    target_bld = maps_dir / f"{name}.bild"
+    if os.path.exists(source_bld):
+        if target_bld.exists():
+            os.remove(target_bld)
+        symlink_relative(source_bld, str(target_bld))
+
+    plots, metadata, fscs = _load_auto_refine_plots_and_fsc(
+        iteration, class_num, name, str(half1_path), parameters
+    )
+    plots = _attach_relion_resolution_history(plots, resolution_tracker)
+    _write_relion_reconstruction_log(name, iteration, log_state)
+    save_reconstruction_to_website(
+        name=name, fsc=fscs, plots=plots, metadata=metadata
+    )
+
+
+def _publish_ready_auto_refine_iterations(
+    parameters, published_iterations, final=False, resolution_tracker=None, log_state=None
+):
+    """Publish half-map averages for each finished Refine3D auto-refine iteration."""
+    num_classes = int(parameters["relion_refine_general_k"])
+    radius = _initial_model_map_radius(parameters)
+    job_dir = Path("Refine3D/job001")
+
+    iterations = sorted(
+        {
+            int(path.stem.split("_half1")[0].replace("run_it", ""))
+            for path in job_dir.glob("run_it*_half1_class001.mrc")
+        }
+    )
+
+    for iteration in iterations:
+        if iteration in published_iterations:
+            continue
+
+        class_nums = []
+        for class_num in range(1, num_classes + 1):
+            half1 = job_dir / f"run_it{iteration:03d}_half1_class{class_num:03d}.mrc"
+            half2 = job_dir / f"run_it{iteration:03d}_half2_class{class_num:03d}.mrc"
+            if half1.exists() and half2.exists():
+                class_nums.append(class_num)
+
+        if not class_nums:
+            continue
+
+        next_iter_started = (
+            job_dir / f"run_it{iteration + 1:03d}_half1_class001.mrc"
+        ).exists()
+        max_iteration = iterations[-1]
+        iteration_finished = (
+            len(class_nums) == num_classes
+            or next_iter_started
+            or (final and iteration == max_iteration)
+        )
+        if not iteration_finished:
+            continue
+
+        published_iterations.add(iteration)
+        for class_num in class_nums:
+            _publish_auto_refine_class_map(
+                iteration,
+                class_num,
+                parameters,
+                radius,
+                resolution_tracker=resolution_tracker,
+                log_state=log_state,
+            )
+
+
+def initial_refine_relion(parameters):
+    """Run Relion de novo 3D reference generation (InitialModel only)."""
+    iter_count = int(parameters["relion_refine_general_iter"])
+    particle_diameter = 2 * parameters["particle_rad"]
+    sym = parameters["particle_sym"]
+    threads = parameters["relion_refine_computation_j"]
+    if threads <= 0:
+        threads = parameters["slurm_tasks"]
+
+    initial_model = f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc"
+    os.makedirs("InitialModel/job001", exist_ok=True)
+
+    flatten_solvent = (
+        " --flatten_solvent"
+        if parameters.get("relion_refine_general_flatten_solvent", True)
+        else ""
+    )
+
+    if Path(initial_model).exists():
+        logger.info("Initial model already exists: %s", initial_model)
+        return initial_model
+
+    command = (
+        f"{get_relion_path()}/relion_refine"
+        f" --K {parameters['relion_refine_general_k']}"
+        f" --iter {iter_count}"
+        f" --tau2_fudge {parameters['relion_refine_general_tau2_fudge']}"
+        f" --particle_diameter {particle_diameter}"
+        f"{flatten_solvent}"
+        f" --sym {sym}"
+        f" --sigma_tilt -1"
+        f" --ctf"
+        f" --j {threads}"
+        f" --grad"
+        f" --denovo_3dref"
+        f" --healpix_order {parameters['relion_refine_orientations_healpix_order']}"
+        f" --offset_range {parameters['relion_refine_orientations_offset_range']}"
+        f" --offset_step {parameters['relion_refine_orientations_offset_step']}"
+        f" --pool {parameters['relion_refine_computation_pool']}"
+        f" --pad 1"
+        f" --dont_combine_weights_via_disc"
+        f" --oversampling {parameters['relion_refine_orientations_oversampling']}"
+        f" --ios matching_optimisation_set.star"
+        f" --o InitialModel/job001/run"
+        f" --pipeline_control InitialModel/job001/"
+        f"{_relion_gpu_options(parameters)}"
+    )
+    logger.info("Initial model (de novo): %s", command)
+
+    published_iterations = set()
+    resolution_tracker = _new_relion_resolution_tracker()
+    log_state = _new_relion_command_log_state()
+
+    def obs(line):
+        _publish_ready_initial_model_iterations(
+            parameters,
+            published_iterations,
+            final=False,
+            resolution_tracker=resolution_tracker,
+            log_state=log_state,
+        )
+
+    _stream_relion_shell_command(
+        command, obs, resolution_tracker, log_state
+    )
+    _publish_ready_initial_model_iterations(
+        parameters,
+        published_iterations,
+        final=True,
+        resolution_tracker=resolution_tracker,
+        log_state=log_state,
+    )
+
+    if not Path(initial_model).exists():
+        raise FileNotFoundError(f"Initial model not created: {initial_model}")
+    return initial_model
+
+
+def auto_refine_relion(parameters):
+    """Run Refine3D auto-refine for tomography (§5.3 outputs)."""
+    particle_diameter = 2 * parameters["particle_rad"]
+    sym = parameters["particle_sym"]
+    mpi_j = parameters["relion_refine_computation_j"]
+    if mpi_j <= 0:
+        mpi_j = 4
+    mpi_n = max(1, min(8, math.floor(parameters["slurm_tasks"] / mpi_j)))
+
+    os.makedirs("Refine3D/job001", exist_ok=True)
+
+    refine_outputs = [
+        "Refine3D/job001/run_half1_class001_unfil.mrc",
+        "Refine3D/job001/run_half2_class001_unfil.mrc",
+        "Refine3D/job001/run_data.star",
+    ]
+    if all(Path(path).exists() for path in refine_outputs):
+        logger.info("Refine3D outputs already exist; skipping auto-refine")
+        return refine_outputs
+
+    initial_model = _default_auto_refine_initial_model(parameters)
+    if not initial_model or not Path(initial_model).exists():
+        raise FileNotFoundError(
+            "Cannot find upstream InitialModel for Refine3D auto-refine "
+            "(run tomo_initial_refine_relion first or set relion_refine_init_ref)"
+        )
+
+    ini_high = parameters["relion_refine_init_ini_high"]
+    if ini_high <= 0:
+        ini_high = 40
+    low_join = parameters["relion_refine_general_low_resol_join_halves"]
+    if low_join <= 0:
+        low_join = 40
+    flatten_solvent = (
+        " --flatten_solvent"
+        if parameters.get("relion_refine_general_flatten_solvent", True)
+        else ""
+    )
+    zero_mask = (
+        " --zero_mask"
+        if parameters.get("relion_refine_general_zero_mask", True)
+        else ""
+    )
+    norm_scale = ""
+    if parameters.get("relion_refine_corrections_norm", True):
+        norm_scale += " --norm"
+    if parameters.get("relion_refine_corrections_scale", True):
+        norm_scale += " --scale"
+
+    command = (
+        f"mpirun --oversubscribe -n {mpi_n} {get_relion_path()}/relion_refine_mpi"
+        f" --o Refine3D/job001/run"
+        f" --auto_refine"
+        f" --split_random_halves"
+        f" --ios matching_optimisation_set.star"
+        f" --ref {initial_model}"
+        f" --trust_ref_size"
+        f" --ini_high {ini_high}"
+        f" --dont_combine_weights_via_disc"
+        f" --pool {parameters['relion_refine_computation_pool']}"
+        f" --pad 2"
+        f" --ctf"
+        f" --particle_diameter {particle_diameter}"
+        f"{flatten_solvent}"
+        f"{zero_mask}"
+        f" --oversampling {parameters['relion_refine_orientations_oversampling']}"
+        f" --healpix_order {parameters['relion_refine_orientations_healpix_order']}"
+        f" --auto_local_healpix_order {parameters['relion_refine_orientations_auto_local_healpix_order']}"
+        f" --offset_range 5"
+        f" --offset_step {parameters['relion_refine_orientations_offset_step']}"
+        f" --sym {sym}"
+        f" --low_resol_join_halves {low_join}"
+        f"{norm_scale}"
+        f" --j {mpi_j}"
+        f" --pipeline_control Refine3D/job001/"
+        f"{_relion_gpu_options(parameters)}"
+    )
+    logger.info("Refine3D auto-refine: %s", command)
+
+    published_iterations = set()
+    resolution_tracker = _new_relion_resolution_tracker()
+    log_state = _new_relion_command_log_state()
+
+    def obs(line):
+        _publish_ready_auto_refine_iterations(
+            parameters,
+            published_iterations,
+            final=False,
+            resolution_tracker=resolution_tracker,
+            log_state=log_state,
+        )
+
+    _stream_relion_shell_command(
+        command, obs, resolution_tracker, log_state
+    )
+    _publish_ready_auto_refine_iterations(
+        parameters,
+        published_iterations,
+        final=True,
+        resolution_tracker=resolution_tracker,
+        log_state=log_state,
+    )
+
+    if not all(Path(path).exists() for path in refine_outputs):
+        missing = [path for path in refine_outputs if not Path(path).exists()]
+        raise FileNotFoundError(f"Refine3D outputs missing: {missing}")
+    return refine_outputs
+
+
+def relion_refine(parameters):
 
     # build refine command
     options = ""
@@ -758,10 +1800,7 @@ def relion_refine(parameters):
         options += " --keep_scratch"
     if parameters.get('relion_refine_computation_fast_subsets',False):
         options += " --fast_subsets"
-    if parameters.get('relion_refine_computation_gpu',False):
-        options += " --gpu"
-        if parameters['relion_refine_computation_free_gpu_memory'] > 0:
-            options += f" --free_gpu_memory {parameters['relion_refine_computation_free_gpu_memory']}"
+    options += _relion_gpu_options(parameters)
 
     # === String options ===
     if parameters['relion_refine_computation_scratch_dir']:
@@ -837,124 +1876,29 @@ def relion_refine(parameters):
     logger.warning(f"ACTUAL command: {command}")
 
     # define observer to intersect relion standard output
-    iteration = 0
+    published_iterations = set()
+    resolution_tracker = _new_relion_resolution_tracker()
+    log_state = _new_relion_command_log_state()
+
     def obs(line):
-        global iteration
-        if "Auto-refine: Iteration=" in line:
-            iteration = int(line.split("Iteration=")[-1])
-        elif "Auto-refine: Resolution=" in line and iteration > 1:            
-            resolution = line.split("Resolution=")[-1].split()[0]
+        _publish_ready_auto_refine_iterations(
+            parameters,
+            published_iterations,
+            final=False,
+            resolution_tracker=resolution_tracker,
+            log_state=log_state,
+        )
 
-            class_num = 1
-            half_map_file_name = f"Refine3D/job001/run_it{iteration-1:03d}_half1_class{class_num:03d}.mrc"
-            
-            name = os.path.split(os.getcwd())[-1] + f"_r{class_num:02d}_{iteration+1:02d}"
-            current_map = Path.cwd().parent.stem + f"_r{class_num:02d}_{iteration+1:02d}.mrc"
-            
-            # produce map snapshots
-            output_png = os.path.join( "..", "frealign", "maps", Path(current_map).stem + "_map.png" )
-            lim = frealign.build_map_montage( half_map_file_name, radius, output_png )
-
-            img2webp(output_png,output_png.replace(".png",".webp"),"-resize 1024x")
-            os.remove(output_png)
-
-            # produce cropped version of map
-            rec = mrc.read(half_map_file_name)
-            cropped_volume = rec[ lim:-lim, lim:-lim, lim:-lim ]
-            cropped_volume_filename = f"../frealign/maps/{Path(current_map).stem}_crop.mrc"
-            mrc.write(cropped_volume, cropped_volume_filename)
-
-            # link to map file
-            target_map = f"../frealign/maps/{Path(current_map).stem}.mrc"
-            if os.path.exists(target_map):
-                os.remove(target_map)
-            symlink_relative(half_map_file_name, target_map)
-
-            # link to bld file
-            source_bld = half_map_file_name.replace(".mrc","_angdist.bild")
-            target_bld = f"../frealign/maps/{Path(current_map).stem}.bild"
-            if os.path.exists(target_bld):
-                os.remove(target_bld)
-            symlink_relative(source_bld, target_bld)
-
-            parameters = project_params.load_parameters("..")
-            with open(f"../{parameters['data_set']}.films") as f:
-                imagelist = f.read().splitlines()
-                
-            refine_star_file = f"Refine3D/job001/run_it{iteration-1:03d}_data.star"
-            tomo_star_file = f"{parameters['data_set']}_tomograms.star"
-            particles_star_file = f"stacks/{parameters['data_set']}_particles.star"
-            
-            plot.generate_plots_relion_tomo(refine_star_file, particles_star_file, Path(current_map).stem)
-
-            # combine 2D plots from used particles and global statistics for histograms
-            # read saved pickle files
-            dataset_name = Path(current_map).stem
-            with open(f"{dataset_name}_temp.pkl", 'rb') as f1:
-                plot_outputs = pickle.load(f1)
-                plot_outputs_used = plot_outputs
-            with open(f"{dataset_name}_meta_temp.pkl", 'rb') as f2:
-                metadata = pickle.load(f2)
-                metadata_used = metadata
-
-            consolidated_plot_outputs = plot_outputs.copy()
-            consolidated_plot_outputs["def_rot_histogram"] = plot_outputs_used["def_rot_histogram"]
-            consolidated_plot_outputs["def_rot_scores"] = plot_outputs_used["def_rot_scores"]
-
-            consolidated_metadata = metadata.copy()
-            consolidated_metadata["particles_used"] = metadata_used["particles_used"]
-            consolidated_metadata["phase_residual"] = metadata_used["phase_residual"]
-
-            temp_par_obj = Parameters()
-            occ_col = temp_par_obj.get_index_of_column(OCCUPANCY)
-            score_col = temp_par_obj.get_index_of_column(SCORE)
-            
-            consolidated_metadata["phase_residual"] = 0
-            
-            current_dir = os.getcwd()
-            os.chdir(os.environ["PYP_SCRATCH"])
-            command = f"/usr/local/bin/relion_postprocess --i {current_dir}/Refine3D/job001/run_it{iteration-1:03d}_half1_class001.mrc --angpix {parameters['scope_pixel']*parameters['data_bin']*parameters['extract_bin']}"
-            local_run.run_shell_command(command,log_level=logging.NOTSET)
-            
-            # calculate FSC curves
-            fsc_star_file = "postprocess.star"
-            fsc_star_metadata = pyp_metadata.parse_star_tables(fsc_star_file)
-            current_fsc = fsc_star_metadata["data_fsc"].to_numpy()[:,-2:]
-            for file in glob.glob("postprocess*"):
-                try:
-                    os.remove(file)
-                except:
-                    pass
-            os.chdir(current_dir)
-
-            fsc_file = os.path.join("../frealign/maps", parameters['data_set'] + "_r01_fsc.txt" )
-            if os.path.isfile(fsc_file):
-                oldFSCs = np.loadtxt(fsc_file, ndmin=2, dtype=float)
-                if current_fsc.shape[0] == oldFSCs.shape[0]:
-                    if oldFSCs.shape[1] < iteration + 1:
-                        FSCs = np.zeros([oldFSCs.shape[0], iteration + 1])
-                        FSCs[:, : oldFSCs.shape[1]] = oldFSCs
-                    else:
-                        FSCs = oldFSCs
-                else:
-                    logger.warning(
-                        "Size of FSC curve has changed from {0} to {1}. Not plotting past results.".format(
-                            current_fsc.shape[0], oldFSCs.shape[0]
-                        )
-                    )
-                    FSCs = np.zeros([current_fsc.shape[0], iteration + 1])
-                    # set new x-axis
-                    FSCs[:, 0] = current_fsc[:, 0]
-                    # try to recover old FSC values
-                    FSCs[:,1:iteration] = oldFSCs[:current_fsc.shape[0],1:iteration]
-                FSCs[:, iteration] = current_fsc[:, 1]
-            else:
-                FSCs = current_fsc
-            np.savetxt(fsc_file, FSCs, fmt="%10.5f")
-
-            # send to website
-            save_reconstruction_to_website( name=Path(current_map).stem, fsc=FSCs, plots=consolidated_plot_outputs, metadata=consolidated_metadata )
-    local_run.stream_shell_command(command, observer=obs)
+    _stream_relion_shell_command(
+        command, obs, resolution_tracker, log_state
+    )
+    _publish_ready_auto_refine_iterations(
+        parameters,
+        published_iterations,
+        final=True,
+        resolution_tracker=resolution_tracker,
+        log_state=log_state,
+    )
 
 
 def relion_mask_create():
