@@ -1492,7 +1492,7 @@ def initialize_extended_parameters_binary():
     return 
 
 
-def merge_all_binary_with_filmid(binary_list, read_extend=False, intact=False):
+def merge_all_binary_with_filmid(binary_list, read_extend=False, intact=False, imagelist=None):
 
     # merge all the projection binary to generate single array updating film id
     film_ind = 0
@@ -1519,6 +1519,16 @@ def merge_all_binary_with_filmid(binary_list, read_extend=False, intact=False):
 
             # get data as numpy array
             image_para_array = all_parameters.get_data()
+
+            image_name = Path(par_binary).name.split("_r0")[0]
+            if imagelist is not None:
+                if image_name not in imagelist:
+                    logger.warning(
+                        f"Micrograph {image_name} from {par_binary} not in imagelist; "
+                        f"assigning sequential film id {film_ind}"
+                    )
+                else:
+                    film_ind = imagelist.index(image_name)
             
             # set new film number
             image_para_array[:, col_film] = film_ind
@@ -1527,7 +1537,6 @@ def merge_all_binary_with_filmid(binary_list, read_extend=False, intact=False):
             dataset_array_list.append(image_para_array)
             
             if read_extend:
-                image_name = Path(par_binary).name.split("_r0")[0]
                 ext_obj = all_parameters.get_extended_data()
                 if not intact:
                     # only save unique tilt index id keys
@@ -1539,7 +1548,8 @@ def merge_all_binary_with_filmid(binary_list, read_extend=False, intact=False):
                 ptl_dict = ext_obj.get_particles()
                 particle_dict[image_name] = ptl_dict
 
-            film_ind += 1
+            if imagelist is None or image_name not in imagelist:
+                film_ind += 1
             pbar.update(1)
 
     par_data = np.vstack(dataset_array_list)
