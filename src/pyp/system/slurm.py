@@ -258,10 +258,11 @@ def create_relion_initial_refine_swarm_file(parameters, swarm_file="relion_initi
     return swarm_file
 
 
-def create_mcore_refine_swarm_file(parameters, swarm_file="mcore_refine.swarm"):
+def create_mcore_refine_swarm_file(parameters, swarm_file="swarm/mcore_refine.swarm"):
+    os.makedirs(os.path.dirname(swarm_file) or ".", exist_ok=True)
     f = open(swarm_file, "w")
     f.write(
-        "cd '{0}'; mkdir -p log; export warptools_refine=warptools_refine; {1} 2>&1 | tee log/mcore_refine.log\n".format(
+        "cd '{0}'; mkdir -p log; set -o pipefail; export warptools_refine=warptools_refine; {1} 2>&1 | tee log/mcore_refine.log\n".format(
             os.getcwd(),
             run_pyp(
                 command="wmr",
@@ -918,10 +919,58 @@ def launch_relion_initial_refine(parameters: dict):
     )
 
 
+def create_warp_export_particles_swarm_file(parameters, swarm_file="warp_export_particles.swarm"):
+    f = open(swarm_file, "w")
+    f.write(
+        "cd '{0}'; mkdir -p log; export warptools_export_particles=warptools_export_particles; {1} 2>&1 | tee log/warp_export_particles.log\n".format(
+            os.getcwd(),
+            run_pyp(
+                command="wex",
+                script=True,
+                cpus=parameters["slurm_tasks"],
+                gpu=True,
+            ),
+        )
+    )
+    f.close()
+
+    return swarm_file
+
+
+def launch_warp_export_particles(parameters: dict):
+    """Launch Warp ts_export_particles on GPU."""
+
+    swarm_file = create_warp_export_particles_swarm_file(
+        parameters, "warp_export_particles.swarm"
+    )
+
+    jobtype = "warptools_export_particles"
+    if Web.exists:
+        jobname = "Warp export particles (gpu)"
+    else:
+        jobname = "warptools_export_particles"
+
+    submit_jobs(
+        ".",
+        swarm_file,
+        jobtype,
+        jobname,
+        queue=parameters["slurm_queue"] if "slurm_queue" in parameters else "",
+        threads=parameters["slurm_tasks"],
+        memory=parameters["slurm_tasks"] * parameters["slurm_memory_per_task"],
+        gres=parameters["slurm_gres"],
+        account=parameters.get("slurm_account"),
+        walltime=parameters["slurm_walltime"],
+        tasks_per_arr=parameters["slurm_bundle_size"],
+        csp_no_stacks=parameters.get("csp_no_stacks", False),
+        use_gpu=True,
+    )
+
+
 def launch_mcore_refine(parameters: dict):
     """Launch Warp/M M-core refinement on GPU after Launch job setup."""
 
-    swarm_file = create_mcore_refine_swarm_file(parameters, "mcore_refine.swarm")
+    swarm_file = create_mcore_refine_swarm_file(parameters, "swarm/mcore_refine.swarm")
 
     jobtype = "warptools_refine"
     if Web.exists:

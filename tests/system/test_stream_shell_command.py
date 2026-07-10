@@ -50,3 +50,28 @@ def test_observer_stop():
     assert proc.returncode == -15  # SIGTERM
     assert logger.lines == ['foo']
     assert observed_lines == ['foo']
+
+
+def test_drains_stderr_after_exit():
+
+    logger = Logger()
+    observed_lines = []
+
+    def obs(line):
+        observed_lines.append(line)
+        return True
+
+    command = (
+        "bash -c '"
+        "echo MTools 2.0.0 >&2; "
+        "echo Copyright >&2; "
+        "sleep 0.1; "
+        "echo \"ERROR(S):\" >&2; "
+        "echo \"  Option bad is unknown.\" >&2; "
+        "exit 1'"
+    )
+    proc = stream_shell_command(command, log=logger.f, observer=obs)
+
+    assert proc.returncode == 1
+    assert "ERROR(S):" in observed_lines
+    assert any("Option bad is unknown." in line for line in observed_lines)

@@ -247,7 +247,7 @@ forwarded_tabs = [ "data", "scope" ]
 [blocks.tomo_mcore_refine]
 name = "TOMO MCore Refinement"
 description = "M-refinement using MCore"
-tabs = [ "mcore_refine", "mcore_ctf", "mcore_resources", "slurm" ]
+tabs = [ "mcore_species", "mcore_estimate_weights", "mcore_refine", "mcore_ctf", "slurm" ]
 forwarded_tabs = [ "data", "scope", "particle" ]
 
 [blocks.tomo_mcore_refine.mcore_skip_mtools_setup]
@@ -10078,6 +10078,48 @@ type = "str"
 default = ""
 hidden = true
 
+# M-core species (MTools create_species)
+[tabs.mcore_species]
+_name = "Species"
+_description = "M-core species settings (MTools create_species)"
+
+[tabs.mcore_species.name]
+name = "Species name"
+description = "M-core species name (defaults to data_set on first create; inherited from upstream M-core blocks)"
+type = "str"
+default = "apoferritin"
+hidden = true
+
+[tabs.mcore_species.diameter]
+name = "Particle diameter (Å)"
+description = "Particle diameter for M-core species (0 = use 2 × particle_rad)"
+type = "float"
+default = 0
+
+[tabs.mcore_species.angpix_resample]
+name = "Resample pixel size (Å)"
+description = "Pixel size for resampling Relion maps and particles (0 = use scope pixel size)"
+type = "float"
+default = 0
+
+[tabs.mcore_species.disable_denoiser]
+name = "Disable denoiser"
+description = "Use low-pass filtering for regularization instead of a denoiser"
+type = "bool"
+default = false
+
+[tabs.mcore_species.lowpass]
+name = "Low-pass filter (Å)"
+description = "Low-pass filter applied when creating the species"
+type = "float"
+default = 12
+
+[tabs.mcore_species.temporal_samples]
+name = "Temporal samples"
+description = "Number of temporal samples for the species"
+type = "int"
+default = 1
+
 # Refinement using MCore
 [tabs.mcore_refine]
 _name = "Refinement"
@@ -10155,6 +10197,19 @@ description =  "Tilt series only"
 type = "bool"
 default = false
 
+[tabs.mcore_refine.resample_trajectories]
+name = "Resample trajectories before refinement"
+description =  "Resample trajectories to a new number of samples before refinement"
+type = "bool"
+default = false
+
+[tabs.mcore_refine.resample_trajectories_samples]
+name = "Number of samples"
+description =  "The new number of samples, usually between 1 (small particles) and 3 (very large particles)"
+type = "int"
+default = 2
+condition = { arg="resample_trajectories", value="true" }
+
 # Refinement using MCore
 [tabs.mcore_ctf]
 _name = "CTF refinement"
@@ -10176,7 +10231,7 @@ default = 8.0
 name = "Refine defocus"
 description = "Refine defocus using a local search"
 type = "bool"
-default = true
+default = false
 
 [tabs.mcore_ctf.defocus_exhaustive]
 name = "Use exhaustive search"
@@ -10221,69 +10276,85 @@ description = "(slow)"
 type = "bool"
 default = false
 
-[tabs.mcore_weights]
-_name = "Exposure weights"
-_description = "MCore Exposure Weights"
+[tabs.mcore_estimate_weights]
+_name = "Estimate weights"
+_description = "Estimate exposure weights before MCore refinement (EstimateWeights)"
 
-[tabs.mcore_weights.resolve_frames]
+[tabs.mcore_estimate_weights.enable]
+name = "Estimate weights before refinement"
+description = "Run EstimateWeights before MCore refinement iterations"
+type = "bool"
+default = false
+
+[tabs.mcore_estimate_weights.reset]
+name = "Reset all previously fitted weights"
+description = "Resets all previously fitted weights for all items; not compatible with any other options"
+type = "bool"
+default = false
+condition = { arg="enable", value="true" }
+
+[tabs.mcore_estimate_weights.resolve_frames]
 name = "Estimate weights per frame or tilt"
 description = "Can be combined with 'resolve_items', resulting in Nitems*Nframes weights"
 type = "bool"
 default = false
+condition = { arg="reset", value="false" }
 
-[tabs.mcore_weights.resolve_items]
-name = "Estimate weights per item, i.e. frame series or tilt series"
-description = "Resulting in Nitems*Nframes weights"
-type = "bool"
-default = true
-
-[tabs.mcore_weights.resolve_location]
-name = "Estimate weights that depend on particle position within the image or volume"
-description = "Cannot be combined with others"
-type = "bool"
-default = false
-
-[tabs.mcore_weights.resolve_sources]
+[tabs.mcore_estimate_weights.resolve_items]
 name = "Estimate weights per item, i.e. frame series or tilt series"
 description = "Can be combined with 'resolve_frames', resulting in Nitems*Nframes weights"
 type = "bool"
-default = false
+default = true
+condition = { arg="reset", value="false" }
 
-[tabs.mcore_weights.fit_anisotropy]
+[tabs.mcore_estimate_weights.resolve_location]
+name = "Estimate weights that depend on particle position within the image or volume"
+description = "Cannot be combined with other resolve options"
+type = "bool"
+default = false
+condition = { arg="reset", value="false" }
+
+[tabs.mcore_estimate_weights.grid_width]
+name = "Grid width"
+description = "Width of the parameter grid when fitting spatially resolved weights"
+type = "int"
+default = 4
+condition = { arg="resolve_location", value="true" }
+
+[tabs.mcore_estimate_weights.grid_height]
+name = "Grid height"
+description = "Height of the parameter grid when fitting spatially resolved weights"
+type = "int"
+default = 4
+condition = { arg="resolve_location", value="true" }
+
+[tabs.mcore_estimate_weights.resolve_sources]
+name = "Estimate weights per source"
+description = "Can be combined with 'resolve_frames', resulting in Nitems*Nframes weights"
+type = "bool"
+default = false
+condition = { arg="reset", value="false" }
+
+[tabs.mcore_estimate_weights.fit_anisotropy]
 name = "Fit anisotropic B-factors"
 description = "Only makes sense when fitting per-item, per-frame/tilt (except maybe in tilted data where BIM is perpendicular to tilt axis?)"
 type = "bool"
 default = false
+condition = { arg="reset", value="false" }
 
-[tabs.mcore_weights.do_tiltframes]
-name = "Estimate weights for tilt movies frames"
+[tabs.mcore_estimate_weights.do_tiltframes]
+name = "Estimate weights for tilt movie frames"
 description = "Only works for tilt series where the original movies are available"
 type = "bool"
 default = false
+condition = { arg="reset", value="false" }
 
-[tabs.mcore_weights.grid_height]
-name = "Grid height"
-description = "Height of the parameter grid when fitting spatially resolved weights"
-type = "bool"
-default = false
-
-[tabs.mcore_weights.grid_width]
-name = "Grid width"
-description = "Width of the parameter grid when fitting spatially resolved weights"
-type = "bool"
-default = false
-
-[tabs.mcore_weights.min_resolution]
-name = "Minimum resolution"
+[tabs.mcore_estimate_weights.min_resolution]
+name = "Minimum resolution (Å)"
 description = "Minimum resolution to consider for estimation"
 type = "float"
 default = 20.0
-
-[tabs.mcore_weights.reset]
-name = "Resets all previously fitted weights for all items"
-description = "Not compatible with any other options"
-type = "bool"
-default = false
+condition = { arg="reset", value="false" }
 
 # Post-processing Parameters (relion_postprocess)
 

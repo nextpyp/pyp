@@ -29,6 +29,7 @@ from pyp.system.singularity import standalone_mode
 from pyp.utils import symlink_force, timer, symlink_relative
 from pyp_main import csp_split
 
+from pyp.postprocess import warptools
 from pyp.system.logging import logger
 
 def sort_particles_regions(
@@ -358,7 +359,7 @@ def merge_movie_files_in_job_arr(
             if not os.path.exists(parfile):
                 logger.warning(not_found.format(parfile))
 
-        if fp["extract_stacks"]:
+        if warptools.save_native_relion_stacks(fp):
 
             saved_path = os.path.join(
                         project_path, "relion", "stacks",
@@ -1270,7 +1271,7 @@ def run_merge(input_dir="scratch", ordering_file="ordering.txt"):
     os.chdir(project_dir)
 
     # merge individual extracted star files 
-    if mp["extract_stacks"]:
+    if warptools.save_native_relion_stacks(mp):
 
         stacks_folder = os.path.join(project_dir, "relion", "stacks")
         merged_star = os.path.join(stacks_folder, fp["data_set"] + "_particles.star")
@@ -1316,7 +1317,7 @@ def run_merge(input_dir="scratch", ordering_file="ordering.txt"):
                 raise Exception("Failed to copy files?")
 
     # export metadata in star format
-    if mp["reconstruct_export_enable"] and "local" not in mp["extract_fmt"].lower():
+    if warptools.export_native_relion_metadata(mp) and "local" not in mp["extract_fmt"].lower():
 
         with timer.Timer(
             "Export to star", text = "Export metadata to .star format took: {}", logger=logger.info

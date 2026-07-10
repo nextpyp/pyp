@@ -8,6 +8,12 @@ from pathlib import Path
 import numpy as np
 
 from pyp.inout.image import img2webp, mrc
+from pyp.postprocess.warptools import (
+    _load_mcore_reconstruction_plots,
+    _mcore_map_radius,
+    _mcore_species_dir,
+    _write_mcore_bild,
+)
 from pyp.refine.frealign import frealign
 from pyp.system.db_comm import save_reconstruction_to_website
 from pyp.system.logging import logger
@@ -31,28 +37,6 @@ def _materialize_local_file(src, dst):
         shutil.copy2(src, dst)
 
 
-def _mcore_species_dir(parameters):
-    population = Path(_population_path(parameters))
-    if not population.is_file():
-        return None, None
-    content = population.read_text(encoding="utf-8")
-    match = re.search(r'<Species GUID="[^"]*" Path="([^"]*)"', content)
-    if not match:
-        return None, None
-    species_rel = Path(match.group(1))
-    species_dir = (Path("m") / species_rel.parent).resolve()
-    species_name = parameters.get("mcore_species_name")
-    species_file = species_dir / species_rel.name
-    if species_file.is_file():
-        name_match = re.search(
-            r'<Param Name="Name" Value="([^"]*)"',
-            species_file.read_text(encoding="utf-8"),
-        )
-        if name_match:
-            species_name = name_match.group(1)
-    return species_dir, species_name or "apoferritin"
-
-
 def _version_mtime(version_dir, species_name):
     for suffix in ("_half1.mrc", "_filtsharp.mrc", "_filt.mrc"):
         path = version_dir / f"{species_name}{suffix}"
@@ -62,6 +46,12 @@ def _version_mtime(version_dir, species_name):
 
 
 def _list_mcore_version_dirs(species_dir, species_name):
+    """Return M-core version directories oldest-first (maps under versions/).
+
+    When MCore has written version snapshots, only those directories are
+    returned. The species root holds the live working maps (same content as
+    the latest snapshot) and must not be published as an extra iteration.
+    """
     versions_dir = species_dir / "versions"
     version_dirs = []
     if versions_dir.is_dir():
@@ -69,24 +59,14 @@ def _list_mcore_version_dirs(species_dir, species_name):
             [path for path in versions_dir.iterdir() if path.is_dir()],
             key=lambda path: _version_mtime(path, species_name),
         )
+
+    if version_dirs:
+        return version_dirs
+
     root_half1 = species_dir / f"{species_name}_half1.mrc"
     if root_half1.is_file():
-        if not version_dirs:
-            return [species_dir]
-        if root_half1.stat().st_mtime > _version_mtime(version_dirs[-1], species_name) + 1:
-            version_dirs.append(species_dir)
-    return version_dirs
-
-
-def _mcore_map_radius(parameters):
-    extract_bin = float(parameters.get("extract_bin") or 1)
-    data_bin = float(parameters.get("data_bin") or 1)
-    scope_pixel = float(parameters.get("scope_pixel") or 1)
-    particle_rad = float(
-        parameters.get("particle_rad")
-        or (parameters.get("mcore_species_diameter") or 130) / 2
-    )
-    return particle_rad / extract_bin / data_bin / scope_pixel
+        return [species_dir]
+    return []
 
 
 def _reconstruction_name(parameters, class_num, iteration):
@@ -223,15 +203,18 @@ def _publish_mcore_version(parameters, version_dir, species_name, iteration, cla
     if not species_path.is_file():
         species_path = version_dir.parent / f"{species_name}.species"
     resolution = _read_global_resolution(species_path)
-    particles = _particle_count(version_dir / f"{species_name}_particles.star")
-    plots, metadata = _empty_payload(particles, resolution)
+    particles_src = version_dir / f"{species_name}_particles.star"
+    plots, metadata = _load_mcore_reconstruction_plots(
+        parameters, particles_src, name, resolution=resolution
+    )
+    _write_mcore_bild(parameters, particles_src, name, maps_dir=maps_dir)
     fsc_path = version_dir / f"{species_name}_fsc.star"
     fsc = _parse_mcore_fsc_star(fsc_path) if fsc_path.is_file() else np.array([[resolution or 0, 0]])
 
     (log_dir / f"{name}_mreconst.log").write_text(
         f"M-core version {version_dir.name} (iteration {iteration})\n"
         f"Global resolution: {resolution:.2f} A\n"
-        f"Particles: {particles}\n",
+        f"Particles: {int(metadata.get('particles_total', 0))}\n",
         encoding="utf-8",
     )
     save_reconstruction_to_website(name, fsc, plots, metadata)
@@ -239,14 +222,11 @@ def _publish_mcore_version(parameters, version_dir, species_name, iteration, cla
 
 
 def publish_mcore_reconstructions(parameters):
-    species_dir, species_name = _mcore_species_dir(parameters)
-    if species_dir is None:
-        return
-    version_dirs = _list_mcore_version_dirs(species_dir, species_name)
-    for version_index, version_dir in enumerate(version_dirs, start=1):
-        _publish_mcore_version(
-            parameters, version_dir, species_name, _display_iteration(version_index)
-        )
+    from pyp.postprocess.warptools import (
+        publish_mcore_reconstructions as _publish_mcore_reconstructions,
+    )
+
+    _publish_mcore_reconstructions(parameters)
 
 
 def refresh_map_previews(parameters):
@@ -265,3 +245,53 @@ def refresh_map_previews(parameters):
         img2webp(str(output_png), str(webp), "-resize 1024x")
         if output_png.is_file():
             output_png.unlink()
+
+
+def backfill_mcore_reconstruction_plots(
+    job_dir, particles_star_path, reconstruction_name, resolution=0.0
+):
+    """Load orientation/defocus plots from M-core particles STAR for backfill."""
+    import os
+
+    os.chdir(job_dir)
+    from pyp.system import project_params
+
+    parameters = project_params.load_parameters(".")
+    if not parameters or parameters == 0:
+        return None, None
+
+    particles_src = Path(particles_star_path)
+    if not particles_src.is_file():
+        return None, None
+
+    plots, metadata = _load_mcore_reconstruction_plots(
+        parameters,
+        particles_src,
+        reconstruction_name,
+        resolution=resolution,
+    )
+    empty_plots, _ = _empty_payload()
+    if plots == empty_plots:
+        return None, None
+    def_rot = plots.get("def_rot_histogram") if plots else None
+    if not def_rot or def_rot == [[0]]:
+        return None, None
+    return plots, metadata
+
+
+def backfill_mcore_bild(job_dir, particles_star_path, reconstruction_name):
+    """Generate ChimeraX .bild file from M-core particles STAR for backfill."""
+    import os
+
+    os.chdir(job_dir)
+    from pyp.system import project_params
+
+    parameters = project_params.load_parameters(".")
+    if not parameters or parameters == 0:
+        return False
+
+    particles_src = Path(particles_star_path)
+    if not particles_src.is_file():
+        return False
+
+    return _write_mcore_bild(parameters, particles_src, reconstruction_name) is not None

@@ -179,31 +179,40 @@ def stream_shell_command(command, log=None, observer=lambda line: True):
     os.set_blocking(proc.stderr.fileno(), False)
     os.set_blocking(proc.stdout.fileno(), False)
 
-    def read_pipe(pipe):
+    def _skip_shell_line(line):
+        return (
+            len(line) <= 0
+            or "your model does not fully load the pre-trained weight" in line
+            or line.startswith("\x08")
+            or len(line.rstrip("\n")) <= 0
+            or line.rstrip("\n").isspace()
+            or "[0;92m>" in line
+            or "Fontconfig warning:" in line
+        )
 
+    def _emit_shell_line(line):
+        if _skip_shell_line(line):
+            return True
+        line = line.rstrip("\n")
+        log(line)
+        return observer(line) is not False
+
+    def read_available(pipe):
+        """Read and emit every complete line currently buffered on pipe."""
+        keep_going = True
         while not pipe.closed:
-
-            # read the next line from the pipe, if any
             line = pipe.readline()
-            if len(line) <= 0 or "your model does not fully load the pre-trained weight" in line or line.startswith("\x08") or len(line.rstrip("\n")) <= 0 or line.rstrip("\n").isspace() or "[0;92m>" in line or "Fontconfig warning:" in line:
+            if len(line) <= 0:
                 break
-
-            # the line includes the trailing newline, so strip that off
-            line = line.rstrip('\n')
-
-            log(line)
-
-            # should we stop?
-            if observer(line) is False:
-                return False
-
-        # we read the lines (if any) successfully: keep reading
-        return True
+            if not _emit_shell_line(line):
+                keep_going = False
+                break
+        return keep_going
 
     # read loop: read the stdout,stderr from the process without causing any deadlocks
     while True:
 
-        keep_reading = read_pipe(proc.stderr) and read_pipe(proc.stdout)
+        keep_reading = read_available(proc.stderr) and read_available(proc.stdout)
 
         if proc.stderr.closed or proc.stdout.closed:
             # both pipes closed: nothing left to read
@@ -211,9 +220,10 @@ def stream_shell_command(command, log=None, observer=lambda line: True):
             #       so this block may never actually run?
             break
         elif proc.poll() is not None:
-            # process exited: stop reading
-            # NOTE: we already read the buffers this iteration,
-            #       so breaking the loop now shouldn't drop any lines ... right?
+            # Process exited: drain any remaining buffered output before stopping.
+            # MTools/Warp often print ERROR(S) to stderr after the version banner.
+            read_available(proc.stderr)
+            read_available(proc.stdout)
             break
 
         if not keep_reading:

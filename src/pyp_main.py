@@ -1458,6 +1458,15 @@ def parse_arguments(block):
     if "extract_use_clean" in parameters.keys() and parameters["extract_use_clean"]:
         parameters["extract_cls"] = 1
 
+    if (
+        parameters.get("micromon_block") == "tomo-mcore-refine"
+        and parameters.get("data_parent")
+    ):
+        from pyp.postprocess import warptools
+
+        warptools.symlink_upstream_warp_root_from_parent(parameters)
+        warptools.symlink_upstream_mcore_from_parent(parameters)
+
     return parameters
 
 @timer.Timer(

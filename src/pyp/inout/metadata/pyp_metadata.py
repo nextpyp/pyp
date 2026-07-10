@@ -3001,6 +3001,108 @@ def refinestar2pardata(
     return np.asarray(pardata, dtype=np.float64)
 
 
+def _mcore_warp_particle_table(tables):
+    """Locate M-core Warp particle table; normalize column names to _wrp* form."""
+    marker_cols = ("_wrpCoordinateX1", "wrpCoordinateX1")
+    for table in tables.values():
+        cols = set(table.columns)
+        if not any(marker in cols for marker in marker_cols):
+            continue
+        rename = {
+            col: f"_{col}"
+            for col in table.columns
+            if col.startswith("wrp") and not col.startswith("_")
+        }
+        if rename:
+            table = table.rename(columns=rename)
+        return table
+    return None
+
+
+def mcorestar2pardata(starfile, ctf_starfile=None, tomograms_starfile=None, optics_fallback=None):
+    """Convert M-core Warp-format particles STAR to cistem par array."""
+    tables = parse_star_tables(starfile)
+    warp_df = _mcore_warp_particle_table(tables)
+
+    if warp_df is None:
+        if Relion.PARTICLEDATA in tables:
+            return refinestar2pardata(
+                starfile,
+                ctf_starfile=ctf_starfile,
+                tomograms_starfile=tomograms_starfile,
+                optics_fallback=optics_fallback,
+            )
+        raise ValueError(f"No particle table found in {starfile}")
+
+    ptl_num = warp_df.shape[0]
+    pid = np.arange(1, ptl_num + 1).reshape(-1, 1)
+    angles = warp_df[
+        ["_wrpAnglePsi1", "_wrpAngleTilt1", "_wrpAngleRot1"]
+    ].to_numpy(dtype=float)
+    shifts = np.zeros((ptl_num, 2), dtype=float)
+
+    ctf = None
+    if tomograms_starfile and "_wrpSourceName" in warp_df.columns:
+        film_names = pd.DataFrame(
+            {Relion.TOMONAME: warp_df["_wrpSourceName"].astype(str).values}
+        )
+        ctf = _ctf_from_tomograms_star(tomograms_starfile, film_names)
+    if ctf is None and ctf_starfile:
+        ctf = _ctf_array_from_star(ctf_starfile, ptl_num)
+    if ctf is None:
+        ctf = np.zeros((ptl_num, 4), dtype=float)
+
+    if "_wrpSourceName" in warp_df.columns:
+        film_names = pd.DataFrame(
+            {Relion.TOMONAME: warp_df["_wrpSourceName"].astype(str).values}
+        )
+        newfilm = _film_ids_from_names(film_names, Relion.TOMONAME)
+    else:
+        newfilm = np.zeros((ptl_num, 1), dtype=float)
+
+    stats = np.tile([100, -500, 1, 20], (ptl_num, 1))
+    if ctf_starfile:
+        try:
+            ctf_meta = parse_star_tables(ctf_starfile)[Relion.PARTICLEDATA]
+            stats = _relion_stats_array(ctf_meta.iloc[:ptl_num], ptl_num)
+        except Exception:
+            pass
+
+    if ctf_starfile:
+        optics_data = _optics_array_for_star(
+            ctf_starfile, ptl_num, optics_fallback=optics_fallback
+        )
+    else:
+        optics_data = _optics_array_for_star(
+            starfile, ptl_num, optics_fallback=optics_fallback
+        )
+
+    beam_tilt = np.tile([0, 0], (ptl_num, 1))
+    coords = warp_df[["_wrpCoordinateX1", "_wrpCoordinateY1"]].to_numpy(dtype=float)
+    image_shifts = np.tile([0, 0], (ptl_num, 1))
+    image_id = np.zeros((ptl_num, 1), dtype=float)
+    all_zeros = np.tile([0, 0, 0, 0, 0], (ptl_num, 1))
+
+    return np.asarray(
+        np.hstack(
+            (
+                pid,
+                angles,
+                shifts,
+                ctf,
+                newfilm,
+                stats,
+                optics_data,
+                beam_tilt,
+                image_shifts,
+                coords,
+                image_id,
+                pid,
+                all_zeros,
+            )
+        ),
+        dtype=np.float64,
+    )
 
 
 def Read_MotionCorr(metastar):

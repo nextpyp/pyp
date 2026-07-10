@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import numpy as np
 from pathlib import Path
@@ -10,13 +11,21 @@ from pathlib import Path
 from pyp.inout.image import mrc, img2webp
 from pyp.inout.image.core import get_image_dimensions
 from pyp.inout.metadata.pyp_metadata import LocalMetadata
+from pyp.analysis import plot
 from pyp.refine.frealign import frealign
 from pyp.system.db_comm import save_reconstruction_to_website
 from pyp.system.logging import logger
 from pyp.system import local_run, mpi
 from pyp.system import project_params
-from pyp.system.utils import get_imod_path
+from pyp.system.utils import get_imod_path, get_gpu_ids
 from pyp.utils import symlink_force, symlink_relative
+
+CUDA_CACHE_DISABLE_EXPORT = "export CUDA_CACHE_DISABLE=1; "
+
+
+def _enable_cuda_cache_disable():
+    """Stop the CUDA driver from writing ~/.nv/ComputeCache into the block dir."""
+    os.environ["CUDA_CACHE_DISABLE"] = "1"
 
 def _mtools_cli_number(value):
     """Format numeric MTools CLI values (integers without a trailing '.0')."""
@@ -26,13 +35,83 @@ def _mtools_cli_number(value):
     return str(number)
 
 
+def _mcore_angpix_resample(parameters):
+    """Return angpix resampling target; config default 0 means use scope pixel size."""
+    value = parameters.get("mcore_species_angpix_resample")
+    if value is None or float(value or 0) <= 0:
+        value = parameters.get("scope_pixel", 0.7894)
+    if float(value or 0) <= 0:
+        raise ValueError(
+            "Cannot resolve M-core species angpix resampling: "
+            "set mcore_species_angpix_resample or scope_pixel"
+        )
+    return _mtools_cli_number(value)
+
+
 def get_warptools_path():
     """Expose Warp/M binaries without shadowing Apptainer/NVIDIA CUDA libraries."""
     warptools_path = '/opt/pixi/warp/.pixi/envs/default'
     return (
+        f"{CUDA_CACHE_DISABLE_EXPORT}"
         f"export PATH={warptools_path}/bin:$PATH; "
         f"export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:{warptools_path}/lib; "
     )
+
+
+def _format_warp_gpu_ids(gpu_ids):
+    """Format GPU IDs as a space-separated Warp/M device list argument."""
+    if gpu_ids in (None, "", "none"):
+        return ""
+    if isinstance(gpu_ids, (list, tuple)):
+        return " ".join(str(item).strip() for item in gpu_ids if str(item).strip())
+    if isinstance(gpu_ids, int):
+        return str(gpu_ids)
+    text = str(gpu_ids).strip()
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1]
+    return " ".join(
+        part.strip()
+        for part in text.replace(",", " ").split()
+        if part.strip()
+    )
+
+
+def _warp_device_list_arg(parameters):
+    """Format GPU IDs as a space-separated WarpTools --device_list value."""
+    return _format_warp_gpu_ids(get_gpu_ids(parameters))
+
+
+def _warp_devicelist_arg(parameters):
+    """Format GPU IDs as a space-separated MCore --devicelist value."""
+    configured = parameters.get("mcore_resources_devicelist")
+    if configured not in (None, "", "none"):
+        return _format_warp_gpu_ids(configured)
+    return _warp_device_list_arg(parameters)
+
+
+def _mcore_optional_arg(flag, value):
+    """Return an MCore CLI flag only when value is set."""
+    if value in (None, "", "none"):
+        return ""
+    if isinstance(value, (list, tuple)):
+        value = " ".join(str(item) for item in value if str(item).strip())
+        if not value:
+            return ""
+    return f" --{flag} {value}"
+
+
+def _warptools_output_indicates_cli_failure(output):
+    """Return True when Warp/M printed its banner but never started a subcommand."""
+    if not output:
+        return True
+    if "Running command " in output:
+        return False
+    if (
+        "WarpTools - a collection of tools for EM data pre-processing" in output
+        and "Version 2.0.0" in output
+    ):
+        return True
+    return False
 
 
 def _run_warptools_command(command):
@@ -50,13 +129,23 @@ def _run_warptools_command(command):
         "Aborted (core dumped)",
         "ERROR(S):",
         "Unhandled exception",
+        "must be positive",
     )
-    if proc.returncode != 0 or any(marker in output for marker in crash_markers):
+    if (
+        proc.returncode != 0
+        or any(marker in output for marker in crash_markers)
+        or _warptools_output_indicates_cli_failure(output)
+    ):
         tail = output[-4000:] if output else "(no output)"
+        logger.error(
+            "Warp/M command failed (exit %s). Output tail:\n%s",
+            proc.returncode,
+            tail,
+        )
         raise RuntimeError(
             f"Warp/M command failed (exit {proc.returncode}). Output tail:\n{tail}"
         )
-    return proc
+    return proc, output
 
 def _population_has_species(population_path):
     """Return True when the population XML lists at least one M species."""
@@ -197,6 +286,27 @@ def warptools_noise2map(half1, parameters, tomogram=False):
     return result
 
 
+# All WarpTools assets live under warp/ so block roots stay tidy. Relion STARs
+# use ../warp/warp_tiltseries/... and M settings default to warp/warp_tiltseries.settings.
+# Legacy blocks may still use warpem/ (see WARP_NESTED_NAMES).
+WARP_ROOT = Path("warp")
+WARP_LEGACY_ROOT = Path("warpem")
+WARP_NESTED_NAMES = (WARP_ROOT.name, WARP_LEGACY_ROOT.name)
+WARP_EXPORT_SETTINGS = "warp/warp_tiltseries.settings"
+WARP_FRAMESERIES_SETTINGS = "warp/warp_frameseries.settings"
+WARP_TILTSERIES_DIR = WARP_ROOT / "warp_tiltseries"
+WARP_FRAMESERIES_DIR = WARP_ROOT / "warp_frameseries"
+WARP_TOMOSTAR_DIR = WARP_ROOT / "tomostar"
+WARP_MDOC_DIR = WARP_ROOT / "mdoc"
+WARP_MATCHING_DIR = WARP_TILTSERIES_DIR / "matching"
+WARP_NATIVE_ALIGNMENTS_DIR = WARP_TILTSERIES_DIR / "alignments"
+WARP_PICK_SUFFIX = "native_clean"
+WARP_INPUT_PATTERN = "*_native_clean.star"
+WARP_INTERNAL_PARTICLES_STAR = Path("relion/matching.star")
+WARP_INTERNAL_TOMOGRAMS_STAR = Path("relion/matching_tomograms.star")
+WARP_EXPORT_PERDEVICE = 4
+
+
 def create_settings(parameters, tomo_dimensions=None):
     
     """
@@ -228,14 +338,25 @@ def create_settings(parameters, tomo_dimensions=None):
         extra_options += " --gain_flip_x"
 
     if parameters.get("gain_flipv"):
-        extra_options += " --gain_flip_y"        
+        extra_options += " --gain_flip_y"
 
-    if not parameters.get("gain_rotation") % 2:
+    # pyp gain_rotation is # of 90° turns; odd values swap axes (Warp --gain_transpose).
+    if abs(int(parameters.get("gain_rotation") or 0)) % 2 == 1:
         extra_options += " --gain_transpose"
         
     # create frame series settings file
     primary_gain = project_params.primary_gain_reference(parameters.get("gain_reference")) or ""
-    command = f"{get_warptools_path()}WarpTools create_settings --folder_data {str(Path(project_params.resolve_data_path(parameters.get('data_path'))).parents[0])} --folder_processing warp_frameseries --output warp_frameseries.settings --extension {str(Path(project_params.resolve_data_path(parameters.get('data_path'))).suffix)} --angpix {parameters.get('scope_pixel')} --gain_path {primary_gain} {extra_options} --exposure {parameters.get('scope_dose_rate')}"
+    WARP_ROOT.mkdir(parents=True, exist_ok=True)
+    command = (
+        f"{get_warptools_path()}WarpTools create_settings "
+        f"--folder_data {str(Path(project_params.resolve_data_path(parameters.get('data_path'))).parents[0])} "
+        f"--folder_processing warp_frameseries "
+        f"--output {WARP_FRAMESERIES_SETTINGS} "
+        f"--extension {str(Path(project_params.resolve_data_path(parameters.get('data_path'))).suffix)} "
+        f"--angpix {parameters.get('scope_pixel')} "
+        f"--gain_path {primary_gain} {extra_options} "
+        f"--exposure {parameters.get('scope_dose_rate')}"
+    )
     local_run.stream_shell_command(command)
     
     # create tilt series settings file
@@ -244,7 +365,17 @@ def create_settings(parameters, tomo_dimensions=None):
         or parameters.get("mcore_warp_tomo_dimensions")
         or "4400x6000x1000"
     )
-    command = f"{get_warptools_path()}WarpTools create_settings --output warp_tiltseries.settings --folder_processing warp_tiltseries --folder_data tomostar --extension '*.tomostar' --angpix {parameters.get('scope_pixel')} --gain_path {primary_gain} {extra_options} --exposure {parameters.get('scope_dose_rate')} --tomo_dimensions {dims}"
+    command = (
+        f"{get_warptools_path()}WarpTools create_settings "
+        f"--output {WARP_EXPORT_SETTINGS} "
+        f"--folder_processing warp_tiltseries "
+        f"--folder_data tomostar "
+        f"--extension '*.tomostar' "
+        f"--angpix {parameters.get('scope_pixel')} "
+        f"--gain_path {primary_gain} {extra_options} "
+        f"--exposure {parameters.get('scope_dose_rate')} "
+        f"--tomo_dimensions {dims}"
+    )
     local_run.stream_shell_command(command)
 
 def fs_motion_and_ctf(parameters):
@@ -291,7 +422,8 @@ def fs_motion_and_ctf(parameters):
     """
 
     # Frame Series Motion and CTF Estimation
-    command = f"{get_warptools_path()}WarpTools fs_motion_and_ctf --settings warp_frameseries.settings --m_grid 1x1x3 --c_grid 2x2x1 --c_range_max 7 --c_defocus_max 8 --c_use_sum --out_averages --out_average_halves"
+    command = f"{get_warptools_path()}WarpTools fs_motion_and_ctf --settings {WARP_FRAMESERIES_SETTINGS} --m_grid 1x1x3 --c_grid 2x2x1 --c_range_max 7 --c_defocus_max 8 --c_use_sum --out_averages --out_average_halves"
+    command += f" --device_list {_warp_device_list_arg(parameters)}"
     local_run.stream_shell_command(command)
     
 def ts_import(parameters):
@@ -318,7 +450,15 @@ def ts_import(parameters):
     --strict             Ensures that progress report formatting stays the same across all tools.
     """
 
-    command = f"{get_warptools_path()}WarpTools ts_import --mdocs mdoc --frameseries warp_frameseries --tilt_exposure {parameters.get('scope_dose_rate')} --min_intensity 0.3 --dont_invert --output tomostar"
+    mdoc_dir = WARP_MDOC_DIR if WARP_MDOC_DIR.is_dir() else Path("mdoc")
+    command = (
+        f"{get_warptools_path()}WarpTools ts_import "
+        f"--mdocs {mdoc_dir} "
+        f"--frameseries {WARP_FRAMESERIES_DIR} "
+        f"--tilt_exposure {parameters.get('scope_dose_rate')} "
+        f"--min_intensity 0.3 --dont_invert "
+        f"--output {WARP_TOMOSTAR_DIR}"
+    )
     local_run.stream_shell_command(command)
 
 
@@ -358,10 +498,11 @@ def ts_etomo_patches(parameters):
     # produce single patch size (in A)
     patch_size_in_A = ( parameters.get('tomo_ali_patches_size_x') + parameters.get('tomo_ali_patches_size_y') ) / 2.0 / parameters.get('scope_pixel_size')
     
-    command = f"{get_warptools_path()}WarpTools ts_etomo_patches --settings warp_tiltseries.settings --angpix {binned_pixel_size} --patch_size {patch_size_in_A} --initial_axis {parameters.get('scope_tilt_axis')}"
+    command = f"{get_warptools_path()}WarpTools ts_etomo_patches --settings {WARP_EXPORT_SETTINGS} --angpix {binned_pixel_size} --patch_size {patch_size_in_A} --initial_axis {parameters.get('scope_tilt_axis')}"
+    command += f" --device_list {_warp_device_list_arg(parameters)}"
     local_run.stream_shell_command(command)
     
-def ts_defocus_hand(parameters):
+def ts_defocus_hand(parameters, mode="check"):
     
     """
     WarpTools - a collection of tools for EM data pre-processing
@@ -383,8 +524,35 @@ def ts_defocus_hand(parameters):
     --input_norawdata         Ignore the existence of raw data and look for XML metadata in the processing directory instead.
     --strict                  Ensures that progress report formatting stays the same across all tools.
     """
-    command = f"{get_warptools_path()}WarpTools ts_defocus_hand --settings warp_tiltseries.settings --check"
-    local_run.stream_shell_command(command)
+    mode_flags = {
+        "check": "--check",
+        "set_auto": "--set_auto",
+        "set_flip": "--set_flip",
+        "set_noflip": "--set_noflip",
+        "set_switch": "--set_switch",
+    }
+    flag = mode_flags.get(mode)
+    if flag is None:
+        raise ValueError(f"Unsupported ts_defocus_hand mode: {mode}")
+    settings = WARP_EXPORT_SETTINGS if Path(WARP_EXPORT_SETTINGS).is_file() else str(WARP_ROOT / "warp_tiltseries.settings")
+    command = (
+        f"{get_warptools_path()}WarpTools ts_defocus_hand "
+        f"--settings {settings} {flag}"
+    )
+    logger.info("Warp ts_defocus_hand (%s): %s", mode, command)
+    _run_warptools_command(command)
+
+
+def _maybe_set_warp_defocus_hand_for_export(parameters):
+    """When extract_ctf_handedness is enabled, flip Warp defocus handedness before export."""
+    if not parameters.get("extract_ctf_handedness"):
+        return
+    settings = Path(WARP_EXPORT_SETTINGS)
+    if not settings.is_file():
+        raise FileNotFoundError(
+            f"Cannot set Warp defocus handedness: missing {settings}"
+        )
+    ts_defocus_hand(parameters, mode="set_flip")
 
 def ts_ctf(parameters):
     
@@ -419,7 +587,9 @@ def ts_ctf(parameters):
     ----------------------------------------------------------------------Advanced remote work distribution----------------------------------------------------------------------
     --workers                 List of remote workers to be used instead of locally spawned processes. Formatted as hostname:port, separated by spaces
     """
-    command = f"{get_warptools_path()}WarpTools ts_ctf --settings warp_tiltseries.settings --range_high {parameters.get('ctf_max_res')} --defocus_max {parameters.get('ctf_max_def')/10000}"
+    command = f"{get_warptools_path()}WarpTools ts_ctf --settings {WARP_EXPORT_SETTINGS} --range_high {parameters.get('ctf_max_res')} --defocus_max {parameters.get('ctf_max_def')/10000}"
+    command += f" --device_list {_warp_device_list_arg(parameters)}"
+
     local_run.stream_shell_command(command)
     
 def ts_reconstruct(parameters):
@@ -458,7 +628,8 @@ def ts_reconstruct(parameters):
     --workers                 List of remote workers to be used instead of locally spawned processes. Formatted as hostname:port, separated by spaces
     """
     
-    command = f"{get_warptools_path()}WarpTools ts_reconstruct --settings warp_tiltseries.settings --angpix 10"
+    command = f"{get_warptools_path()}WarpTools ts_reconstruct --settings {WARP_EXPORT_SETTINGS} --angpix 10"
+    command += f" --device_list {_warp_device_list_arg(parameters)}"
     local_run.stream_shell_command(command)
 
 # optional
@@ -483,7 +654,7 @@ def ts_import_alignments(parameters):
     --strict                  Ensures that progress report formatting stays the same across all tools.
     """
     
-    command = f"{get_warptools_path()}WarpTools ts_import_alignments --settings warp_tiltseries.settings --alignments warp_tiltseries/tiltstack/TS_1 --alignment_angpix {parameters.get('tomo_ali_binning')}"
+    command = f"{get_warptools_path()}WarpTools ts_import_alignments --settings {WARP_EXPORT_SETTINGS} --alignments {WARP_TILTSERIES_DIR}/tiltstack/TS_1 --alignment_angpix {parameters.get('tomo_ali_binning')}"
     local_run.stream_shell_command(command)
 
 
@@ -533,7 +704,8 @@ def ts_template_match(parameters):
     --workers                 List of remote workers to be used instead of locally spawned processes. Formatted as hostname:port, separated by spaces
     """
     
-    command = f"{get_warptools_path()}WarpTools ts_template_match --settings warp_tiltseries.settings --tomo_angpix 10 --subdivisions 3 --template_emdb 15854 --template_diameter 130 --symmetry O --whiten --check_hand 2"
+    command = f"{get_warptools_path()}WarpTools ts_template_match --settings {WARP_EXPORT_SETTINGS} --tomo_angpix 10 --subdivisions 3 --template_emdb 15854 --template_diameter 130 --symmetry O --whiten --check_hand 2"
+    command += f" --device_list {_warp_device_list_arg(parameters)}"
     local_run.stream_shell_command(command)
 
 def threshold_picks(parameters):
@@ -561,8 +733,700 @@ def threshold_picks(parameters):
     --strict                  Ensures that progress report formatting stays the same across all tools.
     """
     
-    command = f"{get_warptools_path()}WarpTools threshold_picks --settings warp_tiltseries.settings --in_suffix 15854 --out_suffix clean --minimum 3"
+    command = f"{get_warptools_path()}WarpTools threshold_picks --settings {WARP_EXPORT_SETTINGS} --in_suffix 15854 --out_suffix clean --minimum 3"
     local_run.stream_shell_command(command)
+
+def _load_native_pick_rows(parameters, micrograph):
+    """Load selected native particle coordinates for one tilt series.
+
+    Coordinates are absolute voxels in the native tomogram (not normalized).
+    Corner-based boxes (Xsize/Ysize/Zsize) are converted to centers.
+    """
+    pkl_path = Path(f"pkl/{micrograph}.pkl")
+    if not pkl_path.exists():
+        found = project_params.find_in_data_ancestors(
+            parameters.get("data_parent"), "pkl", f"{micrograph}.pkl"
+        )
+        if found:
+            pkl_path = Path(found)
+    if not pkl_path.exists():
+        return []
+
+    meta = LocalMetadata(str(pkl_path), is_spr=False)
+    if "box" not in meta.data:
+        meta.loadFiles(write=False)
+    if "box" not in meta.data:
+        return []
+
+    box = meta.data["box"]
+    selected = box
+    if "inside" in box.columns:
+        selected = selected[selected["inside"] >= 1]
+    if "selection" in box.columns:
+        selected = selected[selected["selection"] >= 0]
+    if selected.empty:
+        return []
+
+    rows = []
+    for _, row in selected.iterrows():
+        # Prefer corner+size -> center when present; otherwise treat x/y/z as centers.
+        if "Xsize" in selected.columns:
+            cx = float(row["x"]) + float(row["Xsize"]) / 2
+            cy = float(row["y"]) + float(row["Ysize"]) / 2
+            cz = float(row.get("z", 0)) + float(row.get("Zsize", 0)) / 2
+        else:
+            cx = float(row["x"])
+            cy = float(row["y"])
+            cz = float(row.get("z", 0))
+        score = row.get("score", row.get("ccc", 1.0))
+        rows.append(
+            {
+                "x": cx,
+                "y": cy,
+                "z": cz,
+                "rot": 0.0,
+                "tilt": 90.0,
+                "psi": 0.0,
+                "score": float(score) if score is not None else 1.0,
+            }
+        )
+    return rows
+
+
+def _write_warp_matching_star(path, coords, tomostar_name):
+    """Write a Warp template-matching-style STAR file for ts_export_particles."""
+    lines = [
+        "",
+        "data_",
+        "",
+        "loop_",
+        "_rlnCoordinateX #1",
+        "_rlnCoordinateY #2",
+        "_rlnCoordinateZ #3",
+        "_rlnAngleRot #4",
+        "_rlnAngleTilt #5",
+        "_rlnAnglePsi #6",
+        "_rlnMicrographName #7",
+        "_rlnAutopickFigureOfMerit #8",
+    ]
+    for coord in coords:
+        lines.append(
+            f"  {coord['x']:.8g}  {coord['y']:.8g}  {coord['z']:.8g}  "
+            f"{coord['rot']:.8g}  {coord['tilt']:.8g}  {coord['psi']:.8g}  "
+            f"{tomostar_name}  {coord['score']:.8g}"
+        )
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def extract_particle_export_method(parameters):
+    """Return particle export method from extract tab (with legacy warp_export fallback)."""
+    return parameters.get(
+        "extract_particle_export",
+        parameters.get("warp_export_particle_export", "native"),
+    )
+
+def save_native_relion_stacks(parameters):
+    """Whether CSP should write particle stacks under relion/.
+
+    When Warp export is selected, Relion stacks and STAR files come from
+    ts_export_particles instead; native CSP reconstruction still runs.
+    """
+    if extract_particle_export_method(parameters) == "warp":
+        return False
+    return bool(parameters.get("extract_stacks"))
+
+
+def export_native_relion_metadata(parameters):
+    """Whether CSP should export native Relion STAR metadata after reconstruction."""
+    if extract_particle_export_method(parameters) == "warp":
+        return False
+    return bool(parameters.get("reconstruct_export_enable"))
+
+
+
+
+def _warp_export_diameter(parameters):
+    """Particle diameter (Å) from particle radius."""
+    particle_rad = parameters.get("particle_rad")
+    if not particle_rad:
+        raise ValueError(
+            "Particle radius (particle_rad) is required for Warp particle export"
+        )
+    return 2 * float(particle_rad)
+
+
+def _warp_export_output_angpix(parameters):
+    """Export pixel size (Å) for Warp ts_export_particles.
+
+    Matches the Warp/M tutorial convention: ~2 × diameter / box (e.g. 130 Å / 64 px → 4 Å/px).
+    """
+    box = parameters.get("extract_box")
+    diameter = _warp_export_diameter(parameters)
+    if not box:
+        raise ValueError("Box size (extract_box) is required for Warp particle export")
+    return 2 * float(diameter) / float(box)
+
+
+def _replace_export_path(src, dst):
+    dst = Path(dst)
+    src = Path(src)
+    if not src.is_file():
+        raise FileNotFoundError(f"Expected Warp export file missing: {src}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        dst.unlink()
+    src.rename(dst)
+    return dst
+
+
+def _rewrite_relion_star_warp_paths(star_path):
+    """Point Relion ImageNames at warp/warp_tiltseries when stacks live there.
+
+    Warp ``--relative_output_paths`` may emit legacy ``../warp_tiltseries/...``
+    even when ProcessingFolder is nested under ``warp/``. Rewrite to the nested
+    form when that tree exists (and leave legacy flat paths alone otherwise).
+    """
+    star_path = Path(star_path)
+    if not star_path.is_file():
+        return
+    nested = WARP_TILTSERIES_DIR / "particleseries"
+    if not nested.exists():
+        return
+    content = star_path.read_text(encoding="utf-8")
+    updated = content.replace(
+        "../warp_tiltseries/",
+        f"../{WARP_ROOT.name}/warp_tiltseries/",
+    )
+    # Also migrate previous nested name (warpem/) to warp/
+    updated = updated.replace(
+        "../warpem/warp_tiltseries/",
+        f"../{WARP_ROOT.name}/warp_tiltseries/",
+    )
+    if updated == content:
+        return
+    updated = updated.replace(
+        f"../{WARP_ROOT.name}/{WARP_ROOT.name}/warp_tiltseries/",
+        f"../{WARP_ROOT.name}/warp_tiltseries/",
+    )
+    star_path.write_text(updated, encoding="utf-8")
+    logger.info(
+        "Rewrote Warp particle paths in %s to use %s/warp_tiltseries/",
+        star_path,
+        WARP_ROOT.name,
+    )
+
+
+def _finalize_warp_export_native_outputs(parameters):
+    """Rename Warp export STAR files to match native meta2Star layout."""
+    data_set = parameters["data_set"]
+    relion_dir = Path("relion")
+    stacks_dir = relion_dir / "stacks"
+    stacks_dir.mkdir(parents=True, exist_ok=True)
+
+    particles_native = relion_dir / f"{data_set}_particles.star"
+    tomograms_native = relion_dir / f"{data_set}_tomograms.star"
+    optimisation_set = relion_dir / "matching_optimisation_set.star"
+
+    _replace_export_path(WARP_INTERNAL_PARTICLES_STAR, particles_native)
+
+    if WARP_INTERNAL_TOMOGRAMS_STAR.is_file():
+        _replace_export_path(WARP_INTERNAL_TOMOGRAMS_STAR, tomograms_native)
+    elif not tomograms_native.is_file():
+        raise FileNotFoundError(
+            "Warp ts_export_particles did not create relion/matching_tomograms.star"
+        )
+
+    _rewrite_relion_star_warp_paths(particles_native)
+    _rewrite_relion_star_warp_paths(tomograms_native)
+
+    optimisation_set.write_text(
+        "data_\n\n"
+        f"_rlnTomoParticlesFile   {data_set}_particles.star\n"
+        f"_rlnTomoTomogramsFile   {data_set}_tomograms.star\n",
+        encoding="utf-8",
+    )
+
+    logger.info(
+        "Warp export aligned to native Relion layout: %s, %s, %s",
+        particles_native,
+        tomograms_native,
+        optimisation_set,
+    )
+
+
+def write_native_picks_to_warp_matching(parameters):
+    """Convert native pkl/box coordinates into Warp matching STAR files."""
+    imagelist = _read_native_imagelist(parameters)
+    if not imagelist:
+        raise FileNotFoundError(
+            "Cannot find tilt-series imagelist for native Warp particle export"
+        )
+
+    matching_dir = WARP_MATCHING_DIR
+    matching_dir.mkdir(parents=True, exist_ok=True)
+
+    suffix = WARP_PICK_SUFFIX
+    particle_count = 0
+    for micrograph in imagelist:
+        coords = _load_native_pick_rows(parameters, micrograph)
+        if not coords:
+            logger.warning("No native picks for %s; skipping", micrograph)
+            continue
+
+        star_path = matching_dir / f"{micrograph}_{suffix}.star"
+        _write_warp_matching_star(star_path, coords, f"{micrograph}.tomostar")
+        particle_count += len(coords)
+
+    if particle_count == 0:
+        raise FileNotFoundError(
+            "No native particle coordinates found for Warp ts_export_particles"
+        )
+
+    logger.info(
+        "Wrote %d native particles across %s for Warp export",
+        particle_count,
+        matching_dir,
+    )
+    return particle_count
+
+
+def _native_alignment_angpix(parameters):
+    """Pixel size (Å) of the binned images used for native tilt-series alignment."""
+    scope = parameters.get("scope_pixel_size") or parameters.get("scope_pixel")
+    if not scope:
+        raise ValueError("scope_pixel is required for Warp particle export")
+    if parameters.get("tomo_ali_binning"):
+        binning = float(parameters["tomo_ali_binning"])
+    else:
+        binning = float(parameters.get("tomo_rec_binning", 1))
+    return float(scope) * binning
+
+
+def _native_pick_coords_angpix(parameters):
+    """Pixel size (Å) of native particle coordinates exported to Warp matching STARs.
+
+    nextpyp box/spk picks live in the reconstructed tomogram frame
+    (``tomo_rec_binning``), not the unbinned / alignment pixel size.
+    """
+    scope = parameters.get("scope_pixel_size") or parameters.get("scope_pixel")
+    if not scope:
+        raise ValueError("scope_pixel is required for Warp particle export")
+
+    binning = parameters.get("tomo_rec_binning")
+    if not binning:
+        for root in project_params.iter_data_ancestor_roots(
+            parameters.get("data_parent") or ""
+        ):
+            if not root:
+                continue
+            parent = project_params.load_parameters(root)
+            if not parent or parent == 0:
+                continue
+            if parent.get("tomo_rec_binning"):
+                binning = parent["tomo_rec_binning"]
+                break
+    binning = float(binning or 1)
+    if binning <= 0:
+        binning = 1.0
+    return float(scope) * binning
+
+
+def _resolve_native_pkl_path(parameters, micrograph):
+    pkl_path = Path(f"pkl/{micrograph}.pkl")
+    if not pkl_path.exists():
+        found = project_params.find_in_data_ancestors(
+            parameters.get("data_parent"), "pkl", f"{micrograph}.pkl"
+        )
+        if found:
+            pkl_path = Path(found)
+    return pkl_path if pkl_path.is_file() else None
+
+
+def _find_native_sidecar_file(parameters, micrograph, suffix, subdirs=("ali", "mrc")):
+    for subdir in subdirs:
+        found = project_params.find_in_data_ancestors(
+            parameters.get("data_parent"), subdir, f"{micrograph}.{suffix}"
+        )
+        if found:
+            return Path(found)
+    local = Path(f"{micrograph}.{suffix}")
+    return local if local.is_file() else None
+
+
+def _load_native_tilt_series_metadata(parameters, micrograph):
+    """Load native alignment/CTF metadata for one tilt series."""
+    pkl_path = _resolve_native_pkl_path(parameters, micrograph)
+    if pkl_path is None:
+        raise FileNotFoundError(
+            f"Cannot find pickle metadata for native Warp export: {micrograph}"
+        )
+
+    meta = LocalMetadata(str(pkl_path), is_spr=False)
+    if "ali" not in meta.data:
+        xf_path = _find_native_sidecar_file(parameters, micrograph, "xf")
+        if xf_path is None:
+            raise FileNotFoundError(
+                f"Cannot find IMOD alignment transforms for {micrograph} "
+                "(expected ali/{name}.xf or metadata in pkl)"
+            )
+        ali = np.loadtxt(xf_path, ndmin=2, dtype=float)
+        meta.data["ali"] = ali
+
+    if "tlt" not in meta.data:
+        tlt_path = _find_native_sidecar_file(parameters, micrograph, "tlt")
+        if tlt_path is None:
+            raise FileNotFoundError(
+                f"Cannot find tilt angles for {micrograph} "
+                "(expected ali/{name}.tlt or metadata in pkl)"
+            )
+        tlt = np.loadtxt(tlt_path, ndmin=1, dtype=float)
+        meta.data["tlt"] = tlt.reshape(-1, 1)
+
+    if "ctf" not in meta.data:
+        def_path = _find_native_sidecar_file(parameters, micrograph, "def")
+        if def_path is not None:
+            meta.data["ctf"] = np.loadtxt(def_path, ndmin=2, dtype=float)
+
+    return meta
+
+
+def _write_imod_alignment_files(xf_path, tlt_path, ali, tlt):
+    ali = np.asarray(ali, dtype=float)
+    tlt = np.asarray(tlt, dtype=float).reshape(-1)
+    if ali.ndim == 1:
+        ali = ali.reshape(1, -1)
+    if ali.shape[0] != tlt.shape[0]:
+        count = min(ali.shape[0], tlt.shape[0])
+        ali = ali[:count]
+        tlt = tlt[:count]
+
+    if ali.shape[1] >= 6:
+        xf = ali[:, :6]
+    else:
+        raise ValueError(f"Expected 6 IMOD transform columns, got shape {ali.shape}")
+
+    xf_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savetxt(xf_path, xf, fmt="%13.7f")
+    np.savetxt(tlt_path, tlt, fmt="%13.7f")
+
+
+def _stage_native_imod_alignments(parameters):
+    """Write native IMOD .xf/.tlt files for Warp ts_import_alignments."""
+    imagelist = _read_native_imagelist(parameters)
+    if not imagelist:
+        raise FileNotFoundError(
+            "Cannot find tilt-series imagelist for native Warp alignment import"
+        )
+
+    WARP_NATIVE_ALIGNMENTS_DIR.mkdir(parents=True, exist_ok=True)
+    for micrograph in imagelist:
+        meta = _load_native_tilt_series_metadata(parameters, micrograph)
+        ali = meta.data["ali"]
+        tlt = meta.data["tlt"]
+        if hasattr(ali, "columns"):
+            ali_cols = ["m00", "m01", "m02", "m03", "dx", "dy"]
+            if all(col in ali.columns for col in ali_cols):
+                ali = ali[ali_cols].to_numpy()
+            else:
+                ali = ali.to_numpy()
+        elif hasattr(ali, "to_numpy"):
+            ali = ali.to_numpy()
+        if hasattr(tlt, "columns") and "tilt_angle" in tlt.columns:
+            tlt = tlt["tilt_angle"].to_numpy()
+        elif hasattr(tlt, "to_numpy"):
+            tlt = tlt.to_numpy()
+        if hasattr(tlt, "shape") and len(tlt.shape) == 2 and tlt.shape[1] == 1:
+            tlt = tlt[:, 0]
+
+        series_dir = WARP_NATIVE_ALIGNMENTS_DIR / micrograph
+        _write_imod_alignment_files(
+            series_dir / f"{micrograph}.xf",
+            series_dir / f"{micrograph}.tlt",
+            ali,
+            tlt,
+        )
+
+    logger.info(
+        "Staged native IMOD alignments for %d tilt series under %s",
+        len(imagelist),
+        WARP_NATIVE_ALIGNMENTS_DIR,
+    )
+
+
+def _import_native_alignments_to_warp(parameters):
+    """Import native IMOD alignments into Warp tilt-series metadata."""
+    angpix = _native_alignment_angpix(parameters)
+    # Do not pass --input_norawdata: Warp then enumerates warp_tiltseries/*.xml and
+    # constructs Movie items, causing InvalidCastException in ts_import_alignments.
+    _run_warptools_command(
+        f"{get_warptools_path()}WarpTools ts_import_alignments"
+        f" --settings {WARP_EXPORT_SETTINGS}"
+        f" --alignments {WARP_NATIVE_ALIGNMENTS_DIR}"
+        f" --alignment_angpix {angpix}"
+    )
+
+
+def _inject_native_ctf_into_warp_xml(parameters, micrograph, ctf_values):
+    """Write per-tilt native CTF estimates into a Warp tilt-series XML file."""
+    import xml.etree.ElementTree as ET
+
+    xml_path = WARP_TILTSERIES_DIR / f"{micrograph}.xml"
+    if not xml_path.is_file():
+        raise FileNotFoundError(
+            f"Warp tilt-series XML missing after alignment import: {xml_path}"
+        )
+
+    ctf_values = np.asarray(ctf_values, dtype=float)
+    if ctf_values.ndim != 2 or ctf_values.shape[1] < 3:
+        raise ValueError(f"Unexpected native CTF shape for {micrograph}: {ctf_values.shape}")
+
+    tree = ET.parse(xml_path)
+    root = tree.getroot()
+
+    for tag in ("GridCTF", "GridCTFDefocusDelta", "GridCTFDefocusAngle", "GridCTFPhase"):
+        existing = root.find(tag)
+        if existing is not None:
+            root.remove(existing)
+
+    depth = int(ctf_values.shape[0])
+    grid = ET.SubElement(
+        root,
+        "GridCTF",
+        {
+            "Width": "1",
+            "Height": "1",
+            "Depth": str(depth),
+            "MarginX": "0",
+            "MarginY": "0",
+            "MarginZ": "0",
+        },
+    )
+    grid_delta = ET.SubElement(
+        root,
+        "GridCTFDefocusDelta",
+        {
+            "Width": "1",
+            "Height": "1",
+            "Depth": str(depth),
+            "MarginX": "0",
+            "MarginY": "0",
+            "MarginZ": "0",
+        },
+    )
+    grid_angle = ET.SubElement(
+        root,
+        "GridCTFDefocusAngle",
+        {
+            "Width": "1",
+            "Height": "1",
+            "Depth": str(depth),
+            "MarginX": "0",
+            "MarginY": "0",
+            "MarginZ": "0",
+        },
+    )
+    ET.SubElement(
+        root,
+        "GridCTFPhase",
+        {
+            "Width": "1",
+            "Height": "1",
+            "Depth": str(depth),
+            "MarginX": "0",
+            "MarginY": "0",
+            "MarginZ": "0",
+        },
+    )
+
+    for index, row in enumerate(ctf_values):
+        df1, df2, ast = float(row[0]), float(row[1]), float(row[2])
+        mean_defocus_a = 0.5 * (df1 + df2)
+        delta_a = 0.5 * abs(df1 - df2)
+        ET.SubElement(
+            grid,
+            "Node",
+            {
+                "X": "0",
+                "Y": "0",
+                "Z": str(index),
+                "Value": f"{mean_defocus_a / 10000.0:.7g}",
+            },
+        )
+        ET.SubElement(
+            grid_delta,
+            "Node",
+            {
+                "X": "0",
+                "Y": "0",
+                "Z": str(index),
+                "Value": f"{delta_a / 10000.0:.7g}",
+            },
+        )
+        ET.SubElement(
+            grid_angle,
+            "Node",
+            {
+                "X": "0",
+                "Y": "0",
+                "Z": str(index),
+                "Value": f"{ast:.7g}",
+            },
+        )
+
+    ctf_block = root.find("CTF")
+    if ctf_block is None:
+        ctf_block = ET.SubElement(root, "CTF")
+    for name in list(ctf_block.findall("Param")):
+        ctf_block.remove(name)
+    mean_row = ctf_values[len(ctf_values) // 2]
+    mean_defocus_a = 0.5 * (float(mean_row[0]) + float(mean_row[1]))
+    delta_a = 0.5 * abs(float(mean_row[0]) - float(mean_row[1]))
+    ET.SubElement(
+        ctf_block,
+        "Param",
+        {"Name": "Defocus", "Value": f"{mean_defocus_a / 10000.0:.7g}"},
+    )
+    ET.SubElement(
+        ctf_block,
+        "Param",
+        {"Name": "DefocusDelta", "Value": f"{delta_a / 10000.0:.7g}"},
+    )
+    ET.SubElement(
+        ctf_block,
+        "Param",
+        {"Name": "DefocusAngle", "Value": f"{float(mean_row[2]):.7g}"},
+    )
+    ET.SubElement(ctf_block, "Param", {"Name": "PhaseShift", "Value": "0"})
+
+    options = root.find("OptionsCTF")
+    if options is None:
+        options = ET.SubElement(root, "OptionsCTF")
+    for name in list(options.findall("Param")):
+        options.remove(name)
+    ET.SubElement(options, "Param", {"Name": "DoPhase", "Value": "False"})
+    ET.SubElement(
+        options,
+        "Param",
+        {"Name": "Voltage",
+         "Value": str(parameters.get("scope_voltage", 300))},
+    )
+    ET.SubElement(
+        options,
+        "Param",
+        {"Name": "Cs", "Value": str(parameters.get("scope_cs", 2.7))},
+    )
+    ET.SubElement(
+        options,
+        "Param",
+        {"Name": "Amplitude",
+         "Value": str(parameters.get("scope_amplitude_contrast", 0.07))},
+    )
+
+    resolution = parameters.get("ctf_max_res", 7)
+    root.set("CTFResolutionEstimate", str(resolution))
+    tree.write(xml_path, encoding="utf-8", xml_declaration=True)
+
+
+def _inject_native_ctf_for_warp_export(parameters):
+    """Convert native per-tilt CTF metadata into Warp XML (handoff 1 in MASTER_PLAN)."""
+    imagelist = _read_native_imagelist(parameters)
+    for micrograph in imagelist:
+        meta = _load_native_tilt_series_metadata(parameters, micrograph)
+        if "ctf" not in meta.data:
+            raise FileNotFoundError(
+                f"Cannot find native CTF metadata for {micrograph} "
+                "(expected ctf in pkl or mrc/{name}.def from preprocess)"
+            )
+        ctf = meta.data["ctf"]
+        if hasattr(ctf, "to_numpy"):
+            ctf = ctf.to_numpy()
+        if ctf.ndim == 2 and ctf.shape[1] >= 4:
+            ctf_values = ctf[:, 1:4]
+        elif ctf.ndim == 2 and ctf.shape[1] >= 3:
+            ctf_values = ctf[:, :3]
+        else:
+            raise ValueError(f"Unexpected native CTF shape for {micrograph}: {ctf.shape}")
+        _inject_native_ctf_into_warp_xml(parameters, micrograph, ctf_values)
+
+    logger.info("Injected native CTF metadata into Warp XML for %d tilt series", len(imagelist))
+
+
+def _prepare_native_warp_tiltseries_for_export(parameters):
+    """Convert native alignment/CTF metadata to Warp format without rerunning etomo/CTF."""
+    _ensure_native_warp_tiltseries_xml(parameters)
+    _stage_native_imod_alignments(parameters)
+    _import_native_alignments_to_warp(parameters)
+    _inject_native_ctf_for_warp_export(parameters)
+
+
+def prepare_warp_export_particles(parameters):
+    """Stage Warp assets and matching STAR inputs before ts_export_particles."""
+    settings_path = Path(WARP_EXPORT_SETTINGS)
+
+    preprocess_root = _find_native_preprocess_root(parameters)
+    if preprocess_root is not None:
+        _merge_preprocess_parameters(parameters, preprocess_root)
+
+    if not settings_path.exists() or not WARP_TOMOSTAR_DIR.is_dir():
+        if generate_native_warp_assets(parameters) is None:
+            raise FileNotFoundError(
+                "Cannot generate Warp tilt-series assets from native preprocess"
+            )
+    _prepare_native_warp_tiltseries_for_export(parameters)
+    _maybe_set_warp_defocus_hand_for_export(parameters)
+    write_native_picks_to_warp_matching(parameters)
+
+    if not list(WARP_MATCHING_DIR.glob(WARP_INPUT_PATTERN)):
+        raise FileNotFoundError(
+            f"No matching STAR files in {WARP_MATCHING_DIR} matching {WARP_INPUT_PATTERN}"
+        )
+
+    return parameters
+
+
+def export_particles_relion(parameters):
+    """Export particles to Relion STAR via Warp ts_export_particles."""
+    _enable_cuda_cache_disable()
+    prepare_warp_export_particles(parameters)
+    ts_export_particles(parameters)
+    _finalize_warp_export_native_outputs(parameters)
+
+    data_set = parameters["data_set"]
+    for rel_path in (
+        f"relion/{data_set}_particles.star",
+        f"relion/{data_set}_tomograms.star",
+        "relion/matching_optimisation_set.star",
+    ):
+        if not Path(rel_path).exists():
+            raise FileNotFoundError(
+                f"Warp particle export did not create required file: {rel_path}"
+            )
+
+    logger.info("Warp particle export complete (native Relion layout)")
+
+
+def _resolve_warp_export_particles_star(expected_path):
+    """Return the particles STAR path, checking common Warp output locations."""
+    expected_path = Path(expected_path)
+    if expected_path.is_file():
+        return expected_path
+
+    candidates = [
+        Path("matching.star"),
+        Path("relion") / "matching.star",
+        WARP_MATCHING_DIR / "relion" / "matching.star",
+        WARP_MATCHING_DIR.parent / "relion" / "matching.star",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            expected_path.parent.mkdir(parents=True, exist_ok=True)
+            if expected_path.exists():
+                expected_path.unlink()
+            candidate.rename(expected_path)
+            logger.info("Found Warp export STAR at %s; moved to %s", candidate, expected_path)
+            return expected_path
+    return None
+
 
 def ts_export_particles(parameters):
     
@@ -607,8 +1471,49 @@ def ts_export_particles(parameters):
     --workers                  List of remote workers to be used instead of locally spawned processes. Formatted as hostname:port, separated by spaces
     """
     
-    command = f"{get_warptools_path()}WarpTools ts_export_particles --settings warp_tiltseries.settings --input_directory warp_tiltseries/matching --input_pattern '*15854_clean.star' --normalized_coords --output_star relion/matching.star --output_angpix 4 --box 64 --diameter 130 --relative_output_paths --2d"
-    local_run.stream_shell_command(command)
+    settings = WARP_EXPORT_SETTINGS
+    input_dir = WARP_MATCHING_DIR
+    input_pattern = WARP_INPUT_PATTERN
+    output_star = WARP_INTERNAL_PARTICLES_STAR
+    output_angpix = _warp_export_output_angpix(parameters)
+    coords_angpix = _native_pick_coords_angpix(parameters)
+    box = int(parameters.get("extract_box") or 64)
+    diameter = _warp_export_diameter(parameters)
+    perdevice = WARP_EXPORT_PERDEVICE
+
+    os.makedirs("relion", exist_ok=True)
+    diameter_int = int(round(float(diameter)))
+
+    command = (
+        f"{get_warptools_path()}WarpTools ts_export_particles"
+        f" --settings {settings}"
+        f" --input_directory {input_dir}"
+        f" --input_pattern {shlex.quote(input_pattern)}"
+        f" --2d"
+        f" --coords_angpix {float(coords_angpix)}"
+        f" --output_star {output_star}"
+        f" --output_angpix {float(output_angpix)}"
+        f" --box {int(box)}"
+        f" --diameter {diameter_int}"
+        f" --relative_output_paths"
+        f" --device_list {_warp_device_list_arg(parameters)}"
+        f" --perdevice {int(perdevice)}"
+    )
+    logger.info(
+        "Warp ts_export_particles: box=%s output_angpix=%.6g coords_angpix=%.6g diameter=%s",
+        box,
+        output_angpix,
+        coords_angpix,
+        diameter_int,
+    )
+    logger.info("Warp ts_export_particles: %s", command)
+    _proc, output = _run_warptools_command(command)
+
+    if not _resolve_warp_export_particles_star(output_star):
+        tail = output[-4000:] if output else "(no output)"
+        raise RuntimeError(
+            f"Warp ts_export_particles did not create {output_star}. Output tail:\n{tail}"
+        )
     
 # 3D refinement
 
@@ -642,8 +1547,7 @@ def create_source(parameters):
     --version                    Display version information.
     """
     
-    command = f"{get_warptools_path()}MTools create_source --name {parameters.get('data_set')} --population m/{parameters.get('data_set')}.population --processing_settings {parameters.get('mcore_warp_settings', 'warp/warp_tiltseries.settings')}"
-    _run_warptools_command(command)
+    _run_warptools_command(_mtools_create_source_command(parameters))
 
 def _mcore_relion_job(parameters):
     return parameters.get("mcore_relion_job", "job001")
@@ -663,6 +1567,18 @@ def _is_materialized_file(path):
     if path.is_symlink():
         return False
     return path.is_file()
+
+
+def _symlink_mcore_map_to_frealign(src, dst):
+    """Symlink an M-core map under m/ into frealign/maps using a relative path."""
+    src = Path(src).resolve()
+    dst = Path(dst)
+    if not src.is_file():
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists() or dst.is_symlink():
+        dst.unlink()
+    symlink_relative(src, dst)
 
 
 def _materialize_local_file(src, dst):
@@ -721,6 +1637,9 @@ def inherit_upstream_mcore_params(parameters):
         if not parameters.get("mcore_species_diameter") and parameters.get("particle_rad"):
             parameters["mcore_species_diameter"] = 2 * parameters["particle_rad"]
 
+    if _find_upstream_mcore_root(parameters) is not None:
+        _ensure_mcore_species_name(parameters)
+
     job = _mcore_relion_job(parameters)
     relion_base = f"relion/Refine3D/{job}"
     defaults = {
@@ -769,7 +1688,11 @@ def link_upstream_relion_refine3d(parameters):
         _materialize_local_file(src, dst)
 
 
-WARP_SETTINGS_NAMES = ("warp_tiltseries.settings",)
+WARP_SETTINGS_NAMES = (
+    "warp/warp_tiltseries.settings",
+    "warpem/warp_tiltseries.settings",  # previous nested layout
+    "warp_tiltseries.settings",  # legacy flat layout
+)
 WARP_COMPANION_DIRS = ("warp_tiltseries", "tomostar", "warp_frameseries", "mdoc")
 
 
@@ -828,7 +1751,7 @@ def _read_native_imagelist(parameters):
 
 
 def _native_tomo_dimensions(parameters, imagelist):
-    """Estimate unbinned tomogram dimensions for Warp settings."""
+    """Estimate unbinned tomogram dimensions for Warp settings from pkl global_ctf."""
     thickness = parameters.get("tomo_rec_thickness")
     if imagelist:
         pkl_path = Path(f"pkl/{imagelist[0]}.pkl")
@@ -840,6 +1763,11 @@ def _native_tomo_dimensions(parameters, imagelist):
                 pkl_path = Path(found)
         if pkl_path.exists():
             meta = LocalMetadata(str(pkl_path), is_spr=False)
+            # global_ctf[6]=x, [7]=y, [8]=z (unbinned tomogram size)
+            if "global_ctf" in meta.data:
+                ctf = np.asarray(meta.data["global_ctf"]).reshape(-1)
+                if ctf.size > 8:
+                    return f"{int(ctf[6])}x{int(ctf[7])}x{int(ctf[8])}"
             if "image" in meta.data:
                 row = meta.data["image"].iloc[0]
                 x, y = int(row["x"]), int(row["y"])
@@ -897,7 +1825,7 @@ def _resolve_native_frame_path(parameters, frame_name):
     for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
         if not root:
             continue
-        for subdir in ("frames", "raw/frames", "warp_frameseries"):
+        for subdir in ("frames", "raw/frames", "warp/warp_frameseries", "warpem/warp_frameseries", "warp_frameseries"):
             candidate = Path(root) / subdir / frame_name
             if candidate.is_file():
                 return candidate.resolve()
@@ -917,7 +1845,7 @@ def _is_warp_frame_movie(path):
 
 
 def _materialize_frame_movies(frame_names, output_dir, parameters):
-    """Stage real tilt-movie TIFFs for Warp/M (not MRC slices masquerading as TIFF)."""
+    """Stage tilt-movie TIFFs for Warp/M as relative symlinks (prefer ../raw/)."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     rel_paths = []
@@ -927,16 +1855,27 @@ def _materialize_frame_movies(frame_names, output_dir, parameters):
         dst = output_dir / Path(name).name
         rel = f"../warp_frameseries/{dst.name}"
         rel_paths.append(rel)
-        if dst.exists() or dst.is_symlink():
-            if _is_warp_frame_movie(dst):
-                continue
-            dst.unlink()
 
-        src = _resolve_native_frame_path(parameters, name)
-        if src is None:
+        frame_name = Path(name).name
+        raw_src = Path("raw") / frame_name
+        if raw_src.exists() or raw_src.is_symlink():
+            link_target = raw_src
+        else:
+            link_target = _resolve_native_frame_path(parameters, name)
+            if link_target is None:
+                missing.append(name)
+                continue
+
+        if not _is_warp_frame_movie(link_target):
             missing.append(name)
             continue
-        _materialize_local_file(src, dst)
+
+        desired_rel = os.path.relpath(link_target, dst.parent)
+        if dst.is_symlink() and os.readlink(dst) == desired_rel and _is_warp_frame_movie(dst):
+            continue
+        if dst.exists() or dst.is_symlink():
+            dst.unlink()
+        symlink_relative(str(link_target), str(dst))
 
     if missing:
         raise FileNotFoundError(
@@ -973,8 +1912,14 @@ def _materialize_frame_averages(stack_path, frame_names, output_dir):
 
 
 def _native_warp_averages_invalid():
-    """Return True when Warp/M frame averages are missing under warp_frameseries/average/."""
-    tomostar_dir = Path("tomostar")
+    """Return True when Warp/M frame averages are missing under warp/warp_frameseries/average/."""
+    tomostar_dir = WARP_TOMOSTAR_DIR
+    if not tomostar_dir.is_dir():
+        # Legacy flat layout at block root
+        tomostar_dir = Path("tomostar")
+        frames_avg = Path("warp_frameseries/average")
+    else:
+        frames_avg = WARP_FRAMESERIES_DIR / "average"
     if not tomostar_dir.is_dir():
         return True
 
@@ -984,7 +1929,7 @@ def _native_warp_averages_invalid():
             if not line.strip().startswith("../warp_frameseries/"):
                 continue
             frame_name = Path(line.split()[0]).name
-            average = Path("warp_frameseries/average") / _frame_average_mrc_name(frame_name)
+            average = frames_avg / _frame_average_mrc_name(frame_name)
             checked += 1
             if not average.is_file():
                 return True
@@ -1000,7 +1945,7 @@ def _native_warp_assets_need_regeneration():
 
 def _native_warp_frames_invalid():
     """Detect synthesized MRC slices saved with .tif extensions."""
-    tomostar_dir = Path("tomostar")
+    tomostar_dir = WARP_TOMOSTAR_DIR if WARP_TOMOSTAR_DIR.is_dir() else Path("tomostar")
     if not tomostar_dir.is_dir():
         return True
 
@@ -1047,19 +1992,93 @@ def _write_native_tomostar(path, tilt_entries):
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _write_minimal_tiltseries_xml(xml_path, tomostar_name, angles, data_directory):
-    """Write a minimal Warp tilt-series XML stub for MTools data-source registration."""
+def _write_minimal_tiltseries_xml(xml_path, angles, movie_paths, data_directory):
+    """Write a minimal Warp tilt-series XML stub for WarpTools item registration.
+
+    WarpTools expects ``MoviePath`` (tilt movie list), not ``TomogramPath``. Using
+    ``TomogramPath`` causes Warp to resolve items as ``Movie`` and fail commands
+    like ``ts_stack`` / ``ts_import_alignments`` with InvalidCastException.
+    """
     angle_lines = "\n".join(f"{float(angle):.2f}" for angle in angles)
+    movie_lines = "\n".join(str(path) for path in movie_paths)
     content = (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         f'<TiltSeries DataDirectory="{data_directory}" AreAnglesInverted="False" '
         'LevelAngleX="0" LevelAngleY="0" Bfactor="0" Weight="1" '
         'MagnificationCorrection="1, 0, 0, 1" UnselectFilter="False" UnselectManual="">\n'
         f"\t<Angles>{angle_lines}\n</Angles>\n"
-        f"\t<TomogramPath>{tomostar_name}</TomogramPath>\n"
+        f"\t<MoviePath>{movie_lines}</MoviePath>\n"
         "</TiltSeries>\n"
     )
     Path(xml_path).write_text(content, encoding="utf-8")
+
+
+def _native_tilt_angles_array(tlt):
+    """Normalize native tilt-angle metadata to a 1D float array."""
+    if hasattr(tlt, "columns") and "tilt_angle" in tlt.columns:
+        tlt = tlt["tilt_angle"].to_numpy()
+    elif hasattr(tlt, "to_numpy"):
+        tlt = tlt.to_numpy()
+    tlt = np.asarray(tlt, dtype=float).reshape(-1)
+    return tlt
+
+
+def _native_alignment_binning(parameters):
+    """Integer binning factor between scope pixel size and native alignment angpix."""
+    scope = float(parameters.get("scope_pixel") or parameters.get("scope_pixel_size"))
+    angpix = _native_alignment_angpix(parameters)
+    return max(1, int(round(angpix / scope)))
+
+
+def _ensure_native_warp_tiltseries_xml(parameters):
+    """Upgrade or create Warp tilt-series XML with MoviePath entries."""
+    imagelist = _read_native_imagelist(parameters)
+    if not imagelist:
+        return
+
+    data_directory = str(WARP_TOMOSTAR_DIR.resolve())
+    for micrograph in imagelist:
+        xml_path = WARP_TILTSERIES_DIR / f"{micrograph}.xml"
+        tomostar_path = WARP_TOMOSTAR_DIR / f"{micrograph}.tomostar"
+        if not tomostar_path.is_file():
+            continue
+
+        movie_paths = []
+        for line in tomostar_path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("../warp_frameseries/"):
+                movie_paths.append(stripped.split()[0])
+
+        if not movie_paths:
+            continue
+
+        meta = _load_native_tilt_series_metadata(parameters, micrograph)
+        angles = _native_tilt_angles_array(meta.data["tlt"])
+        if len(angles) != len(movie_paths):
+            count = min(len(angles), len(movie_paths))
+            angles = angles[:count]
+            movie_paths = movie_paths[:count]
+
+        needs_rewrite = True
+        if xml_path.is_file():
+            existing = xml_path.read_text(encoding="utf-8")
+            needs_rewrite = (
+                "<TomogramPath>" in existing
+                or "<MoviePath>" not in existing
+            )
+
+        if needs_rewrite:
+            _write_minimal_tiltseries_xml(
+                xml_path,
+                angles,
+                movie_paths,
+                data_directory,
+            )
+
+    logger.info(
+        "Ensured native Warp tilt-series XML uses MoviePath for %d series",
+        len(imagelist),
+    )
 
 
 def _load_native_tilt_angles(metadata, micrograph, num_slices):
@@ -1079,23 +2098,43 @@ def _load_native_tilt_angles(metadata, micrograph, num_slices):
     return np.array([], dtype=float)
 
 
+def _load_native_tilt_orders(metadata, micrograph, num_slices):
+    """Load per-tilt acquisition order indices (scanord) for cumulative dose."""
+    if "order" in metadata.data:
+        return metadata.data["order"]["order"].to_numpy().flatten()
+
+    for candidate in (
+        Path(f"{micrograph}.order"),
+        Path(f"mrc/{micrograph}.order"),
+        Path(f"raw/{micrograph}.order"),
+    ):
+        if candidate.exists():
+            return np.loadtxt(candidate, ndmin=1, dtype=float).flatten()
+
+    if num_slices > 0:
+        logger.warning(
+            "No acquisition order for %s; using stack index for _wrpDose", micrograph
+        )
+        return np.arange(num_slices, dtype=float)
+    return np.array([], dtype=float)
+
+
 def generate_native_warp_assets(parameters):
     """Build Warp tilt-series settings and companion folders from native nextpyp metadata.
 
     Hybrid workflows (native preprocess + Relion + M-core) do not run tomo_warp_preprocess,
-    so warp_tiltseries.settings must be synthesized from pickles, aligned stacks, and scope
-    parameters found in upstream native blocks.
+    so warp/warp_tiltseries.settings must be synthesized from pickles, aligned stacks, and
+    scope parameters found in upstream native blocks. All companions live under ``warp/``.
     """
-    settings_src = Path("warp_tiltseries.settings")
-    mcore_settings = _canonical_mcore_warp_settings()
-    if settings_src.exists() and Path("tomostar").is_dir() and not _native_warp_assets_need_regeneration():
-        if not mcore_settings.exists():
-            mcore_settings.parent.mkdir(parents=True, exist_ok=True)
-            symlink_force(str(settings_src.resolve()), str(mcore_settings))
-        _mirror_warp_companion_dirs(mcore_settings, asset_root=Path(".").resolve())
-        return mcore_settings
+    settings_src = Path(WARP_EXPORT_SETTINGS)
+    if (
+        settings_src.exists()
+        and WARP_TOMOSTAR_DIR.is_dir()
+        and not _native_warp_assets_need_regeneration()
+    ):
+        return settings_src
 
-    if settings_src.exists() and Path("tomostar").is_dir():
+    if settings_src.exists() and WARP_TOMOSTAR_DIR.is_dir():
         logger.info(
             "Regenerating native Warp assets (frame movies and/or frame averages missing)"
         )
@@ -1121,10 +2160,10 @@ def generate_native_warp_assets(parameters):
 
     from pyp.inout.metadata.core import _symlink_upstream_tilt_series_assets
 
-    os.makedirs("tomostar", exist_ok=True)
-    os.makedirs("warp_frameseries", exist_ok=True)
-    os.makedirs("warp_tiltseries", exist_ok=True)
-    os.makedirs("warp", exist_ok=True)
+    WARP_ROOT.mkdir(parents=True, exist_ok=True)
+    WARP_TOMOSTAR_DIR.mkdir(parents=True, exist_ok=True)
+    WARP_FRAMESERIES_DIR.mkdir(parents=True, exist_ok=True)
+    WARP_TILTSERIES_DIR.mkdir(parents=True, exist_ok=True)
 
     processed_items = []
     axis_angle = float(parameters.get("scope_tilt_axis", -93.5))
@@ -1139,7 +2178,11 @@ def generate_native_warp_assets(parameters):
             continue
 
         metadata = LocalMetadata(str(pkl_path), is_spr=False)
-        if "tlt" not in metadata.data or "frames" not in metadata.data:
+        if (
+            "tlt" not in metadata.data
+            or "frames" not in metadata.data
+            or "order" not in metadata.data
+        ):
             metadata.loadFiles(write=False)
 
         stack_path = Path(f"mrc/{micrograph}.mrc")
@@ -1161,35 +2204,48 @@ def generate_native_warp_assets(parameters):
             tilts = tilts[:count]
             num_slices = count
 
+        scanords = _load_native_tilt_orders(metadata, micrograph, num_slices)
+        if len(scanords) != num_slices:
+            logger.warning(
+                "Acquisition order count mismatch for %s (order=%s, stack=%s); truncating",
+                micrograph,
+                len(scanords),
+                num_slices,
+            )
+            count = min(len(scanords), num_slices)
+            scanords = scanords[:count]
+            tilts = tilts[:count]
+            num_slices = count
+
         frame_names = _frame_names_for_tilts(metadata, micrograph, num_slices)
         tilt_paths = _materialize_frame_movies(
-            frame_names, Path("warp_frameseries"), parameters
+            frame_names, WARP_FRAMESERIES_DIR, parameters
         )
-        _materialize_frame_averages(stack_path, frame_names, Path("warp_frameseries"))
+        _materialize_frame_averages(stack_path, frame_names, WARP_FRAMESERIES_DIR)
 
         tomostar_name = f"{micrograph}.tomostar"
         tilt_entries = []
-        for index, (angle, rel_path) in enumerate(zip(tilts, tilt_paths)):
+        for scanord, angle, rel_path in zip(scanords, tilts, tilt_paths):
             tilt_entries.append(
                 {
                     "movie": rel_path,
                     "angle": float(angle),
                     "axis": axis_angle,
-                    "dose": float(index * dose_rate),
+                    "dose": float(scanord * dose_rate),
                     "intensity": 0.0,
                     "masked": 0.0,
                 }
             )
 
-        _write_native_tomostar(Path("tomostar") / tomostar_name, tilt_entries)
+        _write_native_tomostar(WARP_TOMOSTAR_DIR / tomostar_name, tilt_entries)
 
-        xml_path = Path("warp_tiltseries") / f"{micrograph}.xml"
+        xml_path = WARP_TILTSERIES_DIR / f"{micrograph}.xml"
         if not xml_path.exists():
             _write_minimal_tiltseries_xml(
                 xml_path,
-                tomostar_name,
                 tilts,
-                str(Path("tomostar").resolve()),
+                [entry["movie"] for entry in tilt_entries],
+                str(WARP_TOMOSTAR_DIR.resolve()),
             )
 
         processed_items.append(
@@ -1203,7 +2259,7 @@ def generate_native_warp_assets(parameters):
     if not processed_items:
         return None
 
-    processed_json = Path("warp_tiltseries") / "processed_items.json"
+    processed_json = WARP_TILTSERIES_DIR / "processed_items.json"
     processed_json.write_text(json.dumps(processed_items, indent=2), encoding="utf-8")
 
     tomo_dims = _native_tomo_dimensions(parameters, imagelist)
@@ -1213,38 +2269,51 @@ def generate_native_warp_assets(parameters):
     if not settings_src.exists():
         return None
 
-    mcore_settings = _canonical_mcore_warp_settings()
-    if not mcore_settings.exists():
-        mcore_settings.parent.mkdir(parents=True, exist_ok=True)
-        symlink_force(str(settings_src.resolve()), str(mcore_settings))
-    _mirror_warp_companion_dirs(mcore_settings, asset_root=Path(".").resolve())
-
     logger.info(
         "Generated native Warp assets for %d tilt series (%s)",
         len(processed_items),
-        mcore_settings,
+        settings_src,
     )
-    return mcore_settings
+    return settings_src
 
 
 def _upstream_block_root(settings_path):
+    """Return the block root that owns a Warp settings file.
+
+    New layout: ``<block>/warp/warp_tiltseries.settings`` → ``<block>``.
+    Previous nested: ``<block>/warpem/...`` or ``<block>/warp/...`` → ``<block>``.
+    Legacy flat: ``<block>/warp_tiltseries.settings`` → ``<block>``.
+    """
     settings_path = Path(settings_path)
-    if settings_path.parent.name == "warp":
+    if settings_path.parent.name in WARP_NESTED_NAMES:
         return settings_path.parent.parent
     return settings_path.parent
 
 
-def _mirror_warp_companion_dirs(settings_path, asset_root=None):
-    """Mirror Warp data folders next to the settings file when paths diverge.
+def _warp_asset_root(block_root=None):
+    """Directory containing Warp companions (warp/ preferred, else warpem/ or flat)."""
+    block_root = Path(block_root or ".")
+    for name in WARP_NESTED_NAMES:
+        nested = block_root / name
+        if (nested / "tomostar").is_dir() or (nested / "warp_tiltseries").is_dir():
+            return nested
+    if (block_root / "tomostar").is_dir() or (block_root / "warp_tiltseries").is_dir():
+        return block_root
+    preferred = block_root / WARP_ROOT.name
+    return preferred if preferred.is_dir() else block_root
 
-    WarpTools resolves ``DataFolder`` and ``ProcessingFolder`` relative to the
-    directory containing the settings file. Hybrid workflows generate
-    ``tomostar/`` and ``warp_tiltseries/`` at the block root, but M expects
-    settings at ``warp/warp_tiltseries.settings``.
+
+def _mirror_warp_companion_dirs(settings_path, asset_root=None):
+    """Ensure Warp companions sit next to the settings file (no-op for new layout).
+
+    WarpTools resolves ``DataFolder`` / ``ProcessingFolder`` relative to the
+    directory containing the settings file. With assets owned by ``warp/`` and
+    settings at ``warp/warp_tiltseries.settings``, companions are already
+    co-located. This remains for legacy flat assets mirrored into ``warp/``.
     """
     settings_path = Path(settings_path)
     companion_root = settings_path.parent
-    asset_root = Path(asset_root or _upstream_block_root(settings_path.resolve()))
+    asset_root = Path(asset_root or _warp_asset_root(_upstream_block_root(settings_path.resolve())))
     if companion_root.resolve() == asset_root.resolve():
         return
 
@@ -1252,7 +2321,12 @@ def _mirror_warp_companion_dirs(settings_path, asset_root=None):
     for subdir in WARP_COMPANION_DIRS:
         src = asset_root / subdir
         if not src.is_dir():
-            continue
+            # Also accept companions already under block-root warp/
+            alt = _upstream_block_root(settings_path.resolve()) / WARP_ROOT.name / subdir
+            if alt.is_dir():
+                src = alt
+            else:
+                continue
         dst = companion_root / subdir
         if dst.exists():
             continue
@@ -1260,14 +2334,14 @@ def _mirror_warp_companion_dirs(settings_path, asset_root=None):
 
 
 def _canonical_mcore_warp_settings():
-    return Path("warp/warp_tiltseries.settings")
+    return Path(WARP_EXPORT_SETTINGS)
 
 
 def _find_upstream_warp_settings(parameters):
     """Find warp tilt-series settings anywhere in ancestor blocks."""
     data_parent = parameters.get("data_parent")
 
-    for pattern in ("warp/warp_tiltseries.settings", "warp_tiltseries.settings"):
+    for pattern in WARP_SETTINGS_NAMES:
         matches = project_params.glob_in_data_ancestors(data_parent, pattern)
         if matches:
             return Path(matches[-1])
@@ -1286,13 +2360,23 @@ def _find_upstream_warp_settings(parameters):
 
 
 def _symlink_warp_companion_dirs(upstream_root):
-    """Symlink Warp processing folders from the block that owns the settings file."""
+    """Symlink Warp processing folders from the block that owns the settings file.
+
+    Prefer the nested ``warp/`` asset root. Local companions are placed under
+    ``warp/`` (new layout); legacy flat block-root names are only used when the
+    upstream itself is flat.
+    """
     upstream_root = Path(upstream_root)
+    asset_root = _warp_asset_root(upstream_root)
+    local_root = WARP_ROOT if asset_root.name in WARP_NESTED_NAMES or any((upstream_root / name).is_dir() for name in WARP_NESTED_NAMES) else Path(".")
+    local_root.mkdir(parents=True, exist_ok=True)
     for subdir in WARP_COMPANION_DIRS:
-        local = Path(subdir)
+        local = local_root / subdir
         if local.exists():
             continue
-        src = upstream_root / subdir
+        src = asset_root / subdir
+        if not src.exists():
+            src = upstream_root / subdir
         if src.exists():
             symlink_relative(str(src.resolve()), str(local))
 
@@ -1301,23 +2385,25 @@ def _bootstrap_warp_assets_from_native(parameters):
     """Reuse Warp folders from an ancestor when settings were not saved explicitly."""
     for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent")):
         root_path = Path(root)
-        tomostar = root_path / "tomostar"
-        warp_ts = root_path / "warp_tiltseries"
+        asset_root = _warp_asset_root(root_path)
+        tomostar = asset_root / "tomostar"
+        warp_ts = asset_root / "warp_tiltseries"
         if not (tomostar.is_dir() and warp_ts.is_dir()):
             continue
 
         _symlink_warp_companion_dirs(root_path)
-        settings = root_path / "warp_tiltseries.settings"
-        if settings.is_file():
+        settings = _find_warp_settings_in_root(root_path)
+        if settings is not None:
             return settings
 
         if parameters.get("scope_pixel"):
             logger.info(
-                "Creating warp_tiltseries.settings from upstream Warp folders in %s",
+                "Creating %s from upstream Warp folders in %s",
+                WARP_EXPORT_SETTINGS,
                 root_path,
             )
             create_settings(parameters)
-            created = Path("warp_tiltseries.settings")
+            created = Path(WARP_EXPORT_SETTINGS)
             if created.is_file():
                 return created
 
@@ -1327,7 +2413,7 @@ def _bootstrap_warp_assets_from_native(parameters):
 def _find_warp_settings_in_root(root_path):
     """Return warp_tiltseries.settings under a specific block root."""
     root_path = Path(root_path)
-    for rel in ("warp/warp_tiltseries.settings", "warp_tiltseries.settings"):
+    for rel in WARP_SETTINGS_NAMES:
         candidate = root_path / rel
         if candidate.is_file():
             return candidate
@@ -1368,15 +2454,15 @@ def _symlink_upstream_dir_individually(upstream_dir, local_dir, skip_names=froze
 def link_upstream_warp_assets_from_mcore(parameters, upstream_root):
     """Symlink Warp assets from an upstream M-core block without regenerating them."""
     upstream_root = Path(upstream_root).resolve()
-    settings_rel = parameters.get("mcore_warp_settings", "warp/warp_tiltseries.settings")
+    settings_rel = parameters.get("mcore_warp_settings", WARP_EXPORT_SETTINGS)
     local_settings = Path(settings_rel)
 
     upstream_settings = _find_warp_settings_in_root(upstream_root)
     if upstream_settings is None:
         raise FileNotFoundError(
             "Cannot find Warp tilt-series settings in upstream M-core block "
-            f"{upstream_root.name} (expected warp/warp_tiltseries.settings or "
-            "warp_tiltseries.settings)."
+            f"{upstream_root.name} (expected warp/warp_tiltseries.settings, "
+            "warpem/warp_tiltseries.settings, or warp_tiltseries.settings)."
         )
 
     if not local_settings.exists():
@@ -1387,12 +2473,13 @@ def link_upstream_warp_assets_from_mcore(parameters, upstream_root):
 
     _symlink_warp_companion_dirs(upstream_root)
 
-    upstream_warp = upstream_root / "warp"
-    local_warp = Path("warp")
+    upstream_warp = _warp_asset_root(upstream_root)
+    local_warp = WARP_ROOT
     child_source = f"{parameters.get('data_set')}.source"
     local_warp.mkdir(exist_ok=True)
     if upstream_warp.is_dir():
         for item in sorted(upstream_warp.iterdir()):
+            # Settings files co-located under warp/ (not only companion dirs).
             dst = local_warp / item.name
             if item.name == "warp_tiltseries" and item.is_dir():
                 _symlink_upstream_dir_individually(
@@ -1403,7 +2490,7 @@ def link_upstream_warp_assets_from_mcore(parameters, upstream_root):
             else:
                 _symlink_upstream_entry(item, dst)
 
-    _mirror_warp_companion_dirs(local_settings, asset_root=upstream_root)
+    _mirror_warp_companion_dirs(local_settings, asset_root=upstream_warp)
 
     logger.info(
         "Symlinked Warp assets from upstream M-core block %s",
@@ -1412,10 +2499,320 @@ def link_upstream_warp_assets_from_mcore(parameters, upstream_root):
     return str(local_settings)
 
 
+def _block_has_warp_tiltseries(root):
+    root = Path(root)
+    return (
+        (root / "warp" / "warp_tiltseries").exists()
+        or (root / "warpem" / "warp_tiltseries").exists()
+        or (root / "warp_tiltseries").exists()
+    )
+
+
+def link_upstream_warp_assets_for_relion(parameters):
+    """Symlink parent Warp folders for Relion without regenerating assets.
+
+    Particle ImageNames from Warp export point at
+    ``../warp/warp_tiltseries/particleseries/...`` (or legacy
+    ``../warpem/warp_tiltseries/...`` or ``../warp_tiltseries/particleseries/...``).
+    The Relion block only needs those paths to resolve; do not recreate tomostar /
+    frame movies locally.
+    """
+    _ensure_canonical_warp_root()
+    upstream_root = None
+    # Prefer the block that produced the Relion optimisation set (particle export).
+    matches = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "relion/matching_optimisation_set.star"
+    )
+    if matches:
+        candidate = Path(matches[-1]).parent.parent  # .../relion/file -> block root
+        if _block_has_warp_tiltseries(candidate):
+            upstream_root = candidate
+
+    if upstream_root is None:
+        found = _find_upstream_warp_settings(parameters)
+        if found is not None:
+            upstream_root = _upstream_block_root(Path(found).resolve())
+
+    if upstream_root is None:
+        for root in project_params.iter_data_ancestor_roots(
+            parameters.get("data_parent") or ""
+        ):
+            if not root:
+                continue
+            root_path = Path(root)
+            if _block_has_warp_tiltseries(root_path):
+                upstream_root = root_path
+                break
+
+    if upstream_root is None:
+        logger.warning(
+            "Relion Warp particle paths were detected, but no upstream warp_tiltseries "
+            "folder was found to symlink"
+        )
+        return None
+
+    linked = []
+    already_present = []
+    nested_src = None
+    for nested_name in WARP_NESTED_NAMES:
+        candidate = upstream_root / nested_name
+        if candidate.exists():
+            nested_src = candidate
+            break
+
+    if nested_src is not None:
+        local = WARP_ROOT
+        if local.is_symlink() or _warp_root_is_usable(local):
+            already_present.append(local.name)
+        elif local.exists():
+            if local.is_dir():
+                particleseries = local / "warp_tiltseries" / "particleseries"
+                if not particleseries.exists():
+                    shutil.rmtree(local)
+                else:
+                    already_present.append(local.name)
+            else:
+                already_present.append(local.name)
+        if local.name not in already_present:
+            symlink_relative(str(nested_src.resolve()), str(local))
+            linked.append(local.name)
+
+    for name in (
+        "warp_tiltseries",
+        "tomostar",
+        "warp_frameseries",
+        "warp_tiltseries.settings",
+        "warp_frameseries.settings",
+    ):
+        if nested_src is not None:
+            continue
+        if not (upstream_root / name).exists():
+            continue
+
+        local = Path(name)
+        src = upstream_root / name
+
+        if local.is_symlink():
+            already_present.append(name)
+            continue
+        if local.exists():
+            if local.is_dir() and name in (
+                *WARP_NESTED_NAMES,
+                "warp_tiltseries",
+                "tomostar",
+                "warp_frameseries",
+            ):
+                particleseries = (
+                    (local / "warp_tiltseries" / "particleseries")
+                    if name in WARP_NESTED_NAMES
+                    else (local / "particleseries")
+                )
+                incomplete = name in (*WARP_NESTED_NAMES, "warp_tiltseries") and not particleseries.exists()
+                if incomplete or name != "warp_tiltseries":
+                    shutil.rmtree(local)
+                else:
+                    already_present.append(name)
+                    continue
+            else:
+                already_present.append(name)
+                continue
+
+        symlink_relative(str(src.resolve()), str(local))
+        linked.append(name)
+
+    if linked:
+        logger.info(
+            "Symlinked Warp assets for Relion from %s: %s",
+            upstream_root.name,
+            ", ".join(linked),
+        )
+    elif already_present:
+        logger.debug(
+            "Warp assets for Relion already present from %s: %s",
+            upstream_root.name,
+            ", ".join(already_present),
+        )
+    return str(upstream_root)
+
+
+def _ensure_canonical_warp_root():
+    """Expose legacy warpem/ assets under warp/ when only the old name exists locally."""
+    if _warp_root_is_usable(WARP_ROOT):
+        return
+    if _warp_root_is_usable(WARP_LEGACY_ROOT) and not WARP_ROOT.exists():
+        symlink_relative(str(WARP_LEGACY_ROOT.resolve()), str(WARP_ROOT))
+        logger.info(
+            "Symlinked legacy %s as %s",
+            WARP_LEGACY_ROOT.name,
+            WARP_ROOT.name,
+        )
+
+
+def _warp_root_is_usable(local_root=WARP_ROOT):
+    """Return True when local warp/ already has usable Warp tilt-series assets."""
+    local_root = Path(local_root)
+    if local_root.is_symlink():
+        return True
+    if not local_root.is_dir():
+        return False
+    return (local_root / "warp_tiltseries" / "particleseries").exists()
+
+
+def _nested_warp_asset_dir():
+    """Return warp/ or warpem/ when Warp companions live nested under the block root."""
+    asset_root = _warp_asset_root(Path.cwd())
+    block_root = Path.cwd()
+    try:
+        if asset_root.resolve() == block_root.resolve():
+            return None
+    except OSError:
+        if asset_root == block_root:
+            return None
+    if asset_root.name in WARP_NESTED_NAMES:
+        return asset_root.name
+    return None
+
+
+def _remove_stale_block_root_warp_companion_links():
+    """Drop flat companion symlinks when the canonical tree lives under warp/."""
+    nested_name = _nested_warp_asset_dir()
+    if nested_name is None:
+        return
+    asset_root = (Path.cwd() / nested_name).resolve()
+    removed = []
+    for subdir in WARP_COMPANION_DIRS:
+        local = Path(subdir)
+        if not local.is_symlink():
+            continue
+        try:
+            if str(local.resolve()).startswith(str(asset_root)):
+                local.unlink()
+                removed.append(subdir)
+        except OSError:
+            continue
+    if removed:
+        logger.info(
+            "Removed stale block-root Warp companion symlinks (use %s/ only): %s",
+            nested_name,
+            ", ".join(removed),
+        )
+
+
+def _write_mtools_block_settings(src_settings, nested_name):
+    """Write MTools settings under m/ with folders relative to the block root."""
+    os.makedirs("m", exist_ok=True)
+    dst = Path("m") / "mtools.settings"
+    src_settings = Path(src_settings)
+    if dst.is_file() and dst.stat().st_mtime >= src_settings.stat().st_mtime:
+        content = dst.read_text(encoding="utf-8")
+        if f"{nested_name}/tomostar" in content:
+            return dst
+
+    content = src_settings.read_text(encoding="utf-8")
+    content = re.sub(
+        r'(<Param Name="DataFolder" Value=")[^"]*(" />)',
+        rf"\1{nested_name}/tomostar\2",
+        content,
+        count=1,
+    )
+    content = re.sub(
+        r'(<Param Name="ProcessingFolder" Value=")[^"]*(" />)',
+        rf"\1{nested_name}/warp_tiltseries\2",
+        content,
+        count=1,
+    )
+    dst.write_text(content, encoding="utf-8")
+    return dst
+
+
+def _mtools_create_source_command(parameters):
+    """Build MTools create_source command for nested or flat Warp layouts."""
+    data_set = parameters.get("data_set")
+    population = f"m/{data_set}.population"
+    settings = Path(parameters.get("mcore_warp_settings", WARP_EXPORT_SETTINGS))
+    if not settings.is_file():
+        settings = Path(WARP_EXPORT_SETTINGS)
+
+    warp_prefix = get_warptools_path()
+    nested_name = _nested_warp_asset_dir()
+    if nested_name and settings.parent.name in WARP_NESTED_NAMES:
+        # MTools resolves DataFolder from the block cwd. Do not cd into warp/
+        # when it is a symlink, or ../m would point at an upstream block.
+        mtools_settings = _write_mtools_block_settings(settings, nested_name)
+        source_output = f"{nested_name}/warp_tiltseries/{data_set}.source"
+        return (
+            f"{warp_prefix}MTools create_source --name {data_set} "
+            f"--population {population} "
+            f"--processing_settings {mtools_settings} "
+            f"--output {source_output}"
+        )
+    return (
+        f"{warp_prefix}MTools create_source --name {data_set} "
+        f"--population {population} "
+        f"--processing_settings {settings}"
+    )
+
+
+def symlink_upstream_warp_root_from_parent(parameters):
+    """Symlink warp/ (or legacy warpem/) from parent work for downstream blocks."""
+    _remove_stale_block_root_warp_companion_links()
+    _ensure_canonical_warp_root()
+    local = WARP_ROOT
+    if _warp_root_is_usable(local):
+        return False
+
+    if local.exists() or local.is_symlink():
+        if local.is_symlink():
+            local.unlink()
+        elif local.is_dir():
+            shutil.rmtree(local)
+
+    ancestor_warp = None
+    for nested_name in WARP_NESTED_NAMES:
+        found = project_params.find_in_data_parents(
+            parameters.get("data_parent"), nested_name
+        )
+        if found and Path(found).is_dir():
+            ancestor_warp = Path(found)
+            break
+
+    if ancestor_warp is None:
+        cwd = Path.cwd().resolve()
+        for nested_name in WARP_NESTED_NAMES:
+            for root in project_params.iter_data_ancestor_roots(
+                parameters.get("data_parent") or ""
+            ):
+                candidate = Path(root).joinpath(nested_name)
+                if candidate.is_dir() and candidate.resolve() != (cwd / nested_name).resolve():
+                    ancestor_warp = candidate
+                    break
+            if ancestor_warp is not None:
+                break
+
+    if ancestor_warp is None:
+        return False
+
+    symlink_relative(str(ancestor_warp.resolve()), str(local))
+    logger.info(
+        "Symlinked Warp assets for M-core from %s: %s",
+        ancestor_warp.parent.name,
+        local.name,
+    )
+    return True
+
+
 def link_upstream_warp_assets(parameters):
-    """Symlink Warp tilt-series settings (and warp/ tree) from upstream blocks."""
-    settings_rel = parameters.get("mcore_warp_settings", "warp/warp_tiltseries.settings")
+    """Symlink Warp tilt-series settings (and warp tree) from upstream blocks."""
+    settings_rel = parameters.get("mcore_warp_settings", WARP_EXPORT_SETTINGS)
     local_settings = Path(settings_rel)
+
+    symlink_upstream_warp_root_from_parent(parameters)
+
+    if not local_settings.exists():
+        found_local = _find_warp_settings_in_root(Path.cwd())
+        if found_local is not None:
+            local_settings.parent.mkdir(parents=True, exist_ok=True)
+            symlink_force(str(found_local.resolve()), str(local_settings))
 
     if not local_settings.exists():
         found = _find_upstream_warp_settings(parameters)
@@ -1428,7 +2825,7 @@ def link_upstream_warp_assets(parameters):
                 "Cannot find Warp tilt-series settings for M data source "
                 f"(expected {settings_rel} or warp_tiltseries.settings in upstream blocks). "
                 "Run tomo_warp_preprocess upstream, ensure an ancestor block contains "
-                "warp_tiltseries.settings with warp_tiltseries/ and tomostar/ folders, "
+                f"{WARP_EXPORT_SETTINGS} with warp/warp_tiltseries/ and warp/tomostar/, "
                 "or use a hybrid workflow with native preprocess (pkl/ + mrc/ metadata)."
             )
         if not local_settings.exists():
@@ -1444,24 +2841,21 @@ def link_upstream_warp_assets(parameters):
                 "Warp frame movies are invalid and could not be regenerated from native metadata."
             )
 
-    settings_source = local_settings.resolve()
-    asset_root = _upstream_block_root(settings_source)
-    _symlink_warp_companion_dirs(asset_root)
-    _mirror_warp_companion_dirs(local_settings, asset_root=asset_root)
+    if not WARP_ROOT.is_symlink() and not _warp_root_is_usable(WARP_ROOT):
+        settings_source = local_settings.resolve()
+        block_root = _upstream_block_root(settings_source)
+        asset_root = _warp_asset_root(block_root)
+        _symlink_warp_companion_dirs(block_root)
+        _mirror_warp_companion_dirs(local_settings, asset_root=asset_root)
 
-    local_warp = Path("warp")
-    if not local_warp.exists():
-        ancestor_warp = project_params.find_in_data_ancestors(
-            parameters.get("data_parent"), "warp"
-        )
-        if ancestor_warp and Path(ancestor_warp).is_dir():
-            symlink_relative(str(Path(ancestor_warp).resolve()), str(local_warp))
-
+    _remove_stale_block_root_warp_companion_links()
     return str(local_settings)
 
 
-MCORE_STATE_SKIP_NAMES = frozenset({"refinement_temp"})
 MCORE_CHAIN_OFFSET_FILE = Path("m") / "mcore_chain_iteration_offset"
+MCORE_STATE_SKIP_NAMES = frozenset({"refinement_temp"})
+MCORE_M_SKIP_NAMES = MCORE_STATE_SKIP_NAMES | frozenset({MCORE_CHAIN_OFFSET_FILE.name})
+MCORE_SPECIES_NAME_DEFAULT = "apoferritin"
 MCORE_FIRST_ITERATION = 2
 
 
@@ -1489,20 +2883,125 @@ def _find_upstream_mcore_root(parameters):
     return None
 
 
-def _materialize_tree(src, dst, *, skip_names=MCORE_STATE_SKIP_NAMES):
-    """Recursively copy a directory tree using hardlinks where possible."""
-    src = Path(src)
+def _mcore_species_name_placeholder(value):
+    return value in (None, "", "none", MCORE_SPECIES_NAME_DEFAULT)
+
+
+def _read_species_name_from_population(population_path):
+    """Return the species Name from a population XML file."""
+    population_path = Path(population_path)
+    if not population_path.is_file():
+        return None
+
+    content = population_path.read_text(encoding="utf-8")
+    species_match = re.search(r'<Species GUID="[^"]*" Path="([^"]*)"', content)
+    if not species_match:
+        return None
+
+    species_file = (population_path.parent / species_match.group(1)).resolve()
+    if not species_file.is_file():
+        return None
+
+    name_match = re.search(
+        r'<Param Name="Name" Value="([^"]*)"',
+        species_file.read_text(encoding="utf-8"),
+    )
+    return name_match.group(1) if name_match else None
+
+
+def _resolve_mcore_species_name(parameters):
+    """Return the M-core species name: data_set on first create, then inherited."""
+    configured = parameters.get("mcore_species_name")
+    if not _mcore_species_name_placeholder(configured):
+        return configured
+
+    upstream_root = _find_upstream_mcore_root(parameters)
+    if upstream_root is not None:
+        parent_params = project_params.load_parameters(str(upstream_root))
+        if parent_params and parent_params != 0:
+            parent_name = parent_params.get("mcore_species_name")
+            if not _mcore_species_name_placeholder(parent_name):
+                return parent_name
+
+        upstream_population = _find_upstream_mcore_population(upstream_root)
+        if upstream_population:
+            inherited_name = _read_species_name_from_population(upstream_population)
+            if inherited_name:
+                return inherited_name
+
+    return parameters.get("data_set") or MCORE_SPECIES_NAME_DEFAULT
+
+
+def _ensure_mcore_species_name(parameters):
+    """Persist the resolved species name on the block parameters."""
+    parameters["mcore_species_name"] = _resolve_mcore_species_name(parameters)
+    return parameters["mcore_species_name"]
+
+
+def _symlink_mcore_entry(src, dst):
+    """Symlink one upstream m/ file when the local path is absent or stale."""
+    src = Path(src).resolve()
     dst = Path(dst)
-    if src.name in skip_names:
+    if dst.exists() or dst.is_symlink():
+        try:
+            if dst.is_symlink() and dst.resolve() == src:
+                return
+        except OSError:
+            pass
+        if dst.is_dir() and not dst.is_symlink():
+            shutil.rmtree(dst)
+        else:
+            dst.unlink()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    symlink_relative(str(src), str(dst))
+
+
+def _symlink_mcore_tree(src, dst, *, skip_names=MCORE_M_SKIP_NAMES):
+    """Recursively symlink upstream m/ contents file-by-file."""
+    src = Path(src)
+    if src.name in skip_names or src.name.endswith(".population"):
         return
     if src.is_file():
-        _materialize_local_file(src, dst)
+        _symlink_mcore_entry(src, dst)
         return
     if not src.is_dir():
         return
     dst.mkdir(parents=True, exist_ok=True)
-    for item in src.iterdir():
-        _materialize_tree(item, dst / item.name, skip_names=skip_names)
+    for item in sorted(src.iterdir()):
+        _symlink_mcore_tree(item, dst / item.name, skip_names=skip_names)
+
+
+def _stage_upstream_mcore_m_folder(upstream_root):
+    """Replicate upstream m/ under this block using individually symlinked files."""
+    upstream_m = Path(upstream_root) / "m"
+    if not upstream_m.is_dir():
+        return False
+    local_m = Path("m")
+    local_m.mkdir(exist_ok=True)
+    for item in sorted(upstream_m.iterdir()):
+        _symlink_mcore_tree(item, local_m / item.name)
+    return True
+
+
+def symlink_upstream_mcore_from_parent(parameters):
+    """Symlink parent m/ tree when this block continues upstream M-core refinement."""
+    population = _population_path(parameters)
+    if Path(population).is_file() and _population_has_species(population):
+        return False
+
+    upstream_root = _find_upstream_mcore_root(parameters)
+    if upstream_root is None:
+        return False
+    if not _stage_upstream_mcore_m_folder(upstream_root):
+        return False
+
+    _ensure_mcore_species_name(parameters)
+    logger.info(
+        "Symlinked M-core state from upstream block %s into m/ (species %s)",
+        upstream_root.name,
+        parameters.get("mcore_species_name"),
+    )
+    return True
 
 
 def _read_population_source_path(population_path):
@@ -1513,6 +3012,93 @@ def _read_population_source_path(population_path):
         content = handle.read()
     match = re.search(r'<Source GUID="[^"]*" Path="([^"]*)"', content)
     return match.group(1) if match else None
+
+
+def _read_warp_xml_guid(path):
+    """Return the GUID param from a Warp .source or .species XML file."""
+    import re
+
+    path = Path(path)
+    if not path.is_file():
+        return None
+    match = re.search(
+        r'<Param Name="GUID" Value="([^"]*)"',
+        path.read_text(encoding="utf-8"),
+    )
+    return match.group(1) if match else None
+
+
+def _resolve_population_relative_path(population_path, relative_path):
+    """Resolve a population Source/Species path relative to the population file."""
+    return (Path(population_path).parent / relative_path).resolve()
+
+
+def _sync_population_guids(population_path):
+    """Align population Source/Species GUIDs with the files they reference."""
+    import re
+
+    population_path = Path(population_path)
+    if not population_path.is_file():
+        return False
+
+    content = population_path.read_text(encoding="utf-8")
+    original = content
+
+    def _sync_tag(tag):
+        nonlocal content
+
+        def _replace(match):
+            prefix, pop_guid, path_mid, rel_path, suffix = match.groups()
+            target = _resolve_population_relative_path(population_path, rel_path)
+            file_guid = _read_warp_xml_guid(target)
+            if file_guid and file_guid != pop_guid:
+                logger.info(
+                    "Syncing population %s GUID for %s (%s -> %s)",
+                    tag.lower(),
+                    rel_path,
+                    pop_guid,
+                    file_guid,
+                )
+                return f"{prefix}{file_guid}{path_mid}{rel_path}{suffix}"
+            return match.group(0)
+
+        content = re.sub(
+            rf'(<{tag} GUID=")([^"]*)(" Path=")([^"]*)(" />)',
+            _replace,
+            content,
+        )
+
+    _sync_tag("Source")
+    _sync_tag("Species")
+
+    if content != original:
+        population_path.write_text(content, encoding="utf-8")
+        return True
+    return False
+
+
+def _validate_population_guids(population_path):
+    """Raise when population Source/Species GUIDs do not match their files."""
+    import re
+
+    population_path = Path(population_path)
+    if not population_path.is_file():
+        return
+
+    content = population_path.read_text(encoding="utf-8")
+    for tag in ("Source", "Species"):
+        for match in re.finditer(
+            rf'<{tag} GUID="([^"]*)" Path="([^"]*)" />',
+            content,
+        ):
+            pop_guid, rel_path = match.groups()
+            target = _resolve_population_relative_path(population_path, rel_path)
+            file_guid = _read_warp_xml_guid(target)
+            if file_guid and file_guid != pop_guid:
+                raise ValueError(
+                    f"M population {tag} GUID {pop_guid} does not match "
+                    f"{target} ({file_guid})"
+                )
 
 
 def _adapt_population_for_block(content, data_set, source_path):
@@ -1548,13 +3134,13 @@ def _adapt_source_for_block(content, data_set):
 
 
 def _chained_mcore_source_rel(data_set):
-    return f"../warp/warp_tiltseries/{data_set}.source"
+    return f"../{WARP_ROOT.name}/warp_tiltseries/{data_set}.source"
 
 
 def _materialize_chained_mcore_source(parameters, upstream_population):
     """Copy the upstream M data source into this block's warp tree."""
     data_set = parameters.get("data_set")
-    local_source = Path("warp") / "warp_tiltseries" / f"{data_set}.source"
+    local_source = WARP_TILTSERIES_DIR / f"{data_set}.source"
     if _is_materialized_file(local_source):
         return str(local_source)
 
@@ -1569,6 +3155,9 @@ def _materialize_chained_mcore_source(parameters, upstream_population):
             f"Missing upstream M data source for chaining: {upstream_source}"
         )
 
+    if _is_materialized_file(local_source):
+        return str(local_source)
+
     local_source.parent.mkdir(parents=True, exist_ok=True)
     content = upstream_source.read_text(encoding="utf-8")
     local_source.write_text(_adapt_source_for_block(content, data_set), encoding="utf-8")
@@ -1580,6 +3169,7 @@ def link_upstream_mcore_state(parameters, upstream_root=None):
     population = _population_path(parameters)
     if _population_has_species(population):
         parameters["mcore_skip_mtools_setup"] = True
+        _ensure_mcore_chain_iteration_offset(parameters)
         return True
 
     upstream_root = upstream_root or _find_upstream_mcore_root(parameters)
@@ -1592,19 +3182,8 @@ def link_upstream_mcore_state(parameters, upstream_root=None):
 
     data_set = parameters.get("data_set")
     local_m = Path("m")
-    upstream_m = Path(upstream_root) / "m"
     local_m.mkdir(exist_ok=True)
-
-    for item in upstream_m.iterdir():
-        if item.name.endswith(".population") or item.name in MCORE_STATE_SKIP_NAMES:
-            continue
-        dst = local_m / item.name
-        if item.is_dir():
-            if dst.exists():
-                shutil.rmtree(dst)
-            _materialize_tree(item, dst)
-        elif item.is_file() and not dst.exists():
-            _materialize_local_file(item, dst)
+    _stage_upstream_mcore_m_folder(upstream_root)
 
     source_rel = _chained_mcore_source_rel(data_set)
     content = upstream_population.read_text(encoding="utf-8")
@@ -1616,6 +3195,7 @@ def link_upstream_mcore_state(parameters, upstream_root=None):
 
     parameters["mcore_skip_mtools_setup"] = True
     parameters["mcore_chain_from"] = str(upstream_root)
+    _ensure_mcore_species_name(parameters)
 
     species_dir, species_name = _mcore_species_dir(parameters)
     offset = (
@@ -1662,7 +3242,7 @@ def validate_mcore_upstream(parameters, require_relion=True):
                     f"Missing local M data source after upstream chaining: {local_source}"
                 )
 
-    settings = parameters.get("mcore_warp_settings", "warp/warp_tiltseries.settings")
+    settings = parameters.get("mcore_warp_settings", WARP_EXPORT_SETTINGS)
     if not os.path.exists(settings):
         raise FileNotFoundError(
             f"Missing Warp processing settings for M data source: {settings}"
@@ -1670,13 +3250,14 @@ def validate_mcore_upstream(parameters, require_relion=True):
 
     if _native_warp_assets_need_regeneration():
         raise FileNotFoundError(
-            "Warp frame movies or averages are missing under warp_frameseries/. "
+            "Warp frame movies or averages are missing under warp/warp_frameseries/. "
             "Re-run the M-core Launch job to regenerate native Warp assets."
         )
 
 
 def prepare_mcore_refine(parameters):
     """Stage upstream Relion or M-core state and Warp assets before MCore setup."""
+    _enable_cuda_cache_disable()
     inherit_upstream_mcore_params(parameters)
     upstream_root = _find_upstream_mcore_root(parameters)
     chained = link_upstream_mcore_state(parameters, upstream_root)
@@ -1690,8 +3271,11 @@ def prepare_mcore_refine(parameters):
         upstream_population = _find_upstream_mcore_population(upstream_root)
         if upstream_population:
             _materialize_chained_mcore_source(parameters, upstream_population)
+    _sync_population_guids(_population_path(parameters))
+    _validate_population_guids(_population_path(parameters))
     validate_mcore_upstream(parameters, require_relion=not chained)
     publish_mcore_reconstructions(parameters)
+    _ensure_mcore_species_name(parameters)
     return parameters
 
 
@@ -1703,7 +3287,7 @@ def create_mask(parameters):
     os.makedirs('m', exist_ok=True)
     reference = parameters.get('mcore_mask_reference') or _relion_refine3d_path(parameters, 'run_class001.mrc')
     mask_path = parameters.get('mcore_mask_path', 'm/mask_4apx.mrc')
-    threshold = parameters.get('mcore_mask_threshold', 0.005)
+    threshold = parameters.get('mcore_mask_threshold', 0.05)
     command = f"relion_mask_create --i {reference} --o {mask_path} --ini_threshold {threshold}"
     _run_warptools_command(command)
 
@@ -1743,14 +3327,12 @@ def create_species(parameters):
     half2 = parameters.get('mcore_relion_half2') or _relion_refine3d_path(parameters, 'run_half2_class001_unfil.mrc')
     particles = parameters.get('mcore_relion_particles') or _relion_refine3d_path(parameters, 'run_data.star')
     mask_path = parameters.get('mcore_mask_path', 'm/mask_4apx.mrc')
-    species_name = parameters.get('mcore_species_name', 'apoferritin')
+    species_name = _ensure_mcore_species_name(parameters)
     diameter = _mtools_cli_number(
         parameters.get('mcore_species_diameter') or 2 * parameters.get('particle_rad', 65)
     )
     sym = parameters.get('particle_sym', 'O')
-    angpix_resample = _mtools_cli_number(
-        parameters.get('mcore_species_angpix_resample', parameters.get('scope_pixel', 0.7894))
-    )
+    angpix_resample = _mcore_angpix_resample(parameters)
     lowpass = _mtools_cli_number(parameters.get('mcore_species_lowpass', 12))
 
     command = (
@@ -1768,11 +3350,15 @@ def create_species(parameters):
         f" --lowpass {lowpass}"
         f" --ignore_unmatched"
     )
-    _run_warptools_command(command)
+    if parameters.get('mcore_species_disable_denoiser', False):
+        command += " --dont_use_denoiser"
+    _proc, output = _run_warptools_command(command)
     if not _population_has_species(_population_path(parameters)):
+        tail = output[-4000:] if output else "(no MTools output captured)"
         raise RuntimeError(
             "MTools create_species did not register any species in the population. "
-            "Check Relion inputs, particle names, and that the job has GPU access for map resampling."
+            "Check Relion inputs, particle names, and that the job has GPU access for map resampling.\n"
+            f"Recent MTools output:\n{tail}"
         )
 
 def _mcore_species_dir(parameters):
@@ -1788,7 +3374,7 @@ def _mcore_species_dir(parameters):
 
     species_rel = Path(species_match.group(1))
     species_dir = (Path("m") / species_rel.parent).resolve()
-    species_name = parameters.get("mcore_species_name")
+    species_name = _resolve_mcore_species_name(parameters)
     species_file = species_dir / species_rel.name
     if species_file.is_file():
         name_match = re.search(
@@ -1797,7 +3383,7 @@ def _mcore_species_dir(parameters):
         )
         if name_match:
             species_name = name_match.group(1)
-    return species_dir, species_name or "apoferritin"
+    return species_dir, species_name or _resolve_mcore_species_name(parameters)
 
 
 def _mcore_version_mtime(version_dir, species_name):
@@ -1809,33 +3395,34 @@ def _mcore_version_mtime(version_dir, species_name):
 
 
 def _list_mcore_version_dirs(species_dir, species_name):
-    """Return M-core version directories oldest-first (maps under versions/)."""
+    """Return M-core version directories oldest-first (maps under versions/).
+
+    When MCore has written version snapshots, only those directories are
+    returned. The species root holds the live working maps (same content as
+    the latest snapshot) and must not be published as an extra iteration.
+    """
     versions_dir = species_dir / "versions"
     version_dirs = []
     if versions_dir.is_dir():
         version_dirs = [path for path in versions_dir.iterdir() if path.is_dir()]
         version_dirs.sort(key=lambda path: _mcore_version_mtime(path, species_name))
 
+    if version_dirs:
+        return version_dirs
+
     root_half1 = species_dir / f"{species_name}_half1.mrc"
     if root_half1.is_file():
-        if not version_dirs:
-            version_dirs = [species_dir]
-        else:
-            latest_mtime = _mcore_version_mtime(version_dirs[-1], species_name)
-            if root_half1.stat().st_mtime > latest_mtime + 1:
-                version_dirs.append(species_dir)
-    return version_dirs
+        return [species_dir]
+    return []
 
 
 def _mcore_map_radius(parameters):
-    extract_bin = float(parameters.get("extract_bin") or 1)
-    data_bin = float(parameters.get("data_bin") or 1)
-    scope_pixel = float(parameters.get("scope_pixel") or 1)
-    particle_rad = float(
-        parameters.get("particle_rad")
-        or (parameters.get("mcore_species_diameter") or 130) / 2
-    )
-    return particle_rad / extract_bin / data_bin / scope_pixel
+    """Radius in map voxels for Projection/Slices montages."""
+    angpix = float(_mcore_angpix_resample(parameters))
+    diameter = float(parameters.get("mcore_species_diameter") or 0)
+    if diameter <= 0:
+        diameter = 2 * float(parameters.get("particle_rad") or 65)
+    return (diameter / 2) / angpix
 
 
 def _mcore_reconstruction_name(parameters, class_num, iteration):
@@ -1845,6 +3432,53 @@ def _mcore_reconstruction_name(parameters, class_num, iteration):
 def _mcore_display_iteration(version_index):
     """Map M-core version index to nextpyp iteration (first refinement is 2, like _r01_02)."""
     return version_index + MCORE_FIRST_ITERATION - 1
+
+
+def _mcore_version_is_symlinked_from_upstream(version_dir, species_name):
+    """Return True when this version's maps were staged from an upstream block."""
+    version_dir = Path(version_dir)
+    for suffix in ("_half1.mrc", "_filtsharp.mrc", "_filt.mrc"):
+        path = version_dir / f"{species_name}{suffix}"
+        if path.is_symlink():
+            return True
+    return False
+
+
+def _mcore_version_from_parent_block(
+    parameters, version_index, version_dir, species_name, offset
+):
+    """Return True for versions inherited from an upstream M-core block."""
+    del parameters, version_index, offset
+    return _mcore_version_is_symlinked_from_upstream(version_dir, species_name)
+
+
+def _ensure_mcore_chain_iteration_offset(parameters):
+    """Persist how many upstream versions were inherited from a parent block."""
+    offset = _mcore_chain_iteration_offset(parameters)
+    if offset > 0 or MCORE_CHAIN_OFFSET_FILE.is_file():
+        return offset
+
+    if not (parameters.get("data_parent") or parameters.get("mcore_chain_from")):
+        return 0
+
+    species_dir, species_name = _mcore_species_dir(parameters)
+    if species_dir is None:
+        return 0
+
+    version_dirs = _list_mcore_version_dirs(species_dir, species_name)
+    upstream_count = sum(
+        1
+        for version_dir in version_dirs
+        if _mcore_version_is_symlinked_from_upstream(version_dir, species_name)
+    )
+    if upstream_count == 0 and version_dirs:
+        upstream_count = len(version_dirs)
+
+    if upstream_count > 0:
+        offset = upstream_count
+        parameters["mcore_chain_iteration_offset"] = offset
+        _write_mcore_chain_iteration_offset(offset)
+    return offset
 
 
 def _write_mcore_chain_iteration_offset(offset):
@@ -1950,6 +3584,168 @@ def _mcore_particle_count(star_path):
     return count
 
 
+def _mcore_scope_optics_fallback(parameters):
+    try:
+        return [
+            float(parameters.get("scope_pixel") or 1.0),
+            float(parameters.get("scope_voltage") or 300.0),
+            float(parameters.get("scope_cs") or 2.7),
+            float(parameters.get("scope_ac") or 0.07),
+        ]
+    except (TypeError, ValueError):
+        return None
+
+
+def _find_mcore_ctf_star(parameters):
+    """Locate a Relion-format STAR file with per-particle CTF for M-core plots."""
+    relion_particles = parameters.get("mcore_relion_particles")
+    if relion_particles and Path(relion_particles).is_file():
+        return str(relion_particles)
+
+    for pattern in (
+        "relion/Refine3D/job001/run_data.star",
+        "relion/Refine3D/job001/run_it*_data.star",
+        "relion/stacks/*_particles.star",
+        "../relion/Refine3D/job001/run_data.star",
+        "../relion/stacks/*_particles.star",
+    ):
+        matches = sorted(glob.glob(pattern))
+        if matches:
+            return matches[-1]
+
+    found = project_params.find_in_data_ancestors(
+        parameters.get("data_parent"), "relion/Refine3D/job001/run_data.star"
+    )
+    if found:
+        return found
+
+    ancestor_matches = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "relion/stacks/*_particles.star"
+    )
+    if ancestor_matches:
+        return ancestor_matches[-1]
+
+    return None
+
+
+def _find_mcore_tomograms_star(parameters):
+    """Locate a Relion tomograms STAR file with per-tilt CTF for M-core plots."""
+    for pattern in (
+        "relion/matching_tomograms.star",
+        "relion/*_tomograms.star",
+        "../relion/matching_tomograms.star",
+        "../relion/*_tomograms.star",
+    ):
+        matches = sorted(glob.glob(pattern))
+        if matches:
+            return matches[-1]
+
+    found = project_params.find_in_data_ancestors(
+        parameters.get("data_parent"), "relion/matching_tomograms.star"
+    )
+    if found:
+        return found
+
+    ancestor_matches = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "relion/*_tomograms.star"
+    )
+    if ancestor_matches:
+        return ancestor_matches[-1]
+
+    return None
+
+
+def _write_mcore_bild(parameters, particles_src, name, maps_dir=None):
+    """Build ChimeraX .bild orientation file from M-core particles STAR."""
+    from pyp.inout.metadata import cistem_star_file, pyp_metadata
+
+    maps_dir = Path(maps_dir) if maps_dir is not None else Path("frealign") / "maps"
+    maps_dir.mkdir(parents=True, exist_ok=True)
+    bild_path = maps_dir / f"{name}.bild"
+    if bild_path.is_file():
+        return bild_path
+
+    if not Path(particles_src).is_file():
+        return None
+
+    ctf_star = _find_mcore_ctf_star(parameters)
+    tomograms_star = _find_mcore_tomograms_star(parameters)
+    try:
+        pardata = pyp_metadata.mcorestar2pardata(
+            str(particles_src),
+            ctf_starfile=ctf_star,
+            tomograms_starfile=tomograms_star,
+            optics_fallback=_mcore_scope_optics_fallback(parameters),
+        )
+    except Exception as exc:
+        logger.warning(
+            "M-core BILD generation failed for %s; continuing without it: %s",
+            particles_src,
+            exc,
+        )
+        return None
+
+    if pardata is None or pardata.size == 0:
+        return None
+
+    par_path = maps_dir / f"{name}.cistem"
+    try:
+        par_obj = cistem_star_file.Parameters()
+        par_obj.set_data(pardata)
+        par_obj.to_binary(str(par_path))
+        plot.par2bild(str(par_path), str(bild_path), parameters)
+    except Exception as exc:
+        logger.warning(
+            "M-core BILD generation failed for %s; continuing without it: %s",
+            particles_src,
+            exc,
+        )
+        return None
+    finally:
+        if par_path.is_file():
+            par_path.unlink()
+
+    if not bild_path.is_file():
+        logger.warning("M-core BILD generation did not produce %s", bild_path)
+        return None
+    return bild_path
+
+
+def _load_mcore_reconstruction_plots(parameters, particles_src, name, resolution=0.0):
+    """Build orientation/statistics plot payloads from M-core particles STAR."""
+    particles = _mcore_particle_count(particles_src)
+    empty_plots, empty_metadata = _empty_mcore_reconstruction_payload(
+        particles, resolution
+    )
+    if not particles_src.is_file():
+        return empty_plots, empty_metadata
+
+    ctf_star = _find_mcore_ctf_star(parameters)
+    tomograms_star = _find_mcore_tomograms_star(parameters)
+    try:
+        plots, metadata = plot.load_reconstruction_plots_from_star(
+            str(particles_src),
+            name,
+            ctf_starfile=ctf_star,
+            tomograms_starfile=tomograms_star,
+            is_tomo=True,
+            mcore=True,
+            optics_fallback=_mcore_scope_optics_fallback(parameters),
+        )
+        if plots is not None and metadata is not None:
+            if resolution and not metadata.get("sigma"):
+                metadata["sigma"] = resolution
+            return plots, metadata
+    except Exception as exc:
+        logger.warning(
+            "M-core reconstruction plots failed for %s; continuing without them: %s",
+            particles_src,
+            exc,
+        )
+
+    return empty_plots, empty_metadata
+
+
 def _empty_mcore_reconstruction_payload(particles=0, resolution=0.0):
     empty_hist = {"n": [0], "bins": [0, 1]}
     plots = {
@@ -1997,9 +3793,9 @@ def _link_mcore_version(parameters, version_dir, species_name, iteration, class_
         (sharp_src, "_filtsharp"),
     ):
         if src.is_file():
-            _symlink_upstream_entry(src, maps_dir / f"{name}{suffix}.mrc")
+            _symlink_mcore_map_to_frealign(src, maps_dir / f"{name}{suffix}.mrc")
 
-    _symlink_upstream_entry(sharp_src, maps_dir / f"{name}.mrc")
+    _symlink_mcore_map_to_frealign(sharp_src, maps_dir / f"{name}.mrc")
     logger.info(
         "Linked upstream M-core reconstruction iteration %s as %s (not published)",
         iteration,
@@ -2036,12 +3832,10 @@ def _publish_mcore_version(parameters, version_dir, species_name, iteration, cla
         (sharp_src, "_filtsharp"),
     ):
         if src.is_file():
-            _materialize_local_file(src, maps_dir / f"{name}{suffix}.mrc")
+            _symlink_mcore_map_to_frealign(src, maps_dir / f"{name}{suffix}.mrc")
 
     full_dst = maps_dir / f"{name}.mrc"
-    if full_dst.exists() or full_dst.is_symlink():
-        full_dst.unlink()
-    _materialize_local_file(sharp_src, full_dst)
+    _symlink_mcore_map_to_frealign(sharp_src, full_dst)
 
     radius = _mcore_map_radius(parameters)
     output_png = maps_dir / f"{name}_map.png"
@@ -2059,7 +3853,10 @@ def _publish_mcore_version(parameters, version_dir, species_name, iteration, cla
         species_path = version_dir.parent / f"{species_name}.species"
     resolution = _read_mcore_global_resolution(species_path)
     particles = _mcore_particle_count(particles_src)
-    plots, metadata = _empty_mcore_reconstruction_payload(particles, resolution)
+    plots, metadata = _load_mcore_reconstruction_plots(
+        parameters, particles_src, name, resolution=resolution
+    )
+    _write_mcore_bild(parameters, particles_src, name, maps_dir=maps_dir)
     fsc = (
         _parse_mcore_fsc_star(fsc_src)
         if fsc_src.is_file()
@@ -2084,7 +3881,7 @@ def _publish_mcore_version(parameters, version_dir, species_name, iteration, cla
 
 
 def publish_mcore_reconstructions(parameters):
-    """Publish new M-core versions; symlink (without publishing) upstream chained iterations."""
+    """Publish new M-core versions; skip versions inherited from upstream blocks."""
     species_dir, species_name = _mcore_species_dir(parameters)
     if species_dir is None or not species_dir.is_dir():
         return
@@ -2093,20 +3890,26 @@ def publish_mcore_reconstructions(parameters):
     if not version_dirs:
         return
 
-    offset = _mcore_chain_iteration_offset(parameters)
+    offset = _ensure_mcore_chain_iteration_offset(parameters)
+    local_version_index = 0
     for version_index, version_dir in enumerate(version_dirs, start=1):
-        display_iteration = _mcore_display_iteration(version_index)
-        if version_index <= offset:
-            _link_mcore_version(
-                parameters, version_dir, species_name, display_iteration
+        if _mcore_version_from_parent_block(
+            parameters, version_index, version_dir, species_name, offset
+        ):
+            logger.info(
+                "Skipping upstream-chained M-core version %s (%s, not publishing)",
+                _mcore_display_iteration(version_index),
+                version_dir.name,
             )
-        else:
-            _publish_mcore_version(
-                parameters,
-                version_dir,
-                species_name,
-                display_iteration,
-            )
+            continue
+        local_version_index += 1
+        display_iteration = _mcore_display_iteration(local_version_index)
+        _publish_mcore_version(
+            parameters,
+            version_dir,
+            species_name,
+            display_iteration,
+        )
 
 
 def mcore_iterate(parameters):
@@ -2187,14 +3990,35 @@ def mcore_iterate(parameters):
         binary_options += " --cpu_memory"
 
     population = _population_path(parameters)
-    command = f"{get_warptools_path()}MCore --population {population} --port {parameters.get('mcore_resources_port', 14300)} --devicelist {parameters.get('mcore_resources_devicelist', '')} --perdevice_preprocess {parameters.get('mcore_resources_perdevice_preprocess', '')} --perdevice_refine {parameters.get('mcore_resources_perdevice_refine', 1)} --perdevice_postprocess {parameters.get('mcore_resources_perdevice_postprocess', 1)} --workers_preprocess {parameters.get('mcore_resources_workers_preprocess', '')} --workers_refine {parameters.get('mcore_resources_workers_refine', '')}  --workers_postprocess {parameters.get('mcore_resources_workers_postprocess', '')} --iter {parameters.get('mcore_refine_iter', 3)} --first_iteration_fraction {parameters.get('mcore_refine_first_iteration_fraction', 1)} --min_particles {parameters.get('mcore_refine_min_particles', 1)} --weight_threshold {parameters.get('mcore_refine_weight_threshold', 0.05)} --ctf_batch {parameters.get('mcore_ctf_batch', 32)} --ctf_minresolution {parameters.get('mcore_ctf_minresolution', 8)}{binary_options}"
+    resource_options = (
+        f" --port {parameters.get('mcore_resources_port', 14300)}"
+        f" --devicelist {_warp_devicelist_arg(parameters)}"
+        f"{_mcore_optional_arg('perdevice_preprocess', parameters.get('mcore_resources_perdevice_preprocess'))}"
+        f" --perdevice_refine {parameters.get('mcore_resources_perdevice_refine', 1)}"
+        f"{_mcore_optional_arg('perdevice_postprocess', parameters.get('mcore_resources_perdevice_postprocess'))}"
+        f"{_mcore_optional_arg('workers_preprocess', parameters.get('mcore_resources_workers_preprocess'))}"
+        f"{_mcore_optional_arg('workers_refine', parameters.get('mcore_resources_workers_refine'))}"
+        f"{_mcore_optional_arg('workers_postprocess', parameters.get('mcore_resources_workers_postprocess'))}"
+    )
+    resource_options = (
+        f" --devicelist {_warp_devicelist_arg(parameters)}"
+    )
+    command = (
+        f"{get_warptools_path()}MCore --population {population}{resource_options}"
+        f" --iter {parameters.get('mcore_refine_iter', 3)}"
+        f" --first_iteration_fraction {parameters.get('mcore_refine_first_iteration_fraction', 1)}"
+        f" --min_particles {parameters.get('mcore_refine_min_particles', 1)}"
+        f" --weight_threshold {parameters.get('mcore_refine_weight_threshold', 0.05)}"
+        f" --ctf_batch {parameters.get('mcore_ctf_batch', 32)}"
+        f" --ctf_minresolution {parameters.get('mcore_ctf_minresolution', 8)}{binary_options}"
+    )
     _run_warptools_command(command)
 
 def check_setup(parameters):
 
     command = (
         f"{get_warptools_path()}MCore --population {_population_path(parameters)}"
-        f" --devicelist {parameters.get('mcore_resources_devicelist', '0')}"
+        f" --devicelist {_warp_devicelist_arg(parameters)}"
         f" --perdevice_refine {parameters.get('mcore_resources_perdevice_refine', 1)}"
         f" --iter 0"
     )
@@ -2224,7 +4048,7 @@ def fourth_refinement(parameters):
     local_run.stream_shell_command(command)
 
 # Weights (Per-Tilt Series)
-def fifth_refinement(parameters):
+def estimate_weights(parameters):
     
     """
     EstimateWeights 2.0.0+844343b6327c7775ae56e82e409e82da715c646d
@@ -2245,29 +4069,41 @@ def fifth_refinement(parameters):
     --version             Display version information.
     """
     
+    population = _population_path(parameters)
+    data_set = parameters.get('data_set')
+    command_prefix = f"{get_warptools_path()}EstimateWeights --population {population} --source {data_set}"
+
+    if parameters.get('mcore_estimate_weights_reset'):
+        _run_warptools_command(f"{command_prefix} --reset")
+        return
+
     binary_options = ""
-    if parameters.get('mcore_weights_resolve_frames'):
-        binary_options += " --resolve_frames" 
-    if parameters.get('mcore_weights_resolve_items'):
-        binary_options += " --resolve_items" 
-    if parameters.get('mcore_weights_resolve_location'):
-        binary_options += " --resolve_location" 
-    if parameters.get('mcore_weights_resolve_sources'):
-        binary_options += " --resolve_sources" 
-    if parameters.get('mcore_weights_fit_anisotropy'):
-        binary_options += " --fit_anisotropy" 
-    if parameters.get('mcore_weights_do_tiltframes'):
-        binary_options += " --do_tiltframes" 
-    if parameters.get('mcore_weights_resolve_frames'):
-        binary_options += " --resolve_frames" 
-    if parameters.get('mcore_weights_reset'):
-        binary_options += " --reset"
-        
-    command = f"{get_warptools_path()}EstimateWeights --population m/10491.population --source 10491 {binary_options} --grid_width {parameters.get('mcore_weights_grid_width')} --grid_height {parameters.get('mcore_weights_grid_height')} --min_resolution {parameters.get('mcore_weights_min_resolution')}"
-    local_run.stream_shell_command(command)
-    
-    command = f"{get_warptools_path()}MCore --population m/10491.population"
-    local_run.stream_shell_command(command)
+    if parameters.get('mcore_estimate_weights_resolve_frames'):
+        binary_options += " --resolve_frames"
+    if parameters.get('mcore_estimate_weights_resolve_items'):
+        binary_options += " --resolve_items"
+    if parameters.get('mcore_estimate_weights_resolve_location'):
+        binary_options += " --resolve_location"
+    if parameters.get('mcore_estimate_weights_resolve_sources'):
+        binary_options += " --resolve_sources"
+    if parameters.get('mcore_estimate_weights_fit_anisotropy'):
+        binary_options += " --fit_anisotropy"
+    if parameters.get('mcore_estimate_weights_do_tiltframes'):
+        binary_options += " --do_tiltframes"
+
+    command = (
+        f"{command_prefix}{binary_options}"
+        f" --min_resolution {parameters.get('mcore_estimate_weights_min_resolution', 20)}"
+    )
+    if parameters.get('mcore_estimate_weights_resolve_location'):
+        grid_width = parameters.get('mcore_estimate_weights_grid_width')
+        grid_height = parameters.get('mcore_estimate_weights_grid_height')
+        if grid_width is not None:
+            command += f" --grid_width {grid_width}"
+        if grid_height is not None:
+            command += f" --grid_height {grid_height}"
+
+    _run_warptools_command(command)
 
 # Weights (Per-Tilt, Averaged over all Tilt Series)
 def sixth_refinement(parameters):
@@ -2279,7 +4115,7 @@ def sixth_refinement(parameters):
     local_run.stream_shell_command(command)
 
 # temporal pose resolution
-def sixth_refinement(parameters):
+def resample_trajectories(parameters):
     
     """
     MTools 2.0.0+844343b6327c7775ae56e82e409e82da715c646d
@@ -2291,16 +4127,13 @@ def sixth_refinement(parameters):
     --version           Display version information.
     """
     
-    command = f"{get_warptools_path()}MTools resample_trajectories --population m/{parameters.get('data_set')}.population --species m/species/apoferritin_797f75c2/apoferritin.species --samples 2"
-    local_run.stream_shell_command(command)
-    
-    command = f"{get_warptools_path()}MCore --population m/{parameters.get('data_set')}.population --refine_imagewarp 6x4 --refine_particles --refine_stageangles --refine_mag --ctf_cs --ctf_defocus --ctf_zernike3"
-    local_run.stream_shell_command(command)
+    command = f"{get_warptools_path()}MTools resample_trajectories --population m/{parameters.get('data_set')}.population --species m/species/apoferritin_797f75c2/apoferritin.species --samples {parameters.get('mcore_resample_trajectories_samples', 2)}"
+    local_run.stream_shell_command(command)    
 
 # tilt-series pre-processing
 def pre_processing(parameters):
     
-    settings_file = "warp_frameseries.settings"
+    settings_file = WARP_FRAMESERIES_SETTINGS
     if not os.path.exists(settings_file):
         create_settings(parameters)
     
@@ -2331,11 +4164,21 @@ def particle_picking(parameters):
 # 3D refinement
 def refinement(parameters):
 
+    _enable_cuda_cache_disable()
     os.makedirs('m', exist_ok=True)
     population = _population_path(parameters)
 
     if parameters.get('mcore_skip_mtools_setup') or _population_has_species(population):
         logger.info("Using existing M population/species (skipping MTools setup)")
+        _sync_population_guids(population)
+        if parameters.get('mcore_estimate_weights_enable'):
+            logger.info("Estimating weights...")
+            estimate_weights(parameters)
+        if parameters.get('mcore_refine_resample_trajectories'):
+            logger.info("Resampling trajectories...")
+            resample_trajectories(parameters)
+        logger.info("Refining...")
+        mcore_iterate(parameters)
     else:
         if not os.path.exists(population):
             create_population(parameters)
@@ -2345,9 +4188,9 @@ def refinement(parameters):
         if not os.path.exists(mask_path):
             create_mask(parameters)
         create_species(parameters)
+        check_setup(parameters)
 
-    check_setup(parameters)
-    mcore_iterate(parameters)
+    logger.info("Publishing reconstructions...")
     publish_mcore_reconstructions(parameters)
 
 def refine(parameters):
