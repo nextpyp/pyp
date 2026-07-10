@@ -23,6 +23,12 @@ from pyp.system.db_comm import save_reconstruction_to_website
 from pyp.detect.isonet_tools import build_command_options
 from pyp.refine.frealign import frealign
 
+
+def _enable_cuda_cache_disable():
+    """Stop the CUDA driver from writing ~/.nv/ComputeCache into the block dir."""
+    os.environ["CUDA_CACHE_DISABLE"] = "1"
+
+
 def get_relion_path():
     return '/usr/local/bin'
 
@@ -550,6 +556,17 @@ def classify(parameters):
     local_run.stream_shell_command(command, observer=obs)
 
 
+def _relion_param_is_unset(key, value):
+    """True when a parameter should be filled from an upstream ancestor."""
+    if value in (None, 0, "", "none"):
+        return True
+    # Particle symmetry defaults to C1 in pyp_config; treat that as unset so
+    # Relion jobs pick up the native pipeline value (e.g. O, D7).
+    if key == "particle_sym" and str(value).strip().upper() == "C1":
+        return True
+    return False
+
+
 def inherit_upstream_tomo_relion_params(parameters):
     """Copy particle and extraction settings from upstream reconstruction when unset."""
     prefixes = (
@@ -578,8 +595,8 @@ def inherit_upstream_tomo_relion_params(parameters):
         for key, value in parent_params.items():
             if not key.startswith(prefixes):
                 continue
-            if key not in parameters or parameters.get(key) in (None, 0, "", "none"):
-                if value not in (None, 0, "", "none"):
+            if key not in parameters or _relion_param_is_unset(key, parameters.get(key)):
+                if not _relion_param_is_unset(key, value):
                     parameters[key] = value
 
         if not parameters.get("particle_rad"):
@@ -654,6 +671,81 @@ RELION_JOB_OUTPUT_DIRS = frozenset(
         "LocalRefine3D",
     }
 )
+
+
+def _particles_star_uses_warp_paths(relion_dir):
+    """True when Relion particle ImageNames point into warp_tiltseries/particleseries."""
+    relion_dir = Path(relion_dir)
+    candidates = []
+    ios = relion_dir / "matching_optimisation_set.star"
+    if ios.is_file():
+        try:
+            for line in ios.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = line.strip()
+                if s.startswith("_rlnTomoParticlesFile"):
+                    parts = s.split()
+                    if len(parts) >= 2:
+                        candidates.append(relion_dir / parts[-1])
+                    break
+        except OSError:
+            pass
+    candidates.extend(sorted(relion_dir.glob("*_particles.star")))
+    matching = relion_dir / "matching.star"
+    if matching.is_file():
+        candidates.append(matching)
+
+    seen = set()
+    for star in candidates:
+        star = Path(star)
+        key = str(star.resolve()) if star.exists() else str(star)
+        if key in seen or not star.is_file():
+            continue
+        seen.add(key)
+        try:
+            sample = star.read_text(encoding="utf-8", errors="ignore")[:16384]
+        except OSError:
+            continue
+        if "warp_tiltseries" in sample or "particleseries" in sample:
+            return True
+    return False
+
+
+def _link_upstream_warp_assets_for_relion_export(parameters, relion_dir):
+    """Ensure Warp companion folders exist when Relion STAR came from ts_export_particles."""
+    from pyp.postprocess import warptools
+
+    needs_warp = _particles_star_uses_warp_paths(relion_dir)
+    if not needs_warp:
+        # Fall back to parent export method when STAR content is unavailable yet.
+        method = warptools.extract_particle_export_method(parameters)
+        if method != "warp":
+            for root in project_params.iter_data_ancestor_roots(
+                parameters.get("data_parent") or ""
+            ):
+                if not root:
+                    continue
+                parent = project_params.load_parameters(root)
+                if not parent or parent == 0:
+                    continue
+                if warptools.extract_particle_export_method(parent) == "warp":
+                    needs_warp = True
+                    break
+        else:
+            needs_warp = True
+    if not needs_warp:
+        return
+
+    warptools.link_upstream_warp_assets_for_relion(parameters)
+
+
+def relion_tomo_refinement_inputs_ready(relion_dir="relion"):
+    """Return True when tomography Relion Refine3D inputs are available."""
+    relion_dir = Path(relion_dir)
+    if glob.glob(str(relion_dir / "stacks" / "*.mrcs")):
+        return True
+    # Warp-exported particles are referenced from matching_optimisation_set.star,
+    # not as native relion/stacks/*.mrcs (same inputs as initial refinement).
+    return (relion_dir / "matching_optimisation_set.star").is_file()
 
 
 def link_upstream_relion_tomo(parameters):
@@ -786,6 +878,7 @@ def _default_auto_refine_initial_model(parameters):
 
 def prepare_tomo_relion_refine_upstream(parameters):
     """Symlink upstream .films and relion/ assets for tomo_relion_refine."""
+    inherit_upstream_tomo_relion_params(parameters)
     _ensure_local_films(parameters)
 
     if not (Path("relion") / "matching_optimisation_set.star").exists():
@@ -797,6 +890,7 @@ def prepare_tomo_relion_refine_upstream(parameters):
     _symlink_upstream_relion_subtree(parameters, "relion/stacks")
     _symlink_upstream_relion_subtree(parameters, "relion/InitialModel")
     _ensure_local_relion_job_dir("relion/Refine3D/job001")
+    _link_upstream_warp_assets_for_relion_export(parameters, Path("relion"))
 
     init_model = _default_auto_refine_initial_model(parameters)
     if init_model:
@@ -808,15 +902,18 @@ def prepare_tomo_relion_refine_upstream(parameters):
 
 def prepare_relion_tomo_star(parameters):
     """Symlink or export Relion tomography STAR inputs before initial refinement."""
+    inherit_upstream_tomo_relion_params(parameters)
     relion_dir = Path("relion")
     relion_ios = relion_dir / "matching_optimisation_set.star"
     if relion_ios.exists():
+        _link_upstream_warp_assets_for_relion_export(parameters, relion_dir)
         return
 
     if project_params.glob_in_data_ancestors(
         parameters.get("data_parent"), "relion/matching_optimisation_set.star"
     ):
         link_upstream_relion_tomo(parameters)
+        _link_upstream_warp_assets_for_relion_export(parameters, relion_dir)
         return
 
     from pyp.inout.metadata.core import export_picking_relion_star
@@ -1019,47 +1116,16 @@ def _initial_model_angdist_bild(class_num):
     return Path(f"InitialModel/job001/run_it000_class{class_num:03d}_angdist.bild")
 
 
-def _load_initial_model_plots_and_metadata(iteration, name):
+def _load_initial_model_plots_and_metadata(iteration, name, parameters=None):
     """Build orientation plots/metadata for one InitialModel iteration."""
     job_dir = Path("InitialModel/job001")
-    refine_star_file = job_dir / f"run_it{iteration:03d}_data.star"
+    refine_star_file = _resolve_relion_refinement_star(job_dir, iteration)
 
-    if not refine_star_file.exists():
+    if refine_star_file is None:
         plots, metadata, _ = _empty_reconstruction_payload()
         return plots, metadata
 
-    particles_star_file = _find_relion_tomo_particles_star()
-    if particles_star_file:
-        try:
-            plot.generate_plots_relion_tomo(
-                str(refine_star_file), particles_star_file, name
-            )
-
-            with open(f"{name}_temp.pkl", "rb") as f1:
-                plot_outputs = pickle.load(f1)
-            with open(f"{name}_meta_temp.pkl", "rb") as f2:
-                metadata = pickle.load(f2)
-
-            consolidated_plot_outputs = plot_outputs.copy()
-            consolidated_plot_outputs["def_rot_histogram"] = plot_outputs[
-                "def_rot_histogram"
-            ]
-            consolidated_plot_outputs["def_rot_scores"] = plot_outputs[
-                "def_rot_scores"
-            ]
-
-            consolidated_metadata = metadata.copy()
-            consolidated_metadata["particles_used"] = metadata["particles_used"]
-            consolidated_metadata["phase_residual"] = 0
-            return consolidated_plot_outputs, consolidated_metadata
-        except Exception as exc:
-            logger.warning(
-                "Initial-model tomography plots failed for iteration %s; continuing without them: %s",
-                iteration,
-                exc,
-            )
-
-    return _metadata_from_refine_star(refine_star_file)
+    return _load_relion_reconstruction_plots(refine_star_file, name, parameters)
 
 
 def _publish_initial_model_map(
@@ -1093,7 +1159,9 @@ def _publish_initial_model_map(
             os.remove(target_bld)
         symlink_relative(str(source_bld), str(target_bld))
 
-    plots, metadata = _load_initial_model_plots_and_metadata(iteration, name)
+    plots, metadata = _load_initial_model_plots_and_metadata(
+        iteration, name, parameters=project_params.load_parameters("..")
+    )
     _, _, fsc = _empty_reconstruction_payload()
     plots = _attach_relion_resolution_history(plots, resolution_tracker)
     _write_relion_reconstruction_log(name, iteration, log_state)
@@ -1197,24 +1265,205 @@ def _update_relion_fsc_file(fsc_file, iteration_col, current_fsc):
     return fscs
 
 
-def _find_relion_tomo_particles_star():
-    """Locate the tomography particles STAR file for Relion refinement plots."""
-    ios = Path("matching_optimisation_set.star")
-    if ios.exists():
-        with open(ios) as f:
-            for line in f:
-                if "TomoParticlesFile" in line:
-                    parts = line.split()
-                    if len(parts) >= 2:
-                        candidate = Path("stacks") / parts[-1].strip()
-                        if candidate.exists():
-                            return str(candidate)
+def _resolve_relion_refinement_star(job_dir, iteration):
+    """Return the best STAR file for one Relion refinement iteration."""
+    job_dir = Path(job_dir)
+    for suffix in ("data", "optimiser"):
+        candidate = job_dir / f"run_it{iteration:03d}_{suffix}.star"
+        if candidate.exists():
+            return candidate
 
-    matches = sorted(Path("stacks").glob("*_particles.star"))
-    if matches:
-        return str(matches[-1])
+    data_matches = sorted(job_dir.glob("run_it*_data.star"))
+    if data_matches:
+        return data_matches[-1]
+
+    optimiser_matches = sorted(job_dir.glob("run_it*_optimiser.star"))
+    if optimiser_matches:
+        return optimiser_matches[-1]
 
     return None
+
+
+def _ios_star_candidates(ios_path, field_name):
+    """Resolve STAR paths referenced from a Relion optimisation set file."""
+    candidates = []
+    if not ios_path.exists():
+        return candidates
+
+    with open(ios_path) as handle:
+        for line in handle:
+            if field_name not in line:
+                continue
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            particle_name = parts[-1].strip()
+            for root in (Path("."), Path("relion"), Path("stacks"), Path("..")):
+                candidate = root / particle_name
+                if candidate.exists():
+                    candidates.append(str(candidate))
+                candidate = root / "stacks" / Path(particle_name).name
+                if candidate.exists():
+                    candidates.append(str(candidate))
+    return candidates
+
+
+def _find_relion_tomo_particles_star(parameters=None):
+    """Locate the tomography particles STAR file for Relion refinement plots."""
+    candidates = []
+    for ios_path in (
+        Path("matching_optimisation_set.star"),
+        Path("relion/matching_optimisation_set.star"),
+    ):
+        candidates.extend(_ios_star_candidates(ios_path, "TomoParticlesFile"))
+
+    for pattern in (
+        "matching.star",
+        "relion/matching.star",
+        "stacks/*_particles.star",
+        "relion/stacks/*_particles.star",
+        "../relion/stacks/*_particles.star",
+        "*_particles.star",
+    ):
+        candidates.extend(sorted(glob.glob(pattern)))
+
+    if parameters:
+        data_set = parameters.get("data_set")
+        if data_set:
+            for pattern in (
+                f"{data_set}_particles.star",
+                f"relion/{data_set}_particles.star",
+                f"../relion/{data_set}_particles.star",
+            ):
+                if Path(pattern).exists():
+                    candidates.append(pattern)
+
+        for pattern in (
+            "relion/stacks/*_particles.star",
+            "relion/*_particles.star",
+            "relion/matching.star",
+        ):
+            ancestor_matches = project_params.glob_in_data_ancestors(
+                parameters.get("data_parent"), pattern
+            )
+            candidates.extend(ancestor_matches)
+
+    if candidates:
+        return candidates[-1]
+
+    return None
+
+
+def _find_relion_tomograms_star(parameters=None):
+    """Locate the tomography tomograms STAR file for per-tilt CTF enrichment."""
+    candidates = []
+    for ios_path in (
+        Path("matching_optimisation_set.star"),
+        Path("relion/matching_optimisation_set.star"),
+    ):
+        candidates.extend(_ios_star_candidates(ios_path, "TomoTomogramsFile"))
+
+    for pattern in (
+        "matching_tomograms.star",
+        "relion/matching_tomograms.star",
+        "*_tomograms.star",
+        "relion/*_tomograms.star",
+    ):
+        candidates.extend(sorted(glob.glob(pattern)))
+
+    if parameters:
+        data_set = parameters.get("data_set")
+        if data_set:
+            for pattern in (
+                f"{data_set}_tomograms.star",
+                f"relion/{data_set}_tomograms.star",
+                f"../relion/{data_set}_tomograms.star",
+            ):
+                if Path(pattern).exists():
+                    candidates.append(pattern)
+
+        for pattern in (
+            "relion/matching_tomograms.star",
+            "relion/*_tomograms.star",
+        ):
+            ancestor_matches = project_params.glob_in_data_ancestors(
+                parameters.get("data_parent"), pattern
+            )
+            candidates.extend(ancestor_matches)
+
+    if candidates:
+        return candidates[-1]
+
+    return None
+
+
+def _scope_optics_fallback(parameters):
+    if not parameters:
+        return None
+    try:
+        return [
+            float(parameters.get("scope_pixel") or 1.0),
+            float(parameters.get("scope_voltage") or 300.0),
+            float(parameters.get("scope_cs") or 2.7),
+            float(parameters.get("scope_ac") or 0.07),
+        ]
+    except (TypeError, ValueError):
+        return None
+
+
+def _load_relion_reconstruction_plots(refine_star_file, name, parameters=None):
+    """Build orientation/statistics plot payloads from a Relion refine STAR file."""
+    particles_star_file = _find_relion_tomo_particles_star(parameters)
+    tomograms_star_file = _find_relion_tomograms_star(parameters)
+    if not particles_star_file and not tomograms_star_file:
+        logger.warning(
+            "No tomography STAR files found for CTF; orientation plots will use zero defocus"
+        )
+
+    try:
+        plots, metadata = plot.load_reconstruction_plots_from_star(
+            str(refine_star_file),
+            name,
+            ctf_starfile=particles_star_file,
+            tomograms_starfile=tomograms_star_file,
+            is_tomo=True,
+            mcore=False,
+            optics_fallback=_scope_optics_fallback(parameters),
+        )
+        if plots is not None and metadata is not None:
+            return plots, metadata
+    except Exception as exc:
+        logger.warning(
+            "Relion reconstruction plots failed for %s; continuing without them: %s",
+            refine_star_file,
+            exc,
+        )
+
+    return _metadata_from_refine_star(refine_star_file)
+
+
+def backfill_relion_reconstruction_plots(job_dir, reconstruction_id, iteration, job_kind="initial"):
+    """Regenerate plot payloads for one published Relion reconstruction."""
+    job_dir = Path(job_dir)
+    relion_dir = job_dir / "relion"
+    if job_kind == "refine3d":
+        star_job_dir = relion_dir / "Refine3D" / "job001"
+    else:
+        star_job_dir = relion_dir / "InitialModel" / "job001"
+
+    refine_star_file = _resolve_relion_refinement_star(star_job_dir, iteration)
+    if refine_star_file is None:
+        return None, None
+
+    parameters = project_params.load_parameters(str(job_dir))
+    previous_dir = os.getcwd()
+    try:
+        os.chdir(str(relion_dir))
+        return _load_relion_reconstruction_plots(
+            refine_star_file, reconstruction_id, parameters=parameters
+        )
+    finally:
+        os.chdir(previous_dir)
 
 
 def _metadata_from_refine_star(refine_star_file):
@@ -1222,7 +1471,7 @@ def _metadata_from_refine_star(refine_star_file):
     consolidated_plot_outputs, consolidated_metadata, _ = _empty_reconstruction_payload()
     try:
         star_metadata = pyp_metadata.parse_star_tables(str(refine_star_file))
-        refinemeta = star_metadata[Relion.PARTICLEDATA]
+        refinemeta = pyp_metadata._particle_table_from_star_tables(star_metadata)
         particle_count = int(refinemeta.shape[0])
         consolidated_metadata["particles_used"] = particle_count
         consolidated_metadata["particles_total"] = particle_count
@@ -1232,80 +1481,19 @@ def _metadata_from_refine_star(refine_star_file):
 
 
 def _load_auto_refine_plots_and_fsc(iteration, class_num, name, half1_path, parameters):
-    """Build plots, metadata, and FSC for one Refine3D auto-refine iteration."""
+    """Build plots and metadata for one Refine3D auto-refine iteration."""
     job_dir = Path("Refine3D/job001")
-    refine_star_file = job_dir / f"run_it{iteration:03d}_data.star"
+    refine_star_file = _resolve_relion_refinement_star(job_dir, iteration)
     block_params = project_params.load_parameters("..")
 
-    if refine_star_file.exists():
-        particles_star_file = _find_relion_tomo_particles_star()
-        if particles_star_file:
-            try:
-                plot.generate_plots_relion_tomo(
-                    str(refine_star_file), particles_star_file, name
-                )
-
-                with open(f"{name}_temp.pkl", "rb") as f1:
-                    plot_outputs = pickle.load(f1)
-                with open(f"{name}_meta_temp.pkl", "rb") as f2:
-                    metadata = pickle.load(f2)
-
-                consolidated_plot_outputs = plot_outputs.copy()
-                consolidated_plot_outputs["def_rot_histogram"] = plot_outputs[
-                    "def_rot_histogram"
-                ]
-                consolidated_plot_outputs["def_rot_scores"] = plot_outputs[
-                    "def_rot_scores"
-                ]
-
-                consolidated_metadata = metadata.copy()
-                consolidated_metadata["particles_used"] = metadata["particles_used"]
-                consolidated_metadata["phase_residual"] = 0
-            except Exception as exc:
-                logger.warning(
-                    "Relion tomography plots failed for iteration %s; continuing without them: %s",
-                    iteration,
-                    exc,
-                )
-                consolidated_plot_outputs, consolidated_metadata = _metadata_from_refine_star(
-                    refine_star_file
-                )
-        else:
-            logger.warning(
-                "No tomography particles STAR found under stacks/; skipping orientation plots"
-            )
-            consolidated_plot_outputs, consolidated_metadata = _metadata_from_refine_star(
-                refine_star_file
-            )
+    if refine_star_file is not None:
+        consolidated_plot_outputs, consolidated_metadata = _load_relion_reconstruction_plots(
+            refine_star_file, name, parameters=block_params
+        )
     else:
         consolidated_plot_outputs, consolidated_metadata, _ = _empty_reconstruction_payload()
 
-    current_dir = os.getcwd()
-    os.chdir(os.environ["PYP_SCRATCH"])
-    try:
-        angpix = _relion_refine_angpix(parameters)
-        postprocess_cmd = (
-            f"/usr/local/bin/relion_postprocess"
-            f" --i {current_dir}/{half1_path}"
-            f" --angpix {angpix}"
-        )
-        local_run.run_shell_command(postprocess_cmd, log_level=logging.NOTSET)
-
-        fsc_star_metadata = pyp_metadata.parse_star_tables("postprocess.star")
-        current_fsc = fsc_star_metadata["data_fsc"].to_numpy()[:, -2:]
-    finally:
-        for file in glob.glob("postprocess*"):
-            try:
-                os.remove(file)
-            except OSError:
-                pass
-        os.chdir(current_dir)
-
-    fsc_file = os.path.join(
-        "../frealign/maps",
-        f"{block_params['data_set']}_r{class_num:02d}_fsc.txt",
-    )
-    fscs = _update_relion_fsc_file(fsc_file, iteration, current_fsc)
+    _, _, fscs = _empty_reconstruction_payload()
     return consolidated_plot_outputs, consolidated_metadata, fscs
 
 
@@ -1412,9 +1600,11 @@ def _publish_ready_auto_refine_iterations(
 
 def initial_refine_relion(parameters):
     """Run Relion de novo 3D reference generation (InitialModel only)."""
+    _enable_cuda_cache_disable()
+    inherit_upstream_tomo_relion_params(parameters)
     iter_count = int(parameters["relion_refine_general_iter"])
     particle_diameter = 2 * parameters["particle_rad"]
-    sym = parameters["particle_sym"]
+    sym = parameters.get("particle_sym") or "C1"
     threads = parameters["relion_refine_computation_j"]
     if threads <= 0:
         threads = parameters["slurm_tasks"]
@@ -1490,12 +1680,16 @@ def initial_refine_relion(parameters):
 
 def auto_refine_relion(parameters):
     """Run Refine3D auto-refine for tomography (§5.3 outputs)."""
+    _enable_cuda_cache_disable()
+    inherit_upstream_tomo_relion_params(parameters)
     particle_diameter = 2 * parameters["particle_rad"]
-    sym = parameters["particle_sym"]
+    sym = parameters.get("particle_sym") or "C1"
     mpi_j = parameters["relion_refine_computation_j"]
     if mpi_j <= 0:
         mpi_j = 4
-    mpi_n = max(1, min(8, math.floor(parameters["slurm_tasks"] / mpi_j)))
+    mpi_n = max(1, math.floor(parameters["slurm_tasks"] / mpi_j))
+    if mpi_n % 2 == 0:
+        mpi_n = max(1, mpi_n - 1)
 
     os.makedirs("Refine3D/job001", exist_ok=True)
 
@@ -1599,6 +1793,7 @@ def auto_refine_relion(parameters):
 
 def relion_refine(parameters):
 
+    _enable_cuda_cache_disable()
     # build refine command
     options = ""
 

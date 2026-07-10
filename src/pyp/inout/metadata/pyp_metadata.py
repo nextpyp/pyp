@@ -2794,68 +2794,213 @@ _rlnRandomSubset #14
         self.mode = "spr"
 
 
-def refinestar2pardata(starfile):
+def _ctf_array_from_star(starfile, ptl_num):
+    """Load per-particle CTF columns from a Relion STAR file."""
+    ctf_cols = [
+        Relion.DEFOCUSU,
+        Relion.DEFOCUSV,
+        Relion.DEFOCUSANGLE,
+        Relion.PHASESHIFT,
+    ]
+    star_metadata = parse_star_tables(starfile)
+    refinemeta = _particle_table_from_star_tables(star_metadata)
+    if all(col in refinemeta.columns for col in ctf_cols):
+        return refinemeta[ctf_cols].to_numpy()[:ptl_num, :]
+    logger.warning("CTF columns missing from %s", starfile)
+    return None
+
+
+def _particle_table_from_star_tables(star_tables):
+    """Return the particle metadata table from parsed Relion STAR tables."""
+    if Relion.PARTICLEDATA in star_tables:
+        return star_tables[Relion.PARTICLEDATA]
+    for table in star_tables.values():
+        if Relion.ANGLEROT in table.columns or Relion.ANGLEPSI in table.columns:
+            return table
+    raise ValueError("No particle table found in Relion STAR metadata")
+
+
+def _particle_table_from_starfile(starfile):
+    return _particle_table_from_star_tables(parse_star_tables(starfile))
+
+
+def _ctf_from_tomograms_star(tomograms_star, refinemeta):
+    """Assign per-particle CTF using mean defocus per tomogram block."""
+    if not tomograms_star or not Path(tomograms_star).is_file():
+        return None
+
+    ptl_num = refinemeta.shape[0]
+    if Relion.TOMONAME not in refinemeta.columns:
+        return None
+
+    tables = parse_star_tables(tomograms_star)
+    tomo_stats = {}
+    for key, table in tables.items():
+        if not str(key).startswith("data_"):
+            continue
+        if Relion.DEFOCUSU not in table.columns:
+            continue
+        tomo_name = str(key).replace("data_", "")
+        tomo_stats[tomo_name] = (
+            float(table[Relion.DEFOCUSU].mean()),
+            float(table[Relion.DEFOCUSV].mean()),
+            float(table[Relion.DEFOCUSANGLE].mean()),
+            float(table[Relion.PHASESHIFT].mean())
+            if Relion.PHASESHIFT in table.columns
+            else 0.0,
+        )
+
+    if not tomo_stats:
+        return None
+
+    ctf = np.zeros((ptl_num, 4), dtype=float)
+    for index, tomo_name in enumerate(refinemeta[Relion.TOMONAME].apply(os.path.basename)):
+        stats = tomo_stats.get(str(tomo_name))
+        if stats is None:
+            stem = str(tomo_name).split(".")[0]
+            for key, value in tomo_stats.items():
+                if key.startswith(stem):
+                    stats = value
+                    break
+        if stats is not None:
+            ctf[index] = stats
+    return ctf
+
+
+def _optics_array_for_star(starfile, ptl_num, optics_fallback=None):
+    """Build repeated optics rows for cistem par data."""
+    star_metadata = parse_star_tables(starfile)
+    if Relion.OPTICDATA in star_metadata and not star_metadata[Relion.OPTICDATA].empty:
+        opt = star_metadata[Relion.OPTICDATA][
+            [Relion.IMAGEPIXELSIZE, Relion.VOLTAGE, Relion.CS, Relion.AC]
+        ].to_numpy()
+        if opt.shape[0] > 0:
+            return np.tile(opt[0:1], (ptl_num, 1))
+    if optics_fallback is not None:
+        return np.tile(
+            np.asarray(optics_fallback, dtype=float).reshape(1, 4), (ptl_num, 1)
+        )
+    return np.tile([1.0, 300.0, 2.7, 0.07], (ptl_num, 1))
+
+
+def _film_ids_from_names(refinemeta, name_column):
+    """Map micrograph or tomogram names to integer film ids."""
+    ptl_num = refinemeta.shape[0]
+    if name_column not in refinemeta.columns:
+        return np.zeros((ptl_num, 1), dtype=float)
+
+    names = refinemeta[name_column].apply(os.path.basename).astype(str).to_numpy()
+    imagelist = np.unique(names)
+    if len(imagelist) <= 1:
+        return np.zeros((ptl_num, 1), dtype=float)
+
+    name_to_id = {name: float(film_id) for film_id, name in enumerate(imagelist)}
+    return np.array([name_to_id.get(name, 0.0) for name in names], dtype=float).reshape(-1, 1)
+
+
+def _relion_stats_array(refinemeta, ptl_num):
+    """Build occ/logp/sigma/score columns from Relion refinement STAR fields."""
+    initials = [100, -500, 1, 20]
+    stats = np.tile(initials, (ptl_num, 1)).astype(float)
+    if "rlnLogLikeliContribution" in refinemeta.columns:
+        stats[:, 1] = pd.to_numeric(
+            refinemeta["rlnLogLikeliContribution"], errors="coerce"
+        ).fillna(-500).to_numpy(dtype=float)
+    if "rlnMaxValueProbDistribution" in refinemeta.columns:
+        stats[:, -1] = pd.to_numeric(
+            refinemeta["rlnMaxValueProbDistribution"], errors="coerce"
+        ).fillna(20).to_numpy(dtype=float)
+    return stats
+
+
+def refinestar2pardata(
+    starfile, ctf_starfile=None, tomograms_starfile=None, optics_fallback=None
+):
     """
     Convert RELION refine3d star file to standard parfile, return np array
     """
 
     star_metadata = parse_star_tables(starfile)
-    optics = star_metadata[Relion.OPTICDATA]
-    refinemeta = star_metadata[Relion.PARTICLEDATA]
-
+    refinemeta = _particle_table_from_star_tables(star_metadata)
     ptl_num = refinemeta.shape[0]
-    initials = [100, -500, 1, 20] # occ, logp, sigma, score
-    stats = np.tile(initials, (ptl_num, 1))
+    stats = _relion_stats_array(refinemeta, ptl_num)
 
-    if Relion.MICROGRAPH_NAME in refinemeta.columns:
-        imagelist = np.unique(refinemeta[Relion.MICROGRAPH_NAME].apply(os.path.basename).values)
-        newfilm = refinemeta[Relion.MICROGRAPH_NAME].values
-
+    if Relion.TOMONAME in refinemeta.columns:
+        newfilm = _film_ids_from_names(refinemeta, Relion.TOMONAME)
+    elif Relion.MICROGRAPH_NAME in refinemeta.columns:
+        newfilm = _film_ids_from_names(refinemeta, Relion.MICROGRAPH_NAME)
     else:
-        imagelist = [0]
+        newfilm = np.zeros((ptl_num, 1), dtype=float)
 
-    # image name to FILM id
-    if len(imagelist) > 1:
-        for id, image in enumerate(imagelist):
-            mask = refinemeta[Relion.MICROGRAPH_NAME].str.contains(image).to_numpy()
-            newfilm = np.where(mask, id, newfilm)
-        newfilm = newfilm.reshape(-1, 1)   
-    else:
-        newfilm = np.array([0] * ptl_num).reshape(-1, 1)
-    
-    if not all([ ctf in refinemeta.columns for ctf in Relion.CTF_PARAMS[:3]]):
-        logger.error("Missing CTF information. Abort")
-        sys.exit()
-    ctf = refinemeta[[Relion.DEFOCUSU, Relion.DEFOCUSV, Relion.DEFOCUSANGLE, Relion.PHASESHIFT]].to_numpy() # df1, df2, astg, phaseshift
+    ctf_cols = [
+        Relion.DEFOCUSU,
+        Relion.DEFOCUSV,
+        Relion.DEFOCUSANGLE,
+        Relion.PHASESHIFT,
+    ]
+    ctf = None
+    if all(col in refinemeta.columns for col in ctf_cols):
+        ctf = refinemeta[ctf_cols].to_numpy()
+    if ctf is None and tomograms_starfile:
+        ctf = _ctf_from_tomograms_star(tomograms_starfile, refinemeta)
+    if ctf is None and ctf_starfile:
+        ctf = _ctf_array_from_star(ctf_starfile, ptl_num)
+    if ctf is None:
+        logger.warning(
+            "Missing CTF information in %s; using zero defocus for plot bins",
+            starfile,
+        )
+        ctf = np.zeros((ptl_num, 4), dtype=float)
 
     alignment = Relion.ANGLES + Relion.ORIGINSANGST
     for align in alignment:
         if align not in refinemeta.columns:
-            refinemeta[[align]] = pd.DataFrame(np.array([0]*ptl_num).reshape(-1, 1))
-    
-    angles = refinemeta[[Relion.ANGLEPSI, Relion.ANGLETILT, Relion.ANGLEROT]].to_numpy()
-    shifts = refinemeta[[Relion.ORIGINXANGST, Relion.ORIGINYANGST]].to_numpy()
-    shifts = - shifts
+            refinemeta[[align]] = pd.DataFrame(np.array([0] * ptl_num).reshape(-1, 1))
+
+    angles = refinemeta[[Relion.ANGLEPSI, Relion.ANGLETILT, Relion.ANGLEROT]].to_numpy(dtype=float)
+    shifts = refinemeta[[Relion.ORIGINXANGST, Relion.ORIGINYANGST]].to_numpy(dtype=float)
+    shifts = -shifts
 
     pid = np.arange(1, ptl_num + 1).reshape(-1, 1)
-
-    opt = optics[[Relion.IMAGEPIXELSIZE, Relion.VOLTAGE, Relion.CS, Relion.AC]].to_numpy()
-    optics_data = np.tile(opt, (ptl_num, 1))   # pixel_size, voltage, cs, ac
+    optics_data = _optics_array_for_star(
+        starfile, ptl_num, optics_fallback=optics_fallback
+    )
 
     if Relion.BEAMTILTX in refinemeta.columns:
         beam_tilt = refinemeta[[Relion.BEAMTILTX, Relion.BEAMTILTY]].to_numpy()
     else:
         beam_tilt = np.tile([0, 0], (ptl_num, 1))
-    
-    coords = refinemeta[[Relion.COORDX, Relion.COORDY]].to_numpy()
+
+    for coord in (Relion.COORDX, Relion.COORDY):
+        if coord not in refinemeta.columns:
+            refinemeta[[coord]] = pd.DataFrame(np.zeros((ptl_num, 1)))
+    coords = refinemeta[[Relion.COORDX, Relion.COORDY]].to_numpy(dtype=float)
 
     image_shifts = np.tile([0, 0], (ptl_num, 1))
-    image_id = np.array([0]*ptl_num).reshape(-1, 1)
+    image_id = np.zeros((ptl_num, 1), dtype=float)
     all_zeros = np.tile([0, 0, 0, 0, 0], (ptl_num, 1))
-    
-    pardata = np.hstack((pid, angles, shifts, ctf, newfilm, stats, optics_data, beam_tilt, image_shifts, coords, image_id, pid, all_zeros))
-    
-    return pardata
+
+    pardata = np.hstack(
+        (
+            pid,
+            angles,
+            shifts,
+            ctf,
+            newfilm,
+            stats,
+            optics_data,
+            beam_tilt,
+            image_shifts,
+            coords,
+            image_id,
+            pid,
+            all_zeros,
+        )
+    )
+
+    return np.asarray(pardata, dtype=np.float64)
+
+
 
 
 def Read_MotionCorr(metastar):

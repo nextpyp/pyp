@@ -235,13 +235,13 @@ tabs = [ "sva", "slurm" ]
 [blocks.tomo_relion_refine]
 name = "Relion Refinement"
 description = "3D refinement (relion)"
-tabs = [ "particle", "extract", "relion_refine_general", "relion_refine_init", "relion_refine_orientations", "relion_refine_corrections", "relion_refine_stochastic_grad_desc", "relion_refine_subtomogram_averaging", "relion_refine_computation", "relion_refine_expert", "slurm" ]
+tabs = [ "relion_refine_general", "relion_refine_init", "relion_refine_orientations", "relion_refine_corrections", "relion_refine_stochastic_grad_desc", "relion_refine_subtomogram_averaging", "relion_refine_computation", "relion_refine_expert", "slurm" ]
 forwarded_tabs = [ "data", "scope" ]
 
 [blocks.tomo_initial_refine_relion]
 name = "Relion initial refinement"
 description = "De novo 3D model generation"
-tabs = [ "particle", "relion_refine_general", "relion_refine_init", "relion_refine_orientations", "relion_refine_corrections", "relion_refine_stochastic_grad_desc", "relion_refine_subtomogram_averaging", "relion_refine_computation", "relion_refine_expert", "slurm" ]
+tabs = [ "relion_refine_general", "relion_refine_init", "relion_refine_orientations", "relion_refine_corrections", "relion_refine_stochastic_grad_desc", "relion_refine_subtomogram_averaging", "relion_refine_computation", "relion_refine_expert", "slurm" ]
 forwarded_tabs = [ "data", "scope" ]
 
 [blocks.tomo_mcore_refine]
