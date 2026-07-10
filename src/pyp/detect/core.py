@@ -414,24 +414,30 @@ def pick_particles(
             local_run.run_shell_command(com)
 
             lowres = mrc.read("frealign/{0}_bp.mrc".format(name))
-            locality = int(radius / pixelsize / auto_binning)
-            locality = int(mparameters["detect_dist"])
-            # locality = max( 5, int( radius / pixelsize / auto_binning / 4 ) )
-            # locality = max( 5, int( radius / pixelsize / auto_binning ) ) # used for apoferritin because contrast is higher in center of particle (not lower)
-            logger.info(f"Using locality value of {locality} for particle detection")
+            locality = max(1, int(mparameters["detect_dist"]))
+            logger.info(
+                f"Using minimum particle distance of {locality} pixels on binned search image (binning={auto_binning})"
+            )
+            from skimage.feature import peak_local_max
+
+            border_margin = max(locality, int(tilesize / 2))
             if not "noise" in mparameters["detect_method"].lower():
-                minimas = (
-                    lowres == scipy.ndimage.minimum_filter(lowres, locality)
-                ).nonzero()
+                peaks = peak_local_max(
+                    -lowres,
+                    min_distance=locality,
+                    exclude_border=border_margin,
+                )
             else:
-                minimas = (
-                    lowres == scipy.ndimage.maximum_filter(lowres, locality)
-                ).nonzero()
+                peaks = peak_local_max(
+                    lowres,
+                    min_distance=locality,
+                    exclude_border=border_margin,
+                )
             boxs = []
-            for i in range(minimas[0].shape[0]):
-                x = minimas[0][i] - tilesize / 2
-                y = minimas[1][i] - tilesize / 2
-                clean = not area[minimas[0][i], minimas[1][i]]
+            for peak in peaks:
+                x = peak[0] - tilesize / 2
+                y = peak[1] - tilesize / 2
+                clean = not area[peak[0], peak[1]]
                 inside = (
                     x >= 0
                     and x < micrograph.shape[0] - tilesize + 1
@@ -440,6 +446,7 @@ def pick_particles(
                 )
                 if clean and inside:
                     boxs.append([y, x])
+            logger.info(f"Found {len(peaks)} density peaks, keeping {len(boxs)} after masking and border checks")
 
             # pre-filtering of positions done based on image statistics of background vs. foreground
             boxes = boxs[:]
