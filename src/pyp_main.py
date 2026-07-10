@@ -6282,6 +6282,14 @@ if __name__ == "__main__":
 
                     if parameters != 0:
 
+                        if parameters.get("micromon_block") in (
+                            "tomo-initial-refine-relion",
+                            "tomo-relion-refinement",
+                        ):
+                            from pyp.refine.relion import relion5
+
+                            parameters = relion5.inherit_upstream_tomo_relion_params(parameters)
+
                         if "particle_rad" not in parameters.keys() and not "import_mode" in parameters.keys() or parameters["extract_box"] == 0:
                             logger.error("You need to pick particles before running refinement")
                             raise
@@ -6544,9 +6552,6 @@ if __name__ == "__main__":
                             symlink_force(micrograph_file,films_file)    
                             
                         if parameters.get("micromon_block") == "tomo-relion-refinement":
-                            from pyp.refine.relion import relion5
-
-                            relion5.prepare_tomo_relion_refine_upstream(parameters)
                             parameters["refine_model"] = project_params.resolve_path(
                                 parameters.get("relion_refine_init_ref")
                             )
@@ -6555,8 +6560,14 @@ if __name__ == "__main__":
                             parameters["reconstruct_export_enable"] = True
                             parameters["refine_iter"] = 2
 
-                        # check if relion stacks exist
-                        relion_stacks_exist = len(glob.glob("relion/stacks/*.mrcs")) > 0
+                        # check if relion tomography refinement inputs exist
+                        relion_tomo_inputs_ready = False
+                        if parameters.get("data_mode") == "tomo":
+                            from pyp.refine.relion import relion5
+
+                            relion_tomo_inputs_ready = relion5.relion_tomo_refinement_inputs_ready(
+                                "relion"
+                            )
 
                         # transfer metric parameters from new tomo pipeline to old one
                         if parameters.get("data_mode") == "tomo" and parameters.get("micromon_block") != "tomo_coarse_refinement":
@@ -6635,6 +6646,14 @@ if __name__ == "__main__":
                         # ensure backwards compatibility
                         parameters = sync_parameters(parameters=parameters)
 
+                        launch_warp_export = (
+                            parameters.get("micromon_block") == "tomo-initial-reconstruct"
+                            and warptools.extract_particle_export_method(parameters) == "warp"
+                        )
+                        if launch_warp_export:
+                            # Native CSP reconstruction still runs; skip relion/ stacks.
+                            parameters["extract_stacks"] = False
+
                         if parameters.get("micromon_block") == "tomo-initial-refine-relion":
                             from pyp.refine.relion import relion5
 
@@ -6646,10 +6665,18 @@ if __name__ == "__main__":
                             from pyp.refine.relion import relion5
 
                             relion5.prepare_tomo_relion_refine_upstream(parameters)
-                            if not glob.glob("relion/stacks/*.mrcs"):
+                            parameters["refine_model"] = project_params.resolve_path(
+                                parameters.get("relion_refine_init_ref")
+                            )
+                            parameters["refine_parfile"] = "auto"
+                            parameters["extract_stacks"] = True
+                            parameters["reconstruct_export_enable"] = True
+                            parameters["refine_iter"] = 2
+                            if not relion5.relion_tomo_refinement_inputs_ready("relion"):
                                 raise Exception(
-                                    "Relion particle stacks missing in relion/stacks/; "
-                                    "ensure upstream Relion export completed"
+                                    "Relion tomography refinement inputs missing; need "
+                                    "relion/stacks/*.mrcs or relion/matching_optimisation_set.star "
+                                    "from upstream calculate reconstruction / Warp export"
                                 )
                             project_params.save_parameters(parameters)
                             slurm.launch_relion_refine(parameters)
@@ -6690,7 +6717,7 @@ if __name__ == "__main__":
                             if not os.path.isfile(stackfile) or not os.path.isfile(
                                 parxfile
                             ):
-                                if relion_stacks_exist and parameters.get("micromon_block") == "tomo-relion-refinement":
+                                if relion_tomo_inputs_ready and parameters.get("micromon_block") == "tomo-relion-refinement":
                                     slurm.launch_relion_refine(parameters)
                                 else:
                                     csp_split(parameters, iteration)
@@ -6700,6 +6727,10 @@ if __name__ == "__main__":
                                 )
                                 logger.info("\t %s" % parxfile)
                                 logger.info("\t %s" % stackfile)
+
+                        if launch_warp_export:
+                            project_params.save_parameters(parameters)
+                            slurm.launch_warp_export_particles(parameters)
 
                         logger.info("nextPYP (csp) finished successfully")
                 except:
@@ -8070,6 +8101,21 @@ EOF
                     logger.error("nextPYP (warptools_picking) failed")
                     raise
                 
+            elif "warptools_export_particles" in os.environ:
+
+                try:
+                    del os.environ["warptools_export_particles"]
+
+                    parameters = parse_arguments("tomo_initial_reconstruct")
+
+                    if parameters != 0:
+                        warptools.export_particles_relion(parameters)
+
+                    logger.info("nextPYP (warptools_export_particles) finished successfully")
+                except:
+                    logger.error("nextPYP (warptools_export_particles) failed")
+                    raise
+
             elif "warptools_mcore_launch" in os.environ:
 
                 try:
