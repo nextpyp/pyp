@@ -1497,6 +1497,56 @@ def _load_auto_refine_plots_and_fsc(iteration, class_num, name, half1_path, para
     return consolidated_plot_outputs, consolidated_metadata, fscs
 
 
+def _is_refine3d_full_class_map(path):
+    """True for run_itXXX_classYYY.mrc (excludes half/avg maps)."""
+    return bool(re.fullmatch(r"run_it\d+_class\d+", Path(path).stem))
+
+
+def _publish_auto_refine_map_assets(
+    map_file,
+    class_num,
+    iteration,
+    parameters,
+    radius,
+    source_bld=None,
+    resolution_tracker=None,
+    log_state=None,
+):
+    """Publish one Refine3D class map to frealign/maps and the website."""
+    dataset_name = Path.cwd().parent.stem
+    name = f"{dataset_name}_r{class_num:02d}_{iteration:02d}"
+    maps_dir = Path("../frealign/maps")
+    maps_dir.mkdir(parents=True, exist_ok=True)
+
+    output_png = maps_dir / f"{name}_map.png"
+    lim = frealign.build_map_montage(map_file, radius, str(output_png))
+    img2webp(str(output_png), str(output_png).replace(".png", ".webp"), "-resize 1024x")
+    os.remove(output_png)
+
+    rec = mrc.read(map_file)
+    mrc.write(rec[lim:-lim, lim:-lim, lim:-lim], maps_dir / f"{name}_crop.mrc")
+
+    target_map = maps_dir / f"{name}.mrc"
+    if target_map.exists():
+        os.remove(target_map)
+    symlink_relative(map_file, str(target_map))
+
+    if source_bld and Path(source_bld).exists():
+        target_bld = maps_dir / f"{name}.bild"
+        if target_bld.exists():
+            os.remove(target_bld)
+        symlink_relative(str(source_bld), str(target_bld))
+
+    plots, metadata, fscs = _load_auto_refine_plots_and_fsc(
+        iteration, class_num, name, map_file, parameters
+    )
+    plots = _attach_relion_resolution_history(plots, resolution_tracker)
+    _write_relion_reconstruction_log(name, iteration, log_state)
+    save_reconstruction_to_website(
+        name=name, fsc=fscs, plots=plots, metadata=metadata
+    )
+
+
 def _publish_auto_refine_class_map(
     iteration, class_num, parameters, radius, resolution_tracker=None, log_state=None
 ):
@@ -1507,79 +1557,99 @@ def _publish_auto_refine_class_map(
     if not half1_path.exists() or not half2_path.exists():
         return
 
-    dataset_name = Path.cwd().parent.stem
-    name = f"{dataset_name}_r{class_num:02d}_{iteration:02d}"
-    maps_dir = Path("../frealign/maps")
-    maps_dir.mkdir(parents=True, exist_ok=True)
-
     avg_map_path = job_dir / f"run_it{iteration:03d}_avg_class{class_num:03d}.mrc"
     avg_map = _average_relion_half_maps(str(half1_path), str(half2_path), avg_map_path)
-
-    output_png = maps_dir / f"{name}_map.png"
-    lim = frealign.build_map_montage(avg_map, radius, str(output_png))
-    img2webp(str(output_png), str(output_png).replace(".png", ".webp"), "-resize 1024x")
-    os.remove(output_png)
-
-    rec = mrc.read(avg_map)
-    mrc.write(rec[lim:-lim, lim:-lim, lim:-lim], maps_dir / f"{name}_crop.mrc")
-
-    target_map = maps_dir / f"{name}.mrc"
-    if target_map.exists():
-        os.remove(target_map)
-    symlink_relative(avg_map, str(target_map))
-
     source_bld = str(half1_path).replace(".mrc", "_angdist.bild")
-    target_bld = maps_dir / f"{name}.bild"
-    if os.path.exists(source_bld):
-        if target_bld.exists():
-            os.remove(target_bld)
-        symlink_relative(source_bld, str(target_bld))
-
-    plots, metadata, fscs = _load_auto_refine_plots_and_fsc(
-        iteration, class_num, name, str(half1_path), parameters
+    _publish_auto_refine_map_assets(
+        avg_map,
+        class_num,
+        iteration,
+        parameters,
+        radius,
+        source_bld=source_bld,
+        resolution_tracker=resolution_tracker,
+        log_state=log_state,
     )
-    plots = _attach_relion_resolution_history(plots, resolution_tracker)
-    _write_relion_reconstruction_log(name, iteration, log_state)
-    save_reconstruction_to_website(
-        name=name, fsc=fscs, plots=plots, metadata=metadata
+
+
+def _publish_auto_refine_full_class_map(
+    map_file, class_num, iteration, parameters, radius, resolution_tracker=None, log_state=None
+):
+    """Publish one Refine3D class map from 3D classification (K>1, no half maps)."""
+    source_bld = Path(str(map_file).replace(".mrc", "_angdist.bild"))
+    _publish_auto_refine_map_assets(
+        map_file,
+        class_num,
+        iteration,
+        parameters,
+        radius,
+        source_bld=source_bld,
+        resolution_tracker=resolution_tracker,
+        log_state=log_state,
     )
 
 
 def _publish_ready_auto_refine_iterations(
     parameters, published_iterations, final=False, resolution_tracker=None, log_state=None
 ):
-    """Publish half-map averages for each finished Refine3D auto-refine iteration."""
+    """Publish maps for each finished Refine3D iteration (half-maps or full class maps)."""
     num_classes = int(parameters["relion_refine_general_k"])
     radius = _initial_model_map_radius(parameters)
     job_dir = Path("Refine3D/job001")
 
-    iterations = sorted(
+    half_iterations = sorted(
         {
             int(path.stem.split("_half1")[0].replace("run_it", ""))
             for path in job_dir.glob("run_it*_half1_class001.mrc")
         }
     )
+    class_iterations = sorted(
+        {
+            int(path.stem.split("_class")[0].replace("run_it", ""))
+            for path in job_dir.glob("run_it*_class001.mrc")
+            if _is_refine3d_full_class_map(path)
+            and int(path.stem.split("_class")[0].replace("run_it", "")) > 0
+        }
+    )
+
+    # Prefer half-map publishing when available (auto-refine with split halves).
+    # Otherwise publish full class maps (3D classification when K>1).
+    use_half_maps = bool(half_iterations)
+    iterations = half_iterations if use_half_maps else class_iterations
 
     for iteration in iterations:
         if iteration in published_iterations:
             continue
 
-        class_nums = []
-        for class_num in range(1, num_classes + 1):
-            half1 = job_dir / f"run_it{iteration:03d}_half1_class{class_num:03d}.mrc"
-            half2 = job_dir / f"run_it{iteration:03d}_half2_class{class_num:03d}.mrc"
-            if half1.exists() and half2.exists():
-                class_nums.append(class_num)
+        if use_half_maps:
+            class_nums = []
+            for class_num in range(1, num_classes + 1):
+                half1 = job_dir / f"run_it{iteration:03d}_half1_class{class_num:03d}.mrc"
+                half2 = job_dir / f"run_it{iteration:03d}_half2_class{class_num:03d}.mrc"
+                if half1.exists() and half2.exists():
+                    class_nums.append(class_num)
+            next_iter_started = (
+                job_dir / f"run_it{iteration + 1:03d}_half1_class001.mrc"
+            ).exists()
+            ready_count = len(class_nums)
+        else:
+            class_files = [
+                job_dir / f"run_it{iteration:03d}_class{class_num:03d}.mrc"
+                for class_num in range(1, num_classes + 1)
+            ]
+            existing = [path for path in class_files if path.exists()]
+            class_nums = [int(path.stem.split("_class")[-1]) for path in existing]
+            next_iter_started = (
+                job_dir / f"run_it{iteration + 1:03d}_class001.mrc"
+            ).exists()
+            ready_count = len(existing)
 
         if not class_nums:
             continue
 
-        next_iter_started = (
-            job_dir / f"run_it{iteration + 1:03d}_half1_class001.mrc"
-        ).exists()
         max_iteration = iterations[-1]
         iteration_finished = (
-            len(class_nums) == num_classes
+            ready_count == num_classes
             or next_iter_started
             or (final and iteration == max_iteration)
         )
@@ -1588,14 +1658,26 @@ def _publish_ready_auto_refine_iterations(
 
         published_iterations.add(iteration)
         for class_num in class_nums:
-            _publish_auto_refine_class_map(
-                iteration,
-                class_num,
-                parameters,
-                radius,
-                resolution_tracker=resolution_tracker,
-                log_state=log_state,
-            )
+            if use_half_maps:
+                _publish_auto_refine_class_map(
+                    iteration,
+                    class_num,
+                    parameters,
+                    radius,
+                    resolution_tracker=resolution_tracker,
+                    log_state=log_state,
+                )
+            else:
+                map_path = job_dir / f"run_it{iteration:03d}_class{class_num:03d}.mrc"
+                _publish_auto_refine_full_class_map(
+                    str(map_path),
+                    class_num,
+                    iteration,
+                    parameters,
+                    radius,
+                    resolution_tracker=resolution_tracker,
+                    log_state=log_state,
+                )
 
 
 def initial_refine_relion(parameters):
@@ -1678,6 +1760,43 @@ def initial_refine_relion(parameters):
     return initial_model
 
 
+def _expected_refine3d_outputs(parameters):
+    """Return expected Refine3D completion files for auto-refine or classification."""
+    job_dir = Path("Refine3D/job001")
+    num_classes = int(parameters["relion_refine_general_k"])
+    if num_classes > 1:
+        # 3D classification writes full class maps, not unfiltered half maps.
+        class_maps = sorted(
+            path
+            for path in job_dir.glob("run_it*_class*.mrc")
+            if _is_refine3d_full_class_map(path)
+        )
+        data_star = job_dir / "run_data.star"
+        if not data_star.exists():
+            data_matches = sorted(job_dir.glob("run_it*_data.star"))
+            data_star = data_matches[-1] if data_matches else data_star
+
+        if class_maps:
+            latest_iter = max(
+                int(path.stem.split("_class")[0].replace("run_it", ""))
+                for path in class_maps
+            )
+            return [
+                str(job_dir / f"run_it{latest_iter:03d}_class{class_num:03d}.mrc")
+                for class_num in range(1, num_classes + 1)
+            ] + [str(data_star)]
+        return [
+            str(job_dir / f"run_it001_class{class_num:03d}.mrc")
+            for class_num in range(1, num_classes + 1)
+        ] + [str(data_star)]
+
+    return [
+        "Refine3D/job001/run_half1_class001_unfil.mrc",
+        "Refine3D/job001/run_half2_class001_unfil.mrc",
+        "Refine3D/job001/run_data.star",
+    ]
+
+
 def auto_refine_relion(parameters):
     """Run Refine3D auto-refine for tomography (§5.3 outputs)."""
     _enable_cuda_cache_disable()
@@ -1693,11 +1812,7 @@ def auto_refine_relion(parameters):
 
     os.makedirs("Refine3D/job001", exist_ok=True)
 
-    refine_outputs = [
-        "Refine3D/job001/run_half1_class001_unfil.mrc",
-        "Refine3D/job001/run_half2_class001_unfil.mrc",
-        "Refine3D/job001/run_data.star",
-    ]
+    refine_outputs = _expected_refine3d_outputs(parameters)
     if all(Path(path).exists() for path in refine_outputs):
         logger.info("Refine3D outputs already exist; skipping auto-refine")
         return refine_outputs
@@ -1731,11 +1846,13 @@ def auto_refine_relion(parameters):
     if parameters.get("relion_refine_corrections_scale", True):
         norm_scale += " --scale"
 
+    classify = f" --K {parameters['relion_refine_general_k']}" if parameters['relion_refine_general_k'] > 1 else f" --split_random_halves"
+
     command = (
         f"mpirun --oversubscribe -n {mpi_n} {get_relion_path()}/relion_refine_mpi"
         f" --o Refine3D/job001/run"
         f" --auto_refine"
-        f" --split_random_halves"
+        f"{classify}"
         f" --ios matching_optimisation_set.star"
         f" --ref {initial_model}"
         f" --trust_ref_size"
@@ -1785,6 +1902,7 @@ def auto_refine_relion(parameters):
         log_state=log_state,
     )
 
+    refine_outputs = _expected_refine3d_outputs(parameters)
     if not all(Path(path).exists() for path in refine_outputs):
         missing = [path for path in refine_outputs if not Path(path).exists()]
         raise FileNotFoundError(f"Refine3D outputs missing: {missing}")
