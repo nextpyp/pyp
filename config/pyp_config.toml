@@ -10219,6 +10219,27 @@ type = "int"
 default = 2
 condition = { arg="resample_trajectories", value="true" }
 
+[tabs.mcore_refine.auto_mask]
+name = "Auto mask"
+description = "Auto mask the species"
+type = "bool"
+default = true
+
+[tabs.mcore_refine.mask_path]
+name = "Shape mask (*.mrc)"
+description = "Must have same dimensions as current box size"
+type = "path"
+path = { type="files" }
+input = { type="initialModel" }
+condition = { arg="auto_mask", value="false" }
+
+[tabs.mcore_refine.mask_threshold]
+name = "Auto mask threshold"
+description = "Isosurface level at which to threshold mask; default 0 uses 50th percentile"
+type = "float"
+default = 0
+condition = { arg="auto_mask", value="true" }
+
 # Refinement using MCore
 [tabs.mcore_ctf]
 _name = "CTF refinement"

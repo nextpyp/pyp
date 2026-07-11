@@ -168,6 +168,17 @@ def _empty_payload(particles=0, resolution=0.0):
 
 
 def _publish_mcore_version(parameters, version_dir, species_name, iteration, class_num=1):
+    from pyp.postprocess.warptools import _mcore_version_is_symlinked_from_upstream
+
+    version_dir = Path(version_dir)
+    if _mcore_version_is_symlinked_from_upstream(version_dir, species_name):
+        logger.info(
+            "Skipping upstream-chained M-core version %s (%s, not publishing)",
+            iteration,
+            version_dir.name,
+        )
+        return
+
     maps_dir = Path("frealign") / "maps"
     maps_dir.mkdir(parents=True, exist_ok=True)
     log_dir = Path("frealign") / "log"
@@ -222,11 +233,37 @@ def _publish_mcore_version(parameters, version_dir, species_name, iteration, cla
 
 
 def publish_mcore_reconstructions(parameters):
-    from pyp.postprocess.warptools import (
-        publish_mcore_reconstructions as _publish_mcore_reconstructions,
-    )
+    """Publish only local (non-symlink) M-core versions for this block."""
+    from pyp.postprocess.warptools import _mcore_version_is_symlinked_from_upstream
 
-    _publish_mcore_reconstructions(parameters)
+    species_dir, species_name = _mcore_species_dir(parameters)
+    if species_dir is None or not species_dir.is_dir():
+        return
+
+    version_dirs = _list_mcore_version_dirs(species_dir, species_name)
+    if not version_dirs:
+        return
+
+    local_version_dirs = [
+        path
+        for path in version_dirs
+        if not _mcore_version_is_symlinked_from_upstream(path, species_name)
+    ]
+    for version_dir in version_dirs:
+        if version_dir in local_version_dirs:
+            continue
+        logger.info(
+            "Skipping upstream-chained M-core version %s (not publishing)",
+            version_dir.name,
+        )
+
+    for local_index, version_dir in enumerate(local_version_dirs, start=1):
+        _publish_mcore_version(
+            parameters,
+            version_dir,
+            species_name,
+            _display_iteration(local_index),
+        )
 
 
 def refresh_map_previews(parameters):
