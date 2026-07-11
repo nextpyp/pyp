@@ -237,7 +237,7 @@ def create_sva_run_swarm_file(parameters, swarm_file="svarun.swarm"):
 
 def create_relion_refine_swarm_file(parameters, swarm_file="relion_refine.swarm"):
     f = open(swarm_file, "w")
-    f.write("cd '{0}'; export relion_refine=relion_refine; {1} 2>&1 | tee ../log/relion_refine.log\n".format(
+    f.write("cd '{0}'; mkdir -p log; set -o pipefail; export relion_refine=relion_refine; {1} 2>&1 | tee log/relion_refine.log\n".format(
                     os.getcwd(),
                     run_pyp(command="rln", script=True, cpus=parameters["slurm_tasks"])
                 )
@@ -248,7 +248,7 @@ def create_relion_refine_swarm_file(parameters, swarm_file="relion_refine.swarm"
 
 def create_relion_initial_refine_swarm_file(parameters, swarm_file="relion_initial_refine.swarm"):
     f = open(swarm_file, "w")
-    f.write("cd '{0}'; export relion_initial_refine=relion_initial_refine; {1} 2>&1 | tee ../log/relion_initial_refine.log\n".format(
+    f.write("cd '{0}'; mkdir -p log; set -o pipefail; export relion_initial_refine=relion_initial_refine; {1} 2>&1 | tee log/relion_initial_refine.log\n".format(
                     os.getcwd(),
                     run_pyp(command="rli", script=True, cpus=parameters["slurm_tasks"])
                 )
