@@ -347,18 +347,31 @@ def create_settings(parameters, tomo_dimensions=None):
     # pyp gain_rotation is # of 90° turns; odd values swap axes (Warp --gain_transpose).
     if abs(int(parameters.get("gain_rotation") or 0)) % 2 == 1:
         extra_options += " --gain_transpose"
-        
+
+    # pyp movie_eer_frames = successive EER frames per virtual frame.
+    # Warp --eer_ngroups: negative value specifies frames per virtual frame.
+    data_suffix = Path(
+        project_params.resolve_data_path(parameters.get("data_path"))
+    ).suffix.lower()
+    if data_suffix == ".eer":
+        eer_frames = int(parameters.get("movie_eer_frames") or 1)
+        if eer_frames > 0:
+            extra_options += f" --eer_ngroups {-eer_frames}"
+
     # create frame series settings file
     primary_gain = project_params.primary_gain_reference(parameters.get("gain_reference")) or ""
+    if primary_gain:
+        extra_options += f" --gain_path {shlex.quote(primary_gain)}"
+    import_extension = f"*{data_suffix}" if data_suffix else "*.tif"
     WARP_ROOT.mkdir(parents=True, exist_ok=True)
     command = (
         f"{get_warptools_path()}WarpTools create_settings "
         f"--folder_data {str(Path(project_params.resolve_data_path(parameters.get('data_path'))).parents[0])} "
         f"--folder_processing warp_frameseries "
         f"--output {WARP_FRAMESERIES_SETTINGS} "
-        f"--extension {str(Path(project_params.resolve_data_path(parameters.get('data_path'))).suffix)} "
+        f"--extension '{import_extension}' "
         f"--angpix {parameters.get('scope_pixel')} "
-        f"--gain_path {primary_gain} {extra_options} "
+        f"{extra_options} "
         f"--exposure {parameters.get('scope_dose_rate')}"
     )
     local_run.stream_shell_command(command)
@@ -376,7 +389,7 @@ def create_settings(parameters, tomo_dimensions=None):
         f"--folder_data tomostar "
         f"--extension '*.tomostar' "
         f"--angpix {parameters.get('scope_pixel')} "
-        f"--gain_path {primary_gain} {extra_options} "
+        f"{extra_options} "
         f"--exposure {parameters.get('scope_dose_rate')} "
         f"--tomo_dimensions {dims}"
     )
@@ -1791,23 +1804,38 @@ def _native_tomo_dimensions(parameters, imagelist):
     return parameters.get("mcore_warp_tomo_dimensions", "4400x6000x1000")
 
 
-def _frame_names_for_tilts(metadata, micrograph, num_tilts):
+_FRAME_MOVIE_SUFFIXES = (".tif", ".tiff", ".mrc", ".mrcs", ".eer")
+
+
+def _movie_data_extension(parameters):
+    """Return the raw movie suffix from data_path (.tif, .eer, …); default .tif."""
+    data_path = parameters.get("data_path") or ""
+    if not data_path:
+        return ".tif"
+    suffix = Path(project_params.resolve_data_path(data_path)).suffix.lower()
+    if suffix in _FRAME_MOVIE_SUFFIXES:
+        return suffix
+    return ".tif"
+
+
+def _frame_names_for_tilts(metadata, micrograph, num_tilts, parameters=None):
     """Prefer native frame_list.txt names; otherwise synthesize per-tilt filenames."""
+    default_ext = _movie_data_extension(parameters or {})
     if "frames" in metadata.data:
         frames = metadata.data["frames"]
         if isinstance(frames, list) and len(frames) >= num_tilts:
             names = []
             for frame in frames[:num_tilts]:
                 base = Path(str(frame).strip()).name
-                if not base.lower().endswith((".tif", ".tiff", ".mrc")):
-                    base = f"{base}.tif"
+                if not base.lower().endswith(_FRAME_MOVIE_SUFFIXES):
+                    base = f"{base}{default_ext}"
                 names.append(base)
             return names
-    return [f"{micrograph}_tilt_{index:03d}.tif" for index in range(num_tilts)]
+    return [f"{micrograph}_tilt_{index:03d}{default_ext}" for index in range(num_tilts)]
 
 
 def _native_frames_dir(parameters):
-    """Return the directory containing raw tilt-movie TIFFs when known."""
+    """Return the directory containing raw tilt movies (TIFF/EER) when known."""
     data_path = parameters.get("data_path") or ""
     if "*" in data_path:
         return Path(data_path.split("*", 1)[0].rstrip("/"))
@@ -1818,7 +1846,7 @@ def _native_frames_dir(parameters):
 
 
 def _resolve_native_frame_path(parameters, frame_name):
-    """Locate a raw tilt-movie TIFF referenced by native nextpyp metadata."""
+    """Locate a raw tilt movie (TIFF/EER) referenced by native nextpyp metadata."""
     frame_name = Path(str(frame_name).strip()).name
     frames_dir = _native_frames_dir(parameters)
     if frames_dir:
@@ -1837,7 +1865,7 @@ def _resolve_native_frame_path(parameters, frame_name):
 
 
 def _is_warp_frame_movie(path):
-    """True when a file is readable Big/Little TIFF data expected by Warp."""
+    """True when a file is TIFF or EER (TIFF-container) data expected by Warp."""
     path = Path(path)
     if path.is_symlink():
         path = path.resolve()
@@ -1845,11 +1873,12 @@ def _is_warp_frame_movie(path):
         return False
     with open(path, "rb") as handle:
         magic = handle.read(4)
+    # EER uses the TIFF container; both little- and big-endian magic are accepted.
     return magic[:2] in (b"II", b"MM")
 
 
 def _materialize_frame_movies(frame_names, output_dir, parameters):
-    """Stage tilt-movie TIFFs for Warp/M as relative symlinks (prefer ../raw/)."""
+    """Stage tilt movies (TIFF/EER) for Warp/M as relative symlinks (prefer ../raw/)."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     rel_paths = []
@@ -1883,7 +1912,7 @@ def _materialize_frame_movies(frame_names, output_dir, parameters):
 
     if missing:
         raise FileNotFoundError(
-            "Missing native tilt-movie TIFFs required by Warp/M: "
+            "Missing native tilt movies (TIFF/EER) required by Warp/M: "
             f"{missing[:5]}"
             + (f" ... and {len(missing) - 5} more" if len(missing) > 5 else "")
         )
@@ -2221,7 +2250,9 @@ def generate_native_warp_assets(parameters):
             tilts = tilts[:count]
             num_slices = count
 
-        frame_names = _frame_names_for_tilts(metadata, micrograph, num_slices)
+        frame_names = _frame_names_for_tilts(
+            metadata, micrograph, num_slices, parameters=parameters
+        )
         tilt_paths = _materialize_frame_movies(
             frame_names, WARP_FRAMESERIES_DIR, parameters
         )
@@ -2988,8 +3019,9 @@ def _symlink_mcore_tree(src, dst, *, skip_names=MCORE_M_SKIP_NAMES):
       MTools settings file.
     - Top-level mask files (e.g. ``mask.mrc``) are not staged; chained
       blocks reuse the species mask already under ``species/``.
-    - Version snapshot directories under ``species/*/versions/<id>/`` are linked
-      as whole directories (immutable under the current block).
+    - Parent version snapshots under ``species/*/versions/<id>/`` are not
+      staged. Publishing those at Launch/GPU start made inherited
+      reconstructions appear before this block produced any maps.
     - Everything else is linked file-by-file.
     """
     src = Path(src)
@@ -3007,20 +3039,83 @@ def _symlink_mcore_tree(src, dst, *, skip_names=MCORE_M_SKIP_NAMES):
         return
     if not src.is_dir():
         return
-    # Immutable M-core version snapshots: link the folder itself.
+    # Keep an empty local versions/ folder; do not import parent snapshots.
+    if src.name == "versions" and src.parent.parent.name == "species":
+        dst.mkdir(parents=True, exist_ok=True)
+        return
     if src.parent.name == "versions":
-        _symlink_mcore_entry(src, dst)
         return
     dst.mkdir(parents=True, exist_ok=True)
     for item in sorted(src.iterdir()):
         _symlink_mcore_tree(item, dst / item.name, skip_names=skip_names)
 
 
-def _stage_upstream_mcore_m_folder(upstream_root):
+def _mcore_has_local_version_snapshots(parameters):
+    """Return True when this block already owns version snapshots under species/versions."""
+    species_dir, species_name = _mcore_species_dir(parameters)
+    if species_dir is None or not species_name:
+        return False
+    species_resolved = Path(species_dir).resolve()
+    for path in _list_local_mcore_version_dirs(species_dir, species_name):
+        if Path(path).resolve() != species_resolved:
+            return True
+    return False
+
+
+def _clear_mcore_frealign_artifacts(parameters=None, *, force=False):
+    """Remove staged/published reconstruction files so inherited maps cannot reappear.
+
+    On re-runs of a block that already has local M-core version snapshots, keep
+    existing ``frealign/maps`` artifacts so reconstructions accumulate instead of
+    being wiped and overwritten.
+    """
+    if not force and parameters is not None and _mcore_has_local_version_snapshots(parameters):
+        logger.info(
+            "Keeping existing M-core reconstructions so re-run iterations accumulate"
+        )
+        return
+    removed = 0
+    for directory in (Path("frealign") / "maps", Path("frealign") / "log"):
+        if not directory.is_dir():
+            continue
+        for path in directory.iterdir():
+            try:
+                if path.is_symlink() or path.is_file():
+                    path.unlink()
+                    removed += 1
+                elif path.is_dir():
+                    shutil.rmtree(path)
+                    removed += 1
+            except OSError as exc:
+                logger.warning("Could not remove M-core artifact %s: %s", path, exc)
+    if removed:
+        logger.info("Cleared %d staged M-core reconstruction artifact(s)", removed)
+
+
+def _strip_inherited_mcore_versions():
+    """Remove any leftover parent version snapshots under local species/versions."""
+    removed = 0
+    for versions_dir in Path("m").glob("species/*/versions"):
+        if not versions_dir.is_dir():
+            continue
+        for path in list(versions_dir.iterdir()):
+            if not path.is_symlink():
+                continue
+            try:
+                path.unlink()
+                removed += 1
+            except OSError as exc:
+                logger.warning("Could not remove inherited M-core version %s: %s", path, exc)
+    if removed:
+        logger.info("Removed %d inherited M-core version symlink(s)", removed)
+
+
+def _stage_upstream_mcore_m_folder(upstream_root, parameters=None):
     """Replicate upstream m/ under this block.
 
-    Live species working files and ``mtools.settings`` are copied; version
-    snapshots are linked as whole folders; other paths are linked file-by-file.
+    Live species working files and ``mtools.settings`` are copied; parent
+    version snapshots are omitted; other paths are linked file-by-file.
+    ``refinement_temp`` is copied as a real local tree (not symlinked).
     """
     upstream_m = Path(upstream_root) / "m"
     if not upstream_m.is_dir():
@@ -3029,6 +3124,9 @@ def _stage_upstream_mcore_m_folder(upstream_root):
     local_m.mkdir(exist_ok=True)
     for item in sorted(upstream_m.iterdir()):
         _symlink_mcore_tree(item, local_m / item.name)
+    _strip_inherited_mcore_versions()
+    if parameters is not None:
+        _copy_upstream_refinement_temp(parameters, upstream_root=upstream_root)
     return True
 
 
@@ -3041,7 +3139,7 @@ def symlink_upstream_mcore_from_parent(parameters):
     upstream_root = _find_upstream_mcore_root(parameters)
     if upstream_root is None:
         return False
-    if not _stage_upstream_mcore_m_folder(upstream_root):
+    if not _stage_upstream_mcore_m_folder(upstream_root, parameters=parameters):
         return False
 
     # _symlink_mcore_tree skips .population files, so propagate the parent
@@ -3258,43 +3356,120 @@ def _set_local_source_name(parameters, source_name):
         source_file.write_text(updated, encoding="utf-8")
 
 
-def _link_upstream_refinement_temp_source(parameters, source_name):
-    """Symlink parent ``m/refinement_temp/<source_name>`` into this block as-is."""
+def _mcore_weight_fsc_dir(source_name, refinement_root=Path("m") / "refinement_temp"):
+    """Return ``refinement_temp/<source_name>`` where EstimateWeights reads FSC products."""
     if not source_name:
+        return Path(refinement_root)
+    return Path(refinement_root) / str(source_name)
+
+
+def _has_mcore_weight_fsc_data(parameters, source_name=None):
+    """Check for the FSC product type required by the selected fitting mode.
+
+    EstimateWeights reads per-item products under ``m/refinement_temp/<source>/``,
+    not from the refinement_temp root.
+    """
+    if source_name is None:
+        source_name = _resolve_mcore_source_name(parameters)
+    fsc_dir = _mcore_weight_fsc_dir(source_name)
+    if not fsc_dir.is_dir():
         return False
-    upstream_root = _find_upstream_mcore_root(parameters)
+    if parameters.get("mcore_estimate_weights_resolve_location"):
+        return any(
+            path.with_suffix(".star").is_file()
+            for path in fsc_dir.glob("*_fscparticles.mrc")
+        )
+    if parameters.get("mcore_estimate_weights_do_tiltframes"):
+        return any(fsc_dir.glob("*_tilt???_fsc.mrc"))
+    return any(
+        path.is_file() and not re.search(r"_tilt\d+_fsc\.mrc$", path.name)
+        for path in fsc_dir.glob("*_fsc.mrc")
+    )
+
+
+def _refinement_temp_fsc_source_name(refinement_root=Path("m") / "refinement_temp"):
+    """Return the first ``refinement_temp/<source>`` subdir that has ``*_fsc.mrc``."""
+    root = Path(refinement_root)
+    if not root.is_dir():
+        return None
+    for sub in sorted(path for path in root.iterdir() if path.is_dir()):
+        if any(
+            path.is_file() and not re.search(r"_tilt\d+_fsc\.mrc$", path.name)
+            for path in sub.glob("*_fsc.mrc")
+        ):
+            return sub.name
+    return None
+
+
+def _find_ancestor_with_weight_fsc(parameters):
+    """Return ``(upstream_root, source_name)`` for the nearest ancestor with weight FSC products."""
+    cwd = Path(os.getcwd()).resolve()
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+        root_path = Path(root).resolve()
+        if root_path == cwd:
+            continue
+        if _find_upstream_mcore_population(root_path) is None:
+            continue
+        source_name = _refinement_temp_fsc_source_name(root_path / "m" / "refinement_temp")
+        if source_name:
+            return root_path, source_name
+    return None, None
+
+
+def _copy_upstream_refinement_temp(parameters, source_name=None, upstream_root=None):
+    """Copy parent ``m/refinement_temp`` into this block as a real local tree.
+
+    ``refinement_temp`` is excluded from bulk symlink staging so parent products
+    never arrive as links. Prefer an ancestor that already has per-item FSC
+    products for EstimateWeights; otherwise copy the immediate M parent.
+    """
+    fsc_root, fsc_source = _find_ancestor_with_weight_fsc(parameters)
+    if upstream_root is None and fsc_root is not None:
+        upstream_root = fsc_root
+        if source_name is None:
+            source_name = fsc_source
+    upstream_root = Path(upstream_root) if upstream_root else _find_upstream_mcore_root(parameters)
     if upstream_root is None:
         return False
-    src = Path(upstream_root) / "m" / "refinement_temp" / source_name
-    if not src.is_dir() or not any(src.glob("*_fsc*")):
+    src = Path(upstream_root) / "m" / "refinement_temp"
+    if not src.is_dir():
         return False
-    dst = Path("m") / "refinement_temp" / source_name
-    if dst.is_symlink():
-        try:
-            if dst.resolve() == src.resolve():
-                return True
-        except OSError:
-            pass
-        dst.unlink()
-    elif dst.is_dir():
-        # Replace empty priming dirs; keep dirs that already have local FSC data.
-        if any(dst.glob("*_fsc*")):
-            return True
-        shutil.rmtree(dst)
-    elif dst.exists():
-        dst.unlink()
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    _symlink_mcore_entry(src, dst)
+    if source_name is None:
+        source_name = (
+            _refinement_temp_fsc_source_name(src)
+            or _resolve_mcore_source_name(parameters)
+        )
+
+    dst = Path("m") / "refinement_temp"
+    dst_fsc = _mcore_weight_fsc_dir(source_name, refinement_root=dst)
+    # Keep this block's own FSC products if refinement already produced them.
+    if (
+        dst_fsc.is_dir()
+        and not dst_fsc.is_symlink()
+        and any(dst_fsc.glob("*_fsc*"))
+    ):
+        return True
+
+    if dst.exists() or dst.is_symlink():
+        if dst.is_symlink() or dst.is_file():
+            dst.unlink()
+        else:
+            shutil.rmtree(dst)
+    shutil.copytree(src, dst, symlinks=False)
     logger.info(
-        "Linked upstream refinement_temp source %s from %s",
-        source_name,
+        "Copied upstream refinement_temp from %s%s",
         upstream_root.name,
+        f" (source {source_name})" if source_name else "",
     )
     return True
 
 
 def _materialize_refinement_temp_source_if_linked(source_name):
-    """Replace a symlinked refinement_temp source dir with a local copy before MCore writes."""
+    """Replace a symlinked refinement_temp source dir with a local copy before MCore writes.
+
+    Kept as a safety net for older staged symlinks; new chains copy the whole
+    ``refinement_temp`` tree via :func:`_copy_upstream_refinement_temp`.
+    """
     if not source_name:
         return
     path = Path("m") / "refinement_temp" / source_name
@@ -3371,12 +3546,16 @@ def _materialize_chained_mcore_source(parameters, upstream_population):
 
 def link_upstream_mcore_state(parameters, upstream_root=None):
     """Continue M-core refinement from an upstream block's population and species."""
+    upstream_root = upstream_root or _find_upstream_mcore_root(parameters)
     population = _population_path(parameters)
     if _population_has_species(population):
         parameters["mcore_skip_mtools_setup"] = True
+        # Population may already be staged from Launch; still ensure the parent
+        # refinement_temp workspace is present for EstimateWeights / MCore.
+        if upstream_root is not None:
+            _copy_upstream_refinement_temp(parameters, upstream_root=upstream_root)
         return True
 
-    upstream_root = upstream_root or _find_upstream_mcore_root(parameters)
     if upstream_root is None:
         return False
 
@@ -3386,7 +3565,7 @@ def link_upstream_mcore_state(parameters, upstream_root=None):
 
     local_m = Path("m")
     local_m.mkdir(exist_ok=True)
-    _stage_upstream_mcore_m_folder(upstream_root)
+    _stage_upstream_mcore_m_folder(upstream_root, parameters=parameters)
 
     _write_adapted_mcore_population(parameters, upstream_population)
 
@@ -3451,7 +3630,7 @@ def validate_mcore_upstream(parameters, require_relion=True):
 
 
 def prepare_mcore_refine(parameters):
-    """Stage upstream Relion or M-core state and Warp assets before MCore setup."""
+    """Stage upstream state and assets without publishing reconstructions."""
     _enable_cuda_cache_disable()
     inherit_upstream_mcore_params(parameters)
     upstream_root = _find_upstream_mcore_root(parameters)
@@ -3460,6 +3639,9 @@ def prepare_mcore_refine(parameters):
         link_upstream_relion_refine3d(parameters)
     if chained and upstream_root is not None:
         link_upstream_warp_assets_from_mcore(parameters, upstream_root)
+        # Belt-and-suspenders: Launch must leave a local refinement_temp copy
+        # even when the population was already staged on a prior run.
+        _copy_upstream_refinement_temp(parameters, upstream_root=upstream_root)
     else:
         link_upstream_warp_assets(parameters)
     if chained and upstream_root is not None:
@@ -3469,8 +3651,11 @@ def prepare_mcore_refine(parameters):
     _sync_population_guids(_population_path(parameters))
     _validate_population_guids(_population_path(parameters))
     validate_mcore_upstream(parameters, require_relion=not chained)
-    publish_mcore_reconstructions(parameters)
     _ensure_mcore_species_name(parameters)
+    # Inherited versions are no longer staged. Clear leftover frealign maps only
+    # on a fresh block; re-runs keep prior reconstructions so they accumulate.
+    _strip_inherited_mcore_versions()
+    _clear_mcore_frealign_artifacts(parameters)
     return parameters
 
 
@@ -3576,13 +3761,14 @@ def create_species(parameters):
         command += " --mask m/mask.mrc"
     if parameters.get('mcore_species_disable_denoiser', False):
         command += " --dont_use_denoiser"
-    _proc, output = _run_warptools_command(command)
+    # MTools prints "Committing results...Done" when the initial species version
+    # is flushed; use the same stdout observer as MCore so that reconstruction
+    # is published as _r01_02 instead of being left unpublished in versions/.
+    _run_mcore_with_publishing(parameters, command)
     if not _population_has_species(_population_path(parameters)):
-        tail = output[-4000:] if output else "(no MTools output captured)"
         raise RuntimeError(
             "MTools create_species did not register any species in the population. "
-            "Check Relion inputs, particle names, and that the job has GPU access for map resampling.\n"
-            f"Recent MTools output:\n{tail}"
+            "Check Relion inputs, particle names, and that the job has GPU access for map resampling."
         )
 
 def _mcore_species_dir(parameters):
@@ -3658,6 +3844,37 @@ def _mcore_display_iteration(version_index):
     return version_index + MCORE_FIRST_ITERATION - 1
 
 
+def _mcore_max_published_iteration(parameters, class_num=1):
+    """Highest reconstruction iteration already present under frealign/maps."""
+    maps_dir = Path("frealign") / "maps"
+    data_set = parameters.get("data_set")
+    if not data_set or not maps_dir.is_dir():
+        return MCORE_FIRST_ITERATION - 1
+    pattern = re.compile(
+        rf"^{re.escape(str(data_set))}_r{class_num:02d}_(\d{{2}})(?:[._]|$)"
+    )
+    max_iter = MCORE_FIRST_ITERATION - 1
+    for path in maps_dir.iterdir():
+        match = pattern.match(path.name)
+        if match:
+            max_iter = max(max_iter, int(match.group(1)))
+    return max_iter
+
+
+def _mcore_iteration_offset(parameters, version_baseline=None, class_num=1):
+    """Number of prior iterations to skip when numbering new reconstructions.
+
+    Combines existing local M-core version snapshots (from before this MCore
+    invocation) with any already-published ``frealign/maps`` names so re-runs
+    continue numbering instead of overwriting ``_r01_02``.
+    """
+    prior_versions = len(version_baseline) if version_baseline else 0
+    prior_from_maps = max(
+        0, _mcore_max_published_iteration(parameters, class_num) - (MCORE_FIRST_ITERATION - 1)
+    )
+    return max(prior_versions, prior_from_maps)
+
+
 def _mcore_version_is_symlinked_from_upstream(version_dir, species_name):
     """Return True when this version's maps were staged from an upstream block."""
     version_dir = Path(version_dir)
@@ -3680,6 +3897,18 @@ def _list_local_mcore_version_dirs(species_dir, species_name):
     ]
 
 
+def _mcore_existing_local_version_keys(species_dir, species_name):
+    """Snapshot local version directories that existed before MCore started."""
+    if species_dir is None:
+        return set()
+    species_resolved = Path(species_dir).resolve()
+    return {
+        str(Path(path).absolute())
+        for path in _list_local_mcore_version_dirs(species_dir, species_name)
+        if Path(path).resolve() != species_resolved
+    }
+
+
 def _mcore_version_maps_ready(version_dir, species_name):
     """Return True when a version snapshot has the maps needed for publishing."""
     version_dir = Path(version_dir)
@@ -3692,6 +3921,36 @@ def _mcore_version_maps_ready(version_dir, species_name):
         and half1.stat().st_size > 0
         and sharp.is_file()
         and sharp.stat().st_size > 0
+    )
+
+
+def _mcore_root_map_state(species_dir, species_name):
+    """Return signatures used to detect maps rewritten in the species root."""
+    species_dir = Path(species_dir) if species_dir is not None else None
+    if species_dir is None or not species_dir.is_dir():
+        return {}
+    state = {}
+    for suffix in ("_half1.mrc", "_half2.mrc", "_filtsharp.mrc", "_filt.mrc"):
+        path = species_dir / f"{species_name}{suffix}"
+        if path.is_file():
+            stat = path.stat()
+            state[suffix] = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    return state
+
+
+def _mcore_root_maps_changed(species_dir, species_name, baseline):
+    """Return True when MCore rewrote both required species-root maps."""
+    if baseline is None:
+        return False
+    current = _mcore_root_map_state(species_dir, species_name)
+    sharp_suffix = (
+        "_filtsharp.mrc" if "_filtsharp.mrc" in current else "_filt.mrc"
+    )
+    return (
+        "_half1.mrc" in current
+        and sharp_suffix in current
+        and current["_half1.mrc"] != baseline.get("_half1.mrc")
+        and current[sharp_suffix] != baseline.get(sharp_suffix)
     )
 
 
@@ -3712,94 +3971,116 @@ def _mcore_files_stable(paths, settle_s=0.4):
 
 
 def _mcore_version_render_ready(version_dir, species_name):
-    """Return True when a snapshot's maps/metadata are fully written (size-stable).
-
-    MCore prints its commit line minutes before the reconstructed maps for that
-    version are flushed to disk. This gates the webp/bild/plot rendering on the
-    maps actually being complete, so the montage never reads a half-written map.
-    Only files that already exist are checked (the initial reference has no
-    ``_fsc.star``), so the initial version can render once its maps settle.
-    """
+    """Return True when a snapshot's maps/metadata are fully written (size-stable)."""
     version_dir = Path(version_dir)
     if not _mcore_version_maps_ready(version_dir, species_name):
         return False
     sharp = version_dir / f"{species_name}_filtsharp.mrc"
     if not sharp.is_file():
         sharp = version_dir / f"{species_name}_filt.mrc"
-    candidates = [
+    required = [
         version_dir / f"{species_name}_half1.mrc",
-        version_dir / f"{species_name}_half2.mrc",
         sharp,
-        version_dir / f"{species_name}_fsc.star",
         version_dir / f"{species_name}_particles.star",
+    ]
+    optional = [
+        version_dir / f"{species_name}_half2.mrc",
+        version_dir / f"{species_name}_fsc.star",
         version_dir / f"{species_name}.species",
     ]
-    existing = [path for path in candidates if path.is_file()]
-    return _mcore_files_stable(existing)
+    if not _mcore_files_nonempty(required):
+        return False
+    return _mcore_files_stable(
+        required + [path for path in optional if path.is_file()]
+    )
 
 
-def _publish_ready_mcore_versions(
-    parameters, published_versions, final=False, staged_versions=None
+def _mcore_publishable_version_dirs(
+    parameters, version_baseline=None, root_map_baseline=None
 ):
-    """Stage and publish local M-core version snapshots as they become available.
-
-    Two phases per version, matching the previous observer behaviour while adding
-    the missing incremental rendering:
-
-    * **Stage** -- as soon as a version's maps exist, symlink them into
-      ``frealign/maps`` (fast, no montage). This is what made the ``.mrc`` files
-      appear on each commit before.
-    * **Render** -- once the maps are fully written and size-stable, build the
-      webp montage, crop, bild, plots and push to the website. This is the step
-      that previously only ran at the very end.
-
-    Skips the live species-root working maps until the final post-run sweep.
-    """
+    """Return this-run local version dirs eligible for observer-triggered publish."""
     species_dir, species_name = _mcore_species_dir(parameters)
     if species_dir is None or not species_dir.is_dir():
-        return
+        return [], None, None
 
     local_version_dirs = _list_local_mcore_version_dirs(species_dir, species_name)
-    if not local_version_dirs:
-        return
-
-    if staged_versions is None:
-        staged_versions = set()
+    if version_baseline is not None:
+        local_version_dirs = [
+            path
+            for path in local_version_dirs
+            if str(Path(path).absolute()) not in version_baseline
+        ]
 
     species_resolved = species_dir.resolve()
-    for local_index, version_dir in enumerate(local_version_dirs, start=1):
+    version_dirs = [
+        path
+        for path in local_version_dirs
+        if Path(path).resolve() != species_resolved
+    ]
+    if not version_dirs and _mcore_root_maps_changed(
+        species_dir, species_name, root_map_baseline
+    ):
+        version_dirs = [species_dir]
+    return version_dirs, species_dir, species_name
+
+
+def _try_publish_newest_mcore_version(
+    parameters,
+    published_versions,
+    version_baseline=None,
+    root_map_baseline=None,
+    iteration_offset=None,
+):
+    """Publish the newest unpublished local version if its artifacts are ready."""
+    version_dirs, species_dir, species_name = _mcore_publishable_version_dirs(
+        parameters, version_baseline, root_map_baseline
+    )
+    if not version_dirs:
+        return False
+
+    if iteration_offset is None:
+        iteration_offset = _mcore_iteration_offset(parameters, version_baseline)
+    for local_index, version_dir in enumerate(version_dirs, start=1):
         version_key = str(Path(version_dir).resolve())
-
-        # Species root holds live working maps; only touch it on the final sweep
-        # (when MCore never wrote versions/ snapshots).
-        if Path(version_dir).resolve() == species_resolved and not final:
-            continue
-
-        iteration = _mcore_display_iteration(local_index)
-
-        # Phase 1: stage the maps into frealign/maps as soon as they exist.
-        if version_key not in staged_versions and _mcore_version_maps_ready(
-            version_dir, species_name
-        ):
-            if _stage_mcore_version_maps(
-                parameters, version_dir, species_name, iteration
-            ):
-                staged_versions.add(version_key)
-
-        # Phase 2: render + publish once the snapshot is fully flushed.
         if version_key in published_versions:
             continue
-        if final:
-            render_ready = _mcore_version_maps_ready(version_dir, species_name)
-        else:
-            render_ready = _mcore_version_render_ready(version_dir, species_name)
-        if not render_ready:
+        if not _mcore_version_render_ready(version_dir, species_name):
             continue
-
-        if _publish_mcore_version(
-            parameters, version_dir, species_name, iteration
-        ):
+        iteration = _mcore_display_iteration(iteration_offset + local_index)
+        if _publish_mcore_version(parameters, version_dir, species_name, iteration):
             published_versions.add(version_key)
+            return True
+    return False
+
+
+def _wait_and_publish_newest_mcore_version(
+    parameters,
+    published_versions,
+    version_baseline=None,
+    root_map_baseline=None,
+    iteration_offset=None,
+    timeout_s=900.0,
+    poll_s=5.0,
+):
+    """Wait for the post-commit maps to flush, then publish them once."""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            if _try_publish_newest_mcore_version(
+                parameters,
+                published_versions,
+                version_baseline=version_baseline,
+                root_map_baseline=root_map_baseline,
+                iteration_offset=iteration_offset,
+            ):
+                return True
+        except Exception as exc:
+            logger.warning("M-core observer publish attempt failed: %s", exc)
+        time.sleep(poll_s)
+    logger.warning(
+        "Timed out waiting for M-core maps after commit; reconstruction not published yet"
+    )
+    return False
 
 
 def _parse_mcore_fsc_star(star_path):
@@ -4034,7 +4315,10 @@ def _load_mcore_reconstruction_plots(parameters, particles_src, name, resolution
             optics_fallback=_mcore_scope_optics_fallback(parameters),
         )
         if plots is not None and metadata is not None:
-            if resolution and not metadata.get("sigma"):
+            # Plot loading fills sigma from the particle-parameter column, which
+            # mcorestar2pardata hardcodes to 1. For M-core the UI reports
+            # GlobalResolution (Å) via metadata.sigma — always prefer that.
+            if resolution:
                 metadata["sigma"] = resolution
             return plots, metadata
     except Exception as exc:
@@ -4104,51 +4388,6 @@ def _link_mcore_version(parameters, version_dir, species_name, iteration, class_
     )
 
 
-def _stage_mcore_version_maps(
-    parameters, version_dir, species_name, iteration, class_num=1
-):
-    """Symlink a version's maps into frealign/maps without rendering (phase 1).
-
-    Fast and content-free: it only creates the symlinks, so the ``.mrc`` files
-    show up in ``frealign/maps`` as soon as MCore writes a version snapshot,
-    matching the old observer behaviour. The heavy montage/plot rendering is
-    deferred to :func:`_publish_mcore_version` once the maps finish flushing.
-    Returns True when maps were staged.
-    """
-    version_dir = Path(version_dir)
-    if _mcore_version_is_symlinked_from_upstream(version_dir, species_name):
-        return False
-
-    maps_dir = Path("frealign") / "maps"
-    maps_dir.mkdir(parents=True, exist_ok=True)
-
-    name = _mcore_reconstruction_name(parameters, class_num, iteration)
-    half1_src = version_dir / f"{species_name}_half1.mrc"
-    half2_src = version_dir / f"{species_name}_half2.mrc"
-    sharp_src = version_dir / f"{species_name}_filtsharp.mrc"
-    if not sharp_src.is_file():
-        sharp_src = version_dir / f"{species_name}_filt.mrc"
-
-    if not half1_src.is_file() or not sharp_src.is_file():
-        return False
-
-    for src, suffix in (
-        (half1_src, "_half1"),
-        (half2_src, "_half2"),
-        (sharp_src, "_filtsharp"),
-    ):
-        if src.is_file():
-            _symlink_mcore_map_to_frealign(src, maps_dir / f"{name}{suffix}.mrc")
-    _symlink_mcore_map_to_frealign(sharp_src, maps_dir / f"{name}.mrc")
-
-    logger.info(
-        "Staged M-core maps for iteration %s as %s (rendering when flushed)",
-        iteration,
-        name,
-    )
-    return True
-
-
 def _publish_mcore_version(
     parameters, version_dir, species_name, iteration, class_num=1
 ):
@@ -4200,11 +4439,12 @@ def _publish_mcore_version(
     full_dst = maps_dir / f"{name}.mrc"
     _symlink_mcore_map_to_frealign(sharp_src, full_dst)
 
+    webp_path = maps_dir / f"{name}_map.webp"
     try:
         radius = _mcore_map_radius(parameters)
         output_png = maps_dir / f"{name}_map.png"
         lim = frealign.build_map_montage(str(sharp_src), radius, str(output_png))
-        img2webp(str(output_png), str(maps_dir / f"{name}_map.webp"), "-resize 1024x")
+        img2webp(str(output_png), str(webp_path), "-resize 1024x")
         if output_png.is_file():
             output_png.unlink()
 
@@ -4218,7 +4458,24 @@ def _publish_mcore_version(
             version_dir,
             exc,
         )
-        lim = 0
+        return False
+    if not webp_path.is_file() or webp_path.stat().st_size == 0:
+        logger.warning(
+            "M-core map montage did not produce %s; publication will be retried",
+            webp_path,
+        )
+        return False
+
+    bild_path = _write_mcore_bild(
+        parameters, particles_src, name, maps_dir=maps_dir
+    )
+    if bild_path is None or not bild_path.is_file() or bild_path.stat().st_size == 0:
+        logger.warning(
+            "M-core BILD generation did not produce an artifact for %s; "
+            "publication will be retried",
+            name,
+        )
+        return False
 
     species_path = species_src
     if not species_path.is_file():
@@ -4228,8 +4485,11 @@ def _publish_mcore_version(
     plots, metadata = _load_mcore_reconstruction_plots(
         parameters, particles_src, name, resolution=resolution
     )
+    # Always report species GlobalResolution (Å) on the block; plot sigma is a
+    # dummy particle parameter (~1), not map resolution.
+    if resolution:
+        metadata["sigma"] = resolution
 
-    _write_mcore_bild(parameters, particles_src, name, maps_dir=maps_dir)
     if fsc_src.is_file():
         fsc = _parse_mcore_fsc_star(fsc_src)
     else:
@@ -4254,88 +4514,99 @@ def _publish_mcore_version(
 
 
 def publish_mcore_reconstructions(parameters, published_versions=None):
-    """Publish new M-core versions; skip versions inherited from upstream blocks."""
-    species_dir, species_name = _mcore_species_dir(parameters)
-    if species_dir is None or not species_dir.is_dir():
-        return
+    """Legacy API retained as a no-op.
 
-    all_version_dirs = _list_mcore_version_dirs(species_dir, species_name)
-    local_version_dirs = _list_local_mcore_version_dirs(species_dir, species_name)
-    for version_dir in all_version_dirs:
-        if version_dir in local_version_dirs:
-            continue
-        logger.info(
-            "Skipping upstream-chained M-core version %s (not publishing)",
-            version_dir.name,
-        )
-    if published_versions is None:
-        published_versions = set()
-    _publish_ready_mcore_versions(parameters, published_versions, final=True)
-
-
-def _run_mcore_publish_watcher(parameters, published_versions, stop_event, interval=10.0):
-    """Publish M-core version snapshots as MCore writes them, from a background thread.
-
-    We deliberately do NOT publish from the MCore stdout observer. MCore prints
-    its commit lines ("Commiting changes in <species>...Done") minutes before the
-    reconstructed/filtered maps for that version are actually flushed to disk, and
-    doing the heavy publish work (reading 100+ MB maps, montage, plots, website
-    upload) inside the stdout reader would stall MCore by back-pressuring its
-    stdout pipe.
-
-    Instead this watcher runs concurrently and is purely filesystem-driven: on a
-    fixed interval it scans the species ``versions/`` folder, symlinks each new
-    snapshot's maps into ``frealign/maps`` as soon as they exist (so the ``.mrc``
-    files appear promptly, as they did with the observer), and then renders the
-    webp/bild/plots once those maps are size-stable. This mirrors Relion's
-    "publish each finished iteration as it appears" behaviour without coupling to
-    MCore's log timing or blocking the refinement.
+    Publications are triggered only by the MCore stdout observer inside
+    :func:`_run_mcore_with_publishing`.
     """
-    staged_versions = set()
-    while not stop_event.is_set():
-        try:
-            _publish_ready_mcore_versions(
-                parameters,
-                published_versions,
-                final=False,
-                staged_versions=staged_versions,
+    logger.info(
+        "Skipping unscoped M-core batch publication; "
+        "only the MCore stdout observer publishes reconstructions"
+    )
+
+
+def _make_mcore_publish_observer(
+    parameters,
+    published_versions,
+    version_baseline,
+    root_map_baseline,
+    publish_threads,
+    publish_lock,
+    iteration_offset,
+):
+    """Publish on MCore commit lines, matching Relion's stdout-observer pattern.
+
+    Heavy work runs in a one-shot worker thread so waiting for flushed maps does
+    not stall MCore's stdout pipe. There is no continuous filesystem watcher and
+    no final batch publish sweep.
+    """
+    commit_pending = False
+
+    def _observe(line):
+        nonlocal commit_pending
+        text = str(line).strip()
+        if (
+            "Committing results" in text
+            or "Commiting changes in " in text
+            or "Committing changes in " in text
+        ):
+            commit_pending = True
+        if commit_pending and "Done" in text:
+            commit_pending = False
+            logger.info("M-core commit detected; publishing reconstruction via observer")
+
+            def _publish_after_commit():
+                with publish_lock:
+                    _wait_and_publish_newest_mcore_version(
+                        parameters,
+                        published_versions,
+                        version_baseline=version_baseline,
+                        root_map_baseline=root_map_baseline,
+                        iteration_offset=iteration_offset,
+                    )
+
+            worker = threading.Thread(
+                target=_publish_after_commit,
+                name="mcore-observer-publish",
+                daemon=True,
             )
-        except Exception as exc:
-            logger.warning("M-core incremental publish sweep failed: %s", exc)
-        # Interruptible sleep so we stop promptly when MCore exits.
-        stop_event.wait(interval)
+            publish_threads.append(worker)
+            worker.start()
+
+    return _observe
 
 
 def _run_mcore_with_publishing(parameters, command, published_versions=None):
-    """Run an MCore command while publishing version snapshots as they appear.
-
-    A background watcher thread stages/renders each finished version snapshot to
-    ``frealign/maps`` and the website during the run (see
-    :func:`_run_mcore_publish_watcher`), then a final sweep on the main thread
-    picks up whatever MCore flushes right before exiting. Used for every MCore
-    call that produces reconstructions -- ``check_setup``'s initial reference
-    reconstruction as well as ``mcore_iterate``'s refinement -- so a fresh block
-    publishes incrementally instead of only at the very end.
-    """
+    """Run MCore and publish reconstructions only when the stdout observer fires."""
     if published_versions is None:
         published_versions = set()
-    stop_event = threading.Event()
-    watcher = threading.Thread(
-        target=_run_mcore_publish_watcher,
-        args=(parameters, published_versions, stop_event),
-        name="mcore-publish-watcher",
-        daemon=True,
+    species_dir, species_name = _mcore_species_dir(parameters)
+    root_map_baseline = _mcore_root_map_state(species_dir, species_name)
+    version_baseline = _mcore_existing_local_version_keys(species_dir, species_name)
+    # Freeze the iteration offset for this MCore invocation so mid-run publishes
+    # do not bump numbering after each new frealign/maps write.
+    iteration_offset = _mcore_iteration_offset(parameters, version_baseline)
+    if iteration_offset:
+        logger.info(
+            "Continuing M-core reconstruction numbering after %s prior iteration(s)",
+            iteration_offset,
+        )
+    publish_threads = []
+    publish_lock = threading.Lock()
+    observer = _make_mcore_publish_observer(
+        parameters,
+        published_versions,
+        version_baseline,
+        root_map_baseline,
+        publish_threads,
+        publish_lock,
+        iteration_offset,
     )
-    watcher.start()
     try:
-        _run_warptools_command(command)
+        _run_warptools_command(command, observer=observer)
     finally:
-        stop_event.set()
-        watcher.join(timeout=120)
-
-    # Final sweep on the main thread: publishes the last snapshot MCore flushes
-    # right before exiting and re-attempts anything the watcher could not finish.
-    _publish_ready_mcore_versions(parameters, published_versions, final=True)
+        for worker in list(publish_threads):
+            worker.join(timeout=960)
     return published_versions
 
 
@@ -4449,30 +4720,47 @@ def check_setup(parameters):
         f" --perdevice_refine {parameters.get('mcore_resources_perdevice_refine', 1)}"
         f" --iter 0"
     )
-    # check_setup runs MCore --iter 0, which still reconstructs the initial
-    # reference maps (the first version snapshot). Publish those incrementally
-    # too, otherwise a fresh block (no existing species) would never publish
-    # until the end, since mcore_iterate only runs once a species exists.
+    # check_setup runs MCore --iter 0, which reconstructs the initial reference
+    # maps as a second version snapshot (create_species already published the
+    # first via "Committing results...Done"). Attach the same observer so that
+    # reconstruction is published too.
     return _run_mcore_with_publishing(parameters, command)
 
 def _ensure_mcore_refinement_workspace(parameters):
     """Stage parent FSC products so EstimateWeights can discover per-item data.
 
     ``refinement_temp`` is excluded from bulk m/ staging (MCORE_STATE_SKIP_NAMES).
-    For chained blocks, link the parent's ``m/refinement_temp/<source>/`` folder
-    as-is and keep the local source Name aligned with that folder so
-    ``EstimateWeights --source`` finds the inherited FSC products.
+    For chained blocks, copy an ancestor ``m/refinement_temp/`` tree that already
+    has per-item FSC products when available and keep the local source Name
+    aligned with that folder so ``EstimateWeights --source`` finds them.
+
+    Returns True when matching FSC products are available for EstimateWeights.
     """
-    source_name = _resolve_mcore_source_name(parameters)
+    fsc_root, fsc_source = _find_ancestor_with_weight_fsc(parameters)
+    source_name = fsc_source or _resolve_mcore_source_name(parameters)
     _set_local_source_name(parameters, source_name)
-    if _link_upstream_refinement_temp_source(parameters, source_name):
-        return
-    # Fresh (non-chained) or parent has no FSC yet: prime an empty workspace.
-    temp_dir = Path("m") / "refinement_temp" / str(source_name)
-    if temp_dir.is_dir():
-        return
-    logger.info("Priming M refinement workspace (MCore --iter 0) before weight estimation")
-    check_setup(parameters)
+    _copy_upstream_refinement_temp(parameters, source_name, upstream_root=fsc_root)
+
+    # Prefer whatever source subdir actually carries FSC after the copy.
+    discovered = _refinement_temp_fsc_source_name()
+    if discovered:
+        source_name = discovered
+        _set_local_source_name(parameters, source_name)
+
+    if _has_mcore_weight_fsc_data(parameters, source_name):
+        return True
+    # ``MCore --iter 0`` reconstructs references but does not write the per-item
+    # ``*_fsc.mrc`` products EstimateWeights needs; those come from a prior
+    # particle-refinement iteration. Skip weights rather than hard-failing.
+    logger.warning(
+        "Skipping EstimateWeights: no matching FSC products under "
+        "m/refinement_temp/%s. Run at least one MCore refinement iteration "
+        "(with particle refinement) before enabling weight estimation, or "
+        "chain from a parent that already has those products.",
+        source_name,
+    )
+    return False
+
 
 def first_refinement(parameters):
     
@@ -4621,24 +4909,30 @@ def refinement(parameters):
 
     _enable_cuda_cache_disable()
     os.makedirs('m', exist_ok=True)
+    # Drop inherited version symlinks. Clear frealign maps only when this block
+    # has no prior local versions; otherwise keep them so re-runs accumulate.
+    _strip_inherited_mcore_versions()
+    _clear_mcore_frealign_artifacts(parameters)
     population = _population_path(parameters)
-    published_versions = set()
 
     if parameters.get('mcore_skip_mtools_setup') or _population_has_species(population):
         logger.info("Using existing M population/species (skipping MTools setup)")
         _sync_population_guids(population)
+        # Always inherit the parent refinement_temp workspace when chaining,
+        # not only when weight estimation is enabled.
+        _copy_upstream_refinement_temp(parameters)
         if parameters.get('mcore_estimate_weights_enable'):
             logger.info("Estimating weights...")
-            _ensure_mcore_refinement_workspace(parameters)
-            estimate_weights(parameters)
+            if _ensure_mcore_refinement_workspace(parameters):
+                estimate_weights(parameters)
         if parameters.get('mcore_refine_resample_trajectories'):
             logger.info("Resampling trajectories...")
             resample_trajectories(parameters)
-        # If refinement_temp/<source> is still a parent symlink, copy it locally
-        # before MCore writes new FSC products into that folder.
+        # refinement_temp is already a local copy from the parent (if chained);
+        # materialize any leftover source-level symlink before MCore writes.
         _materialize_refinement_temp_source_if_linked(_resolve_mcore_source_name(parameters))
         logger.info("Refining...")
-        published_versions = mcore_iterate(parameters)
+        mcore_iterate(parameters)
     else:
         if not os.path.exists(population):
             create_population(parameters)
@@ -4646,13 +4940,7 @@ def refinement(parameters):
             create_source(parameters)
         create_mask(parameters)
         create_species(parameters)
-        published_versions = check_setup(parameters)
-
-    # Final safety net: re-attempt anything the in-run watcher could not finish.
-    # Both mcore_iterate and check_setup already publish versions incrementally
-    # during the MCore run, so this only fills gaps.
-    logger.info("Publishing reconstructions...")
-    publish_mcore_reconstructions(parameters, published_versions=published_versions)
+        check_setup(parameters)
 
 def refine(parameters):
     prepare_mcore_refine(parameters)

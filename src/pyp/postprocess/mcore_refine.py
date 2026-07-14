@@ -168,120 +168,33 @@ def _empty_payload(particles=0, resolution=0.0):
 
 
 def _publish_mcore_version(parameters, version_dir, species_name, iteration, class_num=1):
-    from pyp.postprocess.warptools import _mcore_version_is_symlinked_from_upstream
+    """Legacy per-version publisher disabled.
 
-    version_dir = Path(version_dir)
-    if _mcore_version_is_symlinked_from_upstream(version_dir, species_name):
-        logger.info(
-            "Skipping upstream-chained M-core version %s (%s, not publishing)",
-            iteration,
-            version_dir.name,
-        )
-        return
-
-    maps_dir = Path("frealign") / "maps"
-    maps_dir.mkdir(parents=True, exist_ok=True)
-    log_dir = Path("frealign") / "log"
-    log_dir.mkdir(parents=True, exist_ok=True)
-
-    name = _reconstruction_name(parameters, class_num, iteration)
-    half1 = version_dir / f"{species_name}_half1.mrc"
-    half2 = version_dir / f"{species_name}_half2.mrc"
-    sharp = version_dir / f"{species_name}_filtsharp.mrc"
-    if not sharp.is_file():
-        sharp = version_dir / f"{species_name}_filt.mrc"
-    if not half1.is_file() or not sharp.is_file():
-        logger.warning("Skipping M-core version %s in %s", iteration, version_dir)
-        return
-
-    for src, suffix in ((half1, "_half1"), (half2, "_half2"), (sharp, "_filtsharp")):
-        if src.is_file():
-            _materialize_local_file(src, maps_dir / f"{name}{suffix}.mrc")
-    _materialize_local_file(sharp, maps_dir / f"{name}.mrc")
-
-    radius = _mcore_map_radius(parameters)
-    output_png = maps_dir / f"{name}_map.png"
-    lim = frealign.build_map_montage(str(sharp), radius, str(output_png))
-    img2webp(str(output_png), str(maps_dir / f"{name}_map.webp"), "-resize 1024x")
-    if output_png.is_file():
-        output_png.unlink()
-
-    crop_path = maps_dir / f"{name}_crop.mrc"
-    rec = mrc.read(str(sharp))
-    mrc.write(rec[lim:-lim, lim:-lim, lim:-lim], str(crop_path))
-
-    species_path = version_dir / f"{species_name}.species"
-    if not species_path.is_file():
-        species_path = version_dir.parent / f"{species_name}.species"
-    resolution = _read_global_resolution(species_path)
-    particles_src = version_dir / f"{species_name}_particles.star"
-    plots, metadata = _load_mcore_reconstruction_plots(
-        parameters, particles_src, name, resolution=resolution
+    External callers (including website refresh/job-start hooks) previously used
+    this to hardlink inherited versions into ``frealign/maps`` and register them
+    as published reconstructions before MCore produced anything in this block.
+    """
+    logger.info(
+        "Skipping legacy M-core version publish for %s (%s)",
+        iteration,
+        Path(version_dir).name,
     )
-    _write_mcore_bild(parameters, particles_src, name, maps_dir=maps_dir)
-    fsc_path = version_dir / f"{species_name}_fsc.star"
-    fsc = _parse_mcore_fsc_star(fsc_path) if fsc_path.is_file() else np.array([[resolution or 0, 0]])
-
-    (log_dir / f"{name}_mreconst.log").write_text(
-        f"M-core version {version_dir.name} (iteration {iteration})\n"
-        f"Global resolution: {resolution:.2f} A\n"
-        f"Particles: {int(metadata.get('particles_total', 0))}\n",
-        encoding="utf-8",
-    )
-    save_reconstruction_to_website(name, fsc, plots, metadata)
-    logger.info("Published M-core reconstruction iteration %s as %s", iteration, name)
 
 
 def publish_mcore_reconstructions(parameters):
-    """Publish only local (non-symlink) M-core versions for this block."""
-    from pyp.postprocess.warptools import _mcore_version_is_symlinked_from_upstream
+    """Legacy entry point retained without performing unscoped publication.
 
-    species_dir, species_name = _mcore_species_dir(parameters)
-    if species_dir is None or not species_dir.is_dir():
-        return
-
-    version_dirs = _list_mcore_version_dirs(species_dir, species_name)
-    if not version_dirs:
-        return
-
-    local_version_dirs = [
-        path
-        for path in version_dirs
-        if not _mcore_version_is_symlinked_from_upstream(path, species_name)
-    ]
-    for version_dir in version_dirs:
-        if version_dir in local_version_dirs:
-            continue
-        logger.info(
-            "Skipping upstream-chained M-core version %s (not publishing)",
-            version_dir.name,
-        )
-
-    for local_index, version_dir in enumerate(local_version_dirs, start=1):
-        _publish_mcore_version(
-            parameters,
-            version_dir,
-            species_name,
-            _display_iteration(local_index),
-        )
+    Publications are triggered only by the MCore stdout observer.
+    """
+    logger.info(
+        "Skipping legacy M-core batch publication; "
+        "only the MCore stdout observer publishes reconstructions"
+    )
 
 
 def refresh_map_previews(parameters):
-    """Generate missing map webp previews for already-staged frealign/maps files."""
-    maps_dir = Path("frealign") / "maps"
-    if not maps_dir.is_dir():
-        return
-    radius = _mcore_map_radius(parameters)
-    for sharp in sorted(maps_dir.glob("*_filtsharp.mrc")):
-        name = sharp.name.replace("_filtsharp.mrc", "")
-        webp = maps_dir / f"{name}_map.webp"
-        if webp.is_file():
-            continue
-        output_png = maps_dir / f"{name}_map.png"
-        frealign.build_map_montage(str(sharp), radius, str(output_png))
-        img2webp(str(output_png), str(webp), "-resize 1024x")
-        if output_png.is_file():
-            output_png.unlink()
+    """Legacy preview backfill disabled; previews are created by the MCore observer."""
+    logger.info("Skipping legacy M-core map preview refresh")
 
 
 def backfill_mcore_reconstruction_plots(
