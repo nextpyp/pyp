@@ -985,6 +985,40 @@ def check_and_update_parameters(parent_parameters, parameters_existing):
 
     return parameters_existing
 
+
+def resolve_data_mode(parameters_existing, parent_parameters=None):
+    """Resolve data_mode from saved parameters, CLI args, or upstream blocks."""
+    sources = []
+    if isinstance(parameters_existing, dict):
+        sources.append(parameters_existing)
+    if isinstance(parent_parameters, dict):
+        sources.append(parent_parameters)
+
+    for src in sources:
+        mode = src.get("data_mode")
+        if mode:
+            return mode
+
+    data_parent = None
+    for src in sources:
+        data_parent = src.get("data_parent")
+        if data_parent:
+            break
+    if data_parent:
+        parent_params = project_params.load_parameters(
+            project_params.primary_data_parent(data_parent)
+        )
+        if parent_params and parent_params != 0 and parent_params.get("data_mode"):
+            return parent_params["data_mode"]
+
+    for src in sources:
+        block_id = src.get("micromon_block", "")
+        if block_id.startswith("tomo-"):
+            return "tomo"
+
+    return "spr"
+
+
 def parse_arguments(block):
 
     # detect and reset failed runs
@@ -1095,13 +1129,12 @@ def parse_arguments(block):
 
         # always set dataset and refinement name based on current folder name
         parameters["data_set"] = parameters["refine_dataset"] = os.path.split(os.getcwd())[1]
-        data_mode = parameters.get("data_mode")
-        
+
         # make sure we are not missing any parent parameters
         for i in parent_parameters:
             if i not in parameters:
                 parameters[i] = parent_parameters[i]
-        parameters['data_mode'] = data_mode
+        parameters["data_mode"] = resolve_data_mode(parameters, parent_parameters)
     else:
 
         # load existing parameters or from data_parent
@@ -1145,13 +1178,14 @@ def parse_arguments(block):
 
         # parse parameters
         try:
-            if parameters_existing != 0:
-                data_mode = parameters_existing["data_mode"]
-            elif parent_parameters != 0:
-                data_mode = parent_parameters["data_mode"]
-            if data_mode is None:
-                data_mode = "spr"
-            parameters = project_params.parse_parameters(parameters_existing, block, data_mode )
+            resolved_data_mode = resolve_data_mode(
+                parameters_existing if parameters_existing != 0 else None,
+                parent_parameters if parent_parameters != 0 else None,
+            )
+            parameters = project_params.parse_parameters(
+                parameters_existing, block, resolved_data_mode
+            )
+            parameters["data_mode"] = resolved_data_mode
         except:
             type, value, traceback = sys.exc_info()
             if type == SystemExit:
@@ -1165,6 +1199,8 @@ def parse_arguments(block):
 
         # default to current directory if not provided
         parent_dataset = parameters["data_set"]
+
+    parameters["data_mode"] = resolve_data_mode(parameters, parent_parameters)
 
     data_parent_input = project_params.data_parent_parameter(parameters, parent_parameters)
     if data_parent_input is not None:
@@ -1319,7 +1355,7 @@ def parse_arguments(block):
                     if len(reference_par_file) > 0:
                         reference_par_file = reference_par_file[-1]
                         reference_model_file = reference_par_file.replace(".bz2","") + ".mrc"
-                    elif data_mode == "tomo":
+                    elif parameters["data_mode"] == "tomo":
                         reference_par_file = sorted(glob.glob( os.path.join(project_params.primary_data_parent(parent_parameters["data_parent"]),"frealign","tomo-*_volumes.txt") ))
                         if len(reference_par_file) > 0:
                             reference_par_file = reference_par_file[-1]
@@ -1336,7 +1372,7 @@ def parse_arguments(block):
                         mask_file = project_params.get_mask_from_projects() if mask_path == 'auto' else mask_path
 
                 if os.path.exists(reference_par_file):
-                    if data_mode == "tomo":
+                    if parameters["data_mode"] == "tomo":
                         parameters["refine_parfile_tomo"] = reference_par_file
                     else:
                         parameters["refine_parfile"] = reference_par_file
@@ -1447,7 +1483,7 @@ def parse_arguments(block):
     # enable _force depending on parameter changes
     if parameters_existing != 0 and block == "pre_process":
         if parameters.get('micromon_block') == "tomo-import-pure":
-            parent_parameters['data_mode'] = data_mode
+            parent_parameters['data_mode'] = parameters["data_mode"]
             for key in ['scope_pixel','scope_voltage','scope_tilt_axis','gain_reference', 'data_path', 'data_set']:
                 if key in parameters_existing.keys():
                     parent_parameters[key] = parameters_existing[key]
@@ -6191,7 +6227,6 @@ if __name__ == "__main__":
                     raise
 
             elif "relion_classify" in os.environ:
-                
                 try:
                     del os.environ["relion_classify"]
 
