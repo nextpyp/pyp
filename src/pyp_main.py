@@ -1013,7 +1013,7 @@ def resolve_data_mode(parameters_existing, parent_parameters=None):
 
     for src in sources:
         block_id = src.get("micromon_block", "")
-        if block_id.startswith("tomo-"):
+        if block_id and block_id.startswith("tomo-"):
             return "tomo"
 
     return "spr"
