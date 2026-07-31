@@ -1762,7 +1762,7 @@ _rlnCtfMaxResolution #6 """
                 randomsubset = pd.DataFrame(np.random.randint(1, high=3, size=total_ptl, dtype=int), columns=["RAND_SUBSET"])
                 columns = [ptl_name, micrograph_coord, CTFs, phase_op_group, randomsubset]
             else:
-                micrograph_coord = self.refinement[["FILM"]]
+                micrograph_coord = self.refinement[["IMAGE_IS_ACTIVE"]]
 
                 columns = [micrograph_coord, CTFs]
 
