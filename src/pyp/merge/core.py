@@ -799,7 +799,7 @@ def retrieve_and_prepare_frames( frame_list, parameters, project_path):
         arguments.append((f, parameters))
     mpi.submit_function_to_workers(convert_eer_and_tif_to_mrc_and_gain_correct, arguments)
 
-    raw_image = [Path(f).stem + ".mrc" for f in frame_list if Path(f).suffix.lower() in [".eer", ".tif"]]
+    raw_image = [Path(f).stem + ".mrc" for f in frame_list if Path(f).suffix.lower() in [".eer", ".tif", ".mrc"]]
     z_slices = get_image_dimensions(raw_image[0])[2]
     return raw_image, z_slices
 
