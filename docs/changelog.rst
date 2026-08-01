@@ -10,9 +10,17 @@ v0.7.4
 
    :fa:`star` **New features**
 
+   - Add option to control saving of intermediate frame averages to optimize storage usage (off by default).
+
+   - Support recursive raw-data import using ``**`` in Location paths (e.g. ``/data/project/**/*.eer``). Duplicate file names are assigned unique suffixes using the same logic as multi-source imports.
+
    :fa:`plus-square` **Improvements**
 
+   - Synchronize all tomogram sliders to the same slice values across different views.
+
    - Add a shortcut to copy a block's location to the clipboard.
+
+   - Show shape mask in masking block in addition to the masked volume.
 
    :fa:`bug` **Bug fixes**
 
@@ -22,7 +30,9 @@ v0.7.4
 
    - Added back missing summovie executables.
 
-   - Fix issue with Sub-tomogram averaging and other blocks not being shared between users.
+   - Fix issue with sub-tomogram averaging and other blocks not being shared between users.
+
+   - Fix issue with masking block not producing the expected output.
 
 v0.7.3
 ------
