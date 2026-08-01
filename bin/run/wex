@@ -1,0 +1,6 @@
+#!/bin/bash
+# Wrapper to export particles to Relion STAR via Warp ts_export_particles
+
+pyp=`dirname "$0"`/pyp
+
+warptools_export_particles=warptools_export_particles $pyp "$@"
