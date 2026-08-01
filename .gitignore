@@ -32,5 +32,8 @@ external/postprocessing
 external/cisTEM-lucas-et-al-2022
 external/Test
 external/models
+external/prismpyp
+external/summovie_1.0.2
+external/MMM
 dist/
 nextPYP.egg-info
