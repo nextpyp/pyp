@@ -1308,7 +1308,7 @@ def csp2_run_refinement(
     # get number of tilts and particles
     ptlind_list = alignment_parameters.get_extended_data().get_particle_list() 
     scanord_list = alignment_parameters.get_extended_data().get_tilt_list() 
-    frame_list = np.sort(np.unique(alignment_parameters.get_data()[:, alignment_parameters.get_index_of_column(cistem_star_file.FIND)])) 
+    frame_list = np.sort(np.unique(alignment_parameters.get_data()[:, alignment_parameters.get_index_of_column(cistem_star_file.FIND)]))
 
     cpus = int(parameters["slurm_tasks"])
 
@@ -1466,6 +1466,15 @@ def csp2_run_refinement(
                         use_frames,
                     )
 
+                    if mode == 3:
+                        split_parx_list = prepare_particle_cspt(
+                            name[:-4], parameter_file, alignment_parameters, parameters, grids=grids, use_frames=use_frames
+                        )
+                        if not split_parx_list:
+                            logger.error("Mode %d stops running." % mode)
+                            continue
+                        outputs_pattern = "_region????_??????_??????"
+
             elif mode in (-1, -2, -2.1, 1, 2):
                 commands, count, movie_list = create_csp_split_commands(
                     get_csp_command(grid_search),
@@ -1482,6 +1491,14 @@ def csp2_run_refinement(
                 )
                 if mode < 0:
                     arguments = []
+
+                split_parx_list = prepare_particle_cspt(
+                    name[:-4], parameter_file, alignment_parameters, parameters, grids=grids, use_frames=use_frames
+                )
+                if not split_parx_list:
+                    logger.error("Mode %d stops running." % mode)
+                    continue
+
             elif mode in (4, 5, 6, 7, 8):
 
                 split_parx_list = prepare_particle_cspt(
@@ -1493,9 +1510,16 @@ def csp2_run_refinement(
 
                 outputs_pattern = "_region????_??????_??????"
 
+                # if using regions, merge updated parameter files with new regions since csp2 uses the global parfile
+                if np.any(np.array(grids) > 1):
+                    alignment_parameters = merge_alignment_parameters(parameter_file, mode, output_pattern="_region????")
+                    alignment_parameters.to_binary(output=parameter_file)
+
                 if mode == 5:
                     if use_frames and parameters["csp_frame_refinement"]: 
                         frame_refinement = True
+                        with open("frame_list.txt", "r") as f:
+                            movie_frame_list = f.read().split("\n")
                     mode = 3  # micrograph trans
 
                 elif mode == 6:
@@ -1540,11 +1564,20 @@ def csp2_run_refinement(
             particle_bin = parameters.get('extract_bin') * parameters.get('data_bin')
             res_rhref = float(project_params.param(parameters["refine_rhref"], iteration))
 
-            if parameters.get("extract_bin") > 1 and not os.path.exists(name.split("_r")[0]+"_bin.mrc"):
-                logger.debug(f"Binning stack {name.split('_r')[0]}.mrc with binning factor {parameters.get('extract_bin')}")
-                bin_stack(name.split("_r")[0]+".mrc", name.split("_r")[0]+"_bin.mrc", parameters.get("extract_bin"), "imod")
+            if not os.path.exists(name.split("_r")[0]+"_bin.mrc"):
+                if parameters.get("extract_bin") > 1:
+                    logger.debug(f"Binning stack {name.split('_r')[0]}.mrc with binning factor {parameters.get('extract_bin')}")
+                    bin_stack(name.split("_r")[0]+".mrc", name.split("_r")[0]+"_bin.mrc", parameters.get("extract_bin"), "imod")
+                else:
+                    symlink_force(name.split("_r")[0]+".mrc", name.split("_r")[0]+"_bin.mrc")
+
+            # Convert signed CC to resolution limit
+            res_limit_signed_cc = None
+            if parameters.get("refine_fboost"):
+                if parameters.get("refine_fboostlim") > 0:
+                    res_limit_signed_cc = parameters.get("refine_fboostlim")
             else:
-                symlink_force(name.split("_r")[0]+".mrc", name.split("_r")[0]+"_bin.mrc")
+                res_limit_signed_cc = parameters.get("refine_rlref")
 
             config = Config(
                 params_path=parameter_file,
@@ -1559,39 +1592,48 @@ def csp2_run_refinement(
                 res_limit=(parameters["refine_rlref"], res_rhref),
                 include_unrefined_projections_in_score=False,
                 write_scores_for_unrefined_projections=True,
-                match_csp1=True, # TODO: Things do not work without this option
+                match_csp1=True, # TODO: Things do not work without this option, try turning this off and see how it impacts perfomrance
+                res_limit_signed_cc=res_limit_signed_cc,
             )
 
+            statistics_file = f"frealign/maps/{name}_{(iteration-1):02d}_statistics.txt"
+            if parameters.get("refine_fssnr"):
+                if os.path.exists(statistics_file):
+                    config.ssnr_path = statistics_file
+                else:
+                    logger.warning(f"Statistics file {statistics_file} does not exist, skipping SSNR weighting")
+
             config_optimize = ConfigOptimize(
-                max_iterations=parameters.get('csp_tomo_coarse_OptimizerMaxIter'),
-                value_threshold=parameters.get('csp_tomo_coarse_OptimizerValueTolerance'),
-                line_max_iterations=parameters.get('csp_tomo_coarse_OptimizerMaxIter'),
-                line_min_interval_width=parameters.get('csp_tomo_coarse_OptimizerStepTolerance'),
+                max_iterations=parameters.get('csp_OptimizerMaxIter'),
+                value_threshold=parameters.get('csp_OptimizerValueTolerance'),
+                line_max_iterations=parameters.get('csp_OptimizerMaxIter'), # OK to leave this as is for now, but we may need a new parameter for this
+                line_min_interval_width=parameters.get('csp_OptimizerStepTolerance'),
             )
 
             if mode == 4:
                  config_search = ConfigSearch(
-                    defocus_radii=(parameters.get('csp_tomo_coarse_ToleranceMicrographDefocus1'),parameters.get('csp_tomo_coarse_ToleranceMicrographDefocus2')),
+                    defocus_radii=(int(parameters.get('csp_ToleranceMicrographDefocus1')),int(parameters.get('csp_ToleranceMicrographDefocus2'))),
                     defocus_step=500,
-                    astigmatism_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographAstigmatism'),
+                    astigmatism_radius=parameters.get('csp_ToleranceMicrographAstigmatism'),
                     optimize=config_optimize
                 )
-            elif mode == 1:
-                config_search=ConfigSearch(
+            elif mode == 3:
+                config_search = ConfigSearch(
                     num_trials=30,
-                    tilt_shifts_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographShifts'),
-                    tilt_angle_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographTiltAngles'),
-                    tilt_axis_radius=parameters.get('csp_tomo_coarse_ToleranceMicrographTiltAxisAngles'),
+                    tilt_shifts_radius=parameters.get('csp_ToleranceMicrographShifts'),
+                    tilt_angle_radius=parameters.get('csp_ToleranceMicrographTiltAngles'),
+                    tilt_axis_radius=parameters.get('csp_ToleranceMicrographTiltAxisAngles'),
                     optimize=config_optimize
                 )
             else:
                 config_search = ConfigSearch(
-                    num_trials=parameters.get('csp_tomo_coarse_NumberOfRandomIterations'),
-                    pos_factor=parameters.get('csp_tomo_coarse_PosFactor'),
-                    particle_shifts_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesShifts'),
-                    particle_psi_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesPsi'),
-                    particle_theta_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesTheta'),
-                    particle_phi_radius=parameters.get('csp_tomo_coarse_ToleranceParticlesPhi'),
+                    num_trials=parameters.get('csp_NumberOfRandomIterations'),
+                    pos_factor=parameters.get('csp_PosFactor'),
+                    particle_shifts_radius=parameters.get('csp_ToleranceParticlesShifts'),
+                    particle_psi_radius=parameters.get('csp_ToleranceParticlesPsi'),
+                    particle_theta_radius=parameters.get('csp_ToleranceParticlesTheta'),
+                    particle_phi_radius=parameters.get('csp_ToleranceParticlesPhi'),
+                    optimize=config_optimize
                 )
 
             config_filters = ConfigFilters(
@@ -1612,26 +1654,56 @@ def csp2_run_refinement(
             )
 
             if mode != -2 and not (extract_only and current_class > 1):
+
                 function_arguments = []
                 particle_indexes = cistem_star_file.Parameters.from_file(parameter_file).get_data()[:,26]
-                n = int(particle_indexes.max()) + 1
-                for i in range(n):
-                    params_path_out = f"{parameter_file.strip(".cistem")}_{i:06d}_{i:06d}.cistem"
-                    extended_params_path_out = params_path_out.replace(".cistem", "_extended.cistem")
-                    if len(particle_indexes[particle_indexes == i]) > 0:
-                        function_arguments.append((i,params_path_out,extended_params_path_out))
+                tilt_indexes = cistem_star_file.Parameters.from_file(parameter_file).get_data()[:,27]
+                region_indexes = cistem_star_file.Parameters.from_file(parameter_file).get_data()[:,28]
+
+                match mode:
+                    # refine micrograph parameters or defocus
+                    case 3 | 4:
+                        if frame_refinement:
+                            refine_function = tilt_series.refine_frames
+                        elif mode == 3:
+                            refine_function = tilt_series.refine_tilt_region
+                        elif mode == 4:
+                            refine_function = tilt_series.refine_defocus
+                        for region_counter, region in enumerate(split_parx_list):
+                            if frame_refinement:
+                                tilt_indexes_local = np.array(frame_list).astype(int)
+                            else:
+                                tilt_indexes_local = range(len(region[2]))
+                            for i in tilt_indexes_local:
+                                if frame_refinement:
+                                    number_of_elemets = np.count_nonzero(np.logical_and(tilt_indexes == i,region_indexes == region_counter))
+                                else:
+                                    number_of_elemets = len(region[1])
+                                if number_of_elemets > 0: # np.count_nonzero(np.logical_and(tilt_indexes == i,region_indexes == region_counter)) > 0:
+                                    params_path_out = f"{parameter_file.strip(".cistem")}_region{region_counter:04d}_{i:06d}_{i:06d}.cistem"
+                                    extended_params_path_out = params_path_out.replace(".cistem", "_extended.cistem")
+                                    if frame_refinement:
+                                        frames_path = os.path.join(os.getcwd(), "frealign", Path(movie_frame_list[i]).with_suffix(".mrc"))
+                                        # tilt_index, tilt_region_index, frames_path, params_path_out, extended_params_path_out
+                                        function_arguments.append((i,region_counter,frames_path,params_path_out,extended_params_path_out))
+                                    else:
+                                        # tilt_index, tilt_region_index, params_path_out, extended_params_path_out
+                                        function_arguments.append((i,region_counter,params_path_out,extended_params_path_out))
+                    # refine particle parameters
+                    case _:
+                        refine_function = tilt_series.refine_particle
+                        n = int(particle_indexes.max()) + 1
+                        for i in range(n):
+                            if len(particle_indexes[particle_indexes == i]) > 0:
+                                params_path_out = f"{parameter_file.strip(".cistem")}_{i:06d}_{i:06d}.cistem"
+                                extended_params_path_out = params_path_out.replace(".cistem", "_extended.cistem")
+                                # particle_index, params_path_out, extended_params_path_out
+                                function_arguments.append((i,params_path_out,extended_params_path_out))
 
                 # build a joblib pool with threading backend since the global one is not compatible with csp2
                 num_processes = parameters['slurm_tasks']
                 parallel_threads = Parallel(n_jobs=num_processes,backend='threading')
                 
-                match mode:
-                    case 1:
-                        refine_function = tilt_series.refine_tilt_region
-                    case 4:
-                        refine_function = tilt_series.refine_defocus
-                    case _:
-                        refine_function = tilt_series.refine_particle
                 with mpi.tqdm_joblib(tqdm(desc="Progress", total=len(function_arguments), miniters=1, file=TQDMLogger(), disable=False)) as progress_bar:
                     parallel_threads(delayed(refine_function)(*arg) for arg in function_arguments)
 
