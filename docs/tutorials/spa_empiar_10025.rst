@@ -137,7 +137,7 @@ Step 3: Pre-processing
 
         * Set ``Detection method`` to all
 
-        * Set ``Min distance (pixels)`` to 40
+        * Set ``Min distance (pixels)`` to 10
 
         * Click on the **Resources** tab
 
