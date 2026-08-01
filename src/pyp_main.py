@@ -6245,8 +6245,28 @@ if __name__ == "__main__":
 
                         # TODO: link all relion subfolders from parent block
                         for subfolder in ["Micrographs", "AutoPick"]:
-                            if not os.path.exists(os.path.join("relion", subfolder)):
+                            if not os.path.exists(os.path.join("relion", subfolder)) and os.path.exists(os.path.join(project_params.primary_data_parent(parameters.get('data_parent')),"relion",subfolder)):
                                 symlink_relative(os.path.join(project_params.primary_data_parent(parameters.get('data_parent')),"relion",subfolder), os.path.join("relion", subfolder))
+                        
+                        data_set = parameters.get("data_set")
+                        films_file = "{}.films".format(data_set)
+                        assert os.path.exists(films_file), f"No .films file found in {os.getcwd()}"                            
+                        imagelist = [line.strip() for line in open(films_file, "r") if line.strip()]
+
+                        from pyp.inout.metadata import pyp_metadata
+                        globalmeta = pyp_metadata.GlobalMetadata(
+                            data_set,
+                            parameters,
+                            imagelist=imagelist,
+                            mode=parameters["data_mode"],
+                            getpickle=True,
+                            parfile='',
+                            path="./pkl"
+                            )
+
+                        autopick_dir = os.path.join("relion","AutoPick")
+                        os.makedirs(autopick_dir, exist_ok=True)
+                        globalmeta.weak_meta2Star(imagelist, os.path.join(autopick_dir, "micrographs_autopick.star"), input_dir=os.getcwd(), coords=True)
                         
                         from pyp.refine.relion import relion5
                         relion5.classify(parameters)
