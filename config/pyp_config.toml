@@ -7874,6 +7874,14 @@ type = "int"
 default = 21
 condition = { arg="transreg", value = "true" }
 
+[tabs.csp_tomo_movie.version]
+name = "CSPT version"
+description = "Select the CSPT version to use"
+type = "enum"
+enum = { 1="1", 2="2" }
+default = "1"
+advanced = true
+
 # Constrained movie refinement after
 
 [tabs.csp_tomo_movie_after]
@@ -8261,6 +8269,22 @@ name = "Particle translation range (A)"
 description = "Tolerance to use when refining particle translations"
 type = "float"
 default = 20.0
+
+[tabs.csp_tomo_reference.version]
+name = "CSPT version"
+description = "Select the CSPT version to use"
+type = "enum"
+enum = { 1="1", 2="2" }
+default = "1"
+hdvanced = true
+
+[tabs.csp_tomo_reference.PosFactor]
+name = "Translational particle searches per rotation"
+description = "The number of times to search translation spaces, relative to rotational search spaces"
+type = "int"
+default = 1
+condition = { arg="version", value="2" }
+advanced = true
 
 [tabs.csp_tomo_reference.ShiftStep]
 name = "Particle translation step (A)"
