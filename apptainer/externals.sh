@@ -1,19 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# install pbzip2 from source
-NAME=pbzip2-1.1.13
-TARFILE=${NAME}.tar.gz
-wget https://launchpad.net/pbzip2/1.1/1.1.13/+download/$TARFILE
-tar xvfz $TARFILE
-cd $NAME
-make -j 4
-make install
-make clean
-cd -
-rm -rf $NAME
-rm $TARFILE
-
 # make in/out folders we can mount to
 mkdir /var/batch
 mkdir /var/data
