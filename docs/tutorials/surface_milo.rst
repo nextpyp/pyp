@@ -28,13 +28,15 @@ Preparation
 .. nextpyp:: Step 1. Import raw tilt-series
   :collapsible: open
 
-  * Click :bdg-primary:`Import Data` and select :bdg-primary:`Tomography (from Raw Data)`
+  * Click :bdg-primary:`Import Data`, open the **Tomography** tab, and choose :bdg-primary:`Raw Data`. The new block appears on the project page
 
-  * On the **Raw data** tab:
+  * Open the **Parameters** tab (double-click the block on the project page, or use Actions :fa:`ellipsis-v` → :fa:`edit` **Edit**). On the **Sources** tab:
 
-    - Set the ``Location`` by clicking on the :fa:`search` icon and browsing to the folder where you downloaded the tilt-series
+    - Click :bdg-primary:`Add path` and browse to the folder where you downloaded the tilt-series
 
     - Type ``*.mrc`` into the filter box (lower right) and click the :fa:`filter` icon
+
+    - Click :bdg-primary:`Choose File Pattern` to add the path
 
   * On the **Microscope parameters** tab:
 
@@ -44,18 +46,20 @@ Preparation
 
     - Set ``Tilt-axis angle (degrees)`` to 84.8
 
-  * Click :bdg-primary:`Save` and :bdg-primary:`Run` the block.
+  * Click :fa:`play` **Run**
+
+  * After the run finishes, the **View** tab is populated and a thumbnail is displayed inside the block on the project page. Later runs update the **View** tab and block thumbnail the same way
 
 .. nextpyp:: Step 2. Pre-processing
   :collapsible: open
 
   We will create two pre-processing blocks with slightly different parameters as the best parameters for segmentation quality and particle picking can be different.
 
-  * Click on ``Tilt-series`` (output of the :bdg-secondary:`Tomography (from Raw Data)` block) and select :bdg-primary:`Pre-processing`
+  * Click on ``Tilt-series`` (output of the :bdg-secondary:`Tomography (from Raw Data)` block) and select :bdg-primary:`Pre-processing`. The new block appears on the project page
 
   * **First block (for segmentation):**
 
-    * On the **Frame alignment** tab:
+    * Open the **Parameters** tab. On the **Frame alignment** tab:
 
       - Enable ``No movie frames``
 
@@ -85,7 +89,6 @@ Preparation
 
       - Set ``Radial filtering`` to *"fakeSIRT (mimic SIRT reconstruction)"*
 
-
 Segmentation
 ------------
 
@@ -98,9 +101,9 @@ Segmentation quality is very important and can affect all downstream tasks as we
 
   * **First block (unfiltered):**
 
-    * Click on ``Tomograms`` (output of the **first** :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Segmentation (membrain/tardis)`
+    * Click on ``Tomograms`` (output of the **first** :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Segmentation (membrain/tardis)`. The new block appears on the project page
 
-    * On the **Tomogram segmentation** tab:
+    * Open the **Parameters** tab. On the **Tomogram segmentation** tab:
 
       - Set ``Method`` to *"membrain-seg (membranes)"*
 
@@ -192,7 +195,6 @@ In the exploration phase, we use the segmentations to automatically filter out t
 
 We also use a feature called **iterative exploration**, which is one of the main strengths of this pipeline. Even after the initial filtering, it can still initially be difficult to cluster all the good patches we want since their numbers are usually quite low compared to bad patches. Luckily, it is usually much easier to cluster bad patches (such as background and carbon edges). We use this to our advantage by doing multiple iterations of exploration, where each iteration removes clusters with bad patches rather than trying to find clusters with only good patches.
 
-
 .. nextpyp:: Iteration 1
   :collapsible: open
 
@@ -200,9 +202,9 @@ We also use a feature called **iterative exploration**, which is one of the main
 
     .. md-tab-item:: Training
 
-      * Click on ``Tomograms`` (output of the **second** :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`MiLoPYP (train)`
+      * Click on ``Tomograms`` (output of the **second** :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`MiLoPYP (train)`. The new block appears on the project page
 
-      * On the **Pattern Mining** tab:
+      * Open the **Parameters** tab. On the **Pattern Mining** tab:
 
         - Set ``Input type`` to *"3D only"*
 
@@ -232,9 +234,9 @@ We also use a feature called **iterative exploration**, which is one of the main
 
     .. md-tab-item:: Evaluation
 
-      * Click on ``MiLoPYP Model`` (output of the **first** :bdg-secondary:`MiLoPYP (train)` block) and select :bdg-primary:`MiLoPYP (eval)`
+      * Click on ``MiLoPYP Model`` (output of the **first** :bdg-secondary:`MiLoPYP (train)` block) and select :bdg-primary:`MiLoPYP (eval)`. The new block appears on the project page
 
-      * On the **Pattern mining** tab:
+      * Open the **Parameters** tab. On the **Pattern mining** tab:
 
         - Set ``Trained model (*.pth)`` to the location of the model you want to evaluate
 
@@ -247,7 +249,7 @@ We also use a feature called **iterative exploration**, which is one of the main
 
           - Enable ``Calculate metrics``
 
-        * On the **Resources** tab:
+        * On the :fa:`cogs` **Resources** tab:
 
           - Set ``Logging level`` to *"diagnostic (debug)"*
 
@@ -282,9 +284,9 @@ We also use a feature called **iterative exploration**, which is one of the main
 
     .. md-tab-item:: Training
 
-      * Click on ``MiLoPYP particles`` (output of the **first** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`MiLoPYP (train)`
+      * Click on ``MiLoPYP particles`` (output of the **first** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`MiLoPYP (train)`. The new block appears on the project page
 
-      Use the same parameters as the previous block except:
+      * Open the **Parameters** tab. Use the same parameters as the previous block except:
 
       * On the **Pattern mining** tab:
 
@@ -302,9 +304,9 @@ We also use a feature called **iterative exploration**, which is one of the main
 
     .. md-tab-item:: Evaluation
 
-      * Click on ``MiLoPYP Model`` (output of the **second** :bdg-secondary:`MiLoPYP (train)` block) and select :bdg-primary:`MiLoPYP (eval)`
+      * Click on ``MiLoPYP Model`` (output of the **second** :bdg-secondary:`MiLoPYP (train)` block) and select :bdg-primary:`MiLoPYP (eval)`. The new block appears on the project page
 
-      * On the **Pattern mining** tab:
+      * Open the **Parameters** tab. On the **Pattern mining** tab:
 
         - Set ``Trained model (*.pth)`` to the location of the model you want to evaluate
 
@@ -325,9 +327,9 @@ We also use a feature called **iterative exploration**, which is one of the main
 
       In this iteration we decrease the patch size to focus more on the centers, since we already eliminated most of the non-membrane patches.
 
-      * Click on ``MiLoPYP particles`` (output of the **second** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`MiLoPYP (train)`
+      * Click on ``MiLoPYP particles`` (output of the **second** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`MiLoPYP (train)`. The new block appears on the project page
 
-      Use the same parameters as the previous block except:
+      * Open the **Parameters** tab. Use the same parameters as the previous block except:
 
       * On the **Pattern mining** tab:
 
@@ -351,9 +353,9 @@ We also use a feature called **iterative exploration**, which is one of the main
 
     .. md-tab-item:: Evaluation
 
-      * Click on ``MiLoPYP model`` (output of the **third** :bdg-secondary:`MiLoPYP (train)` block) and select :bdg-primary:`MiLoPYP (eval)`
+      * Click on ``MiLoPYP model`` (output of the **third** :bdg-secondary:`MiLoPYP (train)` block) and select :bdg-primary:`MiLoPYP (eval)`. The new block appears on the project page
 
-      * On the **Pattern Mining** tab:
+      * Open the **Parameters** tab. On the **Pattern Mining** tab:
 
         - Set ``Trained model (*.pth)`` to the location of the model you want to evaluate
 
@@ -388,9 +390,9 @@ We also use a feature called **iterative exploration**, which is one of the main
 
       In this iteration we decrease the patch size even further to focus on the spike proteins.
 
-      * Click on ``MiLoPYP particles`` (output of the **third** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`MiLoPYP (train)`
+      * Click on ``MiLoPYP particles`` (output of the **third** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`MiLoPYP (train)`. The new block appears on the project page
 
-      Use the same parameters as the previous block except:
+      * Open the **Parameters** tab. Use the same parameters as the previous block except:
 
       * On the **Pattern mining** tab:
 
@@ -404,9 +406,9 @@ We also use a feature called **iterative exploration**, which is one of the main
 
     .. md-tab-item:: Evaluation
 
-      * Click on ``MiLoPYP model`` (output of the **fourth** :bdg-secondary:`MiLoPYP (train)` block) and select :bdg-primary:`MiLoPYP (eval)`
+      * Click on ``MiLoPYP model`` (output of the **fourth** :bdg-secondary:`MiLoPYP (train)` block) and select :bdg-primary:`MiLoPYP (eval)`. The new block appears on the project page
 
-      * On the **Pattern mining** tab:
+      * Open the **Parameters** tab. On the **Pattern mining** tab:
 
         - Set ``Trained model (*.pth)`` to the location of the model you want to evaluate
 
@@ -487,9 +489,9 @@ Refinement phase also uses the segmentations to constrain particle picking to su
 
     .. md-tab-item:: Training
 
-      * Click on ``MiLoPYP particles`` (output of the **fourth** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`Particle picking (train)`
+      * Click on ``MiLoPYP particles`` (output of the **fourth** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`Particle picking (train)`. The new block appears on the project page
 
-      * On the **Training/Evaluation** tab:
+      * Open the **Parameters** tab. On the **Training/Evaluation** tab:
 
         - Set ``Coordinates for training`` to *"class labels from MiLoPYP"*
 
@@ -519,9 +521,9 @@ Refinement phase also uses the segmentations to constrain particle picking to su
 
     .. md-tab-item:: Evaluation
 
-      * Click on ``Particles model`` (output of the :bdg-secondary:`Particle picking (train)` block) and select :bdg-primary:`Particle picking (eval)`
+      * Click on ``Particles model`` (output of the :bdg-secondary:`Particle picking (train)` block) and select :bdg-primary:`Particle picking (eval)`. The new block appears on the project page
 
-      Use the same parameters as the previous block except:
+      * Open the **Parameters** tab. Use the same parameters as the previous block except:
 
       * On the **Training/Evaluation** tab:
 

@@ -6,6 +6,9 @@ SLURM job submission can be customized in ``nextPYP`` by creating different subm
 These template files generate a batch script that gets sent to ``sbatch`` during job submission. The primary way to
 configure SLURM during ``sbatch`` job submission is by emitting ``#BATCH`` directives into the shell script.
 
+Administrators can also create and edit templates from the web UI on the :doc:`admin` page (``Templates`` tab).
+Filesystem edits described below remain fully supported.
+
 During cluster attachment, you already downloaded the default template. The default template is a very basic template
 that submits jobs using only values chosen in ``nextPYP``'s job submission user interface. This basic template
 may work as-is for some SLURM clusters, but if it doesn't work for your specific cluster, feel free to edit the

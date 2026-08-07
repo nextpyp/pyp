@@ -2,105 +2,118 @@
 2D particle picking
 ===================
 
-``nextPYP`` implements four methods for particle picking within the :bdg-secondary:`Pre-processing` block
+In current ``nextPYP`` builds, single-particle picking lives in the dedicated :bdg-secondary:`Particle Picking` block
+(fed by ``Micrographs`` from :bdg-secondary:`Pre-processing`).
+Older projects may still use :bdg-secondary:`Pre-processing (legacy)`, which embeds the same picking methods inside pre-processing.
 
-Particle positions are stored as "lists". Multiple lists can be saved for each :bdg-secondary:`Pre-processing` block
+Particle positions are stored as named **lists**. You can keep several lists per picking block.
+
+For an end-to-end example, see the :doc:`single-particle tutorial<../tutorials/spa_empiar_10025>`.
+
 
 Import coordinates
 ==================
 
 External coordinates can be imported as EMAN box files (``*.box``) or IMOD model files (``*.spk``):
 
-#. Open the settings of the :bdg-secondary:`Pre-processing` block and go to the **Particle detection** tab
+#. Click ``Micrographs`` on :bdg-secondary:`Pre-processing` and choose :bdg-primary:`Particle Picking`
 
-#. Select "import" as the particle picking ``Method``
-  
-#. Specify the particle radius in A (for visualization purposes)
+#. Open the block settings and go to the **Particle detection** tab
 
-#. Select the location to ``Import particle coordinates (*.box, *.spk)`` (the folder should contain separate ``.box`` or ``.spk`` files for each micrograph)
+#. Set ``Method`` to ``import``
 
-#. Click :bdg-primary:`Save,`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to update the block
+#. Set ``Particle radius (A)`` (for visualization)
 
-#. Navigate to the :bdg-secondary:`Pre-processing` block and go to the **Micrographs** tab to confirm that the particles were imported correctly
+#. Set ``Import particle coordinates (*.box, *.spk)`` to a folder that contains one ``.box`` or ``.spk`` file per micrograph
+
+#. Click :fa:`play` **Run**
+
+#. Open :bdg-secondary:`Particle Picking` and check the **Micrographs** tab
+
 
 Manual picking
 ==============
 
-``nextPYP`` provides a convenient UI to pick particles manually:
+#. Open :bdg-secondary:`Particle Picking` and go to the **Micrographs** tab
 
-#. Navigate to the :bdg-secondary:`Pre-processing` block and go to the **Micrographs** tab
+#. Create a list: enter a name and click :bdg-primary:`New`
 
-#. Create a new list of particles by entering a name and clicking :bdg-primary:`New`
+#. Click particles on the current micrograph; move through the dataset with the navigation bar
 
-#. Select particles in the current micrograph by simply clicking on them
+#. Open settings → **Particle detection**, set ``Method`` to ``manual``, set the radius, and choose the list under ``Select list for training``
 
-#. Navigate to other micrographs in the dataset using the navigation bar and select more particles as needed
+#. Click :fa:`play` **Run**
 
-#. Open the settings of the :bdg-secondary:`Pre-processing` block and go to the **Particle detection** tab
- 
-#. Select "manual" as the particle picking ``Method``
-  
-#. Specify the particle radius in A (for visualization purposes)
+.. tip::
 
-#. Choose the list of manually selected positions from the ``Select list for training`` dropdown menu
+    - Right-click a green marker to delete a particle
+    - Positions save as you add or remove them
+    - Use :bdg-primary:`Copy`, :bdg-primary:`Delete`, and :bdg-primary:`Load` to manage lists
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to update the block
-
-.. admonition:: Tips
-
-    - Particles can be deleted by right-clicking on the green markers
-    - Particle positions are saved automatically every time a particle is added or deleted
-    - The total number of particles in a dataset is displayed at the top of the page
-    - It is possible to :bdg-primary:`Copy`, :bdg-primary:`Delete`, and :bdg-primary:`Load` lists
 
 Size-based picking
 ==================
 
-This method selects particles based on their size:
+#. In :bdg-secondary:`Particle Picking` settings → **Particle detection**, set ``Method`` to ``auto`` or ``all``
+   (``auto`` is more conservative; ``all`` tends to overpick)
 
-#. Open the settings of the :bdg-secondary:`Pre-processing` block and go to the **Particle detection** tab
+#. Set ``Particle radius (A)`` and related options
 
-#. Select "auto" or "all" as the particle picking ``Method`` ("auto" is more conservative, "all" tends to overpick)
+#. Click :fa:`play` **Run**
 
-#. Specify the particle radius in A and other parameters as needed
+#. Inspect picks on the **Micrographs** tab
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to update the block
 
-#. Navigate to the :bdg-secondary:`Pre-processing` block and go to the **Micrographs** tab to inspect the results
+Amyloid / filament picking
+==========================
+
+For amyloid or filamentous samples, set ``Method`` to ``amyloid`` to use Relion's amyloid detection tools inside :bdg-secondary:`Particle Picking`.
+Tune radius and amyloid-specific options on **Parameters**, then click :fa:`play` **Run**.
+Inspect results on the **Micrographs** tab (including amyloid preview imagery when available).
+
 
 Neural-network picking
 ======================
 
-Neural-network based methods require an existing list of particles for training a model. To pick particles, the trained model is then evaluated on the entire dataset. ``nextPYP`` uses a self-supervised approach that only needs sparsely annotated data. A wrapper for `Topaz <https://github.com/tbepler/topaz>`_ picking is also included. 
+NN methods need a particle list for training, then an evaluation pass on the full dataset.
+``nextPYP`` includes a self-supervised picker and a `Topaz <https://github.com/tbepler/topaz>`_ wrapper.
+
+You can either:
+
+* Use train/eval ``Method`` values inside :bdg-secondary:`Particle Picking` (``pyp-train`` / ``pyp-eval``, ``topaz-train`` / ``topaz-eval``), or
+* Use the dedicated :bdg-secondary:`Particle picking (train)` and :bdg-secondary:`Particle picking (eval)` blocks when you want an explicit train → eval graph
+
 
 Training
 ^^^^^^^^
 
-#. Open the settings of the :bdg-secondary:`Pre-processing` block and go to the **Particle detection** tab
- 
-#. Select "pyp-train" or "topaz-train" as the particle picking ``Method``
+#. Set ``Method`` to ``pyp-train`` or ``topaz-train`` (or create :bdg-secondary:`Particle picking (train)`)
 
-#. Go to the corresponding **Training/Evaluation** tab and set the desired parameters
+#. On the **Training/Evaluation** tab, set parameters and choose ``Select list for training``
 
-#. Choose a list of positions from the ``Select list for training`` dropdown menu
+#. Click :fa:`play` **Run**
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to train the model
+.. tip::
 
-.. admonition:: Tips
+    - Training needs a GPU (standalone GPU host or a properly configured SLURM GPU partition)
+    - Models are saved under ``train/YYYYMMDD_HHMMSS/`` in the project
+    - Hard datasets may need more labeled particles
 
-    - Since training runs on the GPU, a standalone GPU-server is required (or GPU partitions must be properly configured in SLURM)
-    - The trained model(s) are saved in the project directory under: ``train/YYYYMMDD_HHMMSS/*.training``
-    - Challenging datasets may require the use of more particles for training
 
 Evaluation
 ^^^^^^^^^^
 
-#. Open the settings of the :bdg-secondary:`Pre-processing` block and go to the **Particle detection** tab
- 
-#. Select "pyp-eval" or "topaz-eval" as the particle picking ``Method`` (depending on which method was used for training)
+#. Set ``Method`` to ``pyp-eval`` or ``topaz-eval`` (matching the trainer), or use :bdg-secondary:`Particle picking (eval)`
 
-#. Go to the corresponding **Training/Evaluation** tab and specify the location of the trained model (``*.training`` file)
+#. Point at the trained model file
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to pick particles on all micrographs
+#. Click :fa:`play` **Run**
 
-#. Navigate to the :bdg-secondary:`Pre-processing` block and go to the **Micrographs** tab to inspect the results
+#. Inspect picks on the **Micrographs** tab
+
+
+Legacy note
+===========
+
+If your project still uses :bdg-secondary:`Pre-processing (legacy)`, the same **Particle detection** methods appear inside that block instead of a separate :bdg-secondary:`Particle Picking` node.
+New projects should prefer :bdg-secondary:`Pre-processing` → :bdg-secondary:`Particle Picking`.

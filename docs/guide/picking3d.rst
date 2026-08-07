@@ -2,193 +2,183 @@
 3D particle picking
 ===================
 
-``nextPYP`` provides a suite of methods for 3D particle picking that includes size-based, geometry-based, template-search, and neural network-based methods. It also features an interactive interface to pick particles manually and import or export coordinates to use with external programs.
+``nextPYP`` offers size-based, geometry-based, template-search, neural-network, and Fulltilt picking for tomograms,
+plus interactive manual picking and import/export of coordinates.
+
+Start from ``Tomograms`` produced by :bdg-secondary:`Pre-processing` (or :bdg-secondary:`Pre-processing (warp)`).
+See the :doc:`classification tutorial<../tutorials/tomo_empiar_10304>` for a worked example.
 
 
 Main particle picking block
 ===========================
 
-The :bdg-secondary:`Particle-Picking` block takes ``Tomograms`` as input and implements four particle picking methods.
+The :bdg-secondary:`Particle picking` block takes ``Tomograms`` and implements the core methods below.
+
 
 Import coordinates
 ------------------
 
-``nextPYP`` can import particle coordinates saved as IMOD models (``*.spk``) or xyz coordinates saved in plain text format (``*.box``):
+Import IMOD models (``*.spk``) or plain-text ``*.box`` coordinates:
 
-#.  Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle-Picking`
+#. Click ``Tomograms`` on :bdg-secondary:`Pre-processing` and choose :bdg-primary:`Particle picking`
 
-#. Select "import" as the ``Detectiom method``
+#. Set ``Detection method`` to ``import``
 
-#. Select the location to import the coordinates from
+#. Choose the import location and set ``Particle radius (A)``
 
-#. Set the ``Particle radius (A)`` (for visualization purposes)
+#. Click :fa:`play` **Run**
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
-
-#. Once the run completes, navigate to the :bdg-secondary:`Particle-Picking` block and confirm that the coordinates were imported correctly by checking the position of the green markers
+#. Confirm green markers in :bdg-secondary:`Particle picking`
 
 .. tip::
 
-    The total number of particles in the dataset will be shown in the project information area at the top of the page
+    The project header shows the total particle count for the dataset.
+
 
 Manual picking
 --------------
 
-``nextPYP`` also provides a user-friendly UI to quickly pick particles from datasets with many tomograms:
+#. Create :bdg-secondary:`Particle picking` with ``Detection method`` = ``manual`` and set ``Particle radius (A)``
 
-#.  Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle-Picking`
+#. Click :fa:`play` **Run**
 
-#. Select "manual" as the ``Detection method``
+#. In the block, scrub tomogram slices and click to add particles; right-click to remove. Coordinates save as you edit.
 
-#. Set the ``Particle radius (A)`` (for visualization purposes)
-
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
-
-#. Once the run completes, navigate to the :bdg-secondary:`Particle-Picking` block, inspect different tomogram slices using the slider and select particles by clicking on them. Go to other tomograms using the navigation bar at the top of the page and add particles as needed
-
-.. tip::
-
-    - You can remove particles by right-clicking on them
-    - Coordinates are automatically saved every time you add or delete a particle
 
 Size-based picking
 ------------------
 
-This method, described in `Jin et al. (2024) <https://cryoem.cs.duke.edu/node/accurate-size-based-protein-localization-from-cryo-et-tomograms/>`_, can be used to detect particles based on their size. It works both on purified and *in-situ* samples:
+Described in `Jin et al. (2024) <https://cryoem.cs.duke.edu/node/accurate-size-based-protein-localization-from-cryo-et-tomograms/>`_:
 
-#.  Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle-Picking`
+#. Set ``Detection method`` to ``size-based``, set ``Particle radius (A)`` and related thresholds
 
-#. Select "size-based" as the ``Detection method``
+#. Click :fa:`play` **Run**
 
-#. Set the ``Particle radius (A)`` and other parameters as needed (see the :doc:`classification tutorial<../tutorials/tomo_empiar_10304>` for an example)
-
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
-
-#. Once the run completes, navigate to the :bdg-secondary:`Particle-Picking` block to inspect the results
+#. Inspect results in :bdg-secondary:`Particle picking`
 
 .. tip::
 
-    You can manually edit the results of this or any other particle picking method by creating a copy of the :bdg-secondary:`Particle-Picking` block using the "Copy" function, selecting ``Copy files and data`` and ``Make automatically-picked particles editable``, and clicking :bdg-primary:`Next`. Once the copy is done (this may take a while depending on the size of your dataset and the numnber of particles), you can navigate to the new block and manually add or delete particles
+    To edit automatic picks, copy the block with ``Copy files and data`` and ``Make automatically-picked particles editable``, then add or delete markers manually.
+
 
 Template search
 ---------------
 
-This method uses the package `pytom-match-pick <https://sbc-utrecht.github.io/pytom-match-pick/>`_ to detect particles using template search (GPU required):
+Uses `pytom-match-pick <https://sbc-utrecht.github.io/pytom-match-pick/>`_ (GPU required):
 
-#.  Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle-Picking`
+#. Set ``Detection method`` to ``template-search (pytom)``
 
-#. Select "template-search (pytom)" as the ``Detection method``
+#. Provide a ``Template``, ``Particle radius (A)``, and search options
 
-#. Set the ``Particle radius (A)``, specify a ``Template``, and set other parameters as needed
-
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
-
-#. Once the run completes, navigate to the :bdg-secondary:`Particle-Picking` block to inspect the results
+#. Click :fa:`play` **Run**
 
 .. tip::
 
-    For templates downloaded from the EMDB that have white protein density over dark background, select the ``Invert`` option to match the contrast in the tomograms
+    For EMDB templates with white density on a dark background, enable ``Invert`` so contrast matches your tomograms.
+
+
+Fulltilt picking
+----------------
+
+:bdg-secondary:`Fulltilt (eval)` runs Fulltilt-based particle picking with same-instance and cross-instance inference (CPU or GPU, depending on options).
+
+#. From a compatible upstream (typically particles or pre-processing outputs shown in the add-block menu), choose :bdg-primary:`Fulltilt (eval)`
+
+#. Optionally choose a tomogram ``Filter`` if the form offers one
+
+#. Set Fulltilt / denoised-input options as needed (for example ``use_denoised`` when picking on denoised tomograms)
+
+#. Click :fa:`play` **Run**
+
+#. Inspect tilt-series views and picks inside :bdg-secondary:`Fulltilt (eval)`
+
+.. note::
+
+    Fulltilt integration is marked preview in the UI. Prefer validating on a small filter before running the full dataset.
 
 
 Geometry-based picking blocks
 =============================
 
-``nextPYP``'s geometry-based picking is used to detect membrane proteins attached to the surface of virions or vesicles, as described in `Liu et al. (2023) <https://cryoem.cs.duke.edu/node/nextpyp-a-comprehensive-and-scalable-platform-for-characterizing-protein-variability-in-situ-using-single-particle-cryo-electron-tomography/>`_. The method is composed of three stages:
+Geometry-based picking targets membrane proteins on virions or vesicles, as in `Liu et al. (2023) <https://cryoem.cs.duke.edu/node/nextpyp-a-comprehensive-and-scalable-platform-for-characterizing-protein-variability-in-situ-using-single-particle-cryo-electron-tomography/>`_.
+
 
 Detection of virion centers
 ---------------------------
 
-The first step is to estimate the position and the approximate radius of each virion or vesicle:
+#. In :bdg-secondary:`Particle picking`, set ``Detection method`` to ``virions`` and set ``Virion radius (A)``
 
-#.  Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle-Picking`
-
-#. Select "virions" as the ``Detection method``
-
-#. Set the expected ``Virion radius (A)`` and other parameters as needed
-
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
-
-#. Once the run completes, navigate to the :bdg-secondary:`Particle-Picking` block to inspect the results
+#. Click :fa:`play` **Run**
 
 .. tip::
 
-    Virion centers may be obtained using any method for particle picking available in ``nextPYP`` (manual, size-based, neural network-based, etc). Since the virion radius will not estimated in these cases, the constant  ``Virion radius (A)`` value will be assigned to all virions
+    Any picking method can supply centers; if radius was not estimated, the constant ``Virion radius (A)`` is applied to all virions.
+
 
 Virion segmentation
 -------------------
 
-The next step is to segment virions in 3D using methods described in `Bartesaghi et al. (2005) <https://cryoem.cs.duke.edu/node/energy-based-segmentation-of-cryo-em-tomograms/>`_:
+Uses the energy-based approach in `Bartesaghi et al. (2005) <https://cryoem.cs.duke.edu/node/energy-based-segmentation-of-cryo-em-tomograms/>`_:
 
-#. Click on ``Particles`` (output of the :bdg-secondary:`Particle-Picking` block) and select :bdg-primary:`Segmentation (closed surfaces)`
+#. Click ``Particles`` and choose :bdg-primary:`Segmentation (closed surfaces)`
 
-#. Adjust the segmentation parameters as needed (defaults should work fine for EMPIAR-10164, for example)
+#. Adjust parameters (defaults work for EMPIAR-10164-like data)
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+#. Click :fa:`play` **Run**
 
-#. Once the run completes, navigate to the :bdg-secondary:`Particle-Segmentation (closed surfaces)` block and go to the **Segmentation** tab to inspect the results
+#. In :bdg-secondary:`Segmentation (closed surfaces)`, open the **Segmentation** tab and pick a threshold column (1–8) per virion, or ``-`` to ignore
 
-``nextPYP`` calculates segmentations using implicit surface representations that require specifying a threshold value to uniquely define the detected surface. To facilitate the threshold selection process for each virion, the user can choose from 8 different threshold values (represented as columns in a table). If none of the columns look reasonable (or if a virion should be ignored), the last column, labeled as "-", should be selected. This process must be repeated for all virions in a tilt-series and for all tilt-series in the dataset
-
-.. note::
-
-    The selection of virion thresholds is saved automatically every time a column is clicked
-
-Here is a screenshot of the user interface for virion segmentation:
+Selections save when you click a column.
 
 .. figure:: ../images/tutorial_tomo_pre_process_segmentation.webp
     :alt: Virion segmentation
 
+
 Particle picking from virions
 -----------------------------
 
-The last step is to pick particles from the surface of virions:
+#. Click the closed-surface segmentation output and choose :bdg-primary:`Particle picking (closed surfaces)`
 
-#. Click on ``Segmentation (closed)`` (output of the :bdg-secondary:`Segmentation (closed surfaces)` block) and select :bdg-primary:`Particle-Picking (closed surfaces)`
+#. Choose ``uniform`` spacing or ``template search`` on the surface
 
-#. Select a particle detection ``Method`` and corresponding parameters: "uniform" can be used to select uniformly spaced positions on the virion surfaces, while "template search" is used to search for positions on the surface that have high-correlation with an external template (provided as an ``*.mrc`` file with the correct pixel size saved in the header)
+#. Click :fa:`play` **Run**
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
-
-#. Once the run completes, navigate to the :bdg-secondary:`Particle-Picking (closed surfaces)` block to inspect the results
+For open membranes and filaments, use :bdg-secondary:`Segmentation (membrain/tardis)` followed by :bdg-secondary:`Particle picking (surfaces, filaments)` (see :doc:`segmentation`).
 
 
 Neural-network picking blocks
 =============================
 
-``nextPYP`` uses two blocks to implement neural network-based particle picking, as described in `Huang et al. (2024) <https://cryoem.cs.duke.edu/node/accurate-detection-of-proteins-in-cryo-electron-tomograms-from-sparse-labels/>`_. This method uses consistency regularization to minimize the number of annotations and speedup training:
+Train/eval picking follows `Huang et al. (2024) <https://cryoem.cs.duke.edu/node/accurate-detection-of-proteins-in-cryo-electron-tomograms-from-sparse-labels/>`_.
+
 
 Model training
 --------------
 
-The first step is to obtain a set of particles using any of the methods implemented in the :bdg-secondary:`Pre-processing` or :bdg-secondary:`MiloPYP (eval)` blocks to train the neural network:
+#. Click ``Particles`` (from :bdg-secondary:`Particle picking` or surface picking) or ``MiLoPYP particles`` from :bdg-secondary:`MiLoPYP (eval)`, then choose :bdg-primary:`Particle picking (train)`
 
-#. Click on ``Particles`` (output of the :bdg-secondary:`Particle-Picking` or :bdg-secondary:`Particle-Picking (closed surfaces)` blocks), or ``MiLoPYP Particles`` (output of the :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`Particle-Picking (train)`
+#. Set training parameters (see :doc:`milopyp` when starting from MiLoPYP)
 
-#. Adjust the parameters for training as needed. If using MiLoPYP particles, see instructions on how to set parameters :doc:`here<milopyp>`
+#. Click :fa:`play` **Run**
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+#. Watch training loss in :bdg-secondary:`Particle picking (train)`
 
-#. Once the run completes, navigate to the :bdg-secondary:`Particle-Picking (train)` block to inspect the training loss
+.. note::
 
-.. admonition:: Notes
+    * Roughly 40–50 particles from 2–3 tomograms is often enough
+    * Models land under ``train/YYYYMMDD_HHMMSS/*.pth``
 
-    * 40-50 particles from 2-3 tomograms are usually sufficient to successfully train a model
-    * Trained models for each run will be saved in the project folder under ``train/YYYYMMDD_HHMMSS/*.pth``
 
 Model evaluation
 ----------------
 
-Once the model has been trained, evaluation can be run on the entire dataset:
+#. Click ``Particles model`` and choose :bdg-primary:`Particle picking (eval)`
 
-#. Click on ``Particles Model`` (output of the :bdg-secondary:`Particle-Picking (train)` block) and select :bdg-primary:`Particle-Picking (eval)`
+#. Select the ``Trained model (*.pth)`` (browser defaults to the upstream ``train/`` folder)
 
-#. Select the location of the ``Trained model (*.pth)`` using the file browser, and adjust the evaluation parameters as needed (the file browser's default location will be the ``train/`` folder from the parent block)
+#. Click :fa:`play` **Run**
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+.. tip::
 
-#. Once the run completes, navigate to the :bdg-secondary:`Particle-Picking (eval)` block to inspect the particle picking results
-
-.. admonition:: Tips
-
-    * To improve accuracy, the model can be re-trainined using more labels
-    * To detect particles distributed along fibers or tubules, select the option ``Fiber mode``. This will group together neighboring particles, fit a smooth trajectory to them, and re-sample positions along the fitted curve
+    * Re-train with more labels if accuracy is weak
+    * Enable ``Fiber mode`` to group neighbors, fit a trajectory, and resample along filaments

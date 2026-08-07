@@ -2,7 +2,8 @@
 3D visualization (ArtiaX)
 =========================
 
-``nextPYP`` produces all the necessary files to visualize a refined structure mapped back into the original tomograms using the `ArtiaX <https://github.com/FrangakisLab/ArtiaX>`_ plugin for `ChimeraX <https://www.cgl.ucsf.edu/chimerax/>`_.
+Use this path when you want particles and a map placed back into a tomogram in `ChimeraX <https://www.cgl.ucsf.edu/chimerax/>`_ using the `ArtiaX <https://github.com/FrangakisLab/ArtiaX>`_ plugin.
+``nextPYP`` writes the files ChimeraX/ArtiaX needs.
 
 Download files
 --------------
@@ -15,9 +16,9 @@ First, you need to download the following files to your local computer:
 
 You can get these files from ``nextPYP`` as follows:
 
-- Go to the :bdg-secondary:`Pre-processing`` block, click on the **Tilt-series** tab, select a tilt-series using the navigation bar and go to the **Tomogram** section. Download the ``.rec`` file by clicking on the gray/green badge
-- Go to the :bdg-secondary:`Particle refinement` block, select the **Reconstruction** tab and download the ``Cropped Map`` using the dropdown menu
-- In the same :bdg-secondary:`Particle refinement` block, go the **Metadata** tab, type the name of the tilt-series in the box and click :bdg-primary:`Search`. Download the corresponding ``.star`` file by clicking on the gray/green badge
+- Go to the :bdg-secondary:`Pre-processing` block, open **View** → **Tilt Series**, select a tilt-series with the navigation bar, then open the ``Tomogram`` nested tab. Download the ``.rec`` file by clicking on the gray/green badge
+- Go to a refinement block (:bdg-secondary:`3D refinement`, :bdg-secondary:`Particle refinement`, or Relion/M-core as appropriate), open **Reconstruction**, and download the ``Cropped Map``
+- In the same block, open **Metadata**, type the name of the tilt-series in the box and click :bdg-primary:`Search`. Download the corresponding ``.star`` file by clicking on the gray/green badge
 
 Display in ChimeraX
 -------------------
@@ -29,7 +30,7 @@ Display in ChimeraX
    - ``volume flip #2 axis z``
 - Go to the ArtiaX tab and ``Launch`` the plugin
 - In the **Tomograms** section (main ArtiaX panel on the left), select model #3 (permuted z flip) from the ``Add Model`` dropdown menu and click ``Add!``
-- Go to to the ArtiaX options panel on the right, and set the ``Pixel Size`` for the **Current Tomogram** to the binned pixel size (10.8 for the EMPIAR-10164 tutorial) and click ``Apply``
+- Go to the ArtiaX options panel on the right, and set the ``Pixel Size`` for the **Current Tomogram** to the binned pixel size (10.8 for the EMPIAR-10164 tutorial) and click ``Apply``
 - From the **Particles List** section (main ArtiaX panel on the left), select ``Open List ...`` and browse to the location of the ``.star`` file
 - Go to the ArtiaX options panel on the right, select the **Select/Manipulate** tab and set the ``Origin`` of the ``Pixelsize Factors`` to the unbinned pixel size of the data (1.35 for the EMPIAR-10164 tutorial)
 - From the **Geometric Models** section (main ArtiaX panel on the left), go to ``Open Geomodel ...`` and select the refined map

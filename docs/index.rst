@@ -26,6 +26,8 @@
    Single-particle<tutorials/spa_empiar_10025>
    Tomography<tutorials/tomo_empiar_10164>
    Classification<tutorials/tomo_empiar_10304>
+   Lamellae ribosome<tutorials/tomo_empiar_11306>
+   MiLoPYP2<tutorials/surface_milo>
    Single-particle session<tutorials/stream_spr>
    Tomography session<tutorials/stream_tomo>
 
@@ -42,6 +44,8 @@
    guide/milopyp
    guide/denoising
    guide/segmentation
+   Relion tomography<guide/relion>
+   Warp/M and M-core<guide/warp_mcore>
    guide/subtomogramaveraging
    guide/tomodrgn
    guide/chimerax_artiax

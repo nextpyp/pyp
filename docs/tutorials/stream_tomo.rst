@@ -2,88 +2,93 @@
 Tomography session
 ##################
 
-This tutorial shows how to process tilt-series on-the-fly during data collection. 
+This tutorial shows how to process tilt-series on-the-fly during data collection.
 
 .. admonition::
 
   * A sample session is available in `the demo instance of nextPYP <https://demo.nextpyp.app/#/session/tomography/ezlP0oGzfmCPUkqB>`_.
 
-``nextPYP`` implements streaming using two parallel tracks:
+``nextPYP`` streaming sessions use three parallel daemon tracks (shown in the **Daemons** panel):
 
-* **File transfer** from the microscope computer to a permanent storage location
+* **File transfer** — copy, move, or link tilt movies from the microscope computer into the session folder
 
-* **Data pre-processing** consisting of frame alignment, tilt-series alignment, CTF estimation, tomogram reconstruction and particle picking
+* **Data pre-processing** — frame alignment, tilt-series alignment, CTF estimation, tomogram reconstruction, and particle picking
 
-Each track is displayed in a separate row and has its own **Status** indicator and **Controls** to :bdg-primary:`Start`, :bdg-primary:`Restart`, :bdg-primary:`Clear`, or :bdg-primary:`Stop` the session and display the **Logs**.
+* **2D Classification** — optional quality monitoring while data arrives
+
+**File transfer** is the main track: use :bdg-primary:`Start` / :bdg-primary:`Stop` there (and :bdg-primary:`Cancel` to stop all tracks). The other tracks expose :bdg-primary:`Restart`, :bdg-primary:`Clear`, and :bdg-primary:`Stop`. Each track also has a **Logs** control.
+
+A session page has three top-level tabs: **View**, **Parameters**, and **Data I/O**.
 
 Step 1: Create a new session
 ----------------------------
 
-.. nextpyp:: Streaming is organized in sessions. A new session should be created for each data collection run
+.. nextpyp:: Streaming is organized in **Sessions** (reachable from **Projects** via :bdg-primary:`Go to Sessions`). Create a new session for each data collection run
   :collapsible: open
 
-  * From the **Dashboard**, click on :bdg-primary:`Go to Sessions`
+  * From **Projects**, click :bdg-primary:`Go to Sessions`
 
-  * Start a Tomography session using :bdg-primary:`+ Start Tomography`
+  * Start a tomography session with :bdg-primary:`Start Tomography`
 
-  * Give the session a `Name` and assign a `Group` from the dropdown menu (see :doc:`Administration<../reference/admin>` to create and assign users to groups). *Optional*: change the default folder where the data for the session will be saved
+  * Open the **Parameters** tab. On the ``Session`` tab, set ``Name`` and ``Group`` (see :doc:`Administration<../reference/admin>` to create and assign users to groups). *Optional*: change ``Location`` and ``Folder name`` for where session files are stored (these cannot be changed after the session is created)
 
-  * Go the **Raw data** tab:
+  * Configure processing under the remaining parameter tabs:
 
     .. md-tab-set::
 
       .. md-tab-item:: Raw data
 
-        * Select the ``Location`` of the raw data by clicking on the icon :fa:`search` and navigating to the folder where the tilt-series are saved
+        * Set ``Location`` of the raw data by clicking the icon :fa:`search` and navigating to the folder (or file pattern) where tilt-series are written
 
-        * Click on the **Gain reference** tab
+        * Continue to the **Gain reference** tab
 
       .. md-tab-item:: Gain reference
 
         * Specify the path and parameters for the gain reference
 
-        * Click on the **Microscope parameters** tab
+        * Continue to the **Microscope parameters** tab
 
       .. md-tab-item:: Microscope parameters
 
-        * Specify ``Pixel size (A)``, ``Acceleration voltage (kV)``, and the approximate ``Tilt-axis angle (degrees)``
+        * Set ``Pixel size (A)``, ``Acceleration voltage (kV)``, and the approximate ``Tilt-axis angle (degrees)``
 
-        * Click on the **Session settings** tab
+        * Continue to the **Session settings** tab
 
       .. md-tab-item:: Session settings
 
-        * Set ``Number of tilts`` to the number of tilts in each tilt-series. This parameter tells ``nextPYP`` when a tilt-series is complete and ready to be processed
+        * Set ``Number of tilts`` to the number of tilts in each tilt-series. This tells ``nextPYP`` when a tilt-series is complete and ready to process
 
-        * Select a ``Raw data transfer`` method between "move", "copy", or "link". **Warning**: "move" will copy the raw data to the session folder and delete it from the original location!
+        * Choose a ``Raw data transfer`` method: ``move``, ``copy``, or ``link``. **Warning**: ``move`` transfers raw data into the session folder and deletes it from the original location
 
-        * Click on the **Frame alignment** tab
+        * Continue to the **Frame alignment** tab
 
       .. md-tab-item:: Frame alignment
 
-        * Select ``No movie frames`` if acquiring tilt-series as a single file. Otherwise, provide the ``Frame pattern`` to let ``nextPYP`` know what files to look for
+        * Enable ``No movie frames`` if acquiring each tilt as a single image. Otherwise, set ``Frame pattern`` so ``nextPYP`` knows which files belong to each tilt-series
 
-        * Click on the **Resources** tab
+        * Continue to the :fa:`cogs` **Resources** tab
 
       .. md-tab-item:: Resources
 
         * Set ``Split, Threads`` and other relevant parameters (see :doc:`Computing resources<../reference/computing>`)
 
-  * Click :bdg-primary:`Save` to save your settings
+  * Click :bdg-primary:`Save`
 
 
 Step 2: Launch the session
 --------------------------
 
-.. nextpyp:: Start data pre-processing
+.. nextpyp:: Start data transfer and pre-processing
   :collapsible: open
 
-  * Go to the **Operation** tab and :bdg-primary:`Start` the daemon from the **Controls** panel
+  * In the **Daemons** panel (right side), click :bdg-primary:`Start` on the **File transfer** track. This also starts **Data pre-processing** and **2D Classification** unless you enabled ``Skip pre-processing (data transfer only)`` under **Session settings**
 
-  * You may stop the daemon at any time using the :bdg-primary:`Cancel` button
+  * Use :bdg-primary:`Stop` on an individual track, or :bdg-primary:`Cancel` on **File transfer** to stop all daemons
 
-  * Monitor storage utilization, data transfer progress, and speed in the **Operation** tab
+  * Open the **Data I/O** tab to monitor **Storage**, **File Transfers**, **Transfer Speeds**, and **Exports**
 
-  * To inspect the streaming results, navigate to the **Plots**, **Table**, **Gallery** and **Tilt Series** tabs
+  * Inspect results under **View** using the **Plots**, **Table**, **Gallery**, **Tilt Series**, and **2D Classes** tabs.
+    On **Tilt Series**, nested tabs include ``Tilts``, ``Alignment``, ``CTF``, and ``Tomogram``, plus ``Half 1`` / ``Half 2`` / ``Denoised`` / ``Segmentation`` when those products exist
 
 Step 3 (optional): Change processing parameters
 -----------------------------------------------
@@ -91,19 +96,21 @@ Step 3 (optional): Change processing parameters
 .. nextpyp:: Change data processing parameters during a session
   :collapsible: open
 
-  * You can change the data processing settings during a session by going to the **Settings** tab, adjusting parameters as needed, and saving your changes
+  * Open **Parameters**, adjust settings, and click :bdg-primary:`Save`
 
-  * Restart the ``Data pre-processing`` daemon track for the changes to take effect
+  * In the **Daemons** panel, :bdg-primary:`Restart` the **Data pre-processing** track (and **2D Classification** if you use it) so the new settings take effect
 
 Step 4: Copy or delete a session
 --------------------------------
 
-.. nextpyp:: Delete or Start a session using settings from an existing session
+.. nextpyp:: Copy settings from an existing session or delete a session
   :collapsible: open
 
-  * You can delete a session by clicking on the icon :fa:`trash`. This will delete the session and all files produced during pre-processing. Running seesions need to be canceled before they can be deleted
+  * From the **Sessions** list, open the row menu (:fa:`ellipsis-v`) and choose **Copy settings**, or open a session and click the copy icon :fa:`clone` in the session toolbar
 
-  * You can create a new session with the same settings as an existing session using the icon :fa:`copy`
+  * To delete a session, use **Delete** in the row menu or the trash icon :fa:`trash` in the session toolbar. This removes the session and files produced during pre-processing. Running sessions must be canceled before they can be deleted
+
+  * To remove processed files while keeping the session configuration, use the eraser icon :fa:`eraser` in the session toolbar
 
 Step 5 (optional): Filter and export tilt-series
 ------------------------------------------------
@@ -111,6 +118,6 @@ Step 5 (optional): Filter and export tilt-series
 .. nextpyp:: Filter tilt-series and export in star format
   :collapsible: open
 
-  * Filter tilt-series according to different criteria in the **Table** tab. Type a filter name and click :bdg-primary:`Save`. Add and apply filters as needed and click :bdg-primary:`Save` when you are done
+  * Under **View** → **Table**, build a filter with :bdg-primary:`Add filter` (live match; see :doc:`../guide/filters`). Type a filter name and click :bdg-primary:`Save`. Use the **Status** column or **Detail** pane to include/exclude rows as needed, then :bdg-primary:`Save` again
 
-  * Click :bdg-primary:`Export` to export the data in star format. A dialog will appear where you can specify the resource parameters to run the export job. After clicking :bdg-primary:`Export`, a new job will appear in the **Operation** tab and you will be able to check its status and see the location of the exported data by clicking on the icon :fa:`eye`.
+  * Click :bdg-primary:`Export` to export in ``star`` format. A dialog asks for resource parameters for the export job. After you confirm with :bdg-primary:`Export`, the job appears under **Data I/O** → **Exports**. Use the location icon :fa:`location-arrow` to open the exported path

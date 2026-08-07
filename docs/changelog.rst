@@ -14,6 +14,32 @@ v0.7.4
 
    - Support recursive raw-data import using ``**`` in Location paths (e.g. ``/data/project/**/*.eer``). Duplicate file names are assigned unique suffixes using the same logic as multi-source imports.
 
+   - Support multiple source data paths (and corresponding gain references) when importing raw data.
+
+   - New Relion-based blocks for ab-initio reconstruction and 3D refinement, including multi-class (K>1) refinement and helical processing.
+
+   - New Warp/M refinement pipeline and MCore blocks for Relion/Warp/M workflows.
+
+   - Split single-particle pre-processing into dedicated blocks for pure pre-processing, denoising, segmentation, and particle picking.
+
+   - Single-particle micrograph denoising (training and evaluation) using Topaz.
+
+   - Amyloid/filament particle picking using Relion's amyloid detection tools.
+
+   - New tomography particle-picking block using Fulltilt, with same- and cross-instance inference and CPU/GPU support.
+
+   - New CSP2 refinement pipeline with parameters to select and control CSP version and modes.
+
+   - Save and edit custom workflows from selected blocks, organized by type.
+
+   - Integrated Block view combining parameters, results, and logs in one place (with similar updates to Projects and Sessions).
+
+   - Side panels for running jobs and sessions, with status chips and improved job navigation.
+
+   - Star projects and a zoom minimap to facilitate project navigation.
+
+   - Admin tools to edit cluster templates and filter users by permissions and groups.
+
    :fa:`plus-square` **Improvements**
 
    - Synchronize all tomogram sliders to the same slice values across different views.
@@ -21,6 +47,40 @@ v0.7.4
    - Add a shortcut to copy a block's location to the clipboard.
 
    - Show shape mask in masking block in addition to the masked volume.
+
+   - Redesign Projects, Sessions, and Gallery views for a more uniform look; rename Dashboard to Projects for consistency with Sessions.
+
+   - Improve Table view in pre-processing blocks: selectable columns, resizable details panel, and better tab integration.
+
+   - Show half-micrographs in single-particle pre-processing blocks, with download badges for micrographs, half-micrographs, and denoised micrographs.
+
+   - Add download badge for aligned tilt-series in tomography pre-processing.
+
+   - Expose additional options during 3DAVG, including aligning classes to an external reference and centering via center of mass.
+
+   - Add more control over shape masking during M refinement.
+
+   - Allow setting SLURM parameters in data import blocks.
+
+   - Allow saving spike coordinates and sub-volumes as outputs of the MiLoPYP evaluation block.
+
+   - Add Max Drift column to Table view in pre-processing blocks.
+
+   - Add Stop/Stopping controls while blocks are running; disable parameter forms when blocks are queued or running.
+
+   - Show progress when deleting files and data, with more robust cleanup for large folders over NFS.
+
+   - Persist column sorting in list view of blocks and Jobs panel folding state.
+
+   - Add ``.mrc`` to the list of supported raw formats when retrieving and preparing frames.
+
+   - Treat symlinks as regular files when searching recursively in data import blocks.
+
+   - Reorganize workflows by type, default to selecting all blocks, and show block counts; bypass the parameter form when a workflow has no parameters.
+
+   - Enable creating all block types from the Block page; stop automatically opening blocks on creation.
+
+   - Improve log panels: adjustable font size, highlight entire latest run, and mark jobs failed when Slurm logs indicate failure.
 
    :fa:`bug` **Bug fixes**
 
@@ -33,6 +93,30 @@ v0.7.4
    - Fix issue with sub-tomogram averaging and other blocks not being shared between users.
 
    - Fix issue with masking block not producing the expected output.
+
+   - Fix application of minimum distance between particles in single-particle picking for auto and all methods.
+
+   - Fix incorrect application of gain reference when producing half-micrographs.
+
+   - Fix error when exporting sessions with micrographs that have no picked particles.
+
+   - Fix micrograph/particle index mismatch when merging binary parameter files.
+
+   - Fix ordering of micrographs when generating Relion metadata and stacks.
+
+   - Fix EER frame handling in the single-particle pipeline (do not delete frames before averaging; ensure frames-to-average is a factor of total frames).
+
+   - Fix retrieval of frame averages so existing averages are reused regardless of the movie-save-averages setting.
+
+   - Fix issues publishing reconstructions and applying shape masks during M refinement.
+
+   - Fix scaling in the measure tool and canvas minimap when using binned data.
+
+   - Fix Log tabs not displaying correctly on many blocks.
+
+   - Prevent duplicate cluster jobs and improve block execution-state tracking.
+
+   - Fix race condition when displaying names of new blocks in the Jobs panel.
 
 v0.7.3
 ------

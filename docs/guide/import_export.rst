@@ -2,201 +2,233 @@
 Import/export functionality
 ###########################
 
-``nextPYP`` supports importing and exporting single-particle and tomography **Sessions** or **Projects**, as well as `Relion 4.0 <https://relion.readthedocs.io/en/release-4.0/>`_ or `Relion 5.0 <https://relion.readthedocs.io/en/release-5.0/>`_ projects.
+``nextPYP`` can import raw data from disk, merge data from existing ``nextPYP`` sessions or projects,
+import Relion STAR metadata, and export refinement metadata back to STAR files.
 
-Import Sessions
-===============
-
-.. nextpyp:: Importing a ``nextPYP`` session
-  :collapsible: open  
-
-  * Create a new project in ``nextPYP`` or navigate to an existing one
-
-  .. md-tab-set::
-
-      .. md-tab-item:: Single-particle
-
-        * Click on :bdg-primary:`Import Data` and select :bdg-primary:`Single-particle (from Session)`
-
-        * Start typing the name of a single-particle session in the **Session** field
-        
-        * Select the name of session you want to import from the list of available sessions
-        
-        * Click :bdg-primary:`Save` and a new :bdg-secondary:`Single Particle (from Session)` block will appear on the project page
-
-      .. md-tab-item:: Tomography
-
-        * Click on :bdg-primary:`Import Data` and select :bdg-primary:`Tomography (from Session)`
-
-        * Start typing the name of a tomography session in the **Session** field
-        
-        * Select the name of the session you want to import from the list of available sessions
-        
-        * Click :bdg-primary:`Save` and a new :bdg-secondary:`Tomography (from Session)` block will appear on the project page
-
-  * Click :bdg-primary:`Run` followed by :bdg-primary:`Start Run for 1 block` to launch the import process
-
-  * Once the run finishes, click inside the block to inspect the results
+Open a project, then click :fa:`microscope` :bdg-primary:`Import Data` on the project toolbar.
+The dialog has two tabs — **Single Particle** and **Tomography** — each listing import cards.
+Legacy import paths are collapsed under **Legacy import options** at the bottom of the tab.
 
 
-Import Projects
-===============
+Import Data dialog
+==================
 
-.. nextpyp:: Importing a ``nextPYP`` project
-  :collapsible: open  
+Primary cards (current path)
+----------------------------
 
-  * Create a new project in ``nextPYP`` or navigate to an existing one
+.. list-table::
+  :header-rows: 1
+  :widths: 30 70
 
-  .. md-tab-set::
+  * - Dialog card
+    - Block created
+  * - :bdg-primary:`Raw Data`
+    - :bdg-secondary:`Single Particle (from Raw Data)` or :bdg-secondary:`Tomography (from Raw Data)`
+  * - :bdg-primary:`From nextPYP`
+    - :bdg-secondary:`Single Particle (from nextPYP)` or :bdg-secondary:`Tomography (from nextPYP)`
+  * - :bdg-primary:`From Relion`
+    - :bdg-secondary:`Single Particle (from Star)` or :bdg-secondary:`Tomography (from Star)`
 
-      .. md-tab-item:: Single-particle
+Legacy cards (under **Legacy import options**)
+----------------------------------------------
 
-        * Click on :bdg-primary:`Import Data` and select :bdg-primary:`Single-particle (from Project)`. A new :bdg-secondary:`Single Particle (from Project)` block will appear on the page
+.. list-table::
+  :header-rows: 1
+  :widths: 35 65
 
-        * Select the ``Path to existing CLI project`` by clicking on the icon :fa:`search` and navigating to the location of the project you want to import
-        
-        * Click :bdg-primary:`Save`
+  * - Dialog card
+    - Block created
+  * - :bdg-primary:`From Project (legacy)`
+    - :bdg-secondary:`Single Particle (from Project)` or :bdg-secondary:`Tomography (from Project)`
+  * - :bdg-primary:`From Session (legacy)`
+    - :bdg-secondary:`Single Particle (from Session)` or :bdg-secondary:`Tomography (from Session)`
+  * - :bdg-primary:`Legacy Project` (tomography only)
+    - :bdg-secondary:`Tomography (from legacy Project)`
 
-      .. md-tab-item:: Tomography
-
-        * Click on :bdg-primary:`Import Data` and select :bdg-primary:`Tomography (from Project)`. A new :bdg-secondary:`Tomography (from Project)` block will appear on the page
-
-        * Select the ``Path to existing CLI project`` by clicking on the icon :fa:`search` and navigating to the location of the tomography project you want to import
-        
-        * Click :bdg-primary:`Save`
-
-  * Click :bdg-primary:`Run` followed by :bdg-primary:`Start Run for 1 block` to launch the import process
-
-  * Once the run finishes, click inside the block to inspect the results
+Prefer :bdg-primary:`From nextPYP` for new work that pulls from sessions or other projects.
+Use the legacy cards only when you need the older single-source CLI-project or single-session importers.
 
 
-Import (from \*.star)
-=====================
+Raw Data
+========
+
+Use this when movies or tilt-series live on a shared filesystem.
+
+.. nextpyp:: Import raw data from disk
+  :collapsible: open
+
+  * Open a project and click :bdg-primary:`Import Data`
+
+  * Choose the **Single Particle** or **Tomography** tab
+
+  * Click :bdg-primary:`Raw Data`. The block :bdg-secondary:`Single Particle (from Raw Data)` or :bdg-secondary:`Tomography (from Raw Data)` appears on the Graph
+
+  * Open the block's **Parameters** tab
+
+  * On the **Sources** tab:
+
+    - Click :bdg-primary:`Add path` and pick a file pattern with the file browser (:bdg-primary:`Choose File Pattern`), for example ``/data/project/*.eer`` or ``/data/project/**/*.tif``
+
+    - For each selected path you can:
+
+      - Enable ``Search subdirectories recursively`` (same effect as using ``**`` in the pattern)
+
+      - Set a per-path ``Gain reference``
+
+      - For tomography, optionally set ``Location of mdoc files``
+
+    - Add more paths if the dataset is split across directories (each path can have its own gain / mdoc)
+
+  * Fill **Microscope parameters** (and other tabs as needed). Import blocks also have a :fa:`cogs` **Resources** tab for SLURM settings on the import job itself
+
+  * Click :fa:`play` **Run**
+
+.. tip::
+
+  * Duplicate file names across multi-source or recursive imports get unique suffixes automatically
+  * Symlinks are treated as regular files during recursive search
+  * The form requires at least one data path before :fa:`play` **Run** will succeed
+
+
+From nextPYP
+============
+
+Use this to pull micrographs or tilt-series (and associated preprocessing results) from sessions or from pre-processing blocks in this or other projects.
+This replaces the older separate “from Session” / “from Project” primary flows.
+
+.. nextpyp:: Merge sources from sessions or projects
+  :collapsible: open
+
+  * Open a project and click :bdg-primary:`Import Data`
+
+  * Choose **Single Particle** or **Tomography**, then click :bdg-primary:`From nextPYP`. The corresponding :bdg-secondary:`Single Particle (from nextPYP)` or :bdg-secondary:`Tomography (from nextPYP)` block appears on the Graph
+
+  * Open the block's **Parameters** tab
+
+  * On the **Sources** tab:
+
+    - Under **Search in**, pick one scope:
+
+      - ``This project`` — pre-processing blocks in the current project
+
+      - ``My projects`` — pre-processing blocks in projects you own
+
+      - ``Projects shared with me`` — pre-processing blocks in shared projects
+
+      - ``Sessions`` — streaming sessions of the matching type
+
+    - Type at least two characters in the search box (``Search pre-processing blocks...`` or ``Search sessions...``)
+
+    - Click results to add them under **Selected sources** (you can select multiple)
+
+  * Adjust any other form tabs as needed
+
+  * Click :fa:`play` **Run**
+
+.. note::
+
+  The form requires at least one selected source. Session sources are labeled like ``Session: …``; block sources use block numbers/names and may include the project name in brackets when they come from another project.
+
+
+From Relion
+===========
+
+Use this to import Relion 4/5 STAR metadata into a ``nextPYP`` project.
+The dialog card is labeled :bdg-primary:`From Relion`; the created block is still named :bdg-secondary:`Single Particle (from Star)` or :bdg-secondary:`Tomography (from Star)`.
+
 
 Single-particle
 ---------------
 
-.. nextpyp:: Importing a single-particle project from \*.star files
-  :collapsible: open  
+.. nextpyp:: Import SPA Relion STAR files
+  :collapsible: open
 
-  * Create or navigate to an existing project in ``nextPYP``
-  
-  * Click on :bdg-primary:`Import Data` and select :bdg-primary:`Single-particle (from Star)`
+  * :bdg-primary:`Import Data` → **Single Particle** → :bdg-primary:`From Relion`. The block :bdg-secondary:`Single Particle (from Star)` appears on the Graph
 
-  * Go to the **Import parameters** tab:
+  * Open the block's **Parameters** tab
 
-    .. md-tab-set::
+  * On **Import parameters**:
 
-      .. md-tab-item:: Import parameters
+    - Set ``Relion project path``
 
-        - Set the ``Relion project path`` by clicking on the icon :fa:`search` and browsing to the corresponding directory
+    - Set ``3D refinement file (*.star)``
 
-        - Set the location of the ``3D refinement file (*.star)`` by clicking on the icon :fa:`search` and browsing to the corresponding file
+    - Optionally set ``Motion file (*.star)``
 
-        - (optional) Set the location of the ``Motion file (*.star)`` by clicking on the icon :fa:`search` and browsing to the corresponding file
+  * On **Sources** / raw-data controls (when shown), set movie locations as needed for your dataset
 
-        * Go to the **Raw data** tab:
+  * Set **Microscope parameters** (``Pixel size (A)``, ``Acceleration voltage (kV)``, …)
 
-      .. md-tab-item:: Raw data
+  * Click :fa:`play` **Run**
 
-        - Set the ``Location`` of the raw data by clicking on the icon :fa:`search` and browsing to the corresponding directory
-
-        - Click on the **Microscope parameters** tab
-
-      .. md-tab-item:: Microscope parameters
-
-        - Set ``Pixel size (A)``
-
-        - Set ``Acceleration voltage (kV)``
-
-        * (optional) Set parameters in other tabs as needed
-
-  * Click :bdg-primary:`Save` and a new :bdg-secondary:`Single Particle (from star)` block will appear on the project page
-
-  * Click :bdg-primary:`Run` followed by :bdg-primary:`Start Run for 1 block` to launch the import process
-
-  * Once the run finishes, click inside the :bdg-secondary:`Single Particle (from star)` block to inspect the results
+  * Open :bdg-secondary:`Single Particle (from Star)` to inspect results
 
 
 Tomography
 ----------
 
-.. nextpyp:: Importing a tomography project from \*.star files
-  :collapsible: open  
+.. nextpyp:: Import tomography Relion STAR files
+  :collapsible: open
 
-  * Create or navigate to an existing project in ``nextPYP``
-  
-  * Click on :bdg-primary:`Import Data` and select :bdg-primary:`Tomography (from Star)`
+  * :bdg-primary:`Import Data` → **Tomography** → :bdg-primary:`From Relion`. The block :bdg-secondary:`Tomography (from Star)` appears on the Graph
 
-  * Go to the **Import parameters** tab:
+  * Open the block's **Parameters** tab
 
-    .. md-tab-set::
+  * On **Import parameters**:
 
-      .. md-tab-item:: Import parameters
+    - Set ``Relion project path``
 
-        - Set the ``Relion project path`` by clicking on the icon :fa:`search` and browsing to the corresponding directory
+    - Set ``Tomograms file (*.star)``
 
-        - Set the location of the ``Tomograms file (*.star)`` by clicking on the icon :fa:`search` and browsing to the corresponding file
+    - Set ``3D refinement file (*.star)``
 
-        - Set the location of the ``3D refinement file (*.star)`` by clicking on the icon :fa:`search` and browsing to the corresponding file
+    - Set ``Relion version`` to ``4`` or ``5``
 
-        - Select the ``Relion version`` used to generate the star file (4.0 or 5.0)
+    - For Relion 5, additional fields appear when applicable, such as ``Motion file (*.star)`` and ``Aligned tilt-series file (*.star)``
 
-        * Go to the **Raw data** tab:
+  * Provide raw tilt-series / movie locations and **Microscope parameters** (including ``Tilt-axis angle (degrees)``) as needed
 
-      .. md-tab-item:: Raw data
+  * Click :fa:`play` **Run**
 
-        - Set the ``Location`` of the raw data by clicking on the icon :fa:`search` and browsing to the corresponding directory
+  * Open :bdg-secondary:`Tomography (from Star)` to inspect results
 
-        - Click on the **Microscope parameters** tab
 
-      .. md-tab-item:: Microscope parameters
+Legacy import options
+=====================
 
-        - Set ``Pixel size (A)``
+Expand **Legacy import options** in the Import Data dialog only if you need the older importers:
 
-        - Set ``Acceleration voltage (kV)``
+* :bdg-primary:`From Project (legacy)` — browse to a ``Path to existing CLI project``
+* :bdg-primary:`From Session (legacy)` — pick a single session by name
+* :bdg-primary:`Legacy Project` (tomography) — older tomography project layout
 
-        - Set ``Tilt-axis angle (degrees)``
-
-        * (optional) Set parameters in other tabs as needed
-
-  * Click :bdg-primary:`Save` and a new :bdg-secondary:`Tomography (from star)` block will appear on the project page
-
-  * Click :bdg-primary:`Run` followed by :bdg-primary:`Start Run for 1 block` to launch the import process
-
-  * Once the run finishes, click inside the :bdg-secondary:`Tomography (from star)` block to inspect the results
+These create the legacy-named blocks listed in the table above. New projects should use :bdg-primary:`From nextPYP` instead.
 
 
 Export (to \*.star)
 ===================
 
-.. nextpyp:: Exporting refinements to \*.star files
+.. nextpyp:: Export refinement metadata to STAR
   :collapsible: open
 
-  * Go to an existing refinement block, click on the menu icon :fa:`bars`, and select the :fa:`edit` Edit option
+  * Open a refinement block, click :fa:`ellipsis-v`, and choose :fa:`edit` Edit
 
-  * Check ``Show advanced options``
+  * Enable ``Show advanced options``
 
-  * Go to the **Reconstruction** tab:
+  * On the **Reconstruction** tab, enable ``Export metadata (*.star)``
 
-    .. md-tab-set::
+  * Optionally review particle stack / export-related options on the extraction tabs when present (for example ``Particle export method``)
 
-      .. md-tab-item:: Reconstruction
-  
-        - Check ``Export metadata (*.star)``
 
-  * Click :bdg-primary:`Save`
-
-  * Click :bdg-primary:`Run` followed by :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
   .. note::
 
-    This will perform a single round of refinement and export the resulting metadata to a .star file. To prevent additional refinement from being executed, ensure that all refinement options are unchecked in the **Refinement** tab before running the block
+    Export runs as part of reconstruction. To avoid extra orientation search, turn off refinement options on the **Refinement** tab before running when you only need the STAR export.
 
-    If you wish to export results from the **Reference-based refinement**, **Ab-initio reconstruction**, or **Calculate reconstruction** blocks, you have two options:
+    For :bdg-secondary:`Reference-based refinement`, :bdg-secondary:`Ab-initio reconstruction`, or :bdg-secondary:`Calculate reconstruction`, either:
 
-    - Re-run the original block after enabling the ``Export metadata (*.star)`` option
+    - Re-run that block after enabling ``Export metadata (*.star)``, or
+    - Add a downstream :bdg-secondary:`3D refinement` block, enable export, and disable refinement settings on the **Refinement** tab
 
-    - Alternatively, create and run a new **3D refinement** block downstream, making sure to check the ``Export metadata (*.star)`` option and uncheck all refinement settings in the **Refinement** tab
-
-  Once the job ends, the results will appear in the specified folder and will be ready to import into other packages. For a tomography project, for example, you can use the `Relion's Import Coordinates <https://relion.readthedocs.io/en/release-4.0/STA_tutorial/ImportCoords.html>`_ procedure to import the data
+  Exported files appear under the block’s project folder for use in other packages (for tomography, see Relion’s import-coordinates procedures).

@@ -12,7 +12,7 @@ You can also join the ``nextPYP`` community on Discord. The server is open to al
 Common problems
 ---------------
 
-.. nextpyp:: Information on Jobs panel does not update
+.. nextpyp:: Information on the Jobs tab does not update
     :collapsible: open
 
     - **Problem**: When a cluster is attached, ``nextPYP`` streams information from SLURM through and HTTP-socket connection. If the connection is dropped, the information will not longer be updated on the web page. When this happens, the icon :fa:`plug` will appear at the top of the page.
@@ -21,14 +21,14 @@ Common problems
 .. nextpyp:: Jobs run perpetually
     :collapsible: open
 
-    - **Problem**: The Jobs panel shows that processes are running (spinning cogs) even after processing has finished.
+    - **Problem**: The **Jobs** tab shows that processes are running (the blue :fa:`dot-circle` running indicator) even after processing has finished.
     - **Solution**: Cancel the jobs using the red button :fa:`ban` in the jobs panel. If the problem persist, consult the :doc:`troubleshooting<../install/troubleshooting>` section and report any problems using the Github's `discussion board <https://github.com/orgs/nextpyp/discussions>`_.
 
 .. nextpyp:: No logs to highlight, job run is too old
     :collapsible: open
 
     - **Problem**: When the menu option to ``Navigate to latest logs`` on a block is selected, the following toast message appears: `No logs to highlight, job run is too old`.
-    - **Solution**: Go to the **Jobs** panel, open the `Older` branch and click on :bdg-primary:`Load older runs`. If you go back and select the ``Navigate to latest logs`` option, the correct log should be highlighted.
+    - **Solution**: Go to the **Jobs** tab, open the `Older` branch and click on :bdg-primary:`Load older runs`. If you go back and select the ``Navigate to latest logs`` option, the correct log should be highlighted.
 
 .. nextpyp:: Website is unresponsive, pages are slow to load or *Error reading from remote server* is displayed.
     :collapsible: open

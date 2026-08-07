@@ -2,27 +2,42 @@
 Workflows
 =========
 
-``nextPYP`` supports the use of pre-defined sequences of blocks, called **Workflows**. 
+A **Workflow** is a reusable sequence of blocks you can drop into a project in one step.
+``nextPYP`` ships system workflows for the main tutorials, and you can save and edit your own.
 
-Pre-loaded workflows are included to execute the :doc:`Single-particle<../tutorials/spa_empiar_10025>`, :doc:`Tomography<../tutorials/tomo_empiar_10164>` and :doc:`Classification<../tutorials/tomo_empiar_10304>` tutorials.
+Pre-loaded workflows cover the :doc:`Single-particle<../tutorials/spa_empiar_10025>`, :doc:`Tomography<../tutorials/tomo_empiar_10164>`, and :doc:`Classification<../tutorials/tomo_empiar_10304>` tutorials.
+
 
 Import a workflow
 -----------------
 
-- Go the **Dashboard**, create a new or open an existing project, then click on :fa:`project-diagram` :bdg-primary:`Import Workflow`
+1. Open **Projects** :fa:`folder-open`, create a project or open an existing one.
+2. Click :fa:`forward` :bdg-primary:`Import Workflow`.
+3. Filter workflows by source (**System**, **Mine**, **Shared**) and search by name if the list is long.
+   Workflows are organized by type; each entry shows how many blocks it contains.
+4. Click the workflow card you want. There is no separate Import button — selecting the card starts the import.
+5. If the workflow needs parameters (raw data locations, :fa:`cogs` **Resources**, and so on — see :doc:`../reference/computing`), fill in the form and click :bdg-primary:`Save`.
+   If it has no parameters, ``nextPYP`` skips the form and creates the blocks immediately.
+6. Open the **Run** tab and click :bdg-primary:`Start Run for N blocks` (``N`` is the number of blocks in the workflow; you can deselect blocks first if you only want a subset).
 
-- Choose a workflow from the list and click :bdg-primary:`Import`
+Inspect results by opening each block in Graph, List, or Gallery view.
 
-- A form will appear asking for any required parameters. This typically includes the location of the raw data (and associated files) and the compute :doc:`Resources<../reference/computing>` to use
 
-- Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for N blocks` (where N is the number of blocks in the workflow)
+Save and edit your own workflows
+--------------------------------
 
-You can inspect the results of the **Workflow** by navigating into each block.
+1. In a project Graph view, select the blocks you want to capture (click titles, **right-drag** a selection box, or **Select All**), or select all.
+2. Choose :bdg-primary:`Export as workflow …` from the selection menu.
+3. Give the workflow a name and description, and choose how each parameter should behave for future imports (ask the user, keep a fixed value, and so on).
+4. Click :fa:`file-export` :bdg-primary:`Export`. Your workflow appears under **Mine** when you next click :bdg-primary:`Import Workflow`.
 
-Defining workflows
-------------------
+You can reopen user-owned workflows later to edit metadata, per-block display names, and parameter modes, or share them with collaborators so they show up under **Shared**.
 
-**Workflows** are defined using  ``.toml`` files. Here is an example:
+
+Defining workflows on disk
+--------------------------
+
+Administrators can also ship workflows as ``.toml`` files. Here is a minimal example:
 
 .. code-block:: toml
 
@@ -37,7 +52,7 @@ Defining workflows
     name = "Raw Data"
 
     [blocks.rawdata.args]
-    data_path = { ask = true } 
+    data_path = { ask = true }
     scope_pixel = 0.66
     scope_voltage = 300
 
@@ -54,10 +69,11 @@ Defining workflows
 
 .. tip::
 
-    You can use the workflows included with ``nextPYP`` as a starting point to create your own workflows.
+    Use the workflows bundled with ``nextPYP`` as starting points.
+    Prefer exporting from the UI when you want a template that matches the blocks you already ran successfully.
 
-The location of the ``.toml`` files must be specified in ``nextPYP``'s configuration file, using the entry ``workflowDirs``:
+Point ``nextPYP`` at directories of ``.toml`` workflows with ``workflowDirs`` in the configuration file:
 
 .. code-block:: toml
 
-    workflowDirs = ["/path/to/workflows"] 
+    workflowDirs = ["/path/to/workflows"]

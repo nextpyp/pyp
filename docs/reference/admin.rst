@@ -2,25 +2,23 @@
 Administration
 ==============
 
-You can access the administration page by clicking on your account name in the upper right corner of any page
-in ``nextPYP``, and then clicking on the "Administration" link that appears on the next page.
+Open the administration page by clicking your account name in the upper-right corner of any ``nextPYP`` page,
+then choosing :bdg-primary:`Administration`.
 
-The "Administration" link will only appear if your ``nextPYP`` user has been granted administrative privileges.
-If the link doesn't appear for you, you may need to ask your ``nextPYP`` administrator for help.
+That link only appears if your user has administrative privileges.
+If you do not see it, ask a ``nextPYP`` administrator for help.
 
-.. tip ::
+.. tip::
 
-  You can also quickly get to the administration page by editing the URL in your browser's address bar.
-  Change everything including and after the first ``/`` character in the URL to ``/#/admin``.
+  You can also jump straight there by editing the browser URL: replace everything from the first ``/`` onward with ``/#/admin``.
 
-The admin page should look something like this:
+The admin page looks something like this:
 
 .. figure:: ../images/reference_admin.webp
 
   The administration page.
 
-Once there, you can use the administration tools to manage users groups, run diagnostic tools, and inspect
-jobs running on the system.
+From here you manage groups and users, edit cluster submission templates, run diagnostics, and inspect jobs.
 
 
 Create a new group
@@ -29,12 +27,12 @@ Create a new group
 .. nextpyp:: To add a new group
     :collapsible: open
 
-    - Go to the :fa:`layer-group` `Groups` tab and click :bdg-primary:`+ Add Group`
+    - Open the :fa:`layer-group` ``Groups`` tab and click :bdg-primary:`+ Add Group`
 
-    - Specify a name for the group and click :bdg-primary:`Save`
+    - Enter a name and click :bdg-primary:`Save`
 
     .. figure:: ../images/reference_admin_group.webp
-        :alt: Project dashboard.
+        :alt: Add group dialog
         :width: 350
 
 
@@ -44,23 +42,47 @@ Create a new user
 .. nextpyp:: To add a new user
     :collapsible: open
 
-    - Go to the :fa:`users` `Users` tab and click :bdg-primary:`+ Add User`
+    - Open the :fa:`users` ``Users`` tab and click :bdg-primary:`+ Add User`
 
-    - Specify a `User ID` and `Display Name`
+    - Set ``User ID`` and ``Display Name``
 
-    - Set the necessary permissions (the `EditSession` attribute will allow users to launch `Sessions`)
+    - Enable the permissions the user needs (``EditSession`` allows launching **Sessions**)
 
-    - Assign the user to a group(s) by checking the necessary boxes
+    - Assign one or more groups
 
     .. figure:: ../images/reference_admin_user.webp
-        :alt: Project dashboard.
+        :alt: Add user dialog
         :width: 350
+
+On the ``Users`` tab you can filter the list by permission and by group when the user table grows large.
+
+
+Edit cluster templates
+----------------------
+
+.. nextpyp:: To manage SLURM cluster templates in the UI
+    :collapsible: open
+
+    - Open the :fa:`file-code` ``Templates`` tab
+
+    - Click :bdg-primary:`Add Cluster Template` (or edit an existing row)
+
+    - Set ``Filename`` (for new templates), ``Title``, ``Description``, optional ``Comment``, and the Pebble ``Template body``
+
+    - Click :bdg-primary:`Save`
+
+Template language, front-matter, and variables are documented in :doc:`templates`.
+Editing templates here updates the files ``nextPYP`` reads on the next job launch; you do not need to restart the daemon for ordinary template edits.
+
 
 .. admonition:: Tips
 
-    - You can also edit or delete details for `Groups` or `Users` using the :fa:`trash` and :fa:`edit` buttons
-    - If you are using ``nextPYP``'s reverse-proxy for authentication, you can also create a one-time login link for new users using the :fa:`sign-in-alt` button
+    - Edit or delete groups and users with the :fa:`edit` and :fa:`trash` controls
+    - If you use ``nextPYP``'s reverse-proxy authentication, create a one-time login link with :fa:`sign-in-alt`
+    - Filter users by permission or group instead of scrolling a long table
 
 .. note::
 
-    The admin page has two additional tabs which can be useful for troubleshooting installation problems. The :fa:`microscope` `PYP` tab can be used to confirm that the website can communicate with ``PYP`` over the RPC channel, and the :fa:`user-cog` `Jobs` tab can be used to troubleshoot issues with running jobs.
+    Two additional tabs help with installation troubleshooting.
+    The :fa:`microscope` ``PYP`` tab checks that the website can reach ``PYP`` over RPC.
+    The :fa:`user-cog` ``Jobs`` tab helps diagnose running jobs.

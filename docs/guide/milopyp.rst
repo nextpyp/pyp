@@ -4,12 +4,13 @@ MiLoPYP pattern mining
 
 `MiLoPYP <https://nextpyp.app/milopyp/>`_ can be used to map the contents of a set of tomograms, with the goal of identifying targets of interest for sub-tomogram averaging as described in `Huang et al. (2024) <https://cryoem.cs.duke.edu/node/milopyp-self-supervised-molecular-pattern-mining-and-particle-localization-in-situ/>`_.
 
-The ``MiLoPYP`` workflow in ``nextPYP`` consists of two steps and is implemented using four blocks:
+Use MiLoPYP when you need unsupervised pattern mining before targeted picking.
+The workflow has two stages and four blocks:
 
-#. **Pattern minning** uses the :bdg-secondary:`MiLoPYP (train)` and :bdg-secondary:`MiLoPYP (eval)` blocks 
-#. **Position refinement** uses the :bdg-secondary:`Particle-Picking (train)` and :bdg-secondary:`Particle-Picking (eval)` blocks
+#. **Pattern mining** uses the :bdg-secondary:`MiLoPYP (train)` and :bdg-secondary:`MiLoPYP (eval)` blocks 
+#. **Position refinement** uses the :bdg-secondary:`Particle picking (train)` and :bdg-secondary:`Particle picking (eval)` blocks
 
-Here is an example of how the workflow looks in the project view (MiLoPYP blocks are highlighted in blue):
+Here is an example of how the workflow looks in the project Graph view (MiLoPYP blocks are highlighted in blue):
 
 .. figure:: ../images/milopyp_workflow.webp
     :alt: MiLoPYP workflow
@@ -51,7 +52,7 @@ To train the mining/exploration module:
 
 #. (optional) If you want to train MiLoPYP on a subset of tomograms from your dataset, create a :doc:`Filter<filters>` in the :bdg-secondary:`Pre-processing` block and select its name from the **Filter tomograms** dropdown menu at the top of the form. For datasets with many tomograms, doing this will considerably speed up training
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+#. Click :fa:`play` **Run**
 
 #. Once the run completes, navigate to the :bdg-secondary:`MiLoPYP (train)` block to monitor the training metrics
 
@@ -64,7 +65,7 @@ The trained model can now be evaluated to visualize the results:
 
 #. Select the trained model from the block upstream (extension ``*.pth``), for example, ``model_last_contrastive.pth``. The models are saved in sub-folders named with the date and time of training: ``YYYYMMDD_HHMMSS``
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+#. Click :fa:`play` **Run**
 
 #. Once the run completes, navigate to the :bdg-secondary:`MiLoPYP (eval)` block to visualize the embedding and the cluster labels
 
@@ -147,7 +148,7 @@ Particle refinement (training)
 
 Now that we have identified our targets of interest, we will use them to train the refinement module:
 
-* Click on ``MiLoPYP Particles`` (output of the :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`Particle-Picking (train)`
+* Click on ``MiLoPYP Particles`` (output of the :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`Particle picking (train)`
 
 * **Option A**: From the ``Coordinates for training`` menu select "class labels from MiLoPYP" and specify a comma separated list of classes using the class IDs displayed in the **Class Labels** panel
 
@@ -155,24 +156,24 @@ Now that we have identified our targets of interest, we will use them to train t
 
 * Set parameters for training as needed
 
-* Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+* Click :fa:`play` **Run**
 
-* Once the run completes, navigate to the :bdg-primary:`Particle-Picking (eval)` block to inspect the training metrics
+* Once the run completes, navigate to the :bdg-primary:`Particle picking (eval)` block to inspect the training metrics
 
 Particle refinement (evaluation)
 --------------------------------
 
 The last step is to evaluate the model and obtain the final particle positions on all tomograms in the dataset:
 
-#. Click on ``Particles Model`` (output of the :bdg-secondary:`Particle-Picking (train)` block) and select :bdg-primary:`Particle-Picking (eval)`
+#. Click on ``Particles Model`` (output of the :bdg-secondary:`Particle picking (train)` block) and select :bdg-primary:`Particle picking (eval)`
 
 #. Select the location of the ``Trained model (*.pth)`` using the file browser. The models will be saved in sub-folders named with the date and time of training: ``YYYYMMDD_HHMMSS``
 
 #. Set parameters for evaluation as needed
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+#. Click :fa:`play` **Run**
 
-#. Once the run completes, navigate to the :bdg-secondary:`Particle-Picking (eval)` block to inspect the particle picking results
+#. Once the run completes, navigate to the :bdg-secondary:`Particle picking (eval)` block to inspect the particle picking results
 
 The resulting set of particles can be used for 3D refinement using the :bdg-secondary:`Particle refinement` block (see examples of how to do this in the :doc:`tomography<../tutorials/tomo_empiar_10164>` and :doc:`classification<../tutorials/tomo_empiar_10304>` tutorials)
 

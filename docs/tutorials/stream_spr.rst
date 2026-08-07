@@ -2,90 +2,93 @@
 Single-particle session
 #######################
 
-This tutorial shows how to process micrographs on-the-fly during data collection. 
+This tutorial shows how to process micrographs on-the-fly during data collection.
 
 .. admonition::
 
   * A sample session is available in `the demo instance of nextPYP <https://demo.nextpyp.app/#/session/singleParticle/ezhDW8jzkdLCAzWP>`_.
 
-``nextPYP`` implements streaming using three parallel tracks:
+``nextPYP`` streaming sessions use three parallel daemon tracks (shown in the **Daemons** panel):
 
-* **File transfer** from the microscope computer to a permanent storage location
+* **File transfer** — copy, move, or link movies from the microscope computer into the session folder
 
-* **Data pre-processing** consisting of frame alignment, CTF estimation and particle picking
+* **Data pre-processing** — frame alignment, CTF estimation, and particle picking
 
-* **2D classification** to monitor particle quality
+* **2D Classification** — monitor particle quality while data arrives
 
-Each track is displayed in a separate row and has its own **Status** indicator and **Controls** to :bdg-secondary:`Start`, :bdg-secondary:`Restart`, :bdg-secondary:`Clear`, or :bdg-secondary:`Stop` the session and display the :bdg-primary:`Logs`
+**File transfer** is the main track: use :bdg-primary:`Start` / :bdg-primary:`Stop` there (and :bdg-primary:`Cancel` to stop all tracks). The other tracks expose :bdg-primary:`Restart`, :bdg-primary:`Clear`, and :bdg-primary:`Stop`. Each track also has a **Logs** control.
+
+A session page has three top-level tabs: **View**, **Parameters**, and **Data I/O**.
 
 Step 1: Create a new session
 ----------------------------
 
-.. nextpyp:: Streaming is organized in sessions. A new session should be created for each data collection run
+.. nextpyp:: Streaming is organized in **Sessions** (reachable from **Projects** via :bdg-primary:`Go to Sessions`). Create a new session for each data collection run
   :collapsible: open
 
-  * Go to the **Dashboard** and click on :bdg-primary:`Go to Sessions`
+  * Go to **Projects** and click :bdg-primary:`Go to Sessions`
 
-  * Start a Single-particle session by clicking on :bdg-primary:`+ Start Single-particle`
+  * Start a single-particle session with :bdg-primary:`Start Single-Particle`
 
-  * Give the session a `Name` and assign a `Group` from the dropdown menu (see :doc:`Administration<../reference/admin>` to create and manage user groups). *Optional*: change the default folder where the data for the session will be saved
+  * Open the **Parameters** tab. On the ``Session`` tab, set ``Name`` and ``Group`` (see :doc:`Administration<../reference/admin>` to create and manage user groups). *Optional*: change ``Location`` and ``Folder name`` for where session files are stored (these cannot be changed after the session is created)
 
-  * Go to the **Raw data** tab:
+  * Configure processing under the remaining parameter tabs:
 
     .. md-tab-set::
 
       .. md-tab-item:: Raw data
 
-        * Select the ``Location`` of the raw data by clicking on the icon :fa:`search` and navigating to the folder where the movies are saved
+        * Set ``Location`` of the raw movies by clicking the icon :fa:`search` and navigating to the folder (or file pattern) where movies are written
 
-        * Click on the **Gain reference** tab
+        * Continue to the **Gain reference** tab
 
       .. md-tab-item:: Gain reference
 
-        * Specify the location and parameters for the gain reference as needed
+        * Specify the path and parameters for the gain reference as needed
 
-        * Click on the **Microscope parameters** tab
+        * Continue to the **Microscope parameters** tab
 
       .. md-tab-item:: Microscope parameters
 
-        * Set the ``Pixel size (A)`` and ``Acceleration voltage (kV)``
+        * Set ``Pixel size (A)`` and ``Acceleration voltage (kV)``
 
-        * Click on the **Session settings** tab
+        * Continue to the **Session settings** tab
 
       .. md-tab-item:: Session settings
 
-        * Select a ``Raw data transfer`` method between "move", "copy", or "link". **Warning**: "move" will copy the raw data to the session folder and delete it from the original location!
+        * Choose a ``Raw data transfer`` method: ``move``, ``copy``, or ``link``. **Warning**: ``move`` transfers raw data into the session folder and deletes it from the original location
 
-        * Click on the **Particle detection** tab
+        * Continue to the **Particle detection** tab
 
       .. md-tab-item:: Particle detection
 
-        * Set the ``Particle radius (A)``
+        * Set ``Particle radius (A)``
 
-        * Select "auto" or "all" as the ``Method``
+        * Select ``auto`` or ``all`` as the ``Method``
 
-        * Click on the **Resources** tab
+        * Continue to the :fa:`cogs` **Resources** tab
 
       .. md-tab-item:: Resources
 
         * Set ``Split, Threads`` and other resources as needed (see :doc:`Computing resources<../reference/computing>`)
 
-  * :bdg-primary:`Save` your settings
+  * Click :bdg-primary:`Save`
 
 
 Step 2: Launch the session
 --------------------------
 
-.. nextpyp:: Start data pre-processing
+.. nextpyp:: Start data transfer and pre-processing
   :collapsible: open
 
-  * Go to the **Operation** tab and click :bdg-primary:`Start` in the **Controls** panel. This will also start the ``Data pre-processing`` and ``2D classification`` daemons
+  * In the **Daemons** panel (right side), click :bdg-primary:`Start` on the **File transfer** track. This also starts **Data pre-processing** and **2D Classification** unless you enabled ``Skip pre-processing (data transfer only)`` under **Session settings**
 
-  * You may stop the session at any time using the :bdg-primary:`Cancel` button
+  * Use :bdg-primary:`Stop` on an individual track, or :bdg-primary:`Cancel` on **File transfer** to stop all daemons
 
-  * Monitor storage utilization, data transfer progress, and speed in the **Operation** tab
+  * Open the **Data I/O** tab to monitor **Storage**, **File Transfers**, **Transfer Speeds**, and **Exports**
 
-  * Inspect the streaming results by navigating to the **Plots**, **Table**, **Gallery**, **Micrographs**, and **2D Classes** tabs
+  * Inspect results under **View** using the **Plots**, **Table**, **Gallery**, **Micrographs**, and **2D Classes** tabs.
+    On **Micrographs**, open nested tabs such as ``Half 1`` / ``Half 2`` (if ``Generate half-micrographs`` is on) or ``Denoised`` when those products exist
 
 Step 3 (optional): Change processing parameters
 -----------------------------------------------
@@ -93,19 +96,21 @@ Step 3 (optional): Change processing parameters
 .. nextpyp:: Change data processing parameters during a session
   :collapsible: open
 
-  * You can change the data processing settings during a session by going to the **Settings** tab, adjusting parameters as needed, and saving your changes
+  * Open **Parameters**, adjust settings, and click :bdg-primary:`Save`
 
-  * Restart the ``Data pre-processing`` and/or the ``2D classification`` daemon tracks for the changes to take effect
+  * In the **Daemons** panel, :bdg-primary:`Restart` the **Data pre-processing** and/or **2D Classification** tracks so the new settings take effect
 
 Step 4: Copy or delete a session
 --------------------------------
 
-.. nextpyp:: Start a session using settings from an existing session or delete a session
+.. nextpyp:: Copy settings from an existing session or delete a session
   :collapsible: open
 
-  * You can create a new session by copying the settings of an existing one by clicking on the icon :fa:`copy`
+  * From the **Sessions** list, open the row menu (:fa:`ellipsis-v`) and choose **Copy settings**, or open a session and click the copy icon :fa:`clone` in the session toolbar
 
-  * You can delete a session by clicking on the icon :fa:`trash`. This will permanently delete the session and all associated files. Running seesions need to be canceled before they can be deleted
+  * To delete a session, use **Delete** in the row menu or the trash icon :fa:`trash` in the session toolbar. This permanently removes the session and associated files. Running sessions must be canceled before they can be deleted
+
+  * To remove processed files while keeping the session configuration, use the eraser icon :fa:`eraser` in the session toolbar
 
 Step 5 (optional): Filter and export micrographs
 ------------------------------------------------
@@ -113,6 +118,6 @@ Step 5 (optional): Filter and export micrographs
 .. nextpyp:: Filter micrographs and export in star format
   :collapsible: open
 
-  * Filter micrographs according to different criteria by going to the **Table** tab. Type a filter name and click :bdg-primary:`Save`. Add and apply filters as needed and click :bdg-primary:`Save` when you are done
+  * Under **View** → **Table**, build a filter with :bdg-primary:`Add filter` (live match; see :doc:`../guide/filters`). Type a filter name and click :bdg-primary:`Save`. Use the **Status** column or **Detail** pane to include/exclude rows as needed, then :bdg-primary:`Save` again
 
-  * Click :bdg-primary:`Export` to export the data in ``star`` format. A dialog will appear where you can specify the resource parameters for the export job. After clicking on :bdg-primary:`Export` a new job will appear in the **Operation** tab and you will be able to check its status and see the location of the exported data by clicking on the icon :fa:`eye`.
+  * Click :bdg-primary:`Export` to export in ``star`` format. A dialog asks for resource parameters for the export job. After you confirm with :bdg-primary:`Export`, the job appears under **Data I/O** → **Exports**. Use the location icon :fa:`location-arrow` to open the exported path

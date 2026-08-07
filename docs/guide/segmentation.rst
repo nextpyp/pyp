@@ -2,54 +2,65 @@
 Tomogram segmentation
 =====================
 
+Segment closed surfaces (virions / vesicles) or open membranes and filaments, then hand results to geometry-aware picking (:doc:`picking3d`).
+
+
 Closed surfaces
 ---------------
 
-``nextPYP`` can segment *closed* surfaces (such as virions or spherical vescicles) using an energy-based algorithm described in `Bartesaghi et al. (2005) <https://cryoem.cs.duke.edu/node/energy-based-segmentation-of-cryo-em-tomograms/>`_. Segmentation proceeds in two steps:
+Energy-based segmentation follows `Bartesaghi et al. (2005) <https://cryoem.cs.duke.edu/node/energy-based-segmentation-of-cryo-em-tomograms/>`_.
+
 
 Find centers
 ~~~~~~~~~~~~
 
-The first step is to locate a marker inside each virion or vescicle, which can be done using any of the particle picking methods implemented in ``nextPYP``:
+Place a marker inside each virion or vesicle with any :doc:`3D picking<picking3d>` method:
 
-* Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle Picking`
+* Click ``Tomograms`` on :bdg-secondary:`Pre-processing` and choose :bdg-primary:`Particle picking`
 
-* Select the desired particle picking algorithm and corresponding parameters, see :doc:`Particle picking<picking3d>`. The "virion" picking method is especially designed to find the center of spherical virions and estimate their radius (which will be useful later)
+* Prefer the ``virions`` method when you also need a radius estimate
 
-* Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+* Click :fa:`play` **Run**
 
-* Navigate to the :bdg-primary:`Particles` tab to inspect the results of the detection
+* Inspect centers in the particles view
+
 
 Segment surfaces
 ~~~~~~~~~~~~~~~~
 
-Once the location of each virion or vescicle center has been determined, the segmentation can be calculated:
+* Click ``Particles`` and choose :bdg-primary:`Segmentation (closed surfaces)`
 
-* Click on ``Particles`` (output of the :bdg-secondary:`Particle-Picking` block) and select :bdg-primary:`Segmentation (closed surfaces)`
+* Set ``Segmentation radius tolerance`` (and related options)
 
-* Set the desired `Segmentation radius tolerance`
+* Click :fa:`play` **Run**
 
-* Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+* Open :bdg-secondary:`Segmentation (closed surfaces)` → **Segmentation**
 
-* Navigate to the :bdg-secondary:`Segmentation (closed surfaces)` block and select the **Segmentation** tab to inspect the results
+Implicit surfaces use one threshold per virion. Pick columns ``1``–``8``, or ``-`` to ignore that object.
+Selections save when you click a column. Repeat for every tilt-series you care about.
 
-``nextPYP`` calculates implicit representations of surfaces and uses a single threshold to determine the location of the membranes
+Continue with :bdg-secondary:`Particle picking (closed surfaces)` as described in :doc:`picking3d`.
 
-* (optional) In cases where the default value for the threshold gives innacurate results, users can select a different threshold by selecting a virion from the table to show its 3D slices and the segmentation thresholds (8 different thresholds are shown as yellow contours in columns 1-8). The highlighted column number represents the current threshold selection (default is 1, click on a different column to select a better threshold). If none of the columns look reasonable (or if you want to ignore the current virion), select the last column labeled as "-". Repeat this process for all virions in the tilt-series and all tilt-series in the dataset
 
 Open surfaces and filaments
 ---------------------------
 
-``nextPYP`` can also segment *open* surfaces, actin and microtubules using the packages `MemBrain-Seg <https://github.com/teamtomo/membrain-seg>`_ and `TARDIS <https://github.com/SMLC-NYSBC/TARDIS>`_:
+Open membranes, actin, and microtubules use `MemBrain-Seg <https://github.com/teamtomo/membrain-seg>`_ and `TARDIS <https://github.com/SMLC-NYSBC/TARDIS>`_:
 
-* Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Segmentation (open surfaces, filaments)`
+* Click ``Tomograms`` and choose :bdg-primary:`Segmentation (membrain/tardis)`
 
-* Select the desired segmentation method and corresponding parameters. For example, if running membrain-seg, specify the location of a pre-trained model (``*.ckpt``) downloadable from their `Github repository <https://github.com/teamtomo/membrain-seg>`_
+* Select the method and parameters. For MemBrain-Seg, point at a pre-trained ``*.ckpt`` from their GitHub releases
 
-* Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+* Click :fa:`play` **Run**
 
-* Navigate to the :bdg-primary:`Segmentation (open surfaces, filaments)` block to inspect the results of the segmentation
+* Inspect results in :bdg-secondary:`Segmentation (membrain/tardis)`
+
+.. tip::
+
+    When picking membrane proteins, normal vectors from these segmentations can initialize particle orientations in downstream picking blocks.
 
 .. note::
 
-    The segmented ``*.rec`` volumes are saved in the project directory under the folder ``mrc/`` 
+    Segmented ``*.rec`` volumes are written under ``mrc/`` in the project directory.
+
+Continue with :bdg-secondary:`Particle picking (surfaces, filaments)` when you want geometry-based picks on open surfaces.

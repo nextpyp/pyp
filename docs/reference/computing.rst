@@ -29,17 +29,29 @@ The execution of most blocks in ``nextPYP`` involves three main phases:
 Because each phase has distinct computational requirements, resources (i.e., number of threads, memory, etc.) are specified independently for each phase.
 
 .. tip::
-    Real time information about jobs is available in the :ref:`Jobs panel<jobs-panel>`.
+    Real time information about jobs is available in the :ref:`Jobs/Run panel<jobs-panel>`.
 
 Resource allocation
 -------------------
 
-Each processing block in ``nextPYP`` includes a **Resources** tab where resources for each phase can be allocated.
+Each processing block in ``nextPYP`` includes a :fa:`cogs` **Resources** tab where resources for each phase can be allocated.
 
 .. figure:: ../images/tutorial_tomo_pre_process_jobs.webp
   :alt: Job submission options
 
-The **Resources** tab is divided into three sections, one for each phase:
+The :fa:`cogs` **Resources** tab is divided into three sections, one for each phase.
+It also includes a shared ``Logging level`` control that applies to the whole block run.
+
+Logging level
+  Filter which messages appear in the job logs (Launch / Split / Merge).
+  Higher levels produce more detail and larger log files; use them when diagnosing failures.
+
+  * ``normal (info)`` — standard progress and status messages (**default**)
+  * ``diagnostic (debug)`` — extra diagnostic detail useful when debugging a run
+  * ``exhaustive (trace)`` — the most verbose output; typically only for deep troubleshooting
+
+  You can change this per block on **Parameters** → :fa:`cogs` **Resources** before clicking :fa:`play` **Run**.
+  Cluster submission settings (threads, memory, walltime, Gres) are listed by phase below.
 
 .. comment:
    Looks like we're using sphinx-design for panels now?
@@ -129,7 +141,7 @@ The **Resources** tab is divided into three sections, one for each phase:
     Users are responsible for ensuring that the requested combination of resources is available in the HPC environment where ``nextPYP`` is running. If the requested resource combination is unavailable, the job will be left in a ``PENDING`` state, potentially indefinitely. To fix this, users can cancel the job and resubmit it with a different combination of resources.
     
 .. tip::
-    To check the status of a job, go to the **Jobs** panel, click on the icon :fa:`file-alt text-primary` next to the job, and select the **Launch** tab.
+    To check the status of a job, go to the **Jobs** tab, click on the icon :fa:`file-alt text-primary` next to the job, and select the **Launch** tab.
 
 GPU resources
 -------------
@@ -164,7 +176,7 @@ List of programs and operations that require GPUs:
 
     Jobs that use any of the above programs will be submitted to the SLURM scheduler using the ``--gres=gpu:1`` option. This means that one GPU will be requested for each job.
 
-    To run a job on a specific GPU resource, users can set the ``Split, Gres`` parameter in the **Resources** tab of a block. For example, to use an H100 card, set ``Split, Gres`` to ``gpu:H100:1``.
+    To run a job on a specific GPU resource, users can set the ``Split, Gres`` parameter in the :fa:`cogs` **Resources** tab of a block. For example, to use an H100 card, set ``Split, Gres`` to ``gpu:H100:1``.
 
     .. note::
         

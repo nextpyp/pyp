@@ -2,40 +2,111 @@
 Overview of UI
 ==============
 
-Dashboard and projects
-======================
+This page introduces the main pieces of the ``nextPYP`` web interface: the **Projects** page, project views, blocks, the **Jobs/Run** panel, and **Sessions**.
+If you are new to ``nextPYP``, skim this page once, then follow a :doc:`tutorial<../tutorials/spa_empiar_10025>` end to end.
 
-* The **Dashboard** :fa:`tachometer-alt` is the top-level page of ``nextPYP``
+.. note::
+
+  Some screenshots on this page may still show older chrome (for example the former "Dashboard" label).
+  The text below matches the current application. Screenshots will be refreshed in a later pass.
+
+
+Projects
+========
+
+* The **Projects** page :fa:`folder-open` is the top-level home of ``nextPYP``. From here you create, open, star, search, and share projects, and jump to streaming **Sessions**.
 
   .. figure:: ../images/dashboard_empty.webp
-    :alt: Dashboard view
+    :alt: Empty Projects page
 
-* **Projects** :fa:`project-diagram` are logical units within the dashboard and are used to organize data processing runs
+* Primary actions include :bdg-primary:`Create new project` and :bdg-primary:`Go to Sessions`. Search uses the ``Search projects…`` box. Filter with ``My Projects`` / ``Shared Projects`` / ``All Projects``, and toggle **Starred only**.
+* Double-click a project to open it, or use the actions menu (:fa:`ellipsis-v`) → :fa:`eye` **Open**. The same menu also has **Sharing**, **Get location**, and **Delete**. Each project has a star control.
+* A **Running Jobs** summary on the right shows work across projects.
+* Switch between **Grid** and **List** layouts when you need denser browsing.
+
+* Open a project (double-click or :fa:`ellipsis-v` → :fa:`eye` **Open**) and work with its connected blocks.
 
   .. figure:: ../images/tutorial_tomo_open.webp
-    :alt: Project view
+    :alt: Open project in Graph view
+
 
 Blocks
 ======
 
-Each **Block** represents a unit of processing (data import, pre-processing, refinement, masking, etc.). They provide control over the corresponding processing parameters and an interface to visualize the results. Projects consist of sequences of connected blocks.
+Each **Block** is one unit of processing (import, pre-processing, picking, refinement, masking, and so on).
+Blocks expose parameters and results; a project is a directed graph of compatible blocks.
 
 .. figure:: ../images/overview_blocks_view.webp
-  :alt: Project view
+  :alt: Project Graph view with blocks
+
+Inside a project you can switch among:
+
+* **Graph** view — the block diagram (default for wiring pipelines)
+* **List** view — a compact list of blocks
+* **Gallery** view — visual browsing of block outputs
+
+Toolbar actions include :bdg-primary:`Import Data`, :bdg-primary:`Import Workflow`, and the **Selection** menu (for example **Select All**, **Run selected**, **Copy selected**, :bdg-primary:`Export as workflow …`, **Delete selected ...**).
+
+Opening a block shows an integrated page with two tabs:
+
+* **View** — plots, tables, galleries, and other results
+* **Parameters** — the block argument form. Changes autosave; the footer has :bdg-primary:`Reset` (defaults) and :bdg-primary:`Retrieve from last run`
+
+On **View**, most preprocess / pick / denoise blocks also expose a live image tab:
+
+* **Micrographs** (single-particle) — navigate micrographs one at a time
+* **Tilt Series** or **Tomograms** (tomography; which label appears depends on the block) — navigate tilt-series / tomograms
+
+Inside that live tab, each datum has its own nested tabs. Common ones:
+
+* Datum id (or ``Tilts`` / ``Alignment`` / ``CTF`` / ``Tomogram`` on **Tilt Series**) — motion, CTF, and the primary reconstruction / average
+* ``Half 1`` / ``Half 2`` — even/odd half-micrographs or half-tomograms, when ``Generate half-micrographs`` or ``Generate half-tomograms`` was enabled (and the files exist)
+* ``Denoised`` — denoised micrograph or tomogram (denoising and some picking / train-eval blocks)
+* ``Segmentation`` — segmented volumes when that product is available
+* ``Amyloid`` — amyloid preview imagery on some SPA preprocess / pick paths
+* A log tab for per-datum processing output
+
+These nested tabs appear only when the corresponding product is present; download badges on each tab fetch the matching ``.mrc`` / ``.rec`` file.
+
+.. note::
+
+  ``Half 1`` / ``Half 2`` are **not** Relion gold-standard half-maps.
+  They are even/odd frame (SPA) or half-tilt / half-frame (tomo) products used for denoising and inspection.
+
+Use :fa:`play` **Run** / :fa:`stop` **Stop** (which becomes **Stopping…**) on the block status bar for the current block. Cluster logs are opened from the **Jobs** tab of the **Jobs/Run** panel (and dock at the bottom; you can maximize them).
 
 .. tip::
-  - Blocks can be moved around and organized within the canvas
-  - Multiple blocks can be selected and moved as a set
+
+  - In Graph view, **left-drag** on empty canvas pans; **right-drag** draws a selection box around blocks (blocks fully inside the box are selected). Click a block title to toggle its selection
+  - Drag a selected block to move the whole selection together
+  - Use the **Selection** menu for **Select All**, **Deselect All**, and bulk actions on the current selection
+  - A zoom **minimap** helps navigate large graphs
+  - You can create any compatible block type from the Block page; new blocks are not opened automatically
+
+
+Sessions
+--------
+
+Streaming data collection lives under **Sessions** (from **Projects**, click :bdg-primary:`Go to Sessions`).
+A session page has three tabs: **View**, **Parameters**, and **Data I/O**, plus a **Daemons** side panel for file transfer and on-the-fly processing.
+See the :doc:`single-particle<../tutorials/stream_spr>` and :doc:`tomography<../tutorials/stream_tomo>` session tutorials.
+
 
 Block connectivity
 ------------------
 
-Each block in ``nextPYP`` has inputs and outputs of specific types. Two blocks can be connected only if their input/outputs types are compatible. The program does not allow for incompatible block connections.
+Each block has typed inputs and outputs. ``nextPYP`` only allows connections when types are compatible
+(for example ``Movies`` → pre-processing, or Relion refinement particles → ``M-core refinement`` where allowed).
+Incompatible links are rejected in the UI.
+
+Common socket names include ``Movies``, ``Tilt-series``, ``Micrographs``, ``Tomograms``, ``Particles``, ``Frames``, ``Particle classes``, and specialty sockets such as ``DRGN model``, ``MiLoPYP particles``, or ``Segmentation (open)``.
+
 
 Types
 -----
 
-Single-particle projects and tomography projects have similar block types. A list of block types and corresponding inputs and outputs is given below:
+Single-particle and tomography projects share the same interaction model but offer different block catalogs.
+Names below match the labels shown in the app (use these exact strings in other docs).
 
 .. md-tab-set::
 
@@ -43,286 +114,258 @@ Single-particle projects and tomography projects have similar block types. A lis
 
     .. nextpyp:: :fa:`layer-group` Import
 
-      **Description**: Import movie frames or micrographs in MRC, DM4, TIF, or EER format.
-      
-      **Input**: None
-      
-      **Output**: ``Movies``
+      **Description**: Use :bdg-primary:`Import Data` (**Single Particle** tab): :bdg-primary:`Raw Data`, :bdg-primary:`From nextPYP`, or :bdg-primary:`From Relion` (plus collapsed **Legacy import options**). See :doc:`import_export`.
+
+      Common blocks: :bdg-secondary:`Single Particle (from Raw Data)`, :bdg-secondary:`Single Particle (from nextPYP)`, :bdg-secondary:`Single Particle (from Star)`, and legacy :bdg-secondary:`Single Particle (from Project)` / :bdg-secondary:`Single Particle (from Session)`.
+
+      **Output**: ``Movies`` (or related particle/micrograph sockets depending on the import path)
 
     .. nextpyp:: :fa:`chart-bar` Pre-processing
-  
-      **Description**: Movie frame alignment, CTF estimation, and particle picking.
-      
+
+      **Description**: Movie frame alignment and CTF estimation without bundling picking into the same block.
+
+      Block: :bdg-secondary:`Pre-processing` (prefer this over :bdg-secondary:`Pre-processing (legacy)`, which still combines older workflows).
+
       **Input**: ``Movies``
-      
+
+      **Output**: ``Micrographs`` / intermediate products for downstream picking and filtering blocks
+
+    .. nextpyp:: :fa:`hand-sparkles` Denoising
+
+      **Description**: Micrograph denoising (including Topaz train/eval flows).
+
+      Blocks: :bdg-secondary:`Denoising`, :bdg-secondary:`Denoising (train)`, :bdg-secondary:`Denoising (eval)`.
+
+      **Input** / **Output**: micrograph-oriented sockets (see the block form)
+
+    .. nextpyp:: :fa:`draw-polygon` Segmentation / :fa:`gem` prismPYP
+
+      **Description**: Micrograph segmentation and self-supervised micrograph evaluation (:doc:`prismPYP<prismpyp>`).
+
+      Blocks: :bdg-secondary:`Segmentation`, :bdg-secondary:`prismPYP`.
+
+    .. nextpyp:: :fa:`crosshairs` Particle picking
+
+      **Description**: Size-based, template, neural-network, amyloid/filament, and related picking methods as dedicated blocks.
+
+      Blocks: :bdg-secondary:`Particle Picking`, :bdg-secondary:`Particle picking (train)`, :bdg-secondary:`Particle picking (eval)`.
+
       **Output**: ``Particles``
 
-    .. nextpyp:: :fa:`dot-circle` Particle refinement
+    .. nextpyp:: :fa:`dot-circle` Particle refinement / classification
 
-      **Description**: Particle alignment, classification and per-particle CTF refinement.
-      
+      **Description**: Particle alignment, 2D classification, and related refinement.
+
+      Blocks: :bdg-secondary:`Particle refinement`, :bdg-secondary:`2D Classification`, :bdg-secondary:`Continuous Heterogeneity`.
+
       **Input**: ``Particles``
-      
+
       **Output**: ``Particles``
 
     .. nextpyp:: :fa:`filter` Particle filtering
 
-      **Description**: Removal of bad particles from downstream analysis.
-      
-      **Input**: ``Particles``
-      
-      **Output**: ``Particles``
+      **Description**: Remove bad particles before downstream analysis.
+
+      Block: :bdg-secondary:`Particle filtering`
+
+      **Input** / **Output**: ``Particles``
 
     .. nextpyp:: :fa:`film` Movie refinement
 
       **Description**: Per-particle movie frame alignment and dose weighting.
-      
+
+      Block: :bdg-secondary:`Movie refinement`
+
       **Input**: ``Particles`` or ``Frames``
-      
+
       **Output**: ``Frames``
 
-    .. nextpyp:: :fa:`crop` Create mask
+    .. nextpyp:: :fa:`crop` Masking / :fa:`star` Post-processing
 
-      **Description**: Creation of shape masks.
-      
-      **Input**: ``Particles`` or ``Frames``
-      
-      **Output**: ``None``
+      **Description**: Shape masks, sharpening, and FSC plots (single-particle projects).
 
-    .. nextpyp:: :fa:`star` Post-processing
-
-      **Description**: Masking, map sharpening, and Fourier Shell Correlation (FSC) plots.
-      
-      **Input**: ``Particles`` or ``Frames``
-      
-      **Output**: ``None``
+      Blocks: :bdg-secondary:`Masking`, :bdg-secondary:`Post-processing`
 
   .. md-tab-item:: Tomography
 
-    .. nextpyp::  :fa:`cubes` Data import
+    .. nextpyp:: :fa:`cubes` Import
 
-      **Decription**: Import raw tilt-series data (with or without frames) in MRC, DM4, TIF, or EER format.
-      
-      **Input**: None
-      
+      **Description**: Use :bdg-primary:`Import Data` (**Tomography** tab): :bdg-primary:`Raw Data`, :bdg-primary:`From nextPYP`, or :bdg-primary:`From Relion` (plus collapsed **Legacy import options**). See :doc:`import_export`.
+
+      Common blocks: :bdg-secondary:`Tomography (from Raw Data)`, :bdg-secondary:`Tomography (from nextPYP)`, :bdg-secondary:`Tomography (from Star)`, and legacy :bdg-secondary:`Tomography (from Project)` / :bdg-secondary:`Tomography (from legacy Project)` / :bdg-secondary:`Tomography (from Session)`.
+
       **Output**: ``Tilt-series``
-
-    .. nextpyp:: :fa:`chart-bar` Pre-processing (legacy)
-
-      **Description**: Frame and tilt-series alignment, tomogram reconstruction, CTF estimation, and particle picking.
-      
-      **Input**: ``Tilt-series``
-      
-      **Output**: ``Particles``
 
     .. nextpyp:: :fa:`chart-bar` Pre-processing
 
       **Description**: Frame and tilt-series alignment, tomogram reconstruction, and CTF estimation.
-      
+
+      Blocks: :bdg-secondary:`Pre-processing` (current), :bdg-secondary:`Pre-processing (legacy)` (combined older path including picking), :bdg-secondary:`Pre-processing (warp)` (Warp/M preprocessing).
+
       **Input**: ``Tilt-series``
-      
-      **Output**: ``Tomograms``
 
-    .. nextpyp:: :fa:`crosshairs` Denoising (train)
+      **Output**: ``Tomograms`` (legacy path may output ``Particles``)
 
-      **Description**: Train a neural network for tomogram denoising.
-      
-      **Input**: ``Tomograms``
-      
-      **Output**: ``Tomograms``
+    .. nextpyp:: :fa:`hand-sparkles` Denoising
 
-    .. nextpyp:: :fa:`crosshairs` Denoising (eval)
+      **Description**: Train and evaluate neural denoisers for tomograms (cryoCARE, Topaz, IsoNet/IsoNet2, Noise2Map wrappers as configured).
 
-      **Description**: Evaluate a neural network for tomogram denoising.
-      
-      **Input**: ``Tomograms``
-      
-      **Output**: ``Tomograms``
+      Blocks: :bdg-secondary:`Denoising (train)`, :bdg-secondary:`Denoising (eval)`
 
-    .. nextpyp:: :fa:`crosshairs` Segmentation (open surfaces)
+      **Input** / **Output**: ``Tomograms``
 
-      **Description**: 3D segmentation using pre-trained model.
-      
-      **Input**: ``Tomograms``
-      
-      **Output**: ``None``
+    .. nextpyp:: :fa:`draw-polygon` Segmentation
 
-    .. nextpyp:: :fa:`crosshairs` Particle-Picking
+      **Description**: Open- and closed-surface segmentation for downstream geometry-aware picking.
 
-      **Description**: Import, manual, size-based, virions, or template-search particle picking.
-      
-      **Input**: ``Tomograms``
-      
+      Blocks: :bdg-secondary:`Segmentation (membrain/tardis)`, :bdg-secondary:`Segmentation (closed surfaces)`
+
+    .. nextpyp:: :fa:`crosshairs` Particle picking
+
+      **Description**: Import, manual, size-based, virion, template, surface/filament, and Fulltilt picking.
+
+      Blocks: :bdg-secondary:`Particle picking`, :bdg-secondary:`Particle picking (surfaces, filaments)`, :bdg-secondary:`Particle picking (closed surfaces)`, :bdg-secondary:`Fulltilt (eval)`, plus :bdg-secondary:`Particle picking (train)` / :bdg-secondary:`Particle picking (eval)`.
+
+      **Input**: ``Tomograms`` (and related)
+
       **Output**: ``Particles``
 
-    .. nextpyp:: :fa:`search` MiLoPYP (train)
+    .. nextpyp:: :fa:`fingerprint` MiLoPYP
 
-      **Description**: Train neural network for pattern mining.
-      
-      **Input**: ``Tomograms``
-      
-      **Output**: ``MiLoPYP Model``
+      **Description**: Pattern mining train/eval (:doc:`MiLoPYP<milopyp>`).
 
-    .. nextpyp:: :fa:`search` MiLoPYP (eval)
+      Blocks: :bdg-secondary:`MiLoPYP (train)`, :bdg-secondary:`MiLoPYP (eval)`
 
-      **Description**: Evaluate neural network model for pattern mining.
-      
-      **Input**: ``MiLoPYP Model``
-      
-      **Output**: ``MiLoPYP Particles``
+    .. nextpyp:: :fa:`cube` Native refinement & classification
 
-    .. nextpyp:: :fa:`crosshairs` Particle-Picking (train)
+      **Description**: Ab-initio, reconstruction, reference-based and 3D refinement/classification, plus legacy particle refinement.
 
-      **Description**: Train neural network for particle picking.
-      
-      **Input**: ``Particles``, ``MiLoPYP Particles``
-      
-      **Output**: ``Particles Model``
+      Blocks: :bdg-secondary:`Ab-initio reconstruction`, :bdg-secondary:`Calculate reconstruction`, :bdg-secondary:`Reference-based refinement`, :bdg-secondary:`3D refinement`, :bdg-secondary:`3D classification`, :bdg-secondary:`Particle refinement (legacy)`, :bdg-secondary:`Particle filtering`, :bdg-secondary:`Sub-tomogram averaging`
 
-    .. nextpyp:: :fa:`crosshairs` Particle-Picking (eval)
+      **Input** / **Output**: ``Particles`` (typical)
 
-      **Description**: Evaluate neural network for particle picking.
-      
-      **Input**: ``Tomograms``
-      
-      **Output**: ``Particles``
+      .. tip::
 
-    .. nextpyp:: :fa:`dot-circle` Particle refinement
+        Native refinement blocks expose **CSP / CSP2** controls so you can select the constrained-refinement implementation and mode (particle, micrograph, frame, CTF, grid, and related options) without leaving ``nextPYP``.
 
-      **Description**: Constrained particle alignment and classification, region-based refinement, and per-particle CTF refinement
-      
-      **Input**: ``Particles``
-      
-      **Output**: ``Particles``
+    .. nextpyp:: :fa:`cube` Relion / :fa:`layer-group` M-core
 
-    .. nextpyp:: :fa:`filter` Particle filtering
+      **Description**: Relion ab-initio and 3D refinement, and Warp/M **M-core** refinement chained from compatible Relion outputs.
 
-      **Description**: Removal of bad particles from downstream analysis.
-      
-      **Input**: ``Particles``
-      
-      **Output**: ``Particles``
+      Blocks: :bdg-secondary:`Relion initial refinement`, :bdg-secondary:`Relion refinement`, :bdg-secondary:`M-core refinement`
 
-    .. nextpyp:: :fa:`crosshairs` tomoDRGN (train-vae)
+      See :doc:`relion` and :doc:`warp_mcore` for step-by-step guidance.
 
-      **Description**: Train tomoDRGN model to learn structural heterogeneity.
-      
-      **Input**: ``Tomograms``
-      
-      **Output**: ``DRGN Model``
+      .. note::
 
-    .. nextpyp:: :fa:`crosshairs` tomoDRGN (analyze)
+        ``M-core refinement`` consumes Relion refinement particles (not Relion initial refinement).
+        M-core cannot feed back into Relion refinement.
 
-      **Description**: Analyze structural heterogeneity from tomoDRGN model.
-      
-      **Input**: ``DRGN Model``
-      
-      **Output**: ``DRGN Particles``
+    .. nextpyp:: :fa:`dragon` tomoDRGN
 
-    .. nextpyp:: :fa:`crosshairs` tomoDRGN (analyze-volumes)
+      **Description**: Continuous heterogeneity (:doc:`tomoDRGN<tomodrgn>`).
 
-      **Description**: Volume space heterogeneity analysis from tomoDRGN model.
-      
-      **Input**: ``DRGN Model``
-      
-      **Output**: ``DRGN Particles``
-
-    .. nextpyp:: :fa:`crosshairs` tomoDRGN (filter-star)
-
-      **Description**: Select particle subsets from tomoDRGN clusters.
-      
-      **Input**: ``DRGN Particles``
-      
-      **Output**: ``Particles``
+      Blocks: :bdg-secondary:`tomoDRGN (train-vae)`, :bdg-secondary:`tomoDRGN (analyze)`, :bdg-secondary:`tomoDRGN (analyze volumes)`, :bdg-secondary:`tomoDRGN (filter-star)`
 
     .. nextpyp:: :fa:`film` Movie refinement
 
-      **Description**: Per-particle tilt movie refinement and reconstruction, data-driven dose-weighting.
-      
-      **Input**: ``Particles`` or ``Frames``
-      
-      **Output**: ``Frames``
+      **Description**: Per-particle tilt movie refinement and related clean-up.
 
-    .. nextpyp:: :fa:`crop` Create mask
-
-      **Description**: Creation of shape mask.
-      
-      **Input**: ``Particles`` or ``Frames``
-      
-      **Output**: ``None``
-
-    .. nextpyp:: :fa:`star` Post-processing
-
-      **Description**: Masking, map sharpening and Fourier Shell Correlation (FSC) plots.
-      
-      **Input**: ``Particles`` or ``Frames``
-      
-      **Output**: ``None``
+      Blocks: :bdg-secondary:`Movie refinement`, :bdg-secondary:`3D refinement (after movies)`, :bdg-secondary:`Particle cleaning`
 
 
 Operations
 ----------
 
-Users can access block-level operations using the menu icon :fa:`bars` located at the top-right corner of each block. The following operations are supported:
+Open block-level operations from the menu icon :fa:`ellipsis-v` on the block (top-right; title **Actions**). Typical Graph-view actions:
 
-* :fa:`tag` Rename block.
-* :fa:`copy` Create a new block with the same input connection and parameter settings as the current block
-* :fa:`edit` Open a dialog to Edit/Read block parameters. Click :bdg-primary:`Save`, :bdg-primary:`Reset` or :fa:`window-close` (to discard your changes)
-* :fa:`external-link-alt` Reveal the location of the latest set of logs in the **Jobs** panel
-* :fa:`location-arrow` Reveal location of files in the filesystem for the block
-* :fa:`recycle` Reset state to allow re-running the block
-* :fa:`eraser` Delete all files associated with the block
-* :fa:`trash` Delete block. This operation cannot be undone. If a block has connections downstream, all connected blocks will be deleted (user will be prompted to confirm this operation)
+* :fa:`i-cursor` **Rename**
+* :fa:`clone` **Copy** (same input connection and parameters)
+* :fa:`edit` **Edit** or :fa:`file-alt` **Read** parameters
+* :fa:`external-link-alt` **Navigate to latest logs** (opens the **Jobs** tab)
+* :fa:`location-arrow` **Show filesystem location** (and **Copy filesystem location**)
+* :fa:`recycle` **Make runnable** so the block can be re-run
+* :fa:`check-double` **Make up-to-date**
+* :fa:`eraser` **Delete files and data**
+* :fa:`trash` **Delete** the block (cannot be undone; downstream connected blocks may be removed after confirmation)
+
+Select blocks on the Graph (click titles, **right-drag** a box on empty canvas, or **Select All** in the **Selection** menu) and use that menu for :bdg-primary:`Export as workflow …` (see :doc:`workflows`).
+
 
 Status
 ------
 
-Blocks can be in one of four states (indicated by icons displayed on the top bar of each block):
+Blocks show status icons on their top bar:
 
-* Block is up-to-date (no graphical indication)
-* :fa:`star` Newly created (block was created and is ready to be executed)
-* :fa:`recycle` Modified (block parameters were modified and the block needs to be updated)
-* :fa:`cog fa-pulse` Running (the block is currently running)
+* Up-to-date (no extra icon)
+* :fa:`asterisk` Modified (parameters changed; needs a new run)
+* :fa:`clock` Waiting to run
+* :fa:`recycle` Out of date relative to upstream results (runnable again)
+* :fa:`dot-circle` Running
+* :fa:`spinner fa-pulse` Loading / unknown (transient)
+
 
 Parameters
 ----------
 
-Block parameters are specified using dialog forms. These are shown every time a new block is created or copied, or when clicking the icon :fa:`bars` and selecting the :fa:`edit` Edit option.
+On an open block's **Parameters** tab, edits autosave. The form footer provides:
+
+* :bdg-primary:`Reset` — restore parameter defaults
+* :bdg-primary:`Retrieve from last run` — reload the values used in the last successful run
+
+Use :fa:`play` **Run** on the block status bar to execute with the current parameters (or :fa:`stop` **Stop** / **Stopping…** while a run is active).
+
+Choosing a block type from **Import Data** or a socket menu creates the block immediately with defaults (you stay on the project Graph). Open **Parameters** to configure it — edits autosave — then use :fa:`play` **Run**.
+
+While a block is queued or running, the inline form is read-only.
 
 
 .. _jobs-panel:
 
-Jobs panel
-==========
+Jobs/Run panel
+==============
 
-The **Jobs** panel is used to monitor the status of all jobs launched by ``nextPYP``
+The project page has a right-side **Jobs/Run** panel with **Jobs** and **Run** tabs.
+The **Jobs** tab lists work launched from the current project and is where you follow run status.
+To run a single block, use :fa:`play` **Run** on the block status bar.
+Use the **Run** tab when you need to start several blocks at once — select or deselect blocks, then click :bdg-primary:`Start Run for N block(s)`.
+A **Running Jobs** summary across projects also appears on the **Projects** page.
 
-Jobs can be in one of four states:
+To read cluster output, click the :fa:`file-alt` / :bdg-primary:`Logs` control next to a job on the **Jobs** tab.
+Log windows open docked at the bottom, with phase tabs such as **Launch**, **Split**, and **Merge**.
+Maximize a docked log panel with :fa:`chevron-up` and restore it to the dock with :fa:`chevron-down`.
+Docked logs support adjustable font size and highlight the latest run.
+From a block, :fa:`external-link-alt` **Navigate to latest logs** also jumps to the matching entry on the **Jobs** tab.
 
-* :fa:`stopwatch` Scheduled
-* :fa:`cog fa-pulse` Running
-* :fa:`check-circle` Completed
-* :fa:`ban` Canceled
-* :fa:`exclamation-triangle` Failed
+Job status icons:
 
-Jobs are arranged hierarchically according to their dependencies, and the number of jobs in each state is continuously updated
+* :fa:`circle` Waiting / scheduled
+* :fa:`dot-circle` Running
+* :fa:`check-circle` Succeeded
+* :fa:`minus-circle` Canceled
+* :fa:`times-circle` Failed
 
-To facilitate navigation, jobs are grouped chronologically into ``Today``, ``This Week`` and ``Older``
+Above the job tree, a filter bar shows the same icons with live counts.
+Click a status badge to show only jobs in that state (you can select more than one); click :fa:`list` to clear the filter and show all.
+Filter choices persist between visits.
 
-The arrows :fa:`angle-right` and :fa:`angle-down` are used to expand or collapse groups of jobs
+Jobs are grouped chronologically (``Today``, ``This Week``, ``Older``).
+Use the disclosure chevrons :fa:`chevron-right` / :fa:`chevron-down` to expand or collapse groups.
+Folding state and related UI preferences persist between visits.
+The **Older** group can offer :bdg-primary:`Load older runs` when more history is available.
 
-Most jobs in ``nextPYP`` have three phases: *Launch*, *Split* and *Merge*. See :doc:`Compute resources<../reference/computing>` for more details.
+Most cluster jobs have *Launch*, *Split*, and *Merge* phases. See :doc:`Compute resources<../reference/computing>`.
 
 .. tip::
-    - A summary of currently running jobs from all projects can be found at the bottom of the **Dashboard** :fa:`tachometer-alt` page
-    - Running jobs can be cancelled by clicking on the icon :fa:`ban` in the **Jobs** panel
-    - Job logs can be accessed by clicking the icon :fa:`file` next to the job name in the **Jobs** panel
-    - Log windows can be docked/undocked by clicking the icon :fa:`thumbtack`
+
+    - Stop running work from the **Jobs** tab (**Stop** → **Stopping…**)
+    - Prefer the block status-bar :fa:`play` **Run** for a single block; use the **Run** tab for multi-block runs
+
 
 Navigation
 ==========
 
-Use the breadcrumb menu at the top of the page to quickly navigate to the **Dashboard** or the current **Project** page:
+Use the breadcrumb bar at the top of a page to return to **Projects** or the current project Graph/List/Gallery view:
 
 .. figure:: ../images/tutorial_tomo_pre_process_page.webp
-  :alt: Breadcrums
+  :alt: Breadcrumb navigation on a block page

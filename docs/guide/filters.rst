@@ -2,48 +2,76 @@
 Filter micrographs/tilt-series
 ==============================
 
-**Filters** allow users to select a subset of micrographs or tilt-series to be processed downstream.
+**Filters** select a subset of micrographs or tilt-series for downstream blocks.
+Create them in the **Table** view of a block that shows the Filters toolbar (typically :bdg-secondary:`Pre-processing`, and also many import, picking, denoising, and session views), then choose the saved filter name when you add the next block.
+
+.. note::
+
+  Some screenshots on this page may still show older Table chrome.
+  The text below matches the current application. Screenshots will be refreshed in a later pass.
+
 
 Creating filters
 ----------------
 
-- Click inside the :bdg-secondary:`Pre-processing` block and go to the **Table** view.
+- Open a block with a **Table** tab (for example :bdg-secondary:`Pre-processing`) and go to **Table**
 
-- Create a new filter by providing a name and clicking :bdg-primary:`Save`.
+- In the **Filters** toolbar, type a name in ``Filter name`` and click :bdg-primary:`Save` when you are ready to store a preset
 
-- Add new criteria to the filter using the :bdg-primary:`+Add` button.
+- Click :bdg-primary:`Add filter` to add a property-range criterion. In the editor card:
 
-- Select the desired parameter from the dropdown list and set the desired range using the sliders.
+  - Choose a ``Property`` (for example CTF Fit / CTF Score, Est. Resolution, Defocus, motion, Particles)
 
-- Use :bdg-primary:`Apply filters` to preview the results of the filter.
+  - Set the ``Range`` with the histogram slider, or type ``Min`` / ``Max``
 
-- You can also manually include or exclude individual micrographs or tilt-series using the **Exclude** column in the table. Shortcuts are provided to facilitate the labeling of large datasets, for example, type **x** to exclude and **c** to include an image and advance to the next or previous entry in the table.
+  - Collapse the card to a chip, or remove it with :fa:`times` / :fa:`trash`
 
-- Once you are satisfied with the results, click :bdg-primary:`Save` to store the filter settings.
+- Matching is **live**: the line ``Live: N of M match`` updates as you edit ranges or search. There is no separate Apply step. Use **Clear all** to remove every range chip
 
-Here is a screenshot showing the use of filters in the :bdg-secondary:`Pre-processing` block:
+- Narrow by ID with the search box in the micrograph / tilt-series ID column header (placeholder ``Search … ID…``)
+
+- Optionally mark rows as **Included** or **Excluded** using:
+
+  - The **Status** column checkbox / chip
+
+  - The **Detail** pane buttons :bdg-primary:`Include` / :bdg-primary:`Exclude` (with previous/next navigation)
+
+  - Keyboard shortcuts while the table has focus: **c** include, **x** exclude, **↑** / **↓** move rows
+
+  - The **Status** column menu (:fa:`ellipsis-v`): **Exclude all matching**, **Include all matching**, or **Invert selection** (acts on the currently matched rows)
+
+- Click :bdg-primary:`Save` again when the subset looks right. An **Unsaved changes** badge appears while the loaded preset differs from the editor
 
 .. figure:: ../images/guide_create_new_filter.webp
-    :alt: Create new filter
+    :alt: Create new filter in Table view
 
-.. admonition:: Tips
+.. tip::
 
-    - You can create multiple filters by providing a new name and clicking :bdg-primary:`Save`.
-    - Previously saved filters can be retrieved by clicking :bdg-primary:`Load` and selecting the name of the filter from a list.
-    - Once a filter is loaded, it can be edited, or deleted by clicking :bdg-primary:`Delete` (this operation cannot be undone).
+    - Create multiple filters by saving under different names
+    - :bdg-primary:`Load` opens **Load table filters** to retrieve a saved preset; :bdg-primary:`Delete` removes the loaded one (cannot be undone)
+    - On streaming **Sessions**, :bdg-primary:`Export` also appears and writes the loaded filter for downstream use (see the streaming tutorials)
+    - Use :bdg-primary:`Columns` to show or hide table columns (including **Status** and, for some tomography tables, **Excluded Views**)
+    - Page size is controlled with **Show** ``N / page`` (10 / 20 / 50 / 100). Column visibility, detail width, and page size persist in the browser
+    - Include/exclude state is shared with **Gallery** and the live micrograph / tilt-series views so you can triage from any of those tabs. Those views also have **Included** / **Excluded** visibility toggles
+
 
 Applying filters
 ----------------
 
-- Filters are applied to blocks downstream of the :bdg-secondary:`Pre-processing` block
+- Add a block downstream of the block where you saved the filter
 
-- Create a new block downstream from the :bdg-secondary:`Pre-processing` block. Select the name of the desired filter from the **Filter micrographs** or **Filter tilt-series** dropdown menu, and click :bdg-primary:`Save`. When you execute the new block, only the micrographs (or tilt-series) selected by the filter will be processed.
+- Choose the filter in the block form. The dropdown label depends on modality and block:
+
+  - Single-particle: ``Filter micrographs (Table)`` (and, when prismPYP filters exist upstream, ``Filter micrographs (prismPYP)`` — see :doc:`prismpyp`)
+
+  - Tomography: ``Filter tomograms`` or ``Filter tilt-series``, depending on the block
+
+- After the downstream block is created, choose the filter on **Parameters**, then click :fa:`play` **Run** — only the filtered subset is processed
 
 .. figure:: ../images/guide_select_new_filter.webp
-    :alt: Select filter
+    :alt: Select filter on a downstream block
 
-.. admonition:: Tips
+.. tip::
 
-    - Filters are only applied when first running blocks downstream of the :bdg-secondary:`Pre-processing` block. If a filter is updated or a different filter is selected, the option to ``Delete files and data`` must be selected before re-running the block (or a new block downstream of the :bdg-secondary:`Pre-processing` should be created).
-
-    - You can experiment using different subsets of micrographs or tilt-series by creating multiple :bdg-secondary:`Particle refinement` blocks and selecting a different filter for each block.
+    - Filters apply when a downstream block first runs. After changing a filter, either enable ``Delete files and data`` before re-running or create a new downstream block
+    - Compare subsets by creating parallel refinement (or picking) blocks with different filters

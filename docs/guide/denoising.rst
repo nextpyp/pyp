@@ -1,47 +1,75 @@
-==================
+=========
+Denoising
+=========
+
+``nextPYP`` wraps neural denoisers for **tomograms** and **micrographs**.
+Train and eval are separate blocks so you can reuse models and keep graphs explicit.
+
+
 Tomogram denoising
 ==================
 
-``nextPYP`` provides wrappers for several tomogram denoising methods based on neural networks, including `cryoCARE <https://github.com/juglab/cryoCARE_pip>`_, `Topaz-Denoise <https://github.com/tbepler/topaz>`_ and `IsoNet <https://github.com/IsoNet-cryoET/IsoNet>`_
+Supported methods include `cryoCARE <https://github.com/juglab/cryoCARE_pip>`_,
+`Topaz-Denoise <https://github.com/tbepler/topaz>`_,
+`IsoNet <https://github.com/IsoNet-cryoET/IsoNet>`_ / `IsoNet2 <https://github.com/IsoNet-cryoET/IsoNet2>`_,
+and Warp `Noise2Map <https://warpem.github.io/warp/reference/noise2map/noise2map/>`_ where those options appear on the form.
 
-Denoising is done in two phases using the :bdg-secondary:`Denosing (training)` and :bdg-secondary:`Denosing (eval)` blocks. If a pre-trained model is available, the training phase can be skipped. Training is only supported for cryoCARE and IsoNet models (Topaz-denoise uses pre-trained models)
+Use :bdg-secondary:`Denoising (train)` then :bdg-secondary:`Denoising (eval)`.
+Skip training when you already have a compatible pre-trained model.
+Training applies to cryoCARE and IsoNet/IsoNet2; Topaz-Denoise typically uses pre-trained models.
+
 
 Training
 ~~~~~~~~
 
-* Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Denoising (train)`
+* Click ``Tomograms`` on :bdg-secondary:`Pre-processing` and choose :bdg-primary:`Denoising (train)`
 
-* Select the desired denoising method and corresponding parameters for training
+* Pick the method and training parameters
 
-* (optional) To train models on a subset of tomograms, create a :doc:`Filter<filters>` in the :bdg-secondary:`Pre-processing` block and select its name from the `Filter tomograms` dropdown menu
+* Optionally limit training tomograms with a :doc:`Filter<filters>` via ``Filter tomograms``
 
-* Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+* Click :fa:`play` **Run**
 
-* Navigate to the :bdg-secondary:`Denoising (training)` block to inspect the results of training
+* Open :bdg-secondary:`Denoising (train)` to monitor training
 
-.. note::
-
-    This step can be skipped if a pre-trained model is available
 
 Evaluation
 ~~~~~~~~~~
 
-* Click on ``Denoising model`` (output of the :bdg-secondary:`Denoising (traiing)` block) and select :bdg-primary:`Denoising (eval)`
+* Click ``Denoising model`` on :bdg-secondary:`Denoising (train)` and choose :bdg-primary:`Denoising (eval)`
+  (or attach eval with a pre-trained Topaz model)
 
-* Select the desired algorithm and corresponding trained model from the block upstream (cryoCARE and IsoNet) or list of pre-trained models (Topaz)
+* Select the algorithm and model
 
-* Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+* Click :fa:`play` **Run**
 
-* Navigate to the :bdg-secondary:`Denoising (eval)` block to inspect the denoised tomograms
+* Open :bdg-secondary:`Denoising (eval)` → **View** → **Tomograms**, then use the ``Denoised`` nested tab (download badge included).
+  If you enabled ``Generate half-tomograms`` upstream, the ``Half 1`` / ``Half 2`` tabs show the even/odd half-tomograms used for training-style methods such as cryoCARE
+
+.. tip::
+
+    * Train on a subset; evaluate on the full set
+    * cryoCARE and IsoNet/IsoNet2 need a GPU; Topaz can run on CPU (default) or GPU
+    * Denoised tomograms feed picking, segmentation, and related blocks
+    * Downstream refinements still use the raw movie/tilt data for alignment even if you picked on denoised volumes
 
 
-.. admonition:: Notes
+Micrograph denoising (single-particle)
+======================================
 
-    * Evaluation is typically done on the entire set of tomograms, while training is done using a subset of tomograms
-    * cryoCARE and IsoNet need a GPU to run. Topaz can run on the CPU (default) or a GPU
+Single-particle projects can denoise micrographs with Topaz using:
 
-Denoised tomograms can be used as input for all downstream operations available in ``nextPYP`` (e.g., particle picking, segmentation, etc.)
+* :bdg-secondary:`Denoising` — convenience path when a single block is enough
+* :bdg-secondary:`Denoising (train)` / :bdg-secondary:`Denoising (eval)` — explicit train → eval graph
 
-.. admonition:: Note
+#. Click ``Micrographs`` on :bdg-secondary:`Pre-processing` and choose the appropriate denoising block
 
-    All downstream particle refinement operations will still use the raw data (regardless of whether denoising was used for particle picking or not)
+#. Set Topaz options (multi-GPU / newer architectures when available on your install)
+
+#. Click :fa:`play` **Run**
+
+#. Open the block **View** → **Micrographs**. Switch between the datum-id tab (original) and ``Denoised``;
+   enable ``Generate half-micrographs`` on :bdg-secondary:`Pre-processing` if you also want ``Half 1`` / ``Half 2``.
+   Each tab has its own download badge
+
+Denoised micrographs can feed :bdg-secondary:`Particle Picking` and related SPA blocks.

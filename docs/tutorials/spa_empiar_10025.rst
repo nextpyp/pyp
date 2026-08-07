@@ -10,6 +10,8 @@ This tutorial shows how to convert raw movies from `EMPIAR-10025 (T20S proteasom
 
   * Pre-calculated results are available in `the demo instance of nextPYP <https://demo.nextpyp.app/#/project/ab690@duke.edu/EMPIAR-10025-RtQMJrzN90C81PHx>`_.
 
+  * Some screenshots may still show older chrome (for example the former Dashboard label); the steps below match the current UI.
+
 We first use the command line to download and decompress a tbz file containing a subset of 20 movies, the gain reference, and an initial model:
 
 .. code-block:: bash
@@ -27,22 +29,23 @@ Step 1: Create a new project
 .. nextpyp:: Data processing runs are organized into projects. We will create a new project for this tutorial
   :collapsible: open
 
-  * The first time you login into ``nextPYP``, you should see an empty **Dashboard**: 
+  * The first time you log into ``nextPYP``, you should see an empty **Projects** page: 
 
     .. figure:: ../images/dashboard_empty.webp
-      :alt: Create new project
+      :alt: Empty Projects page
 
-  * Click on :bdg-primary:`Create new project`, give the project a name, and select :bdg-primary:`Create`
+  * Click on :bdg-primary:`Create new project`, give the project a name, and select :bdg-primary:`Create`.
+    Optionally enable ``Choose folder location (advanced)`` to set the ``Folder`` where project files are stored (otherwise ``nextPYP`` chooses a default location)
 
     .. figure:: ../images/tutorial_spa_new.webp
       :alt: Create new project
 
-  * Select the new project from the **Dashboard** and click :bdg-primary:`Open`
+  * Double-click the new project on the **Projects** page to open it, or use :fa:`ellipsis-v` → :fa:`eye` **Open**
 
     .. figure:: ../images/tutorial_spa_open.webp
       :alt: Select new project
 
-  * The newly created project will be empty and a **Jobs** panel will appear on the right
+  * The newly created project will be empty and a **Jobs/Run** panel will appear on the right
 
     .. figure:: ../images/tutorial_spa_empty.webp
       :alt: Empty project
@@ -53,27 +56,27 @@ Step 2: Import raw movies
 .. nextpyp:: Import the raw movies downloaded above (:fa:`stopwatch` <1 min)
   :collapsible: open
 
-  * Click :bdg-primary:`Import Data` and select :bdg-primary:`Single Particle (from Raw Data)`
+  * Click :bdg-primary:`Import Data`, open the **Single Particle** tab, and choose :bdg-primary:`Raw Data`. The new block appears on the project page
 
     .. figure:: ../images/tutorial_spa_import_dialog.webp
       :alt: Import dialog
 
-  * A form to enter parameters will appear:
+  * Open the **Parameters** tab (double-click the block on the project page, or use Actions :fa:`ellipsis-v` → :fa:`edit` **Edit**). Go to the **Sources** tab:
 
     .. figure:: ../images/tutorial_spa_import_data.webp
       :alt: File browser
 
-  * Go to the **Raw data** tab:
-
     .. md-tab-set::
 
-      .. md-tab-item:: Raw data
+      .. md-tab-item:: Sources
 
-        - Set the ``Location`` of the raw data clicking on the icon :fa:`search` and browsing to the directory where the you downloaded the raw data
+        - Click :bdg-primary:`Add path` and browse to the directory where you downloaded the raw data
 
         - Type ``14*.tif`` in the filter box (lower right) and click on the icon :fa:`filter` to verify your selection. 20 matches should be displayed
 
-        - Click :bdg-primary:`Choose File Pattern`
+        - Click :bdg-primary:`Choose File Pattern` to add the path
+
+        - Set ``Gain reference`` on the path to ``Gain.mrc``
 
         - Click on the **Gain reference** tab
 
@@ -81,8 +84,6 @@ Step 2: Import raw movies
           :alt: File browser
 
       .. md-tab-item:: Gain reference
-
-        - Set the ``Location`` of the gain reference by clicking the icon :fa:`search` and navigating to the directory where you downloaded the data for the tutorial. Select the file ``Gain.mrc`` and click :bdg-primary:`Choose File`
 
         - Check ``Flip vertically``
 
@@ -100,46 +101,28 @@ Step 2: Import raw movies
         .. figure:: ../images/tutorial_spa_import_scope.webp
           :alt: Project dashboard
 
-  * Click :bdg-primary:`Save` and the new block will appear on the project page
+  * Click :fa:`play` **Run**
 
-    .. figure:: ../images/tutorial_spa_import_modified.webp
-      :alt: Project dashboard
-
-  * The block is in the modified state (indicated by the :fa:`asterisk` sign, top bar) and is ready to be executed
-
-  * Clicking the button :bdg-primary:`Run` will show another dialog where you can select which blocks to run. Since there is only block available, simply click on :bdg-primary:`Start Run for 1 block`. This will launch a process that reads the first movie, applies the gain reference and displays a thumbnail inside the :bdg-secondary:`Single Particle (from Raw Data)` block
+  * After the run finishes, the **View** tab is populated and a thumbnail is displayed inside the block on the project page. Later runs update the **View** tab and block thumbnail the same way
 
     .. figure:: ../images/tutorial_spa_import_done.webp
       :alt: Gain thumbnail
 
-    .. tip::
-
-        Click inside the :bdg-secondary:`Single Particle (from Raw Data)` block to see a larger version of the image
-
 Step 3: Pre-processing
 ----------------------
 
-.. nextpyp:: Movie frame alignment, CTF estimation and particle picking (:fa:`stopwatch` 2 min)
+.. nextpyp:: Movie frame alignment and CTF estimation (:fa:`stopwatch` ~1–2 min)
   :collapsible: open
 
-  * Click on ``Movies`` (output of :bdg-secondary:`Single Particle (from Raw Data)` block) and select :bdg-primary:`Pre-processing`
+  * Click on ``Movies`` (output of the :bdg-secondary:`Single Particle (from Raw Data)` block) and select :bdg-primary:`Pre-processing`. The new block appears on the project page
+    (choose the current pre-processing block, not :bdg-secondary:`Pre-processing (legacy)`, unless you intentionally want picking combined into the same block)
+
+  * Open the **Parameters** tab. Go to the :fa:`cogs` **Resources** tab:
 
     .. figure:: ../images/tutorial_spa_pre_process_dialog.webp
-      :alt: File browser
-
-  * Go to the **Particle detection** tab:
+      :alt: Pre-processing parameters
 
     .. md-tab-set::
-
-      .. md-tab-item:: Particle detection
-
-        * Set ``Particle radius (A)`` to 65
-
-        * Set ``Detection method`` to all
-
-        * Set ``Min distance (pixels)`` to 10
-
-        * Click on the **Resources** tab
 
       .. md-tab-item:: Resources
 
@@ -147,12 +130,12 @@ Step 3: Pre-processing
 
         * Set other runtime parameters as needed (see :doc:`Computing resources<../reference/computing>`)
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. You can monitor the status of the run using the **Jobs** panel
+  * Click :fa:`play` **Run**. Monitor progress on the **Jobs** tab. On that tab, open cluster logs with the :fa:`file-alt` control next to a job (tabs such as **Launch**, **Split**, and **Merge**); logs dock at the bottom — maximize with :fa:`chevron-up` and restore with :fa:`chevron-down`
 
     .. figure:: ../images/tutorial_spa_pre_process_modified.webp
-      :alt: File browser
+      :alt: Pre-processing block on the project Graph
 
-  * Click inside the :bdg-secondary:`Pre-processing` block to inspect the results (you don't need to wait until processing is done to do this). Results will be grouped into tabs:
+  * Open the :bdg-secondary:`Pre-processing` block to inspect results (you do not need to wait for the run to finish). Tabs typically include:
 
     .. md-tab-set::
 
@@ -173,27 +156,61 @@ Step 3: Pre-processing
 
       .. md-tab-item:: Micrographs
 
-        Data processing details (particle picking, drift trajectory, CTF profile, power spectrum)
+        Drift trajectories, CTF profiles, and power spectra for each micrograph.
+        Nested tabs under a micrograph include the datum-id view and, when present, ``Amyloid``, ``Half 1``, ``Half 2``, and ``Denoised``.
 
         .. figure:: ../images/tutorial_spa_pre_process_micrographs.webp
           :alt: Micrograph view
 
     .. tip::
 
-      While on the **Micrographs** tab, use the navigation bar at the top of the page to look at the results for other micrographs
+      On the **Micrographs** tab, use the navigation bar to move between micrographs.
+      Enable ``Generate half-micrographs`` on **Parameters** if you want the ``Half 1`` / ``Half 2`` nested tabs (even/odd half-micrographs, not Relion half-maps).
+      See :doc:`../guide/picking2d` for picking details used in the next step.
 
-Step 4: Reference-based refinement
+  .. tip::
+
+    You can also click :bdg-primary:`Import Workflow` and choose the Single-particle tutorial workflow to create a full block graph at once.
+    Depending on your install, that workflow may still use :bdg-secondary:`Pre-processing (legacy)` with picking inside one block.
+
+Step 4: Particle picking
+------------------------
+
+.. nextpyp:: Size-based particle detection on aligned micrographs (:fa:`stopwatch` ~1 min)
+  :collapsible: open
+
+  * Click on ``Micrographs`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle Picking`. The new block appears on the project page
+
+  * Open the **Parameters** tab. Go to the **Particle detection** tab:
+
+    .. md-tab-set::
+
+      .. md-tab-item:: Particle detection
+
+        * Set ``Particle radius (A)`` to 65
+
+        * Set ``Detection method`` / ``Method`` to ``all``
+
+        * Set ``Min distance (pixels)`` to 10
+
+        * Set :fa:`cogs` **Resources** (for example ``Split, Threads`` to 7) if the form exposes them
+
+  * Click :fa:`play` **Run**
+
+  * Open :bdg-secondary:`Particle Picking` and check picks on the **Micrographs** tab
+
+Step 5: Reference-based refinement
 ----------------------------------
 
 .. nextpyp:: Reference-based particle alignment (:fa:`stopwatch` 3 min)
   :collapsible: open
 
-  * Click on ``Particles`` (output of :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle refinement`
+  * Click on ``Particles`` (output of the :bdg-secondary:`Particle Picking` block) and select :bdg-primary:`Particle refinement`. The new block appears on the project page
+
+  * Open the **Parameters** tab. Go to the **Sample** tab:
 
     .. figure:: ../images/tutorial_spa_coarse_dialog.webp
       :alt: File browser
-
-  * Go to the **Sample** tab:
 
     .. md-tab-set::
       .. md-tab-item:: Sample
@@ -246,32 +263,30 @@ Step 4: Reference-based refinement
         .. figure:: ../images/tutorial_spa_coarse_reconstruction.webp
           :alt: File browser
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
-
-    The new block will appear on the **Dashboard** and a thumbnail will be displayed inside after the run is finished
+  * Click :fa:`play` **Run**
 
     .. figure:: ../images/tutorial_spa_coarse_modified.webp
       :alt: File browser
 
     This process executes four rounds of global orientation search (iterations 2-5). The fraction of good particles at each iteration will be determined automatically (``Fraction of particles`` = 0) and used for reconstruction
 
-  * Click inside the :bdg-secondary:`Pre-processing` block to inspect the results:
+  * Open the **View** tab of the :bdg-secondary:`Particle refinement` block to inspect the results:
 
     .. figure:: ../images/tutorial_spa_coarse_iter5.webp
       :alt: Iteration 5
 
-Step 5: Filter bad particles
+Step 6: Filter bad particles
 ----------------------------
 
 .. nextpyp:: Identify particles with low alignment scores (:fa:`stopwatch` 1 min)
   :collapsible: open
 
-  * Click on ``Particles`` (output of :bdg-secondary:`Particle refinement` block) and select :bdg-primary:`Particle filtering`
+  * Click on ``Particles`` (output of :bdg-secondary:`Particle refinement` block) and select :bdg-primary:`Particle filtering`. The new block appears on the project page
+
+  * Open the **Parameters** tab. Go to the **Particle filtering** tab:
 
     .. figure:: ../images/tutorial_spa_fine_dialog.webp
       :alt: File browser
-
-  * Go to the **Particle filtering** tab:
 
     .. md-tab-set::
       .. md-tab-item:: Particle filtering
@@ -292,25 +307,25 @@ Step 5: Filter bad particles
 
         - Select the ``Initial model`` by clicking on the icon :fa:`search` and selecting the file `sp-coarse-refinement-*_r01_05.mrc`
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to execute particle cleaning and produce a reconstruction with only the clean particles
+  * Click :fa:`play` **Run** to execute particle cleaning and produce a reconstruction with only the clean particles
 
-  * Click inside the :bdg-secondary:`Particle filtering` block to look at the reconstruction after cleaning:
+  * Open the **View** tab of the :bdg-secondary:`Particle filtering` block to look at the reconstruction after cleaning:
 
     .. figure:: ../images/tutorial_spa_cleaning_iter2.webp
       :alt: Iteration 2
 
-Step 6: Particle refinement
+Step 7: Particle refinement
 ---------------------------
 
 .. nextpyp:: Reconstruction and additional refinement using 2x binned particles (:fa:`stopwatch` 9 min)
   :collapsible: open
 
-  * Click on ``Particles`` (output of :bdg-secondary:`Particle filtering` block) and select :bdg-primary:`Particle refinement`
+  * Click on ``Particles`` (output of :bdg-secondary:`Particle filtering` block) and select :bdg-primary:`Particle refinement`. The new block appears on the project page
+
+  * Open the **Parameters** tab. Go to the **Particle Extraction** tab:
 
     .. figure:: ../images/tutorial_spa_fine_dialog.webp
       :alt: File browser
-
-  * Go to the **Particle Extraction** tab:
 
     .. md-tab-set::
 
@@ -336,9 +351,9 @@ Step 6: Particle refinement
 
         - Set ``Search mode`` to local
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to launch the job
+  * Click :fa:`play` **Run** to launch the job
 
-  * Click inside the :bdg-secondary:`Particle refinement` block to inspect the results:
+  * Open the **View** tab of the :bdg-secondary:`Particle refinement` block to inspect the results:
 
     .. figure:: ../images/tutorial_spa_fine_iter2.webp
       :alt: Iteration 2
@@ -347,15 +362,15 @@ Step 6: Particle refinement
 
       Use the navigation bar at the top left of the page to look at the results for different iterations
 
-Step 7: Create shape mask
+Step 8: Create shape mask
 -------------------------
 
 .. nextpyp:: Use most recent reconstruction to build a shape mask (:fa:`stopwatch` <1 min)
   :collapsible: open
 
-  * Click on ``Particles`` (output of :bdg-secondary:`Particle refinement` block) and select :bdg-primary:`Masking`
+  * Click on ``Particles`` (output of :bdg-secondary:`Particle refinement` block) and select :bdg-primary:`Masking`. The new block appears on the project page
 
-  * Enter parameter values for the **Masking** tab:
+  * Open the **Parameters** tab. Enter parameter values for the **Masking** tab:
 
     .. md-tab-set::
 
@@ -365,21 +380,19 @@ Step 7: Create shape mask
 
         - Set ``Threshold for binarization`` to 0.3
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to launch the job
+  * Click :fa:`play` **Run** to launch the job
 
-  * Click on the icon :fa:`bars` of the :bdg-secondary:`Masking` block, select the :bdg-secondary:`Show Filesystem Location` option, and :bdg-primary:`Copy` the location of the block in the filesystem (we will use this in the next step))
+  * On the :bdg-secondary:`Masking` block, open :fa:`ellipsis-v`, choose :fa:`location-arrow` Show filesystem location (or the copy-path action), and copy the path for the next step
 
-  * Click inside the :bdg-secondary:`Masking` block to inspect the results of masking
+  * Open the **View** tab of the :bdg-secondary:`Masking` block to inspect the results of masking
 
-Step 8: Local refinement
+Step 9: Local refinement
 ------------------------
 
 .. nextpyp:: Additional refinement iterations using 2x binned data (:fa:`stopwatch` 2 min)
   :collapsible: open
 
-  * Go one block upstream to the :bdg-secondary:`Particle refinement` block, click on the icon :fa:`bars` and select the :fa:`edit` Edit option from the menu 
-
-  * Go to the **Refinement** tab:
+  * Go one block upstream to the :bdg-secondary:`Particle refinement` block and open the **Parameters** tab (double-click). Go to the **Refinement** tab:
 
     .. md-tab-set::
 
@@ -389,22 +402,20 @@ Step 8: Local refinement
 
         - Select the ``Shape mask`` by clicking on the icon :fa:`search`, navigating to the path of the :bdg-secondary:`Masking` block copied above, and selecting the file `frealign/maps/mask.mrc`
 
-  * Click :bdg-primary:`Save`, then :bdg-primary:`Run`. We now need to uncheck the box for the :bdg-secondary:`Masking` block (since we don't want to re-run this block), then click :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
-  * Click inside the :bdg-secondary:`Particle refinement` block to inspect the results:
+  * Open the **View** tab of the :bdg-secondary:`Particle refinement` block to inspect the results:
 
     .. figure:: ../images/tutorial_spa_fine_iter7.webp
       :alt: Iteration 7
 
-Step 9: Particle-based CTF refinement
+Step 10: Particle-based CTF refinement
 -------------------------------------
 
 .. nextpyp:: Per-particle CTF refinement using most recent reconstruction (:fa:`stopwatch` 9 min)
   :collapsible: open
 
-  * Click on the menu icon :fa:`bars` from the :bdg-secondary:`Particle refinement` block and choose the :fa:`edit` Edit option.
-
-  * Go to the **Refinement** tab:
+  * Open the **Parameters** tab of the :bdg-secondary:`Particle refinement` block (double-click). Go to the **Refinement** tab:
 
   .. md-tab-set::
 
@@ -420,20 +431,19 @@ Step 9: Particle-based CTF refinement
 
       - Check ``Refine CTF per-particle``
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
-  * Click inside the :bdg-secondary:`Particle refinement` block to inspect the results
+  * Open the **View** tab of the :bdg-secondary:`Particle refinement` block to inspect the results
 
-
-Step 10: Movie frame refinement
+Step 11: Movie frame refinement
 -------------------------------
 
 .. nextpyp:: Particle-based movie-frame alignment and data-driven exposure weighting (:fa:`stopwatch` 8 min)
   :collapsible: open
 
-  * Click ``Particles`` (output of :bdg-secondary:`Particle refinement` block) and select :bdg-primary:`Movie refinement`
+  * Click ``Particles`` (output of :bdg-secondary:`Particle refinement` block) and select :bdg-primary:`Movie refinement`. The new block appears on the project page
 
-  * Go to the **Refinement** tab:
+  * Open the **Parameters** tab. Go to the **Refinement** tab:
 
     .. md-tab-set::
 
@@ -467,22 +477,20 @@ Step 10: Movie frame refinement
 
         - Check ``Apply dose weighting``
 
-  * Click :bdg-primary:`Save`, then :bdg-primary:`Run` to launch Movie refinement. Uncheck the box for the :bdg-secondary:`Masking` block and click :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run** to launch Movie refinement
 
-  * Click inside the :bdg-secondary:`Movie refinement` block to inspect the results:
+  * Open the **View** tab of the :bdg-secondary:`Movie refinement` block to inspect the results:
 
     .. figure:: ../images/tutorial_spa_movie_iter3.webp
       :alt: Iteration 3
 
-Step 11: Refinement after movie frame refinement
+Step 12: Refinement after movie frame refinement
 ------------------------------------------------
 
 .. nextpyp:: Additional refinement using new frame alignment parameters (:fa:`stopwatch` 8 min)
   :collapsible: open
 
-  * Click on the menu icon :fa:`bars` from the :bdg-secondary:`Movie refinement` block and choose the :fa:`edit` Edit option.
-
-  * Go to the **Refinement** tab:
+  * Open the **Parameters** tab of the :bdg-secondary:`Movie refinement` block (double-click). Go to the **Refinement** tab:
 
     .. md-tab-set::
 
@@ -498,22 +506,22 @@ Step 11: Refinement after movie frame refinement
 
         - Uncheck ``Movie frame refinement``
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
-  * Click inside the :bdg-secondary:`Movie refinement` block to inspect the results:
+  * Open the **View** tab of the :bdg-secondary:`Movie refinement` block to inspect the results:
 
     .. figure:: ../images/tutorial_spa_final_map.webp
       :alt: Final map
 
-Step 12: Map sharpening
+Step 13: Map sharpening
 -----------------------
 
-.. nextpyp:: Apply B-bactor weighting in frequency space (:fa:`stopwatch` <1 min)
+.. nextpyp:: Apply B-factor weighting in frequency space (:fa:`stopwatch` <1 min)
   :collapsible: open
 
-  * Click ``Frames`` (output of :bdg-secondary:`Movie refinement` block) and select :bdg-primary:`Post-processing`
+  * Click ``Frames`` (output of :bdg-secondary:`Movie refinement` block) and select :bdg-primary:`Post-processing`. The new block appears on the project page
 
-  * Go to the **Post-processing** tab:
+  * Open the **Parameters** tab. Go to the **Post-processing** tab:
 
     .. md-tab-set::
 
@@ -527,9 +535,9 @@ Step 12: Map sharpening
 
         - Set ``Adhoc value (A^2)`` to -50
 
-  * Click :bdg-primary:`Save`, then :bdg-primary:`Run`. Uncheck the box for the :bdg-secondary:`Masking` block and click :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
-  * Click inside the :bdg-secondary:`Map sharpening` block to inspect the results:
+  * Open the **View** tab of the :bdg-secondary:`Post-processing` block to inspect the results:
 
     .. figure:: ../images/tutorial_spa_post_processing.webp
       :alt: Post processing

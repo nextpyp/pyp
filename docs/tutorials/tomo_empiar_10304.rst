@@ -7,6 +7,7 @@ This tutorial shows how to convert raw tilt-series from `EMPIAR-10304 (E. coli. 
 .. admonition::
 
   * Total running time required to complete this tutorial: **20 hrs**.
+  * Some screenshots may still show older chrome (for example the former Dashboard label or the old Import **Raw data** tab); follow the written steps (**Sources**, current block names).
 
   * Pre-calculated results are available in `the demo instance of nextPYP <https://demo.nextpyp.app/#/project/ab690@duke.edu/EMPIAR-10304-RtQMJrzN90C82EIm>`_.
 
@@ -32,16 +33,20 @@ Step 1: Create a new project
 .. nextpyp:: Data processing runs are organized into projects. We will create a new project for this tutorial
   :collapsible: open
 
-  * The first time you login into ``nextPYP``, you should see an empty **Dashboard**:
+  * The first time you log into ``nextPYP``, you should see an empty **Projects** page:
 
     .. figure:: ../images/dashboard_empty.webp
       :alt: Create new project
 
-  * Click on :bdg-primary:`Create new project`, give the project a name, and select :bdg-primary:`Create`
+  * Click on :bdg-primary:`Create new project`, give the project a name, and select :bdg-primary:`Create`.
+    Optionally enable ``Choose folder location (advanced)`` to set the ``Folder`` where project files are stored (otherwise ``nextPYP`` chooses a default location)
+  * Double-click the new project on the **Projects** page to open it, or use :fa:`ellipsis-v` → :fa:`eye` **Open**
 
-  * Select the new project from the **Dashboard** and click :bdg-primary:`Open`
+  * The newly created project will be empty. A **Jobs/Run** panel appears on the right
 
-  * The newly created project will be empty and a **Jobs** panel will appear on the right
+.. tip::
+
+  To skip manual wiring, open the empty project and use :bdg-primary:`Import Workflow` to load the corresponding tomography tutorial workflow shipped with ``nextPYP``.
 
 Step 2: Import raw tilt-series
 ------------------------------
@@ -49,28 +54,28 @@ Step 2: Import raw tilt-series
 .. nextpyp:: Import the raw tilt-series downloaded above (:fa:`stopwatch` <1 min)
   :collapsible: open
 
-  * Go to :bdg-primary:`Import Data` and select :bdg-primary:`Tomography (from Raw Data)`
+  * Click :bdg-primary:`Import Data`, open the **Tomography** tab, and choose :bdg-primary:`Raw Data`. This creates a :bdg-secondary:`Tomography (from Raw Data)` block
 
     .. figure:: ../images/tutorial_tomo_import_dialog.webp
       :alt: Import dialog
 
-  * A form to enter parameters will appear:
+  * Open the **Parameters** tab (double-click the block on the project page, or use Actions :fa:`ellipsis-v` → :fa:`edit` **Edit**). Go to the **Sources** tab:
 
     .. figure:: ../images/tutorial_tomo_import_data.webp
       :alt: File browser
 
-  * Go to the **Raw data** tab:
-
     .. md-tab-set::
       :class: custom-tab-set-style
 
-      .. md-tab-item:: Raw data
+      .. md-tab-item:: Sources
 
-        - Set the ``Location`` of the raw data by clicking on the icon :fa:`search` and browsing to the directory where the you downloaded the raw movie frames
+        - Click :bdg-primary:`Add path` and browse to the directory where you downloaded the raw tilt images
 
         - Type ``tilt*.mrc`` in the filter box (lower right) and click on the icon :fa:`filter` to verify your selection. 12 matches should be displayed
 
-        - Click :bdg-primary:`Choose File Pattern` to save your selection
+        - Click :bdg-primary:`Choose File Pattern` to add the path
+
+        - If your download includes ``*.mdoc`` (or similar) metadata, set ``Location of mdoc files`` on the path as needed
 
         - Click on the **Microscope parameters** tab
 
@@ -80,15 +85,9 @@ Step 2: Import raw tilt-series
 
         - Set ``Acceleration voltage (kV)`` to 300
 
-  * Click :bdg-primary:`Save` and the new block will appear on the project page
+  * Click :fa:`play` **Run**
 
-  * The block is in the modified state (indicated by the :fa:`asterisk` sign) and is ready to be executed
-
-  * Clicking the button :bdg-primary:`Run` will show another dialog where you can select which blocks to run:
-
-  * Since there is only one block available, simply click on :bdg-primary:`Start Run for 1 block`. This will launch a process that reads one tilt image, applies the gain reference (if applicable) and displays the resulting image inside the block
-
-  * Click inside the block to see a larger version of the image
+  * After the run finishes, the **View** tab is populated and a thumbnail is displayed inside the block on the project page. Later runs update the **View** tab and block thumbnail the same way
 
 Step 3: Pre-processing
 ----------------------
@@ -96,9 +95,9 @@ Step 3: Pre-processing
 .. nextpyp:: :fa:`stopwatch` 4 min - Movie frame alignment, CTF estimation and tomogram reconstruction
   :collapsible: open
 
-  * Click on ``Tilt-series`` (output of the :bdg-secondary:`Tomography (from Raw Data)` block) and select :bdg-primary:`Pre-processing`
+  * Click on ``Tilt-series`` (output of the :bdg-secondary:`Tomography (from Raw Data)` block) and select :bdg-primary:`Pre-processing`. The new block appears on the project page
 
-  * Go to the **Frame alignment** tab:
+  * Open the **Parameters** tab. Go to the **Frame alignment** tab:
 
     .. md-tab-set::
 
@@ -110,7 +109,7 @@ Step 3: Pre-processing
 
       .. md-tab-item:: CTF determination
 
-        - Set ``Max resolution`` to 5.0
+        - Set ``Max resolution (A)`` to 5.0
 
         - Click on the **Tilt-series alignment** tab
 
@@ -122,13 +121,13 @@ Step 3: Pre-processing
 
       .. md-tab-item:: Tomogram reconstruction
 
-        - Set ``Thickness of reconstruction (unbinned voxels)`` to 3072
+        - Set ``Tomogram thickness (unbinned voxels)`` to 3072
 
-        - Set ``Binning factor for reconstruction`` to 12
+        - Set ``Binning factor`` to 12
 
         - Check ``Erase fiducials``
 
-        - Click on the **Resources** tab
+        - Click on the :fa:`cogs` **Resources** tab
 
       .. md-tab-item:: Resources
 
@@ -136,7 +135,7 @@ Step 3: Pre-processing
 
         - Set other runtime parameters as needed (see :doc:`Computing resources<../reference/computing>`)
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+  * Click :fa:`play` **Run**. Follow the status of the run on the **Jobs** tab. On that tab, open cluster logs with the :fa:`file-alt` control next to a job (tabs such as **Launch**, **Split**, and **Merge**); logs dock at the bottom — maximize with :fa:`chevron-up` and restore with :fa:`chevron-down`
 
 Step 4: Particle picking
 ------------------------
@@ -144,15 +143,15 @@ Step 4: Particle picking
 .. nextpyp:: Particle detection from tomograms (:fa:`stopwatch` 2 min)
   :collapsible: open
 
-  * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle picking`
+  * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle picking`. The new block appears on the project page
 
-  * Go to the **Particle detection** tab:
+  * Open the **Parameters** tab. Go to the **Particle detection** tab:
 
     .. md-tab-set::
 
       .. md-tab-item:: Particle detection
 
-        - Set ``Detection method`` to size-based
+        - Set ``Detection method`` to ``size-based``
 
         - Set ``Particle radius (A)`` to 80
 
@@ -168,9 +167,9 @@ Step 4: Particle picking
 
         - Set ``Particle detection threshold`` to 2
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
-  * Navigate to the :bdg-primary:`Particle picking` block to inspect the coordinates
+  * Open the :bdg-secondary:`Particle picking` block (**View** tab) to inspect the coordinates
 
   .. note::
 
@@ -182,12 +181,12 @@ Step 5: Reference-based refinement
 .. nextpyp:: Reference-based particle alignment (:fa:`stopwatch` 14 hr)
     :collapsible: open
 
-    * Click on ``Particles`` (output of the :bdg-secondary:`Particle picking` block) and select :bdg-primary:`Reference-based refinement`
+    * Click on ``Particles`` (output of the :bdg-secondary:`Particle picking` block) and select :bdg-primary:`Reference-based refinement`. The new block appears on the project page
 
-    * Go to the **Sample** tab:
+    * Open the **Parameters** tab. Go to the **Sample** tab:
 
       .. md-tab-set::
-        
+
         .. md-tab-item:: Sample
 
           - Set ``Molecular weight (kDa)`` to 2000
@@ -222,7 +221,7 @@ Step 5: Reference-based refinement
 
           - Specify the location of the ``Initial model (*.mrc)`` by clicking on the icon :fa:`search`, navigating to the folder where you downloaded the data for the tutorial, and selecting the file `EMPIAR-10304_init_ref.mrc`
 
-          - Set ``Particle rotation Phi range (degrees)``, ``Particle rotation Psi range (degrees)`` and ``Particle rotation Theta range (degrees)``` to 180
+          - Set ``Particle rotation Phi range (degrees)``, ``Particle rotation Psi range (degrees)`` and ``Particle rotation Theta range (degrees)`` to 180
 
           - Set ``Rotation step (degrees)`` to 6.0
 
@@ -238,16 +237,15 @@ Step 5: Reference-based refinement
 
           - Set ``Min tilt-angle (degrees)`` to -50
 
-          - Click on the **Resources** tab
+          - Click on the :fa:`cogs` **Resources** tab
 
         .. md-tab-item:: Resources
 
           - Set ``Split, Threads`` to the maximum allowable by your system
 
-    * :bdg-primary:`Save` your changes, click :bdg-primary:`Run` and :bdg-primary:`Start Run for 1 block`
+    * Click :fa:`play` **Run**
 
-    * One round of refinement and reconstruction will be executed. Click inside the block to see the results
-
+    * One round of refinement and reconstruction will be executed. Open the block's **View** tab to see the results
 
 Step 6. Filter particles
 ------------------------
@@ -255,9 +253,9 @@ Step 6. Filter particles
 .. nextpyp:: Identify duplicates and particles with low alignment scores (:fa:`stopwatch` 3 min)
   :collapsible: open
 
-  * Click on ``Particles`` (output of the :bdg-secondary:`Reference-based refinement` block) and select :bdg-primary:`Particle filtering`
+  * Click on ``Particles`` (output of the :bdg-secondary:`Reference-based refinement` block) and select :bdg-primary:`Particle filtering`. The new block appears on the project page
 
-  * Go to the **Particle filtering** tab:
+  * Open the **Parameters** tab. Go to the **Particle filtering** tab:
 
     .. md-tab-set::
 
@@ -277,7 +275,7 @@ Step 6. Filter particles
 
           - Check ``Permanently remove particles``
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. You can see how many particles were left after filtering by looking at the job logs.
+  * Click :fa:`play` **Run**. You can see how many particles were left after filtering by looking at the job logs.
 
 Step 7. Fully constrained refinement
 ------------------------------------
@@ -285,9 +283,9 @@ Step 7. Fully constrained refinement
 .. nextpyp:: Tilt-geometry parameters and particle poses are refined in this step (:fa:`stopwatch` 10 min)
   :collapsible: open
 
-  * Click on ``Particles`` (output of the :bdg-secondary:`Particle filtering` block) and select :bdg-primary:`3D refinement`
+  * Click on ``Particles`` (output of the :bdg-secondary:`Particle filtering` block) and select :bdg-primary:`3D refinement`. The new block appears on the project page
 
-  * Go to the **Particle extraction** tab:
+  * Open the **Parameters** tab. Go to the **Particle extraction** tab:
 
     .. md-tab-set::
 
@@ -325,9 +323,9 @@ Step 7. Fully constrained refinement
 
         - Check ``Global weights``
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to execute three rounds of refinement and reconstruction
+  * Click :fa:`play` **Run** to execute three rounds of refinement and reconstruction
 
-  * Click inside the :bdg-secondary:`3D refinement` block to inspect the results
+  * Open the **View** tab of the :bdg-secondary:`3D refinement` block to inspect the results
 
 Step 8: Create shape mask
 -------------------------
@@ -335,26 +333,25 @@ Step 8: Create shape mask
 .. nextpyp:: Use most recent reconstruction to create a shape mask (:fa:`stopwatch` <1 min)
   :collapsible: open
 
-  * Click on ``Particles`` (output of :bdg-secondary:`3D refinement` block) and select :bdg-primary:`Masking`
+  * Click on ``Particles`` (output of :bdg-secondary:`3D refinement` block) and select :bdg-primary:`Masking`. The new block appears on the project page
 
-  * Go to the **Masking** tab:
+  * Open the **Parameters** tab. Go to the **Masking** tab:
 
     .. md-tab-set::
 
       .. md-tab-item:: Masking
 
-        - Select the ``Input map (*.mrc)`` by click on the icon :fa:`search` and selecting the file `tomo-new-coarse-refinement-*_r01_03.mrc`
+        - Select the ``Input map (*.mrc)`` by clicking on the icon :fa:`search` and selecting the file `tomo-new-coarse-refinement-*_r01_03.mrc`
 
         - Set ``Threshold for binarization`` to 0.4
 
         - Set ``Width of cosine edge (pixels)`` to 8
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to run the job
+  * Click :fa:`play` **Run** to run the job
 
-  * Click on the menu icon :fa:`bars` of the :bdg-secondary:`Masking` block, select the :bdg-secondary:`Show Filesystem Location` option, and :bdg-primary:`Copy` the location of the block in the filesystem (we will use this in the next step))
+  * On the :bdg-secondary:`Masking` block, open :fa:`ellipsis-v`, choose :fa:`location-arrow` **Show filesystem location** (or **Copy filesystem location**), and copy the path for the next step
 
-  * Click inside the :bdg-secondary:`Masking` block to inspect the results of masking
-
+  * Open the **View** tab of the :bdg-secondary:`Masking` block to inspect the results of masking
 
 Step 9. Region-based local refinement
 --------------------------------------
@@ -362,9 +359,9 @@ Step 9. Region-based local refinement
 .. nextpyp:: Constraints of the tilt-geometry are applied over local regions (:fa:`stopwatch` 25 min)
   :collapsible: open
 
-  * Click on ``Particles`` (output of :bdg-secondary:`3D refinement` block) and select :bdg-primary:`3D refinement`
+  * Click on ``Particles`` (output of :bdg-secondary:`3D refinement` block) and select :bdg-primary:`3D refinement`. The new block appears on the project page
 
-  * Go to the **Particle scoring function** tab:
+  * Open the **Parameters** tab. Go to the **Particle scoring function** tab:
 
     .. md-tab-set::
 
@@ -375,10 +372,10 @@ Step 9. Region-based local refinement
         - Set ``Last tilt for refinement`` to 22
 
         - Set ``Max resolution (A)`` to 18:14:12:10:8:6:5
-        
+
         - Set ``Masking strategy`` to *from file*
 
-        - Specify the location of the ``Shape mask (*.mrc)`` produced in Step 9 by clicking on the icon :fa:`search`, navigating to the location of the :bdg-secondary:`Masking` block by copying the path we saved above, and selecting the file `frealign/maps/mask.mrc`
+        - Specify the location of the ``Shape mask (*.mrc)`` produced in Step 8 by clicking on the icon :fa:`search`, navigating to the location of the :bdg-secondary:`Masking` block by copying the path we saved above, and selecting the file `frealign/maps/mask.mrc`
 
         - Click on the **Refinement** tab
 
@@ -390,9 +387,9 @@ Step 9. Region-based local refinement
 
         - Set ``Number of regions`` to 8,8,2
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to run the job
+  * Click :fa:`play` **Run** to run the job
 
-  * Click inside the :bdg-secondary:`3D refinement` block to inspect the results
+  * Open the **View** tab of the :bdg-secondary:`3D refinement` block to inspect the results
 
 Step 10: Particle-based CTF refinement
 --------------------------------------
@@ -400,9 +397,9 @@ Step 10: Particle-based CTF refinement
 .. nextpyp:: Per-particle CTF refinement using most recent reconstruction (:fa:`stopwatch` 2 hr)
   :collapsible: open
 
-  * Click on ``Particles`` (output of :bdg-secondary:`3D refinement` block) and select :bdg-primary:`3D refinement`
+  * Click on ``Particles`` (output of :bdg-secondary:`3D refinement` block) and select :bdg-primary:`3D refinement`. The new block appears on the project page
 
-  * Go to the **Particle scoring function** tab:
+  * Open the **Parameters** tab. Go to the **Particle scoring function** tab:
 
     .. md-tab-set::
 
@@ -428,9 +425,9 @@ Step 10: Particle-based CTF refinement
 
           - Set ``Defocus 1 range (A)`` and ``Defocus 2 range (A)`` to 2000.0
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
-  * Click inside the :bdg-secondary:`3D refinement` block to inspect the results
+  * Open the **View** tab of the :bdg-secondary:`3D refinement` block to inspect the results
 
 Step 11: Region-based refinement after CTF refinement
 -----------------------------------------------------
@@ -438,9 +435,9 @@ Step 11: Region-based refinement after CTF refinement
 .. nextpyp:: Constraints of the tilt-geometry are applied over local regions (:fa:`stopwatch` 20 min)
   :collapsible: open
 
-  * Click on ``Particles`` (output of :bdg-secondary:`3D refinement` block) and select :bdg-primary:`3D refinement`
+  * Click on ``Particles`` (output of :bdg-secondary:`3D refinement` block) and select :bdg-primary:`3D refinement`. The new block appears on the project page
 
-  * Go to the **Particle scoring function** tab:
+  * Open the **Parameters** tab. Go to the **Particle scoring function** tab:
 
     .. md-tab-set::
 
@@ -476,9 +473,9 @@ Step 11: Region-based refinement after CTF refinement
 
         - Set ``Frame weight fraction`` to 2
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block` to run the job
+  * Click :fa:`play` **Run** to run the job
 
-  * Click inside the :bdg-secondary:`3D refinement` block to inspect the results
+  * Open the **View** tab of the :bdg-secondary:`3D refinement` block to inspect the results
 
 Step 12: 3D classification
 --------------------------
@@ -486,9 +483,9 @@ Step 12: 3D classification
 .. nextpyp:: Constrained classification (:fa:`stopwatch` 3 hr)
   :collapsible: open
 
-  * Click on ``Particles`` (output of the :bdg-secondary:`Particle refinement` block) and select :bdg-primary:`3D classification`
+  * Click on ``Particles`` (output of the last :bdg-secondary:`3D refinement` block) and select :bdg-primary:`3D classification`. The new block appears on the project page
 
-  * Go to the **Classification** tab:
+  * Open the **Parameters** tab. Go to the **Classification** tab:
 
     .. md-tab-set::
 
@@ -508,9 +505,9 @@ Step 12: 3D classification
 
         - Specify the location of the ``External weights`` by clicking on the icon :fa:`search` and selecting the file ``frealign/weights/global_weight.txt`` from the file location of the previous block
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
-  * Click inside the :bdg-secondary:`3D classification` block to inspect the results
+  * Open the **View** tab of the :bdg-secondary:`3D classification` block to inspect the results
 
     .. tip::
 

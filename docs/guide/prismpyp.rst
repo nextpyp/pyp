@@ -4,6 +4,13 @@ Self-Supervised Micrograph Quality Assessment (prismPYP)
 
 `prismPYP <https://nextpyp.app/prismpyp/>`_ is a label-free pipeline for classifying cryo-EM micrographs using both real-space and Fourier-space features, as described in `He and Bartesaghi (2026) <https://www.cell.com/structure/fulltext/S0969-2126(26)00057-2>`_.
 
+
+
+.. note::
+
+  Current builds also expose a dedicated :bdg-secondary:`prismPYP` block fed by ``Micrographs`` from :bdg-secondary:`Pre-processing`.
+  Prefer that block for new projects. Older instructions below that refer to a **prismPYP** tab inside :bdg-secondary:`Pre-processing` still apply to legacy combined pre-processing paths.
+
 The ``prismPYP`` workflow in ``nextPYP`` operates on real domain and Fourier domain images as two independent branches that can be run in parallel. In each branch, we perform dataset-specific feature learning and use the trained model to produce visualization results in both 2D and 3D. 
 
 #. Model training and inference (in 2D and 3D) are performed in the :bdg-secondary:`Pre-processing` block
@@ -51,7 +58,7 @@ Data pre-processing
 
 #. To provide a path to the pre-trained ResNet-50 backbone weights, click on the :fa:`search` icon next to ``Resume from trained model (*.pth.tar)`` and navigate to the directory where the weights were downloaded (e.g., ``pretrained_weights/``).
 
-#. Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+#. Click :fa:`play` **Run**
 
 .. note::
 
@@ -64,7 +71,7 @@ Data pre-processing
 Visualizing the learned embedding space (in nextPYP)
 ----------------------------------------------------
 
-Once the model has finished generating embeddings for the images in your dataset, you can navigate inside the :bdg-secondary:`Pre-processing` block and click on the **prismPYP** tab.
+Once the model has finished generating embeddings for the images in your dataset, you can open the :bdg-secondary:`Pre-processing` block and go to the **prismPYP** tab.
 
 * We can view the results for the **Real space** and **Fourier space** models by clicking on the tabs at the top of the page:
 
