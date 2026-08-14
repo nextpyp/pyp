@@ -231,7 +231,7 @@ def tomotrain(args):
     os.makedirs( scratch_folder, exist_ok=True)
     if args.get("detect_nn3d_milo_import") != "none":
 
-        if_double = "--if_double" if args.get("detect_nn3d_compress") else ""
+        if_double = "--if_double" if args.get("detect_milo_compress") else ""
         # select classes manually
         if args.get("detect_nn3d_milo_import") == "classes":
             if len(args.get("detect_nn3d_milo_classes").split(",")) == 0:
