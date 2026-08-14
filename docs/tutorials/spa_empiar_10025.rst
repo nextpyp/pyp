@@ -124,7 +124,7 @@ Step 3: Pre-processing
 
     .. md-tab-set::
 
-      .. md-tab-item:: Resources
+      .. md-tab-item:: :fa:`cogs` Resources
 
         * Set ``Split, Threads`` to 7
 

@@ -137,7 +137,7 @@ Step 3: Pre-processing
 
         - Click on the :fa:`cogs` **Resources** tab
 
-      .. md-tab-item:: Resources
+      .. md-tab-item:: :fa:`cogs` Resources
 
         - Set ``Split, Threads`` to 11. This tells ``nextPYP`` to use 11 threads to process each tilt-series
 
@@ -337,7 +337,7 @@ Step 7: Reference-based refinement
 
         - Click on the :fa:`cogs` **Resources** tab
 
-      .. md-tab-item:: Resources
+      .. md-tab-item:: :fa:`cogs` Resources
 
         - Set ``Split, Threads`` to the maximum allowable by your system. Since this dataset has thousands of particles per tilt-series, this will allow for a faster processing time.
 
