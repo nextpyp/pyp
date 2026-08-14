@@ -637,7 +637,7 @@ def tomoeval(args,name):
                 coordinates = np.loadtxt( coordinates_file, dtype=str, comments="image_name", ndmin=2)
 
                 if len(coordinates) > 0:
-                    return coordinates[:, :3].astype('i')
+                    return coordinates[:, :3].astype('f')
                 else:
                     logger.warning("No particles found")
                     return np.array([])
