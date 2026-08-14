@@ -623,7 +623,22 @@ def tomoeval(args,name):
             pass
 
         # parse output and convert coordinates to boxx format
-        coordinates_file = os.path.join(results_folder,"exp/semi/test_reprod/output",name+".txt")
+        output_folder = os.path.join(
+            results_folder, "exp/semi/test_reprod/output"
+        )
+        coordinates_file = os.path.join(output_folder, name + ".txt")
+        heatmap_file = os.path.join(output_folder, name + "_hm.mrc")
+
+        # check for failure if output was not produced
+        if not os.path.exists(coordinates_file):
+            raise Exception("Failed to run inference module")
+        if not os.path.exists(heatmap_file):
+            raise Exception(f"Heatmap was not produced: {heatmap_file}")
+
+        heatmap_folder = os.path.join(project_folder, "train", "heatmaps")
+        os.makedirs(heatmap_folder, exist_ok=True)
+        saved_heatmap = shutil.copy2(heatmap_file, heatmap_folder)
+        logger.info(f"Saved heatmap: {saved_heatmap}")
 
         # check for failure if not output was produced
         if not os.path.exists(coordinates_file):
