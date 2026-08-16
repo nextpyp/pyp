@@ -73,6 +73,272 @@ def filament_selection(parameters):
     local_run.stream_shell_command(command)
     return 0
 
+
+def _select_ranker_value(parameters, key, default=None):
+    """Read a Class Selection / Relion class_ranker parameter."""
+    for candidate in (f"select_ranker_{key}", key):
+        if candidate in parameters and parameters[candidate] is not None:
+            return parameters[candidate]
+    return default
+
+
+def _find_ancestor_relion_subfolder(parameters, subfolder, dest=None):
+    """Return the first ancestor relion/<subfolder> that is not the local dest."""
+    dest = Path(dest) if dest is not None else Path("relion") / subfolder
+    dest_resolved = dest.resolve() if dest.exists() else None
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+        src = Path(root) / "relion" / subfolder
+        if not src.exists():
+            continue
+        if dest_resolved is not None and src.resolve() == dest_resolved:
+            continue
+        return src
+    return None
+
+
+def _link_missing_relion_files(src, dest):
+    """Symlink files that exist in an ancestor Relion folder but not locally."""
+    src = Path(src)
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        target = dest / item.name
+        if target.exists():
+            continue
+        symlink_relative(str(item.resolve()), str(target))
+
+
+def _link_relion_subfolder(parameters, subfolder):
+    """Symlink a Relion job folder, or its missing files, from an ancestor block."""
+    dest = Path("relion") / subfolder
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    src = _find_ancestor_relion_subfolder(parameters, subfolder, dest)
+
+    if dest.is_symlink():
+        return dest
+
+    if dest.is_dir() and src is not None and not any(dest.iterdir()):
+        dest.rmdir()
+
+    if not dest.exists() and src is not None:
+        symlink_relative(str(src), str(dest))
+        return dest
+
+    if dest.is_dir() and not dest.is_symlink() and src is not None:
+        _link_missing_relion_files(src, dest)
+        return dest
+
+    return dest if dest.exists() else None
+
+
+def _find_class2d_optimiser(parameters):
+    """Locate the latest Class2D optimiser.star from this block or an ancestor."""
+    matches = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "relion/Class2D/run_it*_optimiser.star"
+    )
+    if matches:
+        return Path(sorted(matches)[-1])
+    local = sorted(glob.glob("relion/Class2D/run_it*_optimiser.star"))
+    if local:
+        return Path(local[-1])
+    cwd = sorted(glob.glob("Class2D/run_it*_optimiser.star"))
+    if cwd:
+        return Path(cwd[-1])
+    return None
+
+
+def _star_scalar(path, names):
+    """Return the first scalar value for any of the given Relion labels."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    wanted = set(names)
+    with open(path) as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] in wanted:
+                return parts[1]
+    return None
+
+
+def _class2d_mrcs_for_optimiser(optimiser):
+    optimiser = Path(optimiser)
+    stem = optimiser.name.replace("_optimiser.star", "")
+    model = optimiser.parent / f"{stem}_model.star"
+    if model.is_file():
+        with open(model) as f:
+            for line in f:
+                if "@" not in line or "classes.mrcs" not in line:
+                    continue
+                token = line.split()[0] if line.split() else ""
+                if "@" in token:
+                    return Path(token.split("@", 1)[1])
+    return optimiser.parent / f"{stem}_classes.mrcs"
+
+
+def _rebuild_class2d_mrcs_from_webp(mrcs, webp, n_classes, box):
+    """Invert PYP's Class2D contact sheet (10 columns, 1 px pad) into an MRC stack."""
+    from PIL import Image
+
+    img = np.array(Image.open(webp).convert("L"), dtype=np.float32)
+    height, width = img.shape[:2]
+    if n_classes is None or n_classes <= 0:
+        n_classes = max(1, int(round(width / float(max(height, 1)))))
+
+    cols = min(10, n_classes)
+    rows = int(math.ceil(n_classes / float(cols)))
+    if box is None or box <= 0:
+        box = max(1, int(round(width / float(cols))) - 2)
+
+    cell = box + 2
+    expected_h, expected_w = rows * cell, cols * cell
+    if abs(height - expected_h) > 2 or abs(width - expected_w) > 2:
+        cell = int(round(((width / float(cols)) + (height / float(rows))) / 2.0))
+        box = max(1, cell - 2)
+        cell = box + 2
+
+    sheet = np.flipud(img)
+    stack = np.zeros((n_classes, box, box), dtype=np.float32)
+    for i in range(n_classes):
+        row = i // cols
+        col = i % cols
+        y0 = row * cell + 1
+        x0 = col * cell + 1
+        tile = sheet[y0:y0 + box, x0:x0 + box]
+        if tile.shape != (box, box):
+            padded = np.zeros((box, box), dtype=np.float32)
+            hh, ww = tile.shape
+            padded[:hh, :ww] = tile
+            tile = padded
+        stack[i] = np.flipud(tile)
+    mrcs = Path(mrcs)
+    mrcs.parent.mkdir(parents=True, exist_ok=True)
+    mrc.write(stack, str(mrcs))
+
+
+def _link_parent_class2d_mrcs(parameters, mrcs):
+    """Symlink Class2D/run_itXXX_classes.mrcs from the parent block when missing locally."""
+    mrcs = Path(mrcs)
+    if mrcs.is_file() and mrcs.stat().st_size > 0:
+        return mrcs
+    matches = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), f"relion/Class2D/{mrcs.name}"
+    )
+    dest_resolved = mrcs.resolve() if mrcs.exists() else None
+    for src in matches:
+        src = Path(src)
+        if not src.is_file() or src.stat().st_size <= 0:
+            continue
+        if dest_resolved is not None and src.resolve() == dest_resolved:
+            continue
+        mrcs.parent.mkdir(parents=True, exist_ok=True)
+        if mrcs.exists() or mrcs.is_symlink():
+            mrcs.unlink()
+        symlink_relative(str(src.resolve()), str(mrcs))
+        logger.info(f"Linked {mrcs} -> {src}")
+        return mrcs
+    return None
+
+
+def _ensure_class2d_class_averages(parameters, optimiser):
+    """Make sure Class2D/run_itXXX_classes.mrcs exists for relion_class_ranker."""
+    optimiser = Path(optimiser)
+    mrcs = _class2d_mrcs_for_optimiser(optimiser)
+    linked = _link_parent_class2d_mrcs(parameters, mrcs)
+    if linked is not None:
+        return linked
+    if mrcs.is_file() and mrcs.stat().st_size > 0:
+        return mrcs
+
+    stem = optimiser.name.replace("_optimiser.star", "")
+    parent = optimiser.parent
+    webp = parent / f"{stem}_classes.webp"
+    model = parent / f"{stem}_model.star"
+
+    n_classes = _star_scalar(model, ("_rlnNrClasses", "_rlnNumberOfClasses"))
+    box = _star_scalar(model, ("_rlnOriginalImageSize", "_rlnCurrentImageSize"))
+    try:
+        n_classes = int(float(n_classes)) if n_classes is not None else None
+    except (TypeError, ValueError):
+        n_classes = None
+    try:
+        box = int(float(box)) if box is not None else None
+    except (TypeError, ValueError):
+        box = None
+
+    if not webp.is_file():
+        raise Exception(
+            f"Cannot find {mrcs} required by relion_class_ranker, and no {webp} collage to rebuild it from. "
+            "Re-run the upstream 2D Classification block."
+        )
+
+    logger.warning(
+        f"{mrcs} is missing because Class2D removed the MRC stack after writing the website collage. "
+        f"Rebuilding it from {webp}."
+    )
+    _rebuild_class2d_mrcs_from_webp(mrcs, webp, n_classes, box)
+    if not mrcs.is_file() or mrcs.stat().st_size <= 0:
+        raise Exception(f"Failed to rebuild {mrcs} from {webp}")
+    return mrcs
+
+
+def class_ranker(parameters):
+    """Run a single relion_class_ranker job on the upstream Class2D optimiser."""
+    os.makedirs("relion/Select", exist_ok=True)
+    _link_relion_subfolder(parameters, "Class2D")
+    _link_relion_subfolder(parameters, "Extract")
+
+    local_optimisers = sorted(glob.glob("relion/Class2D/run_it*_optimiser.star"))
+    if local_optimisers:
+        optimiser = Path(local_optimisers[-1]).name
+        optimiser = Path("Class2D") / optimiser
+    else:
+        optimiser = _find_class2d_optimiser(parameters)
+        if optimiser is None:
+            raise Exception("Cannot find Class2D run_it*_optimiser.star from an upstream 2D classification block")
+        optimiser = Path("Class2D") / optimiser.name
+
+    relion_root = Path("relion")
+
+    min_score = _select_ranker_value(parameters, "min_score", 0.15)
+    min_particles = _select_ranker_value(parameters, "min_particles", -1)
+    min_classes = _select_ranker_value(parameters, "min_classes", -1)
+
+    opts = (
+        f" --opt {optimiser}"
+        " --o Select/"
+        " --fn_sel_parts particles.star"
+        " --fn_sel_classavgs class_averages.star"
+        " --fn_root rank"
+        " --do_granularity_features"
+        " --auto_select"
+        f" --min_score {min_score}"
+        " --pipeline_control Select/"
+    )
+    try:
+        min_particles = int(min_particles)
+    except (TypeError, ValueError):
+        min_particles = -1
+    try:
+        min_classes = int(min_classes)
+    except (TypeError, ValueError):
+        min_classes = -1
+    if min_particles > 0:
+        opts += f" --select_min_nr_particles {min_particles}"
+    if min_classes > 0:
+        opts += f" --select_min_nr_classes {min_classes}"
+
+    cwd = os.getcwd()
+    os.chdir(relion_root)
+    try:
+        _ensure_class2d_class_averages(parameters, optimiser)
+        command = f"{get_relion_path()}/relion_class_ranker{opts}"
+        local_run.stream_shell_command(command)
+    finally:
+        os.chdir(cwd)
+    return 0
+
+
 def find_amyloid(parameters,options):
     """Run relion_find_amyloid using relion_find_amyloid_* options from the project configuration."""
     
@@ -532,10 +798,13 @@ def classify(parameters):
     command = f"{executable} {opts} --o Class2D/run --i Extract/particles.star --pipeline_control Class2D/"
 
     class_counter = 0
+    published = set()
     def obs(line):
         nonlocal class_counter
         classes = glob.glob("Class2D/run_it*_classes.mrcs")
-        for element in classes:            
+        for element in classes:
+            if element in published:
+                continue
             pngfile = element.replace(".mrcs", ".png")
             """
             N = plot.contact_sheet(
@@ -549,9 +818,10 @@ def classify(parameters):
             new_name = Path(pngfile).stem
             frealign.plot_refine2d_reconstructions(element, new_name, pngfile, parameters)
             class_counter += 1
-            for f in [ element, pngfile]:
-                if os.path.exists(f):
-                    os.remove(f)
+            published.add(element)
+            # Keep the MRC stack so Class Selection / class_ranker can read it.
+            if os.path.exists(pngfile):
+                os.remove(pngfile)
 
     local_run.stream_shell_command(command, observer=obs)
 
@@ -620,6 +890,89 @@ def inherit_upstream_tomo_relion_params(parameters):
                 )
 
     return parameters
+
+
+SPA_INITIAL_REFINE_BLOCKS = (
+    "sp-initial-refine-relion",
+    "spr_initial_refine_relion",
+)
+
+
+def is_spa_relion_initial(parameters):
+    """True when Relion InitialModel should read SPA particles instead of a tomo optimisation set."""
+    block = parameters.get("micromon_block") or ""
+    if block in SPA_INITIAL_REFINE_BLOCKS:
+        return True
+    if block == "tomo-initial-refine-relion":
+        return False
+    return parameters.get("data_mode") == "spr"
+
+
+def prepare_spa_relion_initial_upstream(parameters):
+    """Link Class2D / Select / Extract outputs from ancestor SPA blocks."""
+    inherit_upstream_tomo_relion_params(parameters)
+    os.makedirs("relion", exist_ok=True)
+    _link_relion_subfolder(parameters, "Class2D")
+    _link_relion_subfolder(parameters, "Extract")
+    _link_relion_subfolder(parameters, "Select")
+    particles = _find_spa_particles_star(parameters)
+    if particles is None:
+        raise Exception(
+            "Cannot find particles.star from an upstream 2D Classification or Class Selection block "
+            "(expected relion/Select/particles.star or relion/Extract/particles.star)"
+        )
+    if not parameters.get("particle_rad"):
+        raise Exception(
+            "Particle radius must be set in the particle tab or inherited from an upstream block"
+        )
+    return particles
+
+
+def _find_spa_particles_star(parameters):
+    """Locate selected or extracted particles for SPA Relion InitialModel."""
+    patterns = (
+        "relion/Select/particles.star",
+        "relion/Select/job001/particles.star",
+        "Select/particles.star",
+        "relion/Extract/particles.star",
+        "Extract/particles.star",
+        "relion/Class2D/run_it*_data.star",
+        "Class2D/run_it*_data.star",
+    )
+    for pattern in patterns:
+        local = sorted(glob.glob(pattern))
+        if local:
+            return Path(local[-1])
+        ancestor_pattern = pattern if pattern.startswith("relion/") else f"relion/{pattern}"
+        matches = project_params.glob_in_data_ancestors(
+            parameters.get("data_parent"), ancestor_pattern
+        )
+        if matches:
+            return Path(matches[-1])
+    return None
+
+
+def _spa_particles_arg(parameters):
+    """Return a Relion --i path relative to the relion/ working directory."""
+    particles = _find_spa_particles_star(parameters)
+    if particles is None:
+        raise Exception(
+            "Cannot find particles.star from an upstream 2D Classification or Class Selection block"
+        )
+    particles = Path(particles)
+    cwd = Path.cwd()
+    try:
+        relative = particles.resolve().relative_to(cwd.resolve())
+        return str(relative)
+    except ValueError:
+        pass
+    name = particles.name
+    parent_name = particles.parent.name
+    if parent_name in ("Select", "Extract", "Class2D") and (cwd / parent_name / name).exists():
+        return f"{parent_name}/{name}"
+    if particles.is_file():
+        return str(particles)
+    raise Exception(f"Cannot use particles star {particles} from {cwd}")
 
 
 def validate_tomo_relion_upstream(parameters):
@@ -1704,6 +2057,11 @@ def initial_refine_relion(parameters):
         logger.info("Initial model already exists: %s", initial_model)
         return initial_model
 
+    if is_spa_relion_initial(parameters):
+        particles_arg = f" --i {_spa_particles_arg(parameters)}"
+    else:
+        particles_arg = " --ios matching_optimisation_set.star"
+
     command = (
         f"{get_relion_path()}/relion_refine"
         f" --K {parameters['relion_refine_general_k']}"
@@ -1724,7 +2082,7 @@ def initial_refine_relion(parameters):
         f" --pad 1"
         f" --dont_combine_weights_via_disc"
         f" --oversampling {parameters['relion_refine_orientations_oversampling']}"
-        f" --ios matching_optimisation_set.star"
+        f"{particles_arg}"
         f" --o InitialModel/job001/run"
         f" --pipeline_control InitialModel/job001/"
         f"{_relion_gpu_options(parameters)}"

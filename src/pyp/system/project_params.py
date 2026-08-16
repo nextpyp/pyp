@@ -1970,7 +1970,7 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
             new_parameters["tomo_mem_force"] = False
             new_parameters["tomo_denoise_force"] = False
 
-    if len(differences) > 0 and new_parameters.get("micromon_block") not in ("tomo-particles-train", "tomo-merge", "sp-class2d-refinement"):
+    if len(differences) > 0 and new_parameters.get("micromon_block") not in ("tomo-particles-train", "tomo-merge", "sp-class2d-refinement", "sp-class-selection", "spr_class_select", "sp-initial-refine-relion", "spr_initial_refine_relion"):
 
         for k in differences:
 

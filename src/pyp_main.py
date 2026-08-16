@@ -2064,6 +2064,11 @@ def split(parameters):
         cryocare_train = parameters["data_mode"] == "tomo" and parameters["tomo_denoise_method_train"] == "cryocare" and parameters["micromon_block"] == "tomo-denoising-train" 
         heterogeneity = "drgn" in parameters.get("micromon_block")
         relion_classify = parameters["data_mode"] == "spr" and parameters["micromon_block"] == "sp-class2d-refinement"
+        relion_class_ranker = parameters.get("micromon_block") in ("sp-class-selection", "spr_class_select")
+        relion_initial_spa = parameters.get("data_mode") == "spr" and parameters.get("micromon_block") in (
+            "sp-initial-refine-relion",
+            "spr_initial_refine_relion",
+        )
 
         if gpu:
             # try to get the gpu partition
@@ -2173,6 +2178,45 @@ def split(parameters):
                 dependencies="",
                 csp_no_stacks=parameters["csp_no_stacks"],
                 use_gpu=gpu
+            )
+
+        elif relion_class_ranker:
+
+            # Class Selection only needs relion_class_ranker after launch (no split/merge)
+            slurm.submit_jobs(
+                ".",
+                run_pyp(command="pyp", script=True),
+                jobtype="relion_class_ranker",
+                jobname="Class ranker",
+                queue=parameters["slurm_queue"],
+                scratch=0,
+                threads=parameters["slurm_merge_tasks"],
+                gres=parameters["slurm_merge_gres"],
+                account=parameters.get("slurm_merge_account"),
+                memory=parameters["slurm_merge_tasks"]*parameters["slurm_merge_memory_per_task"],
+                walltime=parameters["slurm_merge_walltime"],
+                dependencies="",
+                csp_no_stacks=parameters["csp_no_stacks"],
+                use_gpu=False
+            )
+
+        elif relion_initial_spa:
+
+            slurm.submit_jobs(
+                ".",
+                run_pyp(command="rli", script=True),
+                jobtype="relion_initial_refine",
+                jobname="Relion initial refinement",
+                queue=parameters["slurm_queue"],
+                scratch=0,
+                threads=parameters["slurm_merge_tasks"],
+                gres=parameters["slurm_merge_gres"],
+                account=parameters.get("slurm_merge_account"),
+                memory=parameters["slurm_merge_tasks"]*parameters["slurm_merge_memory_per_task"],
+                walltime=parameters["slurm_merge_walltime"],
+                dependencies="",
+                csp_no_stacks=parameters["csp_no_stacks"],
+                use_gpu=False
             )
 
         elif prism_train:
@@ -6278,6 +6322,21 @@ if __name__ == "__main__":
                     logger.error("nextPYP (relion_classify) failed")
                     raise
 
+            elif "relion_class_ranker" in os.environ:
+                try:
+                    del os.environ["relion_class_ranker"]
+
+                    parameters = parse_arguments("pre_process")
+
+                    if parameters != 0:
+                        from pyp.refine.relion import relion5
+                        relion5.class_ranker(parameters)
+
+                    logger.info("nextPYP (relion_class_ranker) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_class_ranker) failed")
+                    raise
+
             elif "relion_initial_refine" in os.environ:
 
                 try:
@@ -6288,6 +6347,9 @@ if __name__ == "__main__":
                     if parameters != 0:
 
                         from pyp.refine.relion import relion5
+                        os.makedirs("relion", exist_ok=True)
+                        if relion5.is_spa_relion_initial(parameters):
+                            relion5.prepare_spa_relion_initial_upstream(parameters)
                         os.chdir("relion")
                         os.makedirs("InitialModel/job001", exist_ok=True)
                         relion5.initial_refine_relion(parameters)
