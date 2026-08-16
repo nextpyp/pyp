@@ -56,6 +56,12 @@ name = "SPA Coarse Refinement"
 description = "2D classification (relion)"
 tabs = [ "extract", "relion_classify_general", "relion_classify_optimize", "relion_classify_filament_selection", "slurm" ]
 
+[blocks.spr_initial_refine_relion]
+name = "Relion initial refinement"
+description = "De novo 3D model generation"
+tabs = [ "relion_refine_general", "relion_refine_init", "relion_refine_orientations", "relion_refine_corrections", "relion_refine_stochastic_grad_desc", "relion_refine_computation", "relion_refine_expert", "slurm" ]
+forwarded_tabs = [ "data", "scope", "particle", "extract" ]
+
 [blocks.spr_coarse_refine]
 name = "SPA Coarse Refinement"
 description = "3D refinement and classification"
