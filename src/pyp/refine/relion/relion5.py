@@ -334,9 +334,26 @@ def class_ranker(parameters):
         _ensure_class2d_class_averages(parameters, optimiser)
         command = f"{get_relion_path()}/relion_class_ranker{opts}"
         local_run.stream_shell_command(command)
+        _fill_empty_select_particles(parameters)
     finally:
         os.chdir(cwd)
     return 0
+
+
+def _fill_empty_select_particles(parameters):
+    """If class_ranker wrote an empty particles.star, subset Class2D by selected_classes.txt."""
+    select_star = Path("Select/particles.star")
+    if _star_particle_count(select_star) > 0:
+        return
+    source = _find_class2d_data_star(parameters)
+    selected = _read_selected_class_nums(parameters)
+    if source is None or not selected:
+        return
+    kept = _filter_star_by_class_numbers(source, select_star, selected)
+    logger.info(
+        "Select/particles.star was empty; wrote %s particles from selected 2D classes",
+        f"{kept:,}",
+    )
 
 
 def find_amyloid(parameters,options):
@@ -860,6 +877,8 @@ def inherit_upstream_tomo_relion_params(parameters):
             continue
         parent_params = project_params.load_parameters(root)
         if not parent_params or parent_params == 0:
+            parent_params = project_params.load_parameters(root, "pyp_params.toml")
+        if not parent_params or parent_params == 0:
             continue
 
         for key, value in parent_params.items():
@@ -908,56 +927,348 @@ def is_spa_relion_initial(parameters):
     return parameters.get("data_mode") == "spr"
 
 
+def _param_is_set(value):
+    return value not in (None, 0, "", "none")
+
+
+def _lookup_param_in_ancestors(parameters, *keys):
+    """Return the first set parameter from the current job or ancestor configs."""
+    for key in keys:
+        value = parameters.get(key)
+        if _param_is_set(value):
+            return value
+    for root in project_params.iter_data_ancestor_roots(
+        parameters.get("data_parent") or ""
+    ):
+        if not root or not os.path.exists(root):
+            continue
+        parent_params = project_params.load_parameters(root)
+        if not parent_params or parent_params == 0:
+            parent_params = project_params.load_parameters(root, "pyp_params.toml")
+        if not parent_params or parent_params == 0:
+            continue
+        for key in keys:
+            value = parent_params.get(key)
+            if _param_is_set(value):
+                return value
+    return None
+
+
+def _spa_initial_iter_count(parameters):
+    value = _lookup_param_in_ancestors(
+        parameters,
+        "relion_initial_optimize_vdam_minibatches",
+        "relion_refine_general_iter",
+    )
+    return int(value) if _param_is_set(value) else 200
+
+
+def _spa_initial_num_classes(parameters):
+    value = _lookup_param_in_ancestors(
+        parameters,
+        "relion_initial_optimize_k",
+        "relion_refine_general_k",
+    )
+    return int(value) if _param_is_set(value) else 1
+
+
+def _spa_initial_particle_diameter(parameters):
+    """Mask diameter in Angstroms, matching Relion's 3D initial reference job."""
+    value = _lookup_param_in_ancestors(
+        parameters,
+        "relion_initial_optimize_particle_diameter",
+        "relion_classify_optimize_particle_diameter",
+    )
+    if _param_is_set(value):
+        return float(value)
+    if _param_is_set(parameters.get("particle_rad")):
+        return 2 * float(parameters["particle_rad"])
+    return 200.0
+
+
+def _spa_initial_symmetry(parameters):
+    value = _lookup_param_in_ancestors(
+        parameters,
+        "relion_initial_optimize_sym",
+        "particle_sym",
+    )
+    return str(value).strip() if _param_is_set(value) else "C1"
+
+
+def _ensure_spa_initial_particle_params(parameters):
+    """Fill particle_rad from the Relion mask diameter so map publishing works."""
+    diameter = _spa_initial_particle_diameter(parameters)
+    parameters["relion_initial_optimize_particle_diameter"] = diameter
+    if not _param_is_set(parameters.get("particle_rad")):
+        parameters["particle_rad"] = diameter / 2.0
+    return diameter
+
+
 def prepare_spa_relion_initial_upstream(parameters):
     """Link Class2D / Select / Extract outputs from ancestor SPA blocks."""
     inherit_upstream_tomo_relion_params(parameters)
+    _ensure_spa_initial_particle_params(parameters)
     os.makedirs("relion", exist_ok=True)
     _link_relion_subfolder(parameters, "Class2D")
     _link_relion_subfolder(parameters, "Extract")
     _link_relion_subfolder(parameters, "Select")
-    particles = _find_spa_particles_star(parameters)
+    particles = _materialize_spa_particles_star(parameters)
     if particles is None:
         raise Exception(
-            "Cannot find particles.star from an upstream 2D Classification or Class Selection block "
-            "(expected relion/Select/particles.star or relion/Extract/particles.star)"
+            "Cannot find particles from an upstream 2D Classification or Class Selection block "
+            "(Select/particles.star is empty and no Class2D run_it*_data.star was found)"
         )
-    if not parameters.get("particle_rad"):
+    count = _star_particle_count(particles)
+    if count <= 0:
         raise Exception(
-            "Particle radius must be set in the particle tab or inherited from an upstream block"
+            f"{particles} does not contain any particles. "
+            "Select 2D classes in Class Selection, or connect this block directly to 2D Classification."
         )
+    logger.info("Using %s particles from %s", f"{count:,}", particles)
     return particles
 
 
-def _find_spa_particles_star(parameters):
-    """Locate selected or extracted particles for SPA Relion InitialModel."""
+def _spa_relion_root():
+    """Relion working directory: job/relion before chdir, '.' after pyp_main chdir."""
+    if Path("relion/Class2D").exists() or Path("relion/Select").exists() or Path("relion/Extract").exists():
+        return Path("relion")
+    return Path(".")
+
+
+def _star_particle_count(path):
+    """Count particle rows in a Relion STAR file (data_particles / data_images)."""
+    path = Path(path)
+    if not path.is_file() or path.stat().st_size == 0:
+        return 0
+    in_particles = False
+    in_loop = False
+    headers_done = False
+    count = 0
+    with open(path) as handle:
+        for line in handle:
+            trimmed = line.strip()
+            if trimmed.startswith("data_"):
+                name = trimmed[5:]
+                in_particles = name in ("particles", "images") or name.endswith("_particles")
+                in_loop = False
+                headers_done = False
+            elif trimmed == "loop_":
+                in_loop = True
+                headers_done = False
+            elif in_particles and in_loop and trimmed.startswith("_"):
+                headers_done = True
+            elif in_particles and in_loop and headers_done and trimmed and not trimmed.startswith("#"):
+                count += 1
+    return count
+
+
+def _read_selected_class_nums(parameters):
+    """Class numbers chosen in the Class Selection UI (selected_classes.txt)."""
+    candidates = []
+    local = _spa_relion_root() / "Select" / "selected_classes.txt"
+    if local.is_file():
+        candidates.append(local)
+    candidates.extend(
+        Path(path)
+        for path in project_params.glob_in_data_ancestors(
+            parameters.get("data_parent"), "relion/Select/selected_classes.txt"
+        )
+    )
+    for path in candidates:
+        nums = []
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            token = line.strip()
+            if token.isdigit():
+                nums.append(int(token))
+        if nums:
+            return nums
+    return None
+
+
+def _find_class2d_data_star(parameters):
+    root = _spa_relion_root()
     patterns = (
-        "relion/Select/particles.star",
-        "relion/Select/job001/particles.star",
-        "Select/particles.star",
-        "relion/Extract/particles.star",
-        "Extract/particles.star",
+        str(root / "Class2D" / "run_it*_data.star"),
         "relion/Class2D/run_it*_data.star",
         "Class2D/run_it*_data.star",
     )
     for pattern in patterns:
-        local = sorted(glob.glob(pattern))
+        local = [Path(path) for path in sorted(glob.glob(pattern)) if _star_particle_count(path) > 0]
         if local:
-            return Path(local[-1])
+            return local[-1]
         ancestor_pattern = pattern if pattern.startswith("relion/") else f"relion/{pattern}"
-        matches = project_params.glob_in_data_ancestors(
-            parameters.get("data_parent"), ancestor_pattern
-        )
+        matches = [
+            Path(path)
+            for path in project_params.glob_in_data_ancestors(
+                parameters.get("data_parent"), ancestor_pattern
+            )
+            if _star_particle_count(path) > 0
+        ]
         if matches:
-            return Path(matches[-1])
+            return matches[-1]
+    return None
+
+
+def _filter_star_by_class_numbers(src, dest, class_nums):
+    """Write dest with only particles whose rlnClassNumber is in class_nums."""
+    src = Path(src)
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    class_set = set(class_nums)
+    in_particles = False
+    in_loop = False
+    headers_done = False
+    class_index = None
+    header_count = 0
+    kept = 0
+    with open(src) as reader, open(dest, "w") as writer:
+        for line in reader:
+            trimmed = line.strip()
+            if trimmed.startswith("data_"):
+                name = trimmed[5:]
+                in_particles = name in ("particles", "images") or name.endswith("_particles")
+                in_loop = False
+                headers_done = False
+                class_index = None
+                header_count = 0
+                writer.write(line)
+                continue
+            if trimmed == "loop_":
+                in_loop = True
+                headers_done = False
+                class_index = None
+                header_count = 0
+                writer.write(line)
+                continue
+            if in_particles and in_loop and trimmed.startswith("_"):
+                writer.write(line)
+                label = trimmed.split()[0]
+                if label == "_rlnClassNumber":
+                    class_index = header_count
+                header_count += 1
+                headers_done = True
+                continue
+            if in_particles and in_loop and headers_done and trimmed and not trimmed.startswith("#"):
+                if class_index is None:
+                    writer.write(line)
+                    kept += 1
+                    continue
+                parts = trimmed.split()
+                if class_index < len(parts) and parts[class_index].split(".")[0].lstrip("-").isdigit():
+                    if int(float(parts[class_index])) in class_set:
+                        writer.write(line)
+                        kept += 1
+                continue
+            writer.write(line)
+    return kept
+
+
+def _materialize_spa_particles_star(parameters):
+    """Return a non-empty particle STAR, building one from Class2D + selected classes if needed."""
+    root = _spa_relion_root()
+    dest = root / "particles.star"
+    if dest.is_file() and _star_particle_count(dest) > 0:
+        return dest
+
+    select_star = _find_nonempty_select_particles(parameters)
+    if select_star is not None:
+        return select_star
+
+    source = _find_class2d_data_star(parameters)
+    selected = _read_selected_class_nums(parameters)
+    if source is not None and selected:
+        kept = _filter_star_by_class_numbers(source, dest, selected)
+        logger.info(
+            "Wrote %s particles from %s using %s selected 2D class(es)",
+            f"{kept:,}",
+            source,
+            len(selected),
+        )
+        if kept > 0:
+            return dest
+        dest.unlink(missing_ok=True)
+        logger.warning(
+            "selected_classes.txt did not match any particles in %s; using all Class2D particles",
+            source,
+        )
+
+    if source is not None:
+        if dest.exists() or dest.is_symlink():
+            dest.unlink()
+        symlink_relative(str(source.resolve()), str(dest))
+        return dest
+
+    return _find_spa_particles_star(parameters)
+
+
+def _find_nonempty_select_particles(parameters):
+    root = _spa_relion_root()
+    patterns = (
+        root / "Select" / "particles.star",
+        root / "Select" / "job001" / "particles.star",
+        Path("relion/Select/particles.star"),
+        Path("Select/particles.star"),
+    )
+    for path in patterns:
+        if path.is_file() and _star_particle_count(path) > 0:
+            return path
+    matches = project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "relion/Select/particles.star"
+    )
+    for path in reversed(matches):
+        path = Path(path)
+        if _star_particle_count(path) > 0:
+            return path
+    return None
+
+
+def _find_spa_particles_star(parameters):
+    """Locate selected or extracted particles for SPA Relion InitialModel."""
+    root = _spa_relion_root()
+    local_first = root / "particles.star"
+    if local_first.is_file() and _star_particle_count(local_first) > 0:
+        return local_first
+    patterns = (
+        str(root / "Select" / "particles.star"),
+        str(root / "Select" / "job001" / "particles.star"),
+        "relion/Select/particles.star",
+        "relion/Select/job001/particles.star",
+        "Select/particles.star",
+        str(root / "Class2D" / "run_it*_data.star"),
+        "relion/Class2D/run_it*_data.star",
+        "Class2D/run_it*_data.star",
+        str(root / "Extract" / "particles.star"),
+        "relion/Extract/particles.star",
+        "Extract/particles.star",
+    )
+    for pattern in patterns:
+        local = [Path(path) for path in sorted(glob.glob(pattern)) if _star_particle_count(path) > 0]
+        if local:
+            return local[-1]
+        ancestor_pattern = pattern if pattern.startswith("relion/") else f"relion/{pattern}"
+        matches = [
+            Path(path)
+            for path in project_params.glob_in_data_ancestors(
+                parameters.get("data_parent"), ancestor_pattern
+            )
+            if _star_particle_count(path) > 0
+        ]
+        if matches:
+            return matches[-1]
     return None
 
 
 def _spa_particles_arg(parameters):
     """Return a Relion --i path relative to the relion/ working directory."""
-    particles = _find_spa_particles_star(parameters)
+    particles = _materialize_spa_particles_star(parameters)
     if particles is None:
         raise Exception(
             "Cannot find particles.star from an upstream 2D Classification or Class Selection block"
+        )
+    if _star_particle_count(particles) <= 0:
+        raise Exception(
+            f"{particles} does not contain any particles. "
+            "Select 2D classes in Class Selection, or connect this block directly to 2D Classification."
         )
     particles = Path(particles)
     cwd = Path.cwd()
@@ -966,6 +1277,8 @@ def _spa_particles_arg(parameters):
         return str(relative)
     except ValueError:
         pass
+    if particles.name == "particles.star" and (cwd / "particles.star").exists():
+        return "particles.star"
     name = particles.name
     parent_name = particles.parent.name
     if parent_name in ("Select", "Extract", "Class2D") and (cwd / parent_name / name).exists():
@@ -1185,6 +1498,7 @@ def _default_relion_refine_init_model(parameters):
     for pattern in (
         "relion/Refine3D/job001/run_class001.mrc",
         "relion/Refine3D/*/run_class001.mrc",
+        "relion/InitialModel/job001/initial_model.mrc",
         "relion/InitialModel/job001/run_it*_class001.mrc",
     ):
         matches = project_params.glob_in_data_ancestors(
@@ -1212,6 +1526,8 @@ def _default_auto_refine_initial_model(parameters):
 
     iter_count = int(parameters.get("relion_refine_general_iter", 200))
     for pattern in (
+        "InitialModel/job001/initial_model.mrc",
+        "relion/InitialModel/job001/initial_model.mrc",
         f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc",
         "InitialModel/job001/run_it*_class001.mrc",
         "relion/InitialModel/job001/run_it*_class001.mrc",
@@ -1456,12 +1772,22 @@ def _empty_reconstruction_payload():
 
 
 def _initial_model_map_radius(parameters):
-    return (
-        float(parameters["particle_rad"])
-        / float(parameters["extract_bin"])
-        / float(parameters["data_bin"])
-        / float(parameters["scope_pixel"])
-    )
+    if is_spa_relion_initial(parameters):
+        radius_a = _spa_initial_particle_diameter(parameters) / 2.0
+    else:
+        radius_a = float(parameters.get("particle_rad") or 0)
+        if radius_a <= 0:
+            radius_a = 100.0
+    extract_bin = float(parameters.get("extract_bin") or 1)
+    data_bin = float(parameters.get("data_bin") or 1)
+    pixel = float(parameters.get("scope_pixel") or 1)
+    if extract_bin <= 0:
+        extract_bin = 1
+    if data_bin <= 0:
+        data_bin = 1
+    if pixel <= 0:
+        pixel = 1
+    return radius_a / extract_bin / data_bin / pixel
 
 
 def _initial_model_angdist_bild(class_num):
@@ -1521,11 +1847,36 @@ def _publish_initial_model_map(
     save_reconstruction_to_website(name=name, fsc=fsc, plots=plots, metadata=metadata)
 
 
+def _mrc_volume_is_complete(path):
+    """True when an MRC file on disk matches the size implied by its header."""
+    path = Path(path)
+    try:
+        size = path.stat().st_size
+        if size < 1024:
+            return False
+        with open(path, "rb") as handle:
+            header = mrc.parseHeader(handle.read(1024))
+        nx = int(header["nx"])
+        ny = int(header["ny"])
+        nz = int(header["nz"])
+        nsymbt = int(header.get("nsymbt") or 0)
+        if nsymbt < 0:
+            nsymbt = 0
+        itemsize = np.dtype(header["dtype"]).itemsize
+        expected = 1024 + nsymbt + nx * ny * max(nz, 1) * itemsize
+        return size >= expected
+    except Exception:
+        return False
+
+
 def _publish_ready_initial_model_iterations(
     parameters, published_iterations, final=False, resolution_tracker=None, log_state=None
 ):
     """Publish class maps for each finished de novo iteration."""
-    num_classes = int(parameters["relion_refine_general_k"])
+    if is_spa_relion_initial(parameters):
+        num_classes = _spa_initial_num_classes(parameters)
+    else:
+        num_classes = int(parameters["relion_refine_general_k"])
     radius = _initial_model_map_radius(parameters)
     job_dir = Path("InitialModel/job001")
 
@@ -1545,7 +1896,10 @@ def _publish_ready_initial_model_iterations(
             job_dir / f"run_it{iteration:03d}_class{class_num:03d}.mrc"
             for class_num in range(1, num_classes + 1)
         ]
-        existing = [path for path in class_files if path.exists()]
+        existing = [
+            path for path in class_files
+            if path.exists() and _mrc_volume_is_complete(path)
+        ]
         if not existing:
             continue
 
@@ -1559,7 +1913,6 @@ def _publish_ready_initial_model_iterations(
         if not iteration_finished:
             continue
 
-        published_iterations.add(iteration)
         for map_path in existing:
             class_num = int(map_path.stem.split("_class")[-1])
             _publish_initial_model_map(
@@ -1570,6 +1923,7 @@ def _publish_ready_initial_model_iterations(
                 resolution_tracker=resolution_tracker,
                 log_state=log_state,
             )
+        published_iterations.add(iteration)
 
 
 def _relion_refine_angpix(parameters):
@@ -2033,10 +2387,142 @@ def _publish_ready_auto_refine_iterations(
                 )
 
 
-def initial_refine_relion(parameters):
-    """Run Relion de novo 3D reference generation (InitialModel only)."""
-    _enable_cuda_cache_disable()
-    inherit_upstream_tomo_relion_params(parameters)
+def _spa_initial_gpu_options(parameters):
+    """Relion 3D initial reference GPU flags: --gpu \"ids\"."""
+    if parameters.get("relion_initial_compute_gpu"):
+        gpu_ids = parameters.get("relion_initial_compute_gpu_ids") or ""
+        return f' --gpu "{gpu_ids}"'
+    return _relion_gpu_options(parameters)
+
+
+def _spa_initial_thread_count(parameters):
+    for key in ("slurm_merge_tasks", "slurm_tasks", "relion_refine_computation_j"):
+        value = parameters.get(key)
+        if _param_is_set(value) and int(value) > 0:
+            return int(value)
+    return 1
+
+
+def _align_spa_initial_symmetry(parameters, iter_count):
+    """Run relion_align_symmetry as Relion's 3D initial reference job does."""
+    model_star = Path(f"InitialModel/job001/run_it{iter_count:03d}_model.star")
+    if not model_star.exists():
+        matches = sorted(glob.glob("InitialModel/job001/run_it*_model.star"))
+        if not matches:
+            raise FileNotFoundError(
+                f"Cannot find {model_star} for relion_align_symmetry"
+            )
+        model_star = Path(matches[-1])
+    output_map = Path("InitialModel/job001/initial_model.mrc")
+    sym = _spa_initial_symmetry(parameters)
+    run_c1 = parameters.get("relion_initial_optimize_run_c1", True)
+    align_sym = sym if run_c1 and str(sym).upper() != "C1" else "C1"
+    command = (
+        f"{get_relion_path()}/relion_align_symmetry"
+        f" --i {model_star}"
+        f" --o {output_map}"
+        f" --sym {align_sym}"
+        f" --apply_sym --select_largest_class"
+    )
+    logger.info("Align symmetry: %s", command)
+    local_run.stream_shell_command(command)
+    if not output_map.exists():
+        raise FileNotFoundError(f"Symmetrised initial model not created: {output_map}")
+    return str(output_map)
+
+
+def _initial_refine_relion_spa(parameters):
+    """SPA 3D initial reference: Relion InitialModel VDAM + optional align_symmetry."""
+    _ensure_spa_initial_particle_params(parameters)
+    iter_count = _spa_initial_iter_count(parameters)
+    num_classes = _spa_initial_num_classes(parameters)
+    particle_diameter = _spa_initial_particle_diameter(parameters)
+    sym = _spa_initial_symmetry(parameters)
+    run_c1 = parameters.get("relion_initial_optimize_run_c1", True)
+    refine_sym = "C1" if run_c1 else sym
+    tau2 = parameters.get("relion_initial_optimize_tau2_fudge")
+    if not _param_is_set(tau2):
+        tau2 = parameters.get("relion_refine_general_tau2_fudge", 4)
+    pool = parameters.get("relion_initial_compute_pool")
+    if not _param_is_set(pool):
+        pool = parameters.get("relion_refine_computation_pool", 3)
+    threads = _spa_initial_thread_count(parameters)
+
+    class_map = f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc"
+    aligned_map = "InitialModel/job001/initial_model.mrc"
+    os.makedirs("InitialModel/job001", exist_ok=True)
+    if Path(aligned_map).exists() and Path(class_map).exists():
+        logger.info("Initial model already exists: %s", aligned_map)
+        return aligned_map
+
+    command = (
+        f"{get_relion_path()}/relion_refine"
+        f" --o InitialModel/job001/run"
+        f" --iter {iter_count}"
+        f" --grad --denovo_3dref"
+        f" --i {_spa_particles_arg(parameters)}"
+        f" --K {num_classes}"
+        f" --sym {refine_sym}"
+        f" --particle_diameter {particle_diameter}"
+        f" --tau2_fudge {tau2}"
+        f" --zero_mask"
+        f" --oversampling 1 --healpix_order 1 --offset_range 6 --offset_step 2 --auto_sampling"
+        f" --pool {pool}"
+        f" --pad 1"
+        f" --j {threads}"
+        f" --pipeline_control InitialModel/job001/"
+    )
+    if parameters.get("relion_initial_ctf_ctf", True):
+        command += " --ctf"
+        if parameters.get("relion_initial_ctf_intact_first_peak"):
+            command += " --ctf_intact_first_peak"
+    if parameters.get("relion_initial_optimize_flatten_solvent", True):
+        command += " --flatten_solvent"
+    if not parameters.get("relion_initial_compute_combine_thru_disc"):
+        command += " --dont_combine_weights_via_disc"
+    if parameters.get("relion_initial_compute_parallel_disc_io", True) is False:
+        command += " --no_parallel_disc_io"
+    if parameters.get("relion_initial_compute_preread_images"):
+        command += " --preread_images"
+    else:
+        scratch_dir = parameters.get("relion_initial_compute_scratch_dir") or ""
+        if scratch_dir:
+            command += f" --scratch_dir {scratch_dir}"
+    command += _spa_initial_gpu_options(parameters)
+
+    logger.info("Initial model (de novo): %s", command)
+
+    published_iterations = set()
+    resolution_tracker = _new_relion_resolution_tracker()
+    log_state = _new_relion_command_log_state()
+
+    def obs(line):
+        _publish_ready_initial_model_iterations(
+            parameters,
+            published_iterations,
+            final=False,
+            resolution_tracker=resolution_tracker,
+            log_state=log_state,
+        )
+
+    _stream_relion_shell_command(
+        command, obs, resolution_tracker, log_state
+    )
+    _publish_ready_initial_model_iterations(
+        parameters,
+        published_iterations,
+        final=True,
+        resolution_tracker=resolution_tracker,
+        log_state=log_state,
+    )
+
+    if not Path(class_map).exists():
+        raise FileNotFoundError(f"Initial model not created: {class_map}")
+    return _align_spa_initial_symmetry(parameters, iter_count)
+
+
+def _initial_refine_relion_tomo(parameters):
+    """Tomography InitialModel using the existing Relion refine parameter tabs."""
     iter_count = int(parameters["relion_refine_general_iter"])
     particle_diameter = 2 * parameters["particle_rad"]
     sym = parameters.get("particle_sym") or "C1"
@@ -2056,11 +2542,6 @@ def initial_refine_relion(parameters):
     if Path(initial_model).exists():
         logger.info("Initial model already exists: %s", initial_model)
         return initial_model
-
-    if is_spa_relion_initial(parameters):
-        particles_arg = f" --i {_spa_particles_arg(parameters)}"
-    else:
-        particles_arg = " --ios matching_optimisation_set.star"
 
     command = (
         f"{get_relion_path()}/relion_refine"
@@ -2082,7 +2563,7 @@ def initial_refine_relion(parameters):
         f" --pad 1"
         f" --dont_combine_weights_via_disc"
         f" --oversampling {parameters['relion_refine_orientations_oversampling']}"
-        f"{particles_arg}"
+        f" --ios matching_optimisation_set.star"
         f" --o InitialModel/job001/run"
         f" --pipeline_control InitialModel/job001/"
         f"{_relion_gpu_options(parameters)}"
@@ -2116,6 +2597,15 @@ def initial_refine_relion(parameters):
     if not Path(initial_model).exists():
         raise FileNotFoundError(f"Initial model not created: {initial_model}")
     return initial_model
+
+
+def initial_refine_relion(parameters):
+    """Run Relion de novo 3D reference generation (InitialModel only)."""
+    _enable_cuda_cache_disable()
+    inherit_upstream_tomo_relion_params(parameters)
+    if is_spa_relion_initial(parameters):
+        return _initial_refine_relion_spa(parameters)
+    return _initial_refine_relion_tomo(parameters)
 
 
 def _expected_refine3d_outputs(parameters):

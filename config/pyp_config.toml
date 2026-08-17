@@ -57,9 +57,9 @@ description = "2D classification (relion)"
 tabs = [ "extract", "relion_classify_general", "relion_classify_optimize", "relion_classify_filament_selection", "slurm" ]
 
 [blocks.spr_initial_refine_relion]
-name = "Relion initial refinement"
-description = "De novo 3D model generation"
-tabs = [ "relion_refine_general", "relion_refine_init", "relion_refine_orientations", "relion_refine_corrections", "relion_refine_stochastic_grad_desc", "relion_refine_computation", "relion_refine_expert", "slurm" ]
+name = "Relion 3D initial reference"
+description = "De novo 3D initial reference (Relion InitialModel / VDAM)"
+tabs = [ "relion_initial_ctf", "relion_initial_optimize", "relion_initial_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope", "particle", "extract" ]
 
 [blocks.spr_coarse_refine]
@@ -11158,6 +11158,120 @@ name = "Center class averages?"
 description = "Re-center classes based on their center-of-mass?"
 type = "bool"
 default = true
+
+# Relion "3D initial reference" job (SPA InitialModel / VDAM)
+# Matches Relion GUI tabs: CTF, Optimisation, Compute (+ slurm for Running)
+
+[tabs.relion_initial_ctf]
+_name = "CTF"
+_description = "CTF correction for Relion 3D initial reference"
+
+[tabs.relion_initial_ctf.ctf]
+name = "Do CTF-correction?"
+description = "Correct CTFs inside the MAP refinement. CTF parameters must be present in the input STAR file."
+type = "bool"
+default = true
+
+[tabs.relion_initial_ctf.intact_first_peak]
+name = "Ignore CTFs until first peak?"
+description = "Only perform CTF-amplitude correction from the first peak of each CTF onward"
+type = "bool"
+default = false
+condition = { arg="ctf", value="true" }
+
+[tabs.relion_initial_optimize]
+_name = "Optimisation"
+_description = "VDAM settings for Relion 3D initial reference"
+
+[tabs.relion_initial_optimize.vdam_minibatches]
+name = "Number of VDAM mini-batches"
+description = "How many iterations (mini-batches) to perform with the VDAM algorithm. 200 has given good results for many data sets; 100 runs faster at some cost in quality."
+type = "int"
+default = 200
+
+[tabs.relion_initial_optimize.tau2_fudge]
+name = "Regularisation parameter T"
+description = "Values greater than 1 put more weight on the experimental data. Values around 2-4 are useful for 3D initial model calculations."
+type = "float"
+default = 4.0
+
+[tabs.relion_initial_optimize.k]
+name = "Number of classes"
+description = "Number of classes (K) for multi-reference ab initio refinement. Extra classes can act as a sink for sub-optimal particles."
+type = "int"
+default = 1
+
+[tabs.relion_initial_optimize.sym]
+name = "Symmetry"
+description = "Point-group symmetry (C1, C2, D2, O, I, ...). The initial model is typically generated in C1 and then aligned and symmetrized."
+type = "str"
+default = "C1"
+
+[tabs.relion_initial_optimize.run_c1]
+name = "Run in C1 and apply symmetry later?"
+description = "Run VDAM in C1 (usually converges better), then run relion_align_symmetry to detect axes and apply the symmetry above."
+type = "bool"
+default = true
+
+[tabs.relion_initial_optimize.particle_diameter]
+name = "Mask diameter (A)"
+description = "Soft circular mask diameter applied to the experimental images. Do not set this too small or signal will be masked away."
+type = "float"
+default = 200
+
+[tabs.relion_initial_optimize.flatten_solvent]
+name = "Flatten and enforce non-negative solvent?"
+description = "Apply a spherical mask and enforce all values in the reference to be non-negative"
+type = "bool"
+default = true
+
+[tabs.relion_initial_compute]
+_name = "Compute"
+_description = "Compute options for Relion 3D initial reference"
+
+[tabs.relion_initial_compute.parallel_disc_io]
+name = "Use parallel disc I/O?"
+description = "If Yes, all processes read their own images from disc. Parallel file systems handle this well; NFS may not."
+type = "bool"
+default = true
+
+[tabs.relion_initial_compute.pool]
+name = "Number of pooled particles"
+description = "Particles processed together per thread to reduce disk access. Batch size is at least pool × threads."
+type = "int"
+default = 3
+
+[tabs.relion_initial_compute.preread_images]
+name = "Pre-read all particles into RAM?"
+description = "Read all particle images into memory. Faster on slow disks, but needs enough RAM (N × box² × 4 bytes)."
+type = "bool"
+default = false
+
+[tabs.relion_initial_compute.scratch_dir]
+name = "Copy particles to scratch directory"
+description = "If set, particles are copied to this local scratch disk (e.g. SSD) before refinement"
+type = "str"
+default = ""
+condition = { arg="preread_images", value="false" }
+
+[tabs.relion_initial_compute.combine_thru_disc]
+name = "Combine iterations through disc?"
+description = "Write accumulated results to disc between MPI ranks instead of sending them over the network. Gradient refinement uses a single process, so this is usually No."
+type = "bool"
+default = false
+
+[tabs.relion_initial_compute.gpu]
+name = "Use GPU acceleration?"
+description = "Use available GPUs for some calculations"
+type = "bool"
+default = false
+
+[tabs.relion_initial_compute.gpu_ids]
+name = "Which GPUs to use"
+description = "Leave empty to auto-allocate. Override with GPU ids, e.g. 0,1,2,3. MPI processes are separated by ':' and threads by ','."
+type = "str"
+default = ""
+condition = { arg="gpu", value="true" }
 
 [tabs.relion_refine_general]
 _name = "General"

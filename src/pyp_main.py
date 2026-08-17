@@ -2202,12 +2202,13 @@ def split(parameters):
 
         elif relion_initial_spa:
 
+            use_gpu = bool(parameters.get("relion_initial_compute_gpu"))
             slurm.submit_jobs(
                 ".",
                 run_pyp(command="rli", script=True),
                 jobtype="relion_initial_refine",
-                jobname="Relion initial refinement",
-                queue=parameters["slurm_queue"],
+                jobname="3D initial reference",
+                queue=get_gpu_queue(parameters) if use_gpu else parameters["slurm_queue"],
                 scratch=0,
                 threads=parameters["slurm_merge_tasks"],
                 gres=parameters["slurm_merge_gres"],
@@ -2216,7 +2217,7 @@ def split(parameters):
                 walltime=parameters["slurm_merge_walltime"],
                 dependencies="",
                 csp_no_stacks=parameters["csp_no_stacks"],
-                use_gpu=False
+                use_gpu=use_gpu
             )
 
         elif prism_train:
