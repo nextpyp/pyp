@@ -1393,6 +1393,12 @@ def miloeval(args):
         parquet_source = os.path.join(output_folder, "interactive_info_parquet.gzip")
         df = pd.read_parquet(parquet_source)
 
+        n_cluster = int(args['detect_milo_num_clusters'])
+        label_hist = df['label'].astype(int).value_counts().to_dict()
+        count_line = ','.join(str(int(label_hist.get(i, 0))) for i in range(n_cluster))
+        with open(os.path.join(train_folder, 'cluster_counts.txt'), 'w') as f:
+            f.write(count_line + '\n')
+
         name_to_coordinates = {}
         scale_z = 2 if compress != "" else 1
 
