@@ -14,7 +14,7 @@ from tqdm import tqdm
 from pyp.system import mpi
 from pyp.system.local_run import run_shell_command
 from pyp.system import project_params
-from pyp.utils import movie2regex, symlink_force, symlink_relative
+from pyp.utils import movie2regex, symlink_force, symlink_relative, ensure_real_directory
 from pyp.system.utils import get_imod_path
 from pyp.streampyp.logging import TQDMLogger
 from pyp.inout.image import mrc
@@ -1634,21 +1634,35 @@ _rlnTomoTomogramsFile   {dataset}_tomograms.star
             # newfilm = self.refinement["FILM"].copy()
             relion_image_path = "Micrographs/"
 
-            Path("relion/Micrographs").mkdir(parents=True, exist_ok=True)
+            # Replace a directory symlink so per-file writes cannot clobber an
+            # upstream block's mrc/ folder (Class2D used to do exactly that).
+            ensure_real_directory("relion/Micrographs")
 
             # relion_films = [relion_image_path + x + ".mrc" for x in imagelist]
+
+            data_parent = None
+            if getattr(self, "parameters", None):
+                data_parent = self.parameters.get("data_parent")
 
             for id, imagename in enumerate(imagelist):
 
                 # link averages to Micrographs
                 target = f"{current_dir}/relion/Micrographs/{imagename}.mrc"
-                if os.path.exists(target):
+                if os.path.lexists(target):
                     try:
                         os.remove(target)
                     except OSError:
                         pass
+                src = Path(input_dir) / "mrc" / f"{imagename}.mrc"
+                if not src.exists():
+                    found = project_params.find_in_data_ancestors(
+                        data_parent, "mrc", f"{imagename}.mrc"
+                    )
+                    if found:
+                        src = Path(found)
                 try:
-                    symlink_relative(os.path.join(input_dir,"mrc",imagename + ".mrc"), target)
+                    if src.exists():
+                        symlink_relative(str(src.resolve()), target)
                 except OSError:
                     pass
 

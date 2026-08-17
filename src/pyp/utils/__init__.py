@@ -7,6 +7,7 @@ from .core import (
     has_files,
     makedirs_list,
     movie2regex,
+    ensure_real_directory,
     symlink_force,
     symlink_relative,
     symlink_relative_pattern,

@@ -103,7 +103,7 @@ from pyp.system.singularity import (
 )
 from pyp.system.utils import get_imod_path, get_topaz_path, get_multirun_path, get_parameter_files_path, get_gpu_queue, parse_logger_level
 from pyp.postprocess import warptools
-from pyp.utils import timer, symlink_relative, symlink_relative_pattern, cuda_info, symlink_force
+from pyp.utils import timer, symlink_relative, symlink_relative_pattern, cuda_info, symlink_force, ensure_real_directory
 from pyp.postprocess.warptools import warptools_noise2map
 
 from pyp.refine.tomo_avg import sub_tomo_avg as sub_tomo_avg
@@ -6285,35 +6285,71 @@ if __name__ == "__main__":
 
                         # run relion refinement
                         os.makedirs("relion/Class2D", exist_ok=True)
-                        
-                        assert len(glob.glob(os.path.join(project_params.primary_data_parent(parameters.get('data_parent')),"mrc","*.mrc"))) > 0, f"Cannot find micrographs, frame averages must be saved during pre-processing!"
 
-                        # TODO: link all relion subfolders from parent block
-                        for subfolder in ["Micrographs", "AutoPick"]:
-                            if not os.path.exists(os.path.join("relion", subfolder)) and os.path.exists(os.path.join(project_params.primary_data_parent(parameters.get('data_parent')),"relion",subfolder)):
-                                symlink_relative(os.path.join(project_params.primary_data_parent(parameters.get('data_parent')),"relion",subfolder), os.path.join("relion", subfolder))
-                        
                         data_set = parameters.get("data_set")
                         films_file = "{}.films".format(data_set)
-                        assert os.path.exists(films_file), f"No .films file found in {os.getcwd()}"                            
+                        assert os.path.exists(films_file), f"No .films file found in {os.getcwd()}"
                         imagelist = [line.strip() for line in open(films_file, "r") if line.strip()]
 
-                        from pyp.inout.metadata import pyp_metadata
-                        globalmeta = pyp_metadata.GlobalMetadata(
-                            data_set,
-                            parameters,
-                            imagelist=imagelist,
-                            mode=parameters["data_mode"],
-                            getpickle=True,
-                            parfile='',
-                            path="./pkl"
+                        # Heal broken mrc/ links in this job and the parent picking
+                        # block. Class2D used to write through relion/Micrographs and
+                        # replace picking averages with ../../mrc/*.mrc.
+                        parent_root = project_params.primary_data_parent(parameters.get("data_parent"))
+                        if parent_root:
+                            project_params.heal_mrc_averages_from_ancestors(
+                                parameters.get("data_parent"), imagelist, root=parent_root
                             )
+                        project_params.heal_mrc_averages_from_ancestors(
+                            parameters.get("data_parent"), imagelist
+                        )
+                        readable_mrcs = [
+                            name for name in imagelist
+                            if project_params.find_in_data_ancestors(
+                                parameters.get("data_parent"), "mrc", f"{name}.mrc"
+                            )
+                        ]
+                        assert readable_mrcs, (
+                            "Cannot find micrographs; frame averages must be saved during pre-processing!"
+                        )
 
-                        autopick_dir = os.path.join("relion","AutoPick")
-                        os.makedirs(autopick_dir, exist_ok=True)
-                        globalmeta.weak_meta2Star(imagelist, os.path.join(autopick_dir, "micrographs_autopick.star"), input_dir=os.getcwd(), coords=True)
-                        
+                        # Use real local directories. Folder symlinks to the parent
+                        # Relion tree made later writes clobber picking mrc/ and
+                        # overwrite AutoPick/micrographs_autopick.star with a particle star.
+                        micrographs_dir = ensure_real_directory("relion/Micrographs")
+                        autopick_dir = ensure_real_directory("relion/AutoPick")
+                        parent_autopick = (
+                            Path(parent_root) / "relion" / "AutoPick" if parent_root else None
+                        )
+                        if parent_autopick and parent_autopick.is_dir():
+                            copy_names = {"micrographs_autopick.star", "autopick.star"}
+                            for item in parent_autopick.iterdir():
+                                dest = Path(autopick_dir) / item.name
+                                if not item.exists():
+                                    continue
+                                if item.name in copy_names:
+                                    if dest.exists() or dest.is_symlink():
+                                        dest.unlink()
+                                    shutil.copy2(item, dest)
+                                    continue
+                                if dest.exists() or dest.is_symlink():
+                                    continue
+                                symlink_relative(str(item.resolve()), str(dest))
+                        for name in imagelist:
+                            src = project_params.find_in_data_ancestors(
+                                parameters.get("data_parent"), "mrc", f"{name}.mrc"
+                            )
+                            dest = Path(micrographs_dir) / f"{name}.mrc"
+                            if dest.is_symlink() or dest.exists():
+                                dest.unlink()
+                            if src:
+                                symlink_relative(str(Path(src).resolve()), str(dest))
+
                         from pyp.refine.relion import relion5
+                        if not (
+                            (Path(autopick_dir) / "micrographs_autopick.star").exists()
+                            and (Path(autopick_dir) / "autopick.star").exists()
+                        ):
+                            relion5.merge(imagelist)
                         relion5.classify(parameters)
                         if parameters.get("relion_classify_general_helical_selection_by_dendrogram"):
                             relion5.filament_selection(parameters)
