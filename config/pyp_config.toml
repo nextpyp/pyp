@@ -13225,7 +13225,7 @@ description = "Run the Merge job before the Split job to resume failed runs"
 type = "bool"
 default = false
 advanced = true
-hidden = ["stream_spa", "stream_tomo", "stream_spr" ]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "tomo_import_raw", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn"]
 
 [tabs.slurm.merge_retries]
 name = "Merge, Number of retries"
