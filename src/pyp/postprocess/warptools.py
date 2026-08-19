@@ -510,10 +510,10 @@ def ts_etomo_patches(parameters):
     --workers                 List of remote workers to be used instead of locally spawned processes. Formatted as hostname:port, separated by spaces
     """
     
-    binned_pixel_size = parameters.get('scope_pixel_size') * parameters.get('tomo_rec_binning')
+    binned_pixel_size = parameters.get('scope_pixel') * parameters.get('tomo_rec_binning')
     
     # produce single patch size (in A)
-    patch_size_in_A = ( parameters.get('tomo_ali_patches_size_x') + parameters.get('tomo_ali_patches_size_y') ) / 2.0 / parameters.get('scope_pixel_size')
+    patch_size_in_A = ( parameters.get('tomo_ali_patches_size_x') + parameters.get('tomo_ali_patches_size_y') ) / 2.0 / parameters.get('scope_pixel')
     
     command = f"{get_warptools_path()}WarpTools ts_etomo_patches --settings {WARP_EXPORT_SETTINGS} --angpix {binned_pixel_size} --patch_size {patch_size_in_A} --initial_axis {parameters.get('scope_tilt_axis')}"
     command += f" --device_list {_warp_device_list_arg(parameters)}"
@@ -1009,7 +1009,7 @@ def write_native_picks_to_warp_matching(parameters):
 
 def _native_alignment_angpix(parameters):
     """Pixel size (Å) of the binned images used for native tilt-series alignment."""
-    scope = parameters.get("scope_pixel_size") or parameters.get("scope_pixel")
+    scope = parameters.get("scope_pixel")
     if not scope:
         raise ValueError("scope_pixel is required for Warp particle export")
     if parameters.get("tomo_ali_binning"):
@@ -1025,7 +1025,7 @@ def _native_pick_coords_angpix(parameters):
     nextpyp box/spk picks live in the reconstructed tomogram frame
     (``tomo_rec_binning``), not the unbinned / alignment pixel size.
     """
-    scope = parameters.get("scope_pixel_size") or parameters.get("scope_pixel")
+    scope = parameters.get("scope_pixel")
     if not scope:
         raise ValueError("scope_pixel is required for Warp particle export")
 
@@ -2058,7 +2058,7 @@ def _native_tilt_angles_array(tlt):
 
 def _native_alignment_binning(parameters):
     """Integer binning factor between scope pixel size and native alignment angpix."""
-    scope = float(parameters.get("scope_pixel") or parameters.get("scope_pixel_size"))
+    scope = float(parameters.get("scope_pixel"))
     angpix = _native_alignment_angpix(parameters)
     return max(1, int(round(angpix / scope)))
 
