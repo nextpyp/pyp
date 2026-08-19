@@ -1564,12 +1564,7 @@ def helix_inimodel2d(parameters):
             "relion_helix_inimodel2d needs 2D class averages, not a particle STAR."
         )
 
-    threads = (
-        parameters.get("slurm_inimodel2d_tasks")
-        or _helix_param(parameters, "j")
-        or parameters.get("slurm_merge_tasks")
-        or 1
-    )
+    threads = parameters.get("slurm_merge_tasks") or 1
 
     values = [
         "crossover_distance",

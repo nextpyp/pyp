@@ -2226,17 +2226,6 @@ def split(parameters):
 
         elif relion_helix_inimodel2d:
 
-            # Single relion_helix_inimodel2d job (no split/merge)
-            helix_threads = int(
-                parameters.get("slurm_inimodel2d_tasks")
-                or parameters.get("slurm_merge_tasks")
-                or 1
-            )
-            helix_mem_per = int(
-                parameters.get("slurm_inimodel2d_memory_per_task")
-                or parameters.get("slurm_merge_memory_per_task")
-                or 4
-            )
             slurm.submit_jobs(
                 ".",
                 run_pyp(command="pyp", script=True),
@@ -2244,11 +2233,11 @@ def split(parameters):
                 jobname="Helix inimodel2d",
                 queue=parameters["slurm_queue"],
                 scratch=0,
-                threads=helix_threads,
-                gres=parameters.get("slurm_inimodel2d_gres") or parameters.get("slurm_merge_gres") or "",
-                account=parameters.get("slurm_inimodel2d_account") or parameters.get("slurm_merge_account"),
-                memory=helix_threads * helix_mem_per,
-                walltime=parameters.get("slurm_inimodel2d_walltime") or parameters.get("slurm_merge_walltime") or "2:00:00",
+                threads=parameters["slurm_merge_tasks"],
+                gres=parameters["slurm_merge_gres"],
+                account=parameters.get("slurm_merge_account"),
+                memory=parameters["slurm_merge_tasks"]*parameters["slurm_merge_memory_per_task"],
+                walltime=parameters["slurm_merge_walltime"],
                 dependencies="",
                 csp_no_stacks=parameters["csp_no_stacks"],
                 use_gpu=False
