@@ -2069,6 +2069,10 @@ def split(parameters):
             "sp-initial-refine-relion",
             "spr_initial_refine_relion",
         )
+        relion_helix_inimodel2d = parameters.get("data_mode") == "spr" and parameters.get("micromon_block") in (
+            "sp-helix-inimodel2d",
+            "spr_helix_inimodel2d",
+        )
 
         if gpu:
             # try to get the gpu partition
@@ -2218,6 +2222,36 @@ def split(parameters):
                 dependencies="",
                 csp_no_stacks=parameters["csp_no_stacks"],
                 use_gpu=use_gpu
+            )
+
+        elif relion_helix_inimodel2d:
+
+            # Single relion_helix_inimodel2d job (no split/merge)
+            helix_threads = int(
+                parameters.get("slurm_inimodel2d_tasks")
+                or parameters.get("slurm_merge_tasks")
+                or 1
+            )
+            helix_mem_per = int(
+                parameters.get("slurm_inimodel2d_memory_per_task")
+                or parameters.get("slurm_merge_memory_per_task")
+                or 4
+            )
+            slurm.submit_jobs(
+                ".",
+                run_pyp(command="pyp", script=True),
+                jobtype="relion_helix_inimodel2d",
+                jobname="Helix inimodel2d",
+                queue=parameters["slurm_queue"],
+                scratch=0,
+                threads=helix_threads,
+                gres=parameters.get("slurm_inimodel2d_gres") or parameters.get("slurm_merge_gres") or "",
+                account=parameters.get("slurm_inimodel2d_account") or parameters.get("slurm_merge_account"),
+                memory=helix_threads * helix_mem_per,
+                walltime=parameters.get("slurm_inimodel2d_walltime") or parameters.get("slurm_merge_walltime") or "2:00:00",
+                dependencies="",
+                csp_no_stacks=parameters["csp_no_stacks"],
+                use_gpu=False
             )
 
         elif prism_train:
@@ -6315,25 +6349,11 @@ if __name__ == "__main__":
                         # Use real local directories. Folder symlinks to the parent
                         # Relion tree made later writes clobber picking mrc/ and
                         # overwrite AutoPick/micrographs_autopick.star with a particle star.
+                        from pyp.refine.relion import relion5
                         micrographs_dir = ensure_real_directory("relion/Micrographs")
                         autopick_dir = ensure_real_directory("relion/AutoPick")
-                        parent_autopick = (
-                            Path(parent_root) / "relion" / "AutoPick" if parent_root else None
-                        )
-                        if parent_autopick and parent_autopick.is_dir():
-                            copy_names = {"micrographs_autopick.star", "autopick.star"}
-                            for item in parent_autopick.iterdir():
-                                dest = Path(autopick_dir) / item.name
-                                if not item.exists():
-                                    continue
-                                if item.name in copy_names:
-                                    if dest.exists() or dest.is_symlink():
-                                        dest.unlink()
-                                    shutil.copy2(item, dest)
-                                    continue
-                                if dest.exists() or dest.is_symlink():
-                                    continue
-                                symlink_relative(str(item.resolve()), str(dest))
+                        relion5._link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
+                        relion5._link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
                         for name in imagelist:
                             src = project_params.find_in_data_ancestors(
                                 parameters.get("data_parent"), "mrc", f"{name}.mrc"
@@ -6344,7 +6364,6 @@ if __name__ == "__main__":
                             if src:
                                 symlink_relative(str(Path(src).resolve()), str(dest))
 
-                        from pyp.refine.relion import relion5
                         if not (
                             (Path(autopick_dir) / "micrographs_autopick.star").exists()
                             and (Path(autopick_dir) / "autopick.star").exists()
@@ -6372,6 +6391,21 @@ if __name__ == "__main__":
                     logger.info("nextPYP (relion_class_ranker) finished successfully")
                 except:
                     logger.error("nextPYP (relion_class_ranker) failed")
+                    raise
+
+            elif "relion_helix_inimodel2d" in os.environ:
+                try:
+                    del os.environ["relion_helix_inimodel2d"]
+
+                    parameters = parse_arguments("pre_process")
+
+                    if parameters != 0:
+                        from pyp.refine.relion import relion5
+                        relion5.helix_inimodel2d(parameters)
+
+                    logger.info("nextPYP (relion_helix_inimodel2d) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_helix_inimodel2d) failed")
                     raise
 
             elif "relion_initial_refine" in os.environ:
@@ -6443,8 +6477,15 @@ if __name__ == "__main__":
                             from pyp.refine.relion import relion5
 
                             parameters = relion5.inherit_upstream_tomo_relion_params(parameters)
+                        elif parameters.get("micromon_block") in (
+                            "sp-relion-refinement",
+                            "spr_relion_refine",
+                        ):
+                            from pyp.refine.relion import relion5
 
-                        if "particle_rad" not in parameters.keys() and not "import_mode" in parameters.keys() or parameters["extract_box"] == 0:
+                            parameters = relion5.prepare_spa_relion_refine_upstream(parameters)
+
+                        if "particle_rad" not in parameters.keys() and not "import_mode" in parameters.keys() or parameters.get("extract_box", 0) == 0:
                             logger.error("You need to pick particles before running refinement")
                             raise
 
@@ -6832,6 +6873,22 @@ if __name__ == "__main__":
                                     "relion/stacks/*.mrcs or relion/matching_optimisation_set.star "
                                     "from upstream calculate reconstruction / Warp export"
                                 )
+                            project_params.save_parameters(parameters)
+                            slurm.launch_relion_refine(parameters)
+                        elif parameters.get("micromon_block") in (
+                            "sp-relion-refinement",
+                            "spr_relion_refine",
+                        ):
+                            # Launch-only Relion Refine3D (no CSP split/merge), like tomo Relion refine.
+                            from pyp.refine.relion import relion5
+
+                            # prepare_spa_relion_refine_upstream already ran above
+                            parameters["refine_model"] = project_params.resolve_path(
+                                parameters.get("relion_refine_init_ref")
+                                or parameters.get("refine_model")
+                            )
+                            parameters["refine_parfile"] = "auto"
+                            parameters["refine_iter"] = 2
                             project_params.save_parameters(parameters)
                             slurm.launch_relion_refine(parameters)
                         elif parameters.get("refine_model") is None:
