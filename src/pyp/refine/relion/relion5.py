@@ -3573,9 +3573,6 @@ def relion_refine(parameters):
 
     mpi_processes = _relion_refine_mpi_count(parameters)
     
-    command = f"mpirun --oversubscribe -n {parameters['slurm_tasks']} {get_relion_path()}/relion_refine_mpi --o Refine3D/job001/run --auto_refine --split_random_halves --ios matching_optimisation_set.star --trust_ref_size --ini_high 40 --dont_combine_weights_via_disc --pool 10 --pad 2  --ctf --particle_diameter 130 --flatten_solvent --zero_mask --oversampling 1 --healpix_order 2 --auto_local_healpix_order 4 --offset_range 5 --offset_step 2 --sym {parameters['particle_sym']} --low_resol_join_halves 40 --norm --scale  --j 2 --gpu "" --pipeline_control Refine3D/job001"
-    logger.warning(f"LEGACY command: {command}")
-    
     refine_model = parameters.get("refine_model") or parameters.get("relion_refine_init_ref")
     particle_sym = parameters.get("particle_sym") or "C1"
     particle_diameter = 2 * float(parameters["particle_rad"])
@@ -3594,7 +3591,6 @@ def relion_refine(parameters):
             f" --particle_diameter {particle_diameter} --sym {particle_sym} {options}"
             f" --pipeline_control Refine3D/job001"
         )
-    logger.warning(f"ACTUAL command: {command}")
 
     # define observer to intersect relion standard output
     published_iterations = set()
