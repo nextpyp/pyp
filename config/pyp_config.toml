@@ -11063,8 +11063,8 @@ condition = { arg="helix", value="true" }
 [tabs.relion_classify_general.helical_rise_initial]
 name = "Helical rise (A)"
 description = "Helical rise (in Angstroms)"
-type = "int"
-default = 10
+type = "float"
+default = 10.0
 condition = { arg="ignore_helical_symmetry", value="true" }
 
 [tabs.relion_classify_general.helical_selection_by_dendrogram]
