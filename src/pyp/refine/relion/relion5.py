@@ -668,7 +668,7 @@ def extract(parameters):
             helical_options += f" --helical_rise {parameters['extract_relion_helical_rise']}"
 
     mpi = f"export I_MPI_HYDRA_BOOTSTRAP=ssh && export HYDRA_BOOTSTRAP=ssh && /opt/mpich-3.2.1/bin/mpirun -genv I_MPI_PIN disable -np {parameters['slurm_tasks']} "
-    mpi = f"mpirun --oversubscribe -np {parameters['slurm_merge_tasks']} "
+    mpi = f"mpirun --oversubscribe -np {parameters['slurm_tasks']} "
 
     if parameters.get('relion_classify_optimize_particle_diameter') == -1:
         # use 75% of the box size for the background radius
@@ -837,7 +837,7 @@ def classify(parameters):
     
     # mpi = f"export I_MPI_HYDRA_BOOTSTRAP=ssh && export HYDRA_BOOTSTRAP=ssh && /opt/mpich-3.2.1/bin/mpirun -genv I_MPI_PIN disable -np {parameters['slurm_tasks']} "
     if parameters.get('relion_classify_optimize_optimizer') == 'em':
-        executable = f"mpirun --oversubscribe -np {parameters['slurm_merge_tasks']} {get_relion_path()}/relion_refine_mpi"
+        executable = f"mpirun --oversubscribe -np {parameters['slurm_tasks']} {get_relion_path()}/relion_refine_mpi"
     else:
         executable = f"{get_relion_path()}/relion_refine"
 
@@ -1564,7 +1564,7 @@ def helix_inimodel2d(parameters):
             "relion_helix_inimodel2d needs 2D class averages, not a particle STAR."
         )
 
-    threads = parameters.get("slurm_merge_tasks") or 1
+    threads = parameters.get("slurm_tasks") or 1
 
     values = [
         "crossover_distance",
@@ -2941,7 +2941,7 @@ def _spa_initial_gpu_options(parameters):
 
 
 def _spa_initial_thread_count(parameters):
-    for key in ("slurm_merge_tasks", "slurm_tasks", "relion_refine_computation_j"):
+    for key in ("slurm_tasks", "relion_refine_computation_j"):
         value = parameters.get(key)
         if _param_is_set(value) and int(value) > 0:
             return int(value)
