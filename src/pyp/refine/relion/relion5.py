@@ -673,7 +673,7 @@ def extract(parameters):
 
     preprocess = relion_mpi_command(
         parameters,
-        parameters["slurm_tasks"],
+        parameters["slurm_relion_tasks"],
         f"{get_relion_path()}/relion_preprocess_mpi",
     )
 
@@ -833,7 +833,7 @@ def classify(parameters):
     if parameters.get('relion_classify_optimize_strict_lowres_exp') != -1:
         opts += f" --strict_lowres_exp {parameters['relion_classify_optimize_strict_lowres_exp']}"
 
-    opts += f" --j {parameters['slurm_tasks']}"
+    opts += f" --j {parameters['slurm_relion_tasks']}"
 
     """
     relion_refine --o Class2D/run --grad --class_inactivity_threshold 0.1 --grad_write_iter 10 --iter 200 --i Extract/particles.star --dont_combine_weights_via_disc --pool 3 --pad 2  --ctf  --tau2_fudge 2 --particle_diameter 100 --K 25 --flatten_solvent  --zero_mask  --center_classes  --oversampling 1 --psi_step 12 --offset_range 5 --offset_step 2 --norm --scale  --j 4  --pipeline_control Class2D/
@@ -845,7 +845,7 @@ def classify(parameters):
     if parameters.get('relion_classify_optimize_optimizer') == 'em':
         executable = relion_mpi_command(
             parameters,
-            parameters["slurm_tasks"],
+            parameters["slurm_relion_tasks"],
             f"{get_relion_path()}/relion_refine_mpi",
         )
     else:
@@ -1574,7 +1574,7 @@ def helix_inimodel2d(parameters):
             "relion_helix_inimodel2d needs 2D class averages, not a particle STAR."
         )
 
-    threads = parameters.get("slurm_tasks") or 1
+    threads = parameters.get("slurm_relion_tasks") or 1
 
     values = [
         "crossover_distance",
@@ -2130,7 +2130,7 @@ def _relion_refine_uses_random_halves(parameters):
 def _relion_refine_mpi_count(parameters):
     """MPI ranks for relion_refine_mpi, spread over the requested nodes.
 
-    ``floor((slurm_tasks / nodes) / --j)`` ranks per node is a reasonable
+    ``floor((slurm_relion_tasks / nodes) / slurm_relion_j)`` ranks per node is a reasonable
     packing when many cores are allocated, but --split_random_halves /
     --auto_refine require an odd count of at least 3 (leader + two half-sets).
     """
@@ -2951,9 +2951,9 @@ def _spa_initial_gpu_options(parameters):
 
 
 def _spa_initial_thread_count(parameters):
-    if _param_is_set(parameters.get("slurm_tasks")):
+    if _param_is_set(parameters.get("slurm_relion_tasks")):
         return _relion_initial_model_threads(parameters)
-    value = parameters.get("relion_refine_computation_j")
+    value = parameters.get("slurm_relion_j")
     if _param_is_set(value) and int(value) > 0:
         return int(value)
     return 1
@@ -3205,7 +3205,7 @@ def auto_refine_relion(parameters):
     inherit_upstream_tomo_relion_params(parameters)
     particle_diameter = 2 * parameters["particle_rad"]
     sym = parameters.get("particle_sym") or "C1"
-    mpi_j = parameters["relion_refine_computation_j"]
+    mpi_j = parameters["slurm_relion_j"]
     if mpi_j <= 0:
         mpi_j = 4
     mpi_n = _relion_refine_mpi_count(parameters)
@@ -3498,8 +3498,8 @@ def relion_refine(parameters):
     
     # === Scalars ===
     options += f" --pool {parameters['relion_refine_computation_pool']}"
-    if parameters['relion_refine_computation_j'] > 0:
-        options += f" --j {parameters['relion_refine_computation_j']}"
+    if parameters['slurm_relion_j'] > 0:
+        options += f" --j {parameters['slurm_relion_j']}"
     options += f" --keep_free_scratch {parameters['relion_refine_computation_keep_free_scratch']}"
 
     # === Booleans ===

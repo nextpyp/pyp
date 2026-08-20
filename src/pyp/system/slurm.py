@@ -241,7 +241,7 @@ def create_relion_refine_swarm_file(parameters, swarm_file="relion_refine.swarm"
     f = open(swarm_file, "w")
     f.write("cd '{0}'; mkdir -p log; set -o pipefail; export relion_refine=relion_refine; {1} 2>&1 | tee log/relion_refine.log\n".format(
                     os.getcwd(),
-                    run_pyp(command="rln", script=True, cpus=parameters["slurm_tasks"])
+                    run_pyp(command="rln", script=True, cpus=parameters["slurm_relion_tasks"])
                 )
     )
     f.close()
@@ -252,7 +252,7 @@ def create_relion_initial_refine_swarm_file(parameters, swarm_file="relion_initi
     f = open(swarm_file, "w")
     f.write("cd '{0}'; mkdir -p log; set -o pipefail; export relion_initial_refine=relion_initial_refine; {1} 2>&1 | tee log/relion_initial_refine.log\n".format(
                     os.getcwd(),
-                    run_pyp(command="rli", script=True, cpus=parameters["slurm_tasks"])
+                    run_pyp(command="rli", script=True, cpus=parameters["slurm_relion_tasks"])
                 )
     )
     f.close()
@@ -269,7 +269,7 @@ def create_mcore_refine_swarm_file(parameters, swarm_file="swarm/mcore_refine.sw
             run_pyp(
                 command="wmr",
                 script=True,
-                cpus=parameters["slurm_tasks"],
+                cpus=parameters["slurm_warp_tasks"],
                 gpu=True,
             ),
         )
@@ -890,13 +890,12 @@ def launch_relion_refine(parameters: dict):
         swarm_file,
         jobtype,
         jobname,
-        queue=parameters["slurm_queue"] if "slurm_queue" in parameters else "",
+        queue=parameters.get("slurm_relion_queue", ""),
         threads=allocation["cpus_per_task"],
         memory=allocation["mem_gb"],
-        gres=parameters["slurm_gres"],
-        account=parameters.get("slurm_account"),
-        walltime=parameters["slurm_walltime"],
-        tasks_per_arr=parameters["slurm_bundle_size"],
+        gres=parameters["slurm_relion_gres"],
+        account=parameters.get("slurm_relion_account"),
+        walltime=parameters["slurm_relion_walltime"],
         csp_no_stacks=parameters["csp_no_stacks"],
         use_gpu=parameters.get('relion_refine_computation_gpu',False),
         nodes=allocation["nodes"],
@@ -934,13 +933,12 @@ def launch_relion_initial_refine(parameters: dict):
         swarm_file,
         jobtype,
         jobname,
-        queue=parameters["slurm_queue"] if "slurm_queue" in parameters else "",
+        queue=parameters.get("slurm_relion_queue", ""),
         threads=allocation["cpus_per_task"],
         memory=allocation["mem_gb"],
-        gres=parameters["slurm_gres"],
-        account=parameters.get("slurm_account"),
-        walltime=parameters["slurm_walltime"],
-        tasks_per_arr=parameters["slurm_bundle_size"],
+        gres=parameters["slurm_relion_gres"],
+        account=parameters.get("slurm_relion_account"),
+        walltime=parameters["slurm_relion_walltime"],
         csp_no_stacks=parameters["csp_no_stacks"],
         use_gpu=parameters.get('relion_refine_computation_gpu', False),
         nodes=allocation["nodes"],
@@ -957,7 +955,7 @@ def create_warp_export_particles_swarm_file(parameters, swarm_file="warp_export_
             run_pyp(
                 command="wex",
                 script=True,
-                cpus=parameters["slurm_tasks"],
+                cpus=parameters["slurm_warp_tasks"],
                 gpu=True,
             ),
         )
@@ -985,13 +983,12 @@ def launch_warp_export_particles(parameters: dict):
         swarm_file,
         jobtype,
         jobname,
-        queue=parameters["slurm_queue"] if "slurm_queue" in parameters else "",
-        threads=parameters["slurm_tasks"],
-        memory=parameters["slurm_tasks"] * parameters["slurm_memory_per_task"],
-        gres=parameters["slurm_gres"],
-        account=parameters.get("slurm_account"),
-        walltime=parameters["slurm_walltime"],
-        tasks_per_arr=parameters["slurm_bundle_size"],
+        queue=parameters.get("slurm_warp_queue", ""),
+        threads=parameters["slurm_warp_tasks"],
+        memory=parameters["slurm_warp_tasks"] * parameters["slurm_warp_memory_per_task"],
+        gres=parameters["slurm_warp_gres"],
+        account=parameters.get("slurm_warp_account"),
+        walltime=parameters["slurm_warp_walltime"],
         csp_no_stacks=parameters.get("csp_no_stacks", False),
         use_gpu=True,
     )
@@ -1013,13 +1010,12 @@ def launch_mcore_refine(parameters: dict):
         swarm_file,
         jobtype,
         jobname,
-        queue=parameters["slurm_queue"] if "slurm_queue" in parameters else "",
-        threads=parameters["slurm_tasks"],
-        memory=parameters["slurm_tasks"] * parameters["slurm_memory_per_task"],
-        gres=parameters["slurm_gres"],
-        account=parameters.get("slurm_account"),
-        walltime=parameters["slurm_walltime"],
-        tasks_per_arr=parameters["slurm_bundle_size"],
+        queue=parameters.get("slurm_warp_queue", ""),
+        threads=parameters["slurm_warp_tasks"],
+        memory=parameters["slurm_warp_tasks"] * parameters["slurm_warp_memory_per_task"],
+        gres=parameters["slurm_warp_gres"],
+        account=parameters.get("slurm_warp_account"),
+        walltime=parameters["slurm_warp_walltime"],
         csp_no_stacks=parameters.get("csp_no_stacks", False),
         use_gpu=True,
     )

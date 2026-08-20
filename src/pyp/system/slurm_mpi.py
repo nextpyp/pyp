@@ -28,19 +28,22 @@ _SRUN_CANDIDATES = (
 )
 
 
-def slurm_node_allocation(parameters):
+def slurm_node_allocation(parameters, prefix="slurm_"):
     """Split Threads over Nodes, reserving one whole node per SLURM task.
 
     Threads is the total core count across every node, so each node holds
     ``Threads / Nodes`` cores.
+
+    ``prefix`` selects which Resources section owns the job, e.g. ``slurm_relion_``
+    for the Relion section.
     """
-    nodes = int(parameters.get("slurm_nodes") or 1)
+    nodes = int(parameters.get(f"{prefix}nodes") or 1)
     if nodes < 1:
         nodes = 1
-    total_cpus = int(parameters.get("slurm_tasks") or 1)
+    total_cpus = int(parameters.get(f"{prefix}tasks") or 1)
     if total_cpus < 1:
         total_cpus = 1
-    mem_per_cpu = int(parameters.get("slurm_memory_per_task") or 4)
+    mem_per_cpu = int(parameters.get(f"{prefix}memory_per_task") or 4)
     if mem_per_cpu < 0:
         mem_per_cpu = 0
 
@@ -154,7 +157,7 @@ def srun_supports_pmi2(srun):
     return any(line.strip() == "pmi2" for line in out.splitlines())
 
 
-def srun_mpi_launcher(parameters, mpi_n, binary, gpu=False):
+def srun_mpi_launcher(parameters, mpi_n, binary, gpu=False, prefix="slurm_"):
     """Start ``mpi_n`` ranks as a SLURM job step spanning the allocated nodes.
 
     Each rank is a task launched by srun, so SLURM places and pins them and the
@@ -175,7 +178,7 @@ def srun_mpi_launcher(parameters, mpi_n, binary, gpu=False):
             "pmi2 MPI plugin, so it cannot start MPI ranks. Set Nodes to 1."
         )
 
-    allocation = slurm_node_allocation(parameters)
+    allocation = slurm_node_allocation(parameters, prefix=prefix)
     # a step may not ask for more cpus per task than the job reserved per task
     cpus_per_rank = min(
         allocation["cores_per_node"], max(1, allocation["total_cpus"] // mpi_n)

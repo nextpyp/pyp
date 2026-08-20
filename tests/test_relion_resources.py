@@ -11,10 +11,10 @@ from pyp.system import slurm_mpi
 
 def _parameters(**overrides):
     parameters = {
-        "slurm_tasks": 200,
-        "slurm_nodes": 2,
-        "slurm_memory_per_task": 4,
-        "relion_refine_computation_j": 2,
+        "slurm_relion_tasks": 200,
+        "slurm_relion_nodes": 2,
+        "slurm_relion_memory_per_task": 4,
+        "slurm_relion_j": 2,
         "relion_refine_orientations_auto_refine": True,
     }
     parameters.update(overrides)
@@ -36,7 +36,7 @@ def test_allocation_reserves_whole_nodes_not_ranks():
 
 def test_single_node_allocation_matches_plain_threads():
     allocation = resources.relion_slurm_allocation(
-        _parameters(slurm_nodes=1, slurm_tasks=100)
+        _parameters(slurm_relion_nodes=1, slurm_relion_tasks=100)
     )
     assert allocation["nodes"] == 1
     assert allocation["ntasks"] == 1
@@ -47,9 +47,9 @@ def test_single_node_allocation_matches_plain_threads():
 def test_classification_keeps_even_rank_counts():
     allocation = resources.relion_slurm_allocation(
         _parameters(
-            slurm_nodes=1,
-            slurm_tasks=64,
-            relion_refine_computation_j=4,
+            slurm_relion_nodes=1,
+            slurm_relion_tasks=64,
+            slurm_relion_j=4,
             relion_refine_general_k=5,
             relion_refine_orientations_auto_refine=False,
         )

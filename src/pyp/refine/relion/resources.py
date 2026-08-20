@@ -1,8 +1,10 @@
 """Relion SLURM allocation and MPI launch helpers.
 
-Threads on the Relion Resources tab is the total number of CPU cores. Nodes is
-SLURM ``--nodes``. MPI ranks are derived as ``floor((threads / nodes) / J)``,
-then forced odd and >= 3 for gold-standard auto-refine.
+Relion jobs are sized by the Relion section of the Resources tab, i.e. the
+``slurm_relion_*`` parameters. Threads is the total number of CPU cores, Nodes is
+SLURM ``--nodes``, and MPI ranks are derived as
+``floor((threads / nodes) / threads per rank)``, then forced odd and >= 3 for
+gold-standard auto-refine.
 
 The generic side of this -- how a node-shaped reservation is turned into MPI
 ranks -- lives in :mod:`pyp.system.slurm_mpi`.
@@ -22,6 +24,9 @@ from pyp.system.slurm_mpi import (
 
 logger = logging.getLogger(__name__)
 
+# Resources-tab section that owns every Relion job
+RELION_SLURM_PREFIX = "slurm_relion_"
+
 
 def relion_refine_uses_random_halves(parameters):
     """Gold-standard FSC (auto-refine or explicit split) needs odd MPI >= 3."""
@@ -36,13 +41,13 @@ def relion_refine_uses_random_halves(parameters):
 
 
 def relion_slurm_allocation(parameters):
-    """Map Relion Resources + Computation J onto sbatch knobs.
+    """Map the Relion Resources section onto sbatch knobs.
 
     Adds the MPI rank count to the generic node-shaped reservation.
     """
-    allocation = slurm_node_allocation(parameters)
+    allocation = slurm_node_allocation(parameters, prefix=RELION_SLURM_PREFIX)
 
-    threads_per_rank = int(parameters.get("relion_refine_computation_j") or 1)
+    threads_per_rank = int(parameters.get("slurm_relion_j") or 1)
     if threads_per_rank <= 0:
         threads_per_rank = 1
     ranks_per_node = max(
@@ -100,7 +105,9 @@ def relion_mpi_command(parameters, mpi_n, binary):
             parameters.get("relion_refine_computation_gpu")
             or parameters.get("relion_initial_compute_gpu")
         )
-        return srun_mpi_launcher(parameters, mpi_n, binary, gpu=gpu)
+        return srun_mpi_launcher(
+            parameters, mpi_n, binary, gpu=gpu, prefix=RELION_SLURM_PREFIX
+        )
 
     if os.environ.get("SLURM_JOB_ID"):
         return (
