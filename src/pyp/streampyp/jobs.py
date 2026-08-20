@@ -343,12 +343,19 @@ done
             id = output.split()[-1]
         return id
 
-def get_slurm_args( queue, threads, walltime, memory, jobname, gres = None, account = None):
+def get_slurm_args( queue, threads, walltime, memory, jobname, gres = None, account = None, nodes = 1, ntasks = 1, ntasks_per_node = 0):
     args = [
         "--cpus-per-task=%d" % threads,
         "--time=%s" % walltime,
         "--mem=%sG" % memory,
     ]
+    # multi-node jobs reserve one task per node, each holding that node's cores
+    if nodes and int(nodes) > 1:
+        args.append("--nodes=%d" % int(nodes))
+    if ntasks and int(ntasks) > 1:
+        args.append("--ntasks=%d" % int(ntasks))
+    if ntasks_per_node and int(ntasks_per_node) > 0 and nodes and int(nodes) > 1:
+        args.append("--ntasks-per-node=%d" % int(ntasks_per_node))
     if gres != "" and gres != None:
         args.append("--gres=%s" % gres)
     if account != "" and account != None:
@@ -368,7 +375,10 @@ def submit_script(
     walltime,
     dependencies,
     is_script,
-    use_gpu=False
+    use_gpu=False,
+    nodes=1,
+    ntasks=1,
+    ntasks_per_node=0
 ):
 
     # example inputs:
@@ -416,7 +426,7 @@ def submit_script(
                 commands=Web.CommandsScript([cmd]),
                 dir=_absolutize_path(submit_dir),
                 env=[(jobtype, jobtype)],
-                args=get_slurm_args( queue, threads, walltime, memory, jobname, get_gres_option(use_gpu,gres), account=""),
+                args=get_slurm_args( queue, threads, walltime, memory, jobname, get_gres_option(use_gpu,gres), account="", nodes=nodes, ntasks=ntasks, ntasks_per_node=ntasks_per_node),
                 deps=dependencies,
                 mpi=mpi,
             )
@@ -445,7 +455,12 @@ def submit_script(
                 path=os.path.join(os.getcwd(), submit_dir),
             )
         partition = f"--partition={queue}" if queue != '' else ''
-        command = "{0} {2} {3} --mem={6}G --time {8} --job-name={1} {4} {7} {5}".format(
+        distribution = ""
+        if nodes and int(nodes) > 1:
+            distribution = "--nodes=%d --ntasks=%d" % (int(nodes), int(ntasks))
+            if ntasks_per_node and int(ntasks_per_node) > 0:
+                distribution += " --ntasks-per-node=%d" % int(ntasks_per_node)
+        command = "{0} {2} {3} {9} --mem={6}G --time {8} --job-name={1} {4} {7} {5}".format(
             run_slurm(
                 command="sbatch",
                 path=os.path.join(os.getcwd(), submit_dir),
@@ -459,6 +474,7 @@ def submit_script(
             memory,
             get_gres_option(use_gpu,gres),
             walltime,
+            distribution,
         )
         command = run_ssh(command)
         [id, error] = run_shell_command(command)

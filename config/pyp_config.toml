@@ -13082,6 +13082,30 @@ type = "int"
 default = 1
 hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d"]
 
+[tabs.slurm.nodes]
+name = "Split, Nodes"
+description = "Number of cluster nodes to spread MPI ranks over. Threads is the total CPU cores across those nodes, so each node reserves Threads / Nodes cores. For Relion refinement the rank count is floor((Threads / Nodes) / Computation J), forced odd and at least 3 for gold-standard refine; for sub-volume averaging it is one rank per core."
+type = "int"
+default = 1
+hidden = [
+  "spr_class_refine", "spr_class_select", "spr_coarse_refine", "spr_denoise", "spr_denoise_eval",
+  "spr_denoise_train", "spr_drgn", "spr_fine_refine", "spr_flexible_refine",
+  "spr_helix_inimodel2d", "spr_import", "spr_import_raw", "spr_import_star",
+  "spr_map_clean", "spr_merge", "spr_picking", "spr_picking_eval",
+  "spr_picking_train", "spr_pre_process", "spr_prismpyp", "spr_pure_preprocess", "spr_segment",
+  "spr_session", "spr_tomo_map_clean", "spr_tomo_map_mask", "spr_tomo_post_process", "stream_spr",
+  "stream_tomo", "tomo_clean", "tomo_coarse_refine", "tomo_denoise_eval", "tomo_denoise_train",
+  "tomo_drgn_analyze", "tomo_drgn_analyze_vols", "tomo_drgn_filter", "tomo_drgn_vae",
+  "tomo_flexible_refine", "tomo_flexible_refine_after", "tomo_fulltilt_eval", "tomo_import",
+  "tomo_import_pure", "tomo_import_raw", "tomo_import_star", "tomo_initial_reconstruct",
+  "tomo_initial_refine", "tomo_map_clean", "tomo_mask",
+  "tomo_mcore_refine", "tomo_merge", "tomo_milo_eval", "tomo_milo_train",
+  "tomo_new_coarse_classification", "tomo_new_coarse_refine", "tomo_par_close", "tomo_par_open",
+  "tomo_particles_eval", "tomo_particles_train", "tomo_picking", "tomo_pre_process",
+  "tomo_pure_preprocess", "tomo_reference_refine", "tomo_segment_close", "tomo_segment_open",
+  "tomo_session", "tomo_warp_preprocess"
+]
+
 [tabs.slurm.memory_per_task]
 name = "Split, Memory per thread (GB)"
 description = "Amount of memory per thread to request for Split job"

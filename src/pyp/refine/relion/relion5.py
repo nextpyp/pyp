@@ -13,6 +13,10 @@ from pyp import analysis
 from pyp.analysis import plot
 from pyp.system.utils import get_imod_path
 from pyp.refine.frealign import frealign
+from pyp.refine.relion.resources import (
+    relion_mpi_command,
+    relion_slurm_allocation,
+)
 from pyp.inout.image import mrc, img2webp
 from pyp.inout.metadata import pyp_metadata
 from pyp.inout.metadata.pyp_metadata import Relion
@@ -667,8 +671,11 @@ def extract(parameters):
         if parameters.get("extract_relion_helical_rise"):
             helical_options += f" --helical_rise {parameters['extract_relion_helical_rise']}"
 
-    mpi = f"export I_MPI_HYDRA_BOOTSTRAP=ssh && export HYDRA_BOOTSTRAP=ssh && /opt/mpich-3.2.1/bin/mpirun -genv I_MPI_PIN disable -np {parameters['slurm_tasks']} "
-    mpi = f"mpirun --oversubscribe -np {parameters['slurm_tasks']} "
+    preprocess = relion_mpi_command(
+        parameters,
+        parameters["slurm_tasks"],
+        f"{get_relion_path()}/relion_preprocess_mpi",
+    )
 
     if parameters.get('relion_classify_optimize_particle_diameter') == -1:
         # use 75% of the box size for the background radius
@@ -676,7 +683,7 @@ def extract(parameters):
     else:
         bg_radius = parameters.get('relion_classify_optimize_particle_diameter')/2.0/parameters.get('scope_pixel')/parameters.get('extract_bin')
 
-    command = f"{mpi} {get_relion_path()}/relion_preprocess_mpi --i AutoPick/micrographs_autopick.star --coord_list AutoPick/autopick.star --part_star Extract/particles.star --part_dir Extract --extract --extract_size {parameters.get('extract_box')*parameters.get('extract_bin')} --scale {parameters.get('extract_box')} --float16 --norm --bg_radius {bg_radius} --white_dust -1 --black_dust -1 --invert_contrast {helical_options}"
+    command = f"{preprocess} --i AutoPick/micrographs_autopick.star --coord_list AutoPick/autopick.star --part_star Extract/particles.star --part_dir Extract --extract --extract_size {parameters.get('extract_box')*parameters.get('extract_bin')} --scale {parameters.get('extract_box')} --float16 --norm --bg_radius {bg_radius} --white_dust -1 --black_dust -1 --invert_contrast {helical_options}"
     local_run.stream_shell_command(command)
 
 # class2d
@@ -835,9 +842,12 @@ def classify(parameters):
     opts += " --dont_combine_weights_via_disc --pool 3"
     opts += f" --pad 2 --flatten_solvent --oversampling 1 --norm --scale"
     
-    # mpi = f"export I_MPI_HYDRA_BOOTSTRAP=ssh && export HYDRA_BOOTSTRAP=ssh && /opt/mpich-3.2.1/bin/mpirun -genv I_MPI_PIN disable -np {parameters['slurm_tasks']} "
     if parameters.get('relion_classify_optimize_optimizer') == 'em':
-        executable = f"mpirun --oversubscribe -np {parameters['slurm_tasks']} {get_relion_path()}/relion_refine_mpi"
+        executable = relion_mpi_command(
+            parameters,
+            parameters["slurm_tasks"],
+            f"{get_relion_path()}/relion_refine_mpi",
+        )
     else:
         executable = f"{get_relion_path()}/relion_refine"
 
@@ -2118,23 +2128,23 @@ def _relion_refine_uses_random_halves(parameters):
 
 
 def _relion_refine_mpi_count(parameters):
-    """MPI ranks for relion_refine_mpi.
+    """MPI ranks for relion_refine_mpi, spread over the requested nodes.
 
-    ``floor(slurm_tasks / --j)`` is a reasonable packing when many cores are
-    allocated, but --split_random_halves / --auto_refine require at least 3
-    ranks (leader + two half-sets). Use --oversubscribe when that exceeds
-    the SLURM allocation.
+    ``floor((slurm_tasks / nodes) / --j)`` ranks per node is a reasonable
+    packing when many cores are allocated, but --split_random_halves /
+    --auto_refine require an odd count of at least 3 (leader + two half-sets).
     """
-    threads = int(parameters.get("relion_refine_computation_j") or 1)
-    if threads <= 0:
-        threads = 1
-    tasks = int(parameters.get("slurm_tasks") or 1)
-    mpi_n = max(1, math.floor(tasks / threads))
-    if _relion_refine_uses_random_halves(parameters):
-        mpi_n = max(3, mpi_n)
-        if mpi_n % 2 == 0:
-            mpi_n -= 1
-    return mpi_n
+    return relion_slurm_allocation(parameters)["mpi_ranks"]
+
+
+def _relion_initial_model_threads(parameters):
+    """Thread count for InitialModel.
+
+    The gradient-driven VDAM algorithm cannot run with multiple MPI processes,
+    so this job scales only through threads. Give it the cores reserved on its
+    node rather than the whole Threads value, which spans every node.
+    """
+    return relion_slurm_allocation(parameters)["cpus_per_task"]
 
 
 def _new_relion_command_log_state():
@@ -2941,10 +2951,11 @@ def _spa_initial_gpu_options(parameters):
 
 
 def _spa_initial_thread_count(parameters):
-    for key in ("slurm_tasks", "relion_refine_computation_j"):
-        value = parameters.get(key)
-        if _param_is_set(value) and int(value) > 0:
-            return int(value)
+    if _param_is_set(parameters.get("slurm_tasks")):
+        return _relion_initial_model_threads(parameters)
+    value = parameters.get("relion_refine_computation_j")
+    if _param_is_set(value) and int(value) > 0:
+        return int(value)
     return 1
 
 
@@ -3071,9 +3082,7 @@ def _initial_refine_relion_tomo(parameters):
     iter_count = int(parameters["relion_refine_general_iter"])
     particle_diameter = 2 * parameters["particle_rad"]
     sym = parameters.get("particle_sym") or "C1"
-    threads = parameters["relion_refine_computation_j"]
-    if threads <= 0:
-        threads = parameters["slurm_tasks"]
+    threads = _relion_initial_model_threads(parameters)
 
     initial_model = f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc"
     os.makedirs("InitialModel/job001", exist_ok=True)
@@ -3215,6 +3224,10 @@ def auto_refine_relion(parameters):
             "(run tomo_initial_refine_relion first or set relion_refine_init_ref)"
         )
 
+    refine_launcher = relion_mpi_command(
+        parameters, mpi_n, f"{get_relion_path()}/relion_refine_mpi"
+    )
+
     ini_high = parameters["relion_refine_init_ini_high"]
     if ini_high <= 0:
         ini_high = 40
@@ -3240,7 +3253,7 @@ def auto_refine_relion(parameters):
     classify = f" --K {parameters['relion_refine_general_k']}" if parameters['relion_refine_general_k'] > 1 else f" --split_random_halves"
 
     command = (
-        f"mpirun --oversubscribe -n {mpi_n} {get_relion_path()}/relion_refine_mpi"
+        f"{refine_launcher}"
         f" --o Refine3D/job001/run"
         f" --auto_refine"
         f"{classify}"
@@ -3572,21 +3585,24 @@ def relion_refine(parameters):
         options += " --dont_skip_gridding"
 
     mpi_processes = _relion_refine_mpi_count(parameters)
-    
+    refine_launcher = relion_mpi_command(
+        parameters, mpi_processes, f"{get_relion_path()}/relion_refine_mpi"
+    )
+
     refine_model = parameters.get("refine_model") or parameters.get("relion_refine_init_ref")
     particle_sym = parameters.get("particle_sym") or "C1"
     particle_diameter = 2 * float(parameters["particle_rad"])
     if is_spa_relion_refine(parameters):
         particles_arg = _spa_particles_arg(parameters)
         command = (
-            f"mpirun --oversubscribe -n {mpi_processes} {get_relion_path()}/relion_refine_mpi"
+            f"{refine_launcher}"
             f" --o Refine3D/job001/run --i {particles_arg} --ref {refine_model}"
             f" --particle_diameter {particle_diameter} --sym {particle_sym} {options}"
             f" --pipeline_control Refine3D/job001"
         )
     else:
         command = (
-            f"mpirun --oversubscribe -n {mpi_processes} {get_relion_path()}/relion_refine_mpi"
+            f"{refine_launcher}"
             f" --o Refine3D/job001/run --ios matching_optimisation_set.star --ref {refine_model}"
             f" --particle_diameter {particle_diameter} --sym {particle_sym} {options}"
             f" --pipeline_control Refine3D/job001"
