@@ -1365,7 +1365,7 @@ hidden = [ "spr_pre_process", "spr_picking", "stream_spr", "spr_import" ]
 
 [tabs.detect.rand]
 name = "Randomize in-plane particle rotation"
-description = "Randomize particle orientations around surface normal to reduce missing wegde effects"
+description = "Randomize particle orientations around surface normal to reduce missing wedge effects"
 type = "bool"
 default = true
 hidden = [ "spr_pre_process", "spr_picking", "stream_spr", "spr_import" ]
@@ -1611,7 +1611,7 @@ hidden = [ "spr_pre_process", "spr_picking", "stream_spr", "spr_import" ]
 
 [tabs.detect2d.rand]
 name = "Randomize in-plane particle rotation"
-description = "Randomize particle orientations around surface normal to reduce missing wegde effects"
+description = "Randomize particle orientations around surface normal to reduce missing wedge effects"
 type = "bool"
 default = true
 hidden = [ "spr_pre_process", "spr_picking", "stream_spr", "spr_import" ]
@@ -2762,7 +2762,7 @@ hidden = ["tomo_particles_train", "stream_tomo"]
 
 [tabs.detect_nn3d.rand]
 name = "Randomize in-plane rotations"
-description = "Randomize in-plane particle orientations to reduce mising wegde effects"
+description = "Randomize in-plane particle orientations to reduce mising wedge effects"
 type = "bool"
 default = true
 hidden = ["tomo_particles_train", "stream_tomo"]
@@ -3175,7 +3175,7 @@ hidden = ["tomo_milo_train", "stream_tomo"]
 
 [tabs.detect_milo.rand]
 name = "Randomize in-plane rotations"
-description = "Randomize in-plane particle orientations to reduce mising wegde effects"
+description = "Randomize in-plane particle orientations to reduce mising wedge effects"
 type = "bool"
 default = true
 hidden = ["tomo_milo_train", "stream_tomo"]
@@ -5547,7 +5547,7 @@ default = false
 
 [tabs.tomo_spk.rand]
 name = "Randomize particle rotations"
-description = "Randomize particle orientations during extraction to reduce mising wegde effects"
+description = "Randomize particle orientations during extraction to reduce mising wedge effects"
 type = "bool"
 default = true
 condition = { arg="method", value=["auto","import","manual","pyp-eval"] }
@@ -5685,7 +5685,7 @@ condition = { arg="normals", value="surface" }
 
 [tabs.tomo_pick.rand]
 name = "Randomize in-plane rotations"
-description = "Randomize in-plane particle orientations to reduce mising wegde effects"
+description = "Randomize in-plane particle orientations to reduce mising wedge effects"
 type = "bool"
 default = true
 condition = { arg="method", value=["auto","import","manual"] }
