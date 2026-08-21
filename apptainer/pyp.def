@@ -40,6 +40,10 @@ IncludeCmd: no
 	export PATH=$PATH:/opt/potrace-1.16.linux-x86_64
 	export XDG_CACHE_HOME=/tmp
 
+    # Configure LS_COLORS for directory and file highlighting
+    # (PS1 and aliases belong in bashrc — Debian overwrites PS1 on interactive shells)
+    export LS_COLORS='di=01;36:ln=01;35:ex=01;32'
+
 %setup
 
     # make mount points for binds
@@ -48,6 +52,10 @@ IncludeCmd: no
     mkdir -p "$APPTAINER_ROOTFS/src/mojit"
 
 %post
+
+    # Interactive shell prompt + ls colors (must be in bashrc, not %environment)
+    echo "export PS1='\[\033[1;36m\]PYP\[\033[0m\] \[\033[1;32m\]\u@\h\[\033[0m\]:\[\033[1;34m\]\w\[\033[0m\]\\$ '" >> /etc/bash.bashrc
+    echo "alias ls='ls -latrh --color=auto'" >> /etc/bash.bashrc
 	
 	# remove pyp's .git directory to save space
 	rm -rf /opt/pyp/.git
