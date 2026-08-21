@@ -13078,7 +13078,7 @@ hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", 
 
 [tabs.slurm.nodes]
 name = "Split, Nodes"
-description = "Number of cluster nodes to spread MPI ranks over. Threads is the total CPU cores across those nodes, so each node reserves Threads / Nodes cores. For Relion refinement the rank count is floor((Threads / Nodes) / Computation J), forced odd and at least 3 for gold-standard refine; for sub-volume averaging it is one rank per core."
+description = "Number of cluster nodes to spread MPI ranks over. Threads is the total CPU cores across those nodes, so each node reserves Threads / Nodes cores."
 type = "int"
 default = 1
 hidden = [

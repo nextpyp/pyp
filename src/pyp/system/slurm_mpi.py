@@ -146,6 +146,24 @@ def is_multi_node():
     return len(slurm_allocated_hosts()) > 1
 
 
+def mpi_list_has_pmi2(output):
+    """Look for the pmi2 plugin in ``srun --mpi=list`` output.
+
+    The listing is a heading followed by one plugin per line, but the framing
+    varies by SLURM version: older releases prefix every line with ``srun: ``,
+    newer ones indent instead. Read the plugin name off each line rather than
+    matching the line as a whole, or a version difference reads as "this
+    cluster cannot do MPI".
+    """
+    for line in output.splitlines():
+        line = line.strip()
+        if line.startswith("srun:"):
+            line = line[len("srun:"):].strip()
+        if line.split(" ")[0:1] == ["pmi2"]:
+            return True
+    return False
+
+
 @functools.lru_cache(maxsize=None)
 def srun_supports_pmi2(srun):
     try:
@@ -154,7 +172,7 @@ def srun_supports_pmi2(srun):
         )
     except (OSError, subprocess.CalledProcessError):
         return False
-    return any(line.strip() == "pmi2" for line in out.splitlines())
+    return mpi_list_has_pmi2(out)
 
 
 def srun_mpi_launcher(parameters, mpi_n, binary, gpu=False, prefix="slurm_"):
@@ -191,8 +209,14 @@ def srun_mpi_launcher(parameters, mpi_n, binary, gpu=False, prefix="slurm_"):
         cpus_per_rank,
         allocation["nodes"],
     )
+    # The job reserves one task per node, and srun reads that back out of
+    # SLURM_NTASKS_PER_NODE as if it had been asked for on the step too. It then
+    # warns that it cannot honour one task per node while placing many ranks, and
+    # ignores it. Drop the variable so the step is described only by its own
+    # arguments; srun spreads the ranks over the nodes either way.
     return (
-        f"{shlex.quote(srun)} --mpi=pmi2 --overlap --kill-on-bad-exit=1 "
+        f"env -u SLURM_NTASKS_PER_NODE {shlex.quote(srun)} "
+        f"--mpi=pmi2 --overlap --kill-on-bad-exit=1 "
         f"--ntasks={mpi_n} --cpus-per-task={cpus_per_rank} "
         f"{shlex.quote(containerize)} --id pyp --pwd {shlex.quote(pwd)}{nv} -- "
         f"{binary}"

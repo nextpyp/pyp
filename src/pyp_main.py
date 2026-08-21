@@ -92,6 +92,7 @@ from pyp.system.db_comm import (
     save_tomo_results_lean,
 )
 from pyp.system.logging import get_verbose_level
+from pyp.system.slurm_mpi import slurm_allocated_hosts
 from pyp.system.set_up import prepare_frealign_dir
 from pyp.system.singularity import (
     get_mpirun_command,
@@ -5765,7 +5766,37 @@ def sync_parameters(parameters):
 
         parameters = new_parameters.copy()
     return parameters
-    
+
+
+def describe_allocation(tasks_per_node):
+    """Say where this job is running and what SLURM gave it.
+
+    SLURM counts tasks and memory per node, so a job spanning several nodes has
+    that much on each one. Report the totals, since that is what was asked for
+    in the Resources tab, and keep the per-node figures alongside them.
+    """
+    hosts = slurm_allocated_hosts()
+    mem_mb = os.environ.get("SLURM_MEM_PER_NODE")
+    memory_per_node = f"{int(mem_mb) / 1024:.0f} GB of RAM" if mem_mb else ""
+
+    def resources(tasks, memory):
+        return f"{tasks} task(s)" + (f" and {memory}" if memory else "")
+
+    if len(hosts) <= 1:
+        return socket.gethostname(), resources(tasks_per_node, memory_per_node)
+
+    listed = ", ".join(hosts[:4])
+    if len(hosts) > 4:
+        listed += f", and {len(hosts) - 4} more"
+    where = f"{len(hosts)} nodes ({listed})"
+
+    memory_total = (
+        f"{int(mem_mb) * len(hosts) / 1024:.0f} GB of RAM" if mem_mb else ""
+    )
+    used = resources(tasks_per_node * len(hosts), memory_total)
+    return where, f"{used} ({resources(tasks_per_node, memory_per_node)} per node)"
+
+
 if __name__ == "__main__":
 
     try:
@@ -5792,17 +5823,13 @@ if __name__ == "__main__":
 
         # retrieve version number
         version = toml.load(os.path.join(os.environ['PYP_DIR'],"nextpyp.toml"))['version']
-        memory = f"and {int(os.environ['SLURM_MEM_PER_NODE'])/1024:.0f} GB of RAM" if "SLURM_MEM_PER_NODE" in os.environ else "?"
+        where, resources = describe_allocation(mpi_tasks)
 
         if jobid is None:
-            logger.info(
-                "Running nextPYP v{} on {} using {} task(s) {}".format(
-                version, socket.gethostname(), mpi_tasks, memory
-                )
-            )
+            logger.info(f"Running nextPYP v{version} on {where} using {resources}")
         else:
             logger.info(
-                f"Job {jobid} running nextPYP v{version} on {socket.gethostname()} using {mpi_tasks} task(s) {memory}"
+                f"Job {jobid} running nextPYP v{version} on {where} using {resources}"
             )
 
         config = get_pyp_configuration()

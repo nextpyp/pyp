@@ -48,6 +48,23 @@ def test_single_node_allocation_is_unchanged():
     assert allocation["mem_gb"] == 400
 
 
+def test_mpi_list_parsing_survives_slurm_version_differences():
+    # 25.11 indents the plugin names under a heading
+    assert slurm_mpi.mpi_list_has_pmi2(
+        "MPI plugin types are...\n\tnone\n\tcray_shasta\n\tpmi2\n"
+    )
+    # older releases prefix every line with the program name instead
+    assert slurm_mpi.mpi_list_has_pmi2(
+        "srun: MPI types are...\nsrun: none\nsrun: pmi2\nsrun: pmix\n"
+    )
+    # a cluster offering only PMIx really has no pmi2
+    assert not slurm_mpi.mpi_list_has_pmi2(
+        "srun: MPI types are...\nsrun: none\nsrun: pmix\nsrun: pmix_v4\n"
+    )
+    # and pmix_v2 must not be mistaken for pmi2
+    assert not slurm_mpi.mpi_list_has_pmi2("\tpmix_v2\n")
+
+
 def test_is_multi_node_needs_a_slurm_job(monkeypatch):
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     monkeypatch.setenv("SLURM_JOB_NODELIST", "node[1-2]")
@@ -63,6 +80,9 @@ def test_srun_launcher_shape(monkeypatch):
     assert "--ntasks=200" in cmd
     # one rank per core
     assert "--cpus-per-task=1" in cmd
+    # the job's one-task-per-node shape must not leak into the step, or srun
+    # warns that it cannot honour it
+    assert cmd.startswith("env -u SLURM_NTASKS_PER_NODE ")
     assert cmd.endswith("-- /opt/pyp/external/TOMO/MPI_Classification")
 
 
