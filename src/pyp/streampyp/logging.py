@@ -1,42 +1,29 @@
 
 import logging
-import os
 import time
 
-from pyp.streampyp.web import Web
-
-def get_slurm_array_id():
-    """
-    get the SLURM array id, or None
-    """
-    try:
-        return int(os.environ["SLURM_ARRAY_TASK_ID"])
-    except KeyError:
-        return None
+from pyp.streampyp.web import Web, array_id
 
 def sanitize_path(path):
     return path.replace('/opt/pyp/src/','').replace('/opt/pyp/bin/run/pyp','pyp/pyp_main.py')
 
-def is_logging_allowed():
+def is_progress_logging_allowed():
     """
-    logging is only allowed from non-SLURM jobs,
+    progress bars are only sent from non-SLURM jobs,
     non-array SLURM jobs, or the first element of a SLURM array job
+
+    Ordinary log records are sent from every array element, each tagged with which element it came
+    from. Progress updates are not, because they are by far the highest-frequency thing we send, and
+    one bar per element would multiply that by the array size for something the website can only
+    usefully show for one element at a time anyway.
     """
-    array_id = get_slurm_array_id()
-    return array_id is None or array_id == 1
+    element = array_id()
+    return element is None or element == 1
 
 
 class WebLogHandler(logging.Handler):
 
-    def __init__(self):
-        logging.Handler.__init__(self)
-        self.enabled = is_logging_allowed()
-
     def emit(self, record):
-
-        # skip logging if we're disabled
-        if not self.enabled:
-            return
 
         timestamp = int(record.created * 1000)
         level = record.levelno
@@ -52,7 +39,7 @@ class TQDMLogger:
     def __init__(self):
         self.buffer = ''
         self.web = None
-        if Web.exists and is_logging_allowed():
+        if Web.exists and is_progress_logging_allowed():
             self.web = Web()
 
     def write(self, val):
