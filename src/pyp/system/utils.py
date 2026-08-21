@@ -241,7 +241,7 @@ def get_frealign_paths():
         "cclin": "{0}/external/frealign_v9.10_dev".format(os.environ["PYP_DIR"]),
         "new": "{0}/external/frealign_v9.11".format(os.environ["PYP_DIR"]),
         "frealignx": "{0}/external/frealignx".format(os.environ["PYP_DIR"]),
-        "cistem2": "{0}/external/cistem2".format(os.environ["PYP_DIR"]),
+        "cistem2": "export MKL_CBWR=COMPATIBLE && {0}/external/cistem2".format(os.environ["PYP_DIR"]), # set MKL_CBWR to COMPATIBLE for consistency between AMD and Intel architectures
     }
     return frealign_paths
 
