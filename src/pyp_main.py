@@ -3350,16 +3350,16 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         mpi_funcs.append(ctf_mod.plot_ctffind_tilt)
         mpi_args.append( [(name,parameters,ctf)] )
 
-    if not os.path.exists(f"{name}_rec.webp") or not os.path.exists(f"{name}.webp") or parameters["tomo_rec_force"]:
+    if not os.path.exists(f"{name}_rec.webp") or not os.path.exists(f"{name}.webp") or not os.path.exists(f"{name}_mid.webp") or parameters["tomo_rec_force"]:
         mpi_funcs.append(plot.tomo_slicer_gif)
         mpi_args.append( [(f"{name}.rec", f"{name}_rec.webp", True)] )
 
     if parameters["tomo_rec_generate_halves"] and parameters.get("micromon_block") != "tomo-merge":
-        if not os.path.exists(f"{name}_half1.webp"):
+        if not os.path.exists(f"{name}_half1.webp") or not os.path.exists(f"{name}_half1_mid.webp"):
             mpi_funcs.append(plot.tomo_slicer_gif)
             mpi_args.append( [(f"{name}_half1.rec", f"{name}_half1.webp", True)] )
 
-        if not os.path.exists(f"{name}_half2.webp"):
+        if not os.path.exists(f"{name}_half2.webp") or not os.path.exists(f"{name}_half2_mid.webp"):
             mpi_funcs.append(plot.tomo_slicer_gif)
             mpi_args.append( [(f"{name}_half2.rec", f"{name}_half2.webp", True)] )
 
@@ -5500,7 +5500,7 @@ def tomoswarm_epilogue( new_reconstruction, name, project_path, working_path, pa
         shutil.copy2(scores_name, scores_target)
 
     if denoise or segmentation:
-        extensions = [ ext + "_rec.webp", ext + "_sides.webp", ext + ".webp" ]
+        extensions = [ ext + "_rec.webp", ext + "_sides.webp", ext + ".webp", ext + "_mid.webp" ]
         for pattern in extensions:
             if os.path.exists(name + pattern):
                 target = os.path.join( project_path, 'webp', name + pattern )
@@ -5508,7 +5508,7 @@ def tomoswarm_epilogue( new_reconstruction, name, project_path, working_path, pa
                     os.remove(target)
                 shutil.copy2( name + pattern, target )
     else:
-        extensions = [ "_rec.webp", "_sides.webp", ".webp", "_half1.webp", "_half1_sides.webp", "_half2.webp", "_half2_sides.webp" ]
+        extensions = [ "_rec.webp", "_sides.webp", ".webp", "_mid.webp", "_half1.webp", "_half1_sides.webp", "_half1_mid.webp", "_half2.webp", "_half2_sides.webp", "_half2_mid.webp" ]
         for pattern in extensions:
             if os.path.exists(name + pattern):
                 target = os.path.join( project_path, 'webp', name + pattern )

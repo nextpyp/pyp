@@ -1387,6 +1387,15 @@ def tomo_slicer_gif(tomogram, output, flipyz=True, clipping=True, labels="", thr
     )
     run_shell_command(command)
 
+    # sprite preview: same tile the UI starts on (length/2 - 1), before PNG cleanup
+    output_mid = output_image.replace(".webp", "_mid.webp")
+    if pngList:
+        mid_index = max(0, len(pngList) // 2 - 1)
+        command = "{0}/convert {1} {2}".format(
+            os.environ["IMAGICDIR"], pngList[mid_index], output_mid
+        )
+        run_shell_command(command)
+
     # clean up pngs and flipped tomogram
     [os.remove(png) for png in pngList]
 
