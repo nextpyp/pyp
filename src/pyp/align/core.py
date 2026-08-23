@@ -4765,6 +4765,7 @@ def align_movie_frames(parameters, name, suffix, isfirst = False):
 
         dose_weighting_options = ""
         if parameters["movie_weights"]:
+            assert dose_rate/total_frames > 0.01, f"Dose per frame is too low to perform dose weighting (dose_rate/total_frames = {dose_rate}/{total_frames} = {dose_rate/total_frames})"
             dose_weighting_options += f" -InitDose {init_dose} -FmDose {dose_rate/total_frames} -PixSize {pixel} -kV {voltage}" 
             dose_weighting_options += " -Cs 0" # NOT do CTF estimation
 
