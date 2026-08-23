@@ -3920,7 +3920,7 @@ def mrefine_version(
     if not refine_beam_tilt:
         # refine3d 
         command = (
-            "{0}/refine3d << eot >>{1} 2>&1\n".format(
+            "export MKL_CBWR=COMPATIBLE\n{0}/refine3d << eot >>{1} 2>&1\n".format(
                 frealign_paths["cistem2"], logfile
             )
             + "{0}/{1}_stack.mrc\n".format(stack_dir, mp["refine_dataset"])
