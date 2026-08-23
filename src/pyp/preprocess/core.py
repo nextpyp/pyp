@@ -192,13 +192,23 @@ def read_tilt_series(
         mdoc_pattern = Path(resolve_path(mdoc_path_parts[0])).name
         mdocs = [
             p for p in glob_data_path_mdoc(parameters["data_path_mdoc"])
-            if Path(p).name.startswith(name)
+            if Path(p).name.startswith(name+'_')
         ]
 
     if len(mdocs) == 0:
         # get the mdoc files from the path of raw data if it couldn't find them in mdoc path
         mdocs = list(data_path.glob(mdoc_pattern))
-        mdocs = [str(file) for file in mdocs if str(file.name).startswith(name)]
+        mdocs = [str(file) for file in mdocs if str(file.name).startswith(name+'_')]
+
+    if len(mdocs) == 0:
+        # fallback to using single mdoc file with info about all tilts
+        for part in mdoc_path_parts:
+            mdocs = [
+                p for p in glob_data_path_mdoc(part)
+                if Path(p).stem == name
+            ]
+            if len(mdocs) > 0:
+                break
 
     # escape special character in case it contains [
     filename = glob.escape(filename)

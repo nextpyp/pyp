@@ -1373,8 +1373,7 @@ def create_micrographs_list(parameters):
                                 if line.startswith("ImageFile"):
                                     tilt_series_name = str(Path(line.split("=")[-1]).stem).strip()
                                     break
-                        if tilt_series_name == None:
-                            tilt_series_name = str(Path(Path(file).stem).stem)
+                        tilt_series_name = str(Path(Path(file).stem).stem)
                         files.append(tilt_series_name)
                     logger.info("Create micrograph list using mdocs files")
                     # NOTE: one mdoc for one tilt-series (rather than one tilt)
