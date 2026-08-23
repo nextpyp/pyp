@@ -2,6 +2,7 @@ import logging
 import math
 import multiprocessing
 import os
+import signal
 import socket
 import subprocess
 import time
@@ -28,6 +29,59 @@ def _get_shell_log_caller_frame():
         frame = frame.f_back
 
     return None
+
+
+# Output not worth a reader's attention at any level.
+_SHELL_NOISE = (
+    "your model does not fully load the pre-trained weight",
+    "Fontconfig warning:",
+    "[0;92m>",
+)
+
+# Things tools write to their error channel on a perfectly healthy run. Kept, but logged at the level
+# ordinary output gets, since stderr is otherwise taken at its word and logged a level higher.
+# Version-mismatch mutterings and progress bars that happen to be written to stderr are not warnings,
+# and a warning nobody needs to act on teaches readers to ignore all of them.
+_SHELL_BENIGN_STDERR = (
+    "BZIP2",
+    "no version information available",
+    "Format: lossy",
+    "p_observed",
+    "it/s",
+    "sleeping and retrying",
+    "TIFFReadDirectory: Warning",
+    "Found device",
+    "your model does not fully load the pre-trained weight",
+    "We recommend you start setting",
+)
+
+
+def _is_shell_noise(line):
+    return any(pattern in line for pattern in _SHELL_NOISE)
+
+
+def _shell_stderr_level(line):
+    if any(pattern in line for pattern in _SHELL_BENIGN_STDERR):
+        return logging.INFO
+    return logging.WARNING
+
+
+def _shorten_command(text, limit=200):
+    """Enough of a command to recognise it by. The whole thing is logged when it starts."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    return text[:limit] + " ..."
+
+
+def _describe_exit(returncode):
+    """How a subprocess ended, in words, for the one error logged when it fails."""
+    if returncode < 0:
+        try:
+            return "killed by " + signal.Signals(-returncode).name
+        except ValueError:
+            return "killed by signal {0}".format(-returncode)
+    return "exit code {0}".format(returncode)
 
 
 def _log_shell_message(level, message):
@@ -117,12 +171,12 @@ def run_shell_command(command,log_level=logging.DEBUG):
                 ]
             ),
         )
-    if len(error) > 0 and "BZIP2" not in error and "no version information available" not in error and "Format: lossy" not in error and "p_observed" not in error and "it/s" not in error and "sleeping and retrying" not in error and "TIFFReadDirectory: Warning" not in error and "Found device" not in error and "your model does not fully load the pre-trained weight" not in error and "We recommend you start setting" not in error:
+    if len(error) > 0 and _shell_stderr_level(error) != logging.INFO:
         _log_shell_message(logging.ERROR, error)
     return output, error
 
 
-def stream_shell_command(command, log=None, observer=lambda line: True):
+def stream_shell_command(command, log=None, observer=lambda line: True, report_failure=True):
     """
     Run a command in a sub-shell and stream the results into the logger.
     Lines sent to argument functions (log, observer) will not include training newline characters.
@@ -147,10 +201,15 @@ def stream_shell_command(command, log=None, observer=lambda line: True):
                  See: https://docs.python.org/3/library/subprocess.html#security-considerations
     log : (str): None
         Logging function to use.
-        Optional, defaults to the usual logger.
+        Optional, defaults to the usual logger, at INFO for stdout and WARNING for stderr.
+        Passing one of your own gives up that distinction: every line goes to it.
     observer : (str): Optional[bool]
         A lambda function that is called on each line of output.
         Return False to terminate the command, or True to allow it to continue.
+    report_failure : bool: True
+        Whether to log one error when the command ends badly, naming how it ended.
+        Pass False if the caller reports the failure itself, or expects one, so the log does not say
+        the same thing twice.
 
     Returns
     -------
@@ -160,8 +219,14 @@ def stream_shell_command(command, log=None, observer=lambda line: True):
 
     _log_shell_message(logging.DEBUG, command)
 
+    # A line's pipe is the only word we get on how serious it is from a program nobody here wrote, so
+    # stderr is logged a level above stdout rather than alongside it. Most of what a failing tool has to
+    # say about itself - a .NET dump, a python traceback, `Aborted (core dumped)` - arrives this way, and
+    # logging it at INFO is what left the website inferring severity from the text.
     if log is None:
-        log = lambda line: _log_shell_message(logging.INFO, line)
+        emit = lambda level, line: _log_shell_message(level, line)
+    else:
+        emit = lambda level, line: log(line)
 
     # start the shell subprocess
     proc = subprocess.Popen(
@@ -182,37 +247,44 @@ def stream_shell_command(command, log=None, observer=lambda line: True):
     def _skip_shell_line(line):
         return (
             len(line) <= 0
-            or "your model does not fully load the pre-trained weight" in line
             or line.startswith("\x08")
             or len(line.rstrip("\n")) <= 0
             or line.rstrip("\n").isspace()
-            or "[0;92m>" in line
-            or "Fontconfig warning:" in line
+            or _is_shell_noise(line)
         )
 
-    def _emit_shell_line(line):
+    def _emit_shell_line(level_of, line):
         if _skip_shell_line(line):
             return True
         line = line.rstrip("\n")
-        log(line)
+        emit(level_of(line), line)
         return observer(line) is not False
 
-    def read_available(pipe):
+    def read_available(pipe, level_of):
         """Read and emit every complete line currently buffered on pipe."""
         keep_going = True
         while not pipe.closed:
             line = pipe.readline()
             if len(line) <= 0:
                 break
-            if not _emit_shell_line(line):
+            if not _emit_shell_line(level_of, line):
                 keep_going = False
                 break
         return keep_going
 
+    def read_stderr():
+        return read_available(proc.stderr, _shell_stderr_level)
+
+    def read_stdout():
+        return read_available(proc.stdout, lambda line: logging.INFO)
+
+    # whether we stopped the command on purpose, in which case however it ended is not a failure
+    aborted = False
+
     # read loop: read the stdout,stderr from the process without causing any deadlocks
     while True:
 
-        keep_reading = read_available(proc.stderr) and read_available(proc.stdout)
+        keep_reading = read_stderr() and read_stdout()
 
         if proc.stderr.closed or proc.stdout.closed:
             # both pipes closed: nothing left to read
@@ -222,12 +294,13 @@ def stream_shell_command(command, log=None, observer=lambda line: True):
         elif proc.poll() is not None:
             # Process exited: drain any remaining buffered output before stopping.
             # MTools/Warp often print ERROR(S) to stderr after the version banner.
-            read_available(proc.stderr)
-            read_available(proc.stdout)
+            read_stderr()
+            read_stdout()
             break
 
         if not keep_reading:
             # decided to abort reading: terminate the process
+            aborted = True
             proc.terminate()
             # TODO: if that doesn't work, wait a bit and try kill() ?
             break
@@ -239,6 +312,18 @@ def stream_shell_command(command, log=None, observer=lambda line: True):
 
     # finally, wait on the process to grab the return code
     proc.wait()
+
+    # Say once, and plainly, that the command failed. Nearly every caller ignores the return code, so
+    # without this a crashing tool is only ever described in its own words - and a website reading those
+    # words is guessing. The output is not repeated here: it is already in the log, just above.
+    if report_failure and not aborted and proc.returncode != 0:
+        _log_shell_message(
+            logging.ERROR,
+            "Command failed ({0}): {1}".format(
+                _describe_exit(proc.returncode), _shorten_command(command)
+            ),
+        )
+
     return proc
 
 

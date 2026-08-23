@@ -125,7 +125,10 @@ def _run_warptools_command(command, observer=None):
             observer(line)
         return True
 
-    proc = local_run.stream_shell_command(command, observer=_collect_line)
+    # this reports the failure itself, since it also catches the crashes Warp/M exits 0 on
+    proc = local_run.stream_shell_command(
+        command, observer=_collect_line, report_failure=False
+    )
     output = "\n".join(output_lines)
     crash_markers = (
         "cuFFT error",
@@ -140,16 +143,20 @@ def _run_warptools_command(command, observer=None):
         or any(marker in output for marker in crash_markers)
         or _warptools_output_indicates_cli_failure(output)
     ):
-        tail = output[-4000:] if output else "(no output)"
-        logger.error(
-            "Warp/M command failed (exit %s). Output tail:\n%s",
-            proc.returncode,
-            tail,
-        )
-        raise RuntimeError(
-            f"Warp/M command failed (exit {proc.returncode}). Output tail:\n{tail}"
-        )
+        # The output is not repeated here. It was streamed into the log as it arrived, so a tail meant
+        # the same crash appeared twice - once live and once as a 4000 character line whose newlines the
+        # .NET side had escaped, which no reader, human or otherwise, could make sense of.
+        reason = "no output" if not output else _describe_warptools_failure(proc.returncode)
+        logger.error("Warp/M command failed (%s), see the output above", reason)
+        raise RuntimeError(f"Warp/M command failed ({reason})")
     return proc, output
+
+
+def _describe_warptools_failure(returncode):
+    """Warp/M sometimes crashes and exits 0 anyway, so the exit code alone can be misleading."""
+    if returncode == 0:
+        return "reported an error while exiting cleanly"
+    return f"exit {returncode}"
 
 def _population_has_species(population_path):
     """Return True when the population XML lists at least one M species."""

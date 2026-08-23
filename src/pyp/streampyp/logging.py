@@ -31,7 +31,20 @@ class WebLogHandler(logging.Handler):
         line = record.lineno
         msg = record.getMessage()
 
+        # Send the traceback along with the message it belongs to, the way the log file gets it.
+        # Without this, an unhandled exception reaches the website as its one-line summary, and the
+        # frames that say where it came from only turn up later, when the element finishes and the
+        # website switches from the live stream to reading the file.
+        if record.exc_info is not None:
+            if record.exc_text is None:
+                record.exc_text = self.format_exception(record)
+            msg = msg + "\n" + record.exc_text
+
         Web().log(timestamp, level, path, line, msg)
+
+    def format_exception(self, record):
+        formatter = self.formatter or logging.Formatter()
+        return formatter.formatException(record.exc_info)
 
 
 class TQDMLogger:

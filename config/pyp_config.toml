@@ -13064,10 +13064,11 @@ hidden = true
 
 [tabs.slurm.verbose_level]
 name = "Logging level"
-description = "Filter log messages based on their importance"
+description = "Generate log messages at a certain level of importance"
 type = "enum"
 enum = { info="normal (info)", debug="diagnostic (debug)", trace="exhaustive (trace)" }
 default = "info"
+hidden = true
 
 [tabs.slurm.tasks]
 name = "Split, Threads"
