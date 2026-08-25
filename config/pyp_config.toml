@@ -2801,6 +2801,7 @@ description = "Path to trained model (leave empty to use the model shipped with 
 type = "path"
 path = { type="files" }
 input = { type="trainedModel3D" }
+advanced = true
 
 [tabs.detect_fulltilt.config]
 name = "Model configuration (*.py)"
