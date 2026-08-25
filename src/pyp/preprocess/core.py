@@ -230,12 +230,21 @@ def read_tilt_series(
         arguments = []
         if parameters["movie_source"] == "mdoc":
             tilts = frames_from_mdoc(mdocs, parameters)
+            project_dir = Path(project_path) if project_path else Path(current_path)
             for tilt_image in tilts:
                 tilt_image_filename = tilt_image[0]
-                if (project_raw_path / tilt_image_filename).exists():
-                    arguments.append((os.path.join(project_raw_path, tilt_image_filename), "."))
+                source = resolve_mdoc_frame_path(
+                    tilt_image_filename,
+                    project_raw_path,
+                    project_dir / "raw",
+                )
+                if source is not None:
+                    arguments.append((str(source), "."))
+                    tilt_image[0] = source.name
                 else:
-                    raise Exception(f"{tilt_image_filename} indicated inside {name}.mdoc is not found in {project_raw_path}")
+                    raise Exception(
+                        f"{tilt_image_filename} indicated inside {name}.mdoc is not found in {project_raw_path} or {project_dir / 'raw'}"
+                    )
         else:
             options = [parameters["movie_pattern"]]
             if parameters.get("stream_compress"):
@@ -885,6 +894,26 @@ def resize_initial_model(mparameters, initial_model, frealign_initial_model):
     elif not initial_model == frealign_initial_model:
         shutil.copy2(initial_model, frealign_initial_model)
 
+
+
+def resolve_mdoc_frame_path(frame_name, *directories):
+    """Locate a movie referenced by an mdoc SubFramePath.
+
+    Search each directory for the basename from the mdoc before giving up.
+    """
+    frame_name = Path(frame_name).name
+    seen = set()
+    for directory in directories:
+        if not directory:
+            continue
+        directory = Path(directory)
+        if directory in seen:
+            continue
+        seen.add(directory)
+        candidate = directory / frame_name
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
