@@ -335,6 +335,7 @@ To read cluster output, click the :fa:`file-alt` / :bdg-primary:`Logs` control n
 Log windows open docked at the bottom, with phase tabs such as **Launch**, **Split**, and **Merge**.
 Maximize a docked log panel with :fa:`chevron-up` and restore it to the dock with :fa:`chevron-down`.
 Docked logs support adjustable font size and highlight the latest run.
+A :fa:`filter` control chooses how much of a log to show — ``Info``, ``Debug``, or ``Trace`` — offering only the levels that log recorded; see :ref:`Logging<logging>`.
 From a block, :fa:`external-link-alt` **Navigate to latest logs** also jumps to the matching entry on the **Jobs** tab.
 
 Job status icons:
