@@ -21,7 +21,7 @@ from pyp.system import local_run, mpi, project_params
 from pyp.system.utils import get_imod_path
 from pyp.system.wrapper_functions import avgstack, cistem_rescale, cistem_resize
 from pyp.system.project_params import resolve_path, resolve_path_list, glob_data_path_mdoc
-from pyp.utils import movie2regex, timer, cuda_info
+from pyp.utils import glob_name, movie2regex, timer, cuda_info
 from pyp.streampyp.logging import TQDMLogger
 
 from pyp.system.logging import logger
@@ -210,9 +210,6 @@ def read_tilt_series(
             if len(mdocs) > 0:
                 break
 
-    # escape special character in case it contains [
-    filename = glob.escape(filename)
-
     if os.path.isfile(filename + ".tbz"):
         if int(parameters["slurm_tasks"]) > 0:
             command = "pbzip2 -dc -p{0} {1}.tbz | tar xv".format(
@@ -276,7 +273,7 @@ def read_tilt_series(
             # ignore if file already exists
             pass
     elif os.path.exists(filename + ".tif") or os.path.exists(filename + ".tif.mdoc") or os.path.exists(filename + ".tiff") or os.path.exists(filename + ".tiff.mdoc"):
-        for i in glob.glob(filename + ".tif") + glob.glob(filename + ".tif.mdoc") + glob.glob(filename + ".tiff") + glob.glob(filename + ".tiff.mdoc"):
+        for i in glob_name(filename, ".tif") + glob_name(filename, ".tif.mdoc") + glob_name(filename, ".tiff") + glob_name(filename, ".tiff.mdoc"):
             try:
                 shutil.copy2(i, ".")
             except:
@@ -752,7 +749,7 @@ def read_tilt_series(
 
         for idx, tilt in enumerate(sorted_tilts):
             frame_name = tilt[0].replace(file_format, "")
-            s = np.loadtxt(glob.glob(frame_name + "*.xf")[0], dtype=float, ndmin=2)[:, -2:]
+            s = np.loadtxt(glob_name(frame_name, "*.xf")[0], dtype=float, ndmin=2)[:, -2:]
             shifts[idx] = np.array( s[:, :2] )
             shiftsmag[idx] = np.hypot(s[:, 0], s[:, 1]).sum()
 
@@ -1016,9 +1013,6 @@ def regenerate_average_quick(
     aligned_tilts = []
 
     name = os.path.basename(filename)
-
-    # escape special character in case it contains [
-    filename = glob.escape(filename)
 
     # generate frame averages, if needed
     if not os.path.exists( os.path.join( Path(frame_list[0]).stem + '.avg') ):

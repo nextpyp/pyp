@@ -24,7 +24,7 @@ from pyp.system import project_params, slurm, mpi, set_up
 from pyp.system.local_run import run_shell_command
 from pyp.system.singularity import get_pyp_configuration, run_pyp
 from pyp.system.utils import needs_gpu, get_gpu_queue
-from pyp.utils import movie2regex, timer
+from pyp.utils import glob_name, movie2regex, timer
 from pyp.inout.metadata import pyp_metadata
 
 from pyp.system.logging import logger
@@ -516,7 +516,7 @@ def pyp_daemon(args):
                         else:
                             number_of_files = len(args["stream_transfer_fileset"].split(","))
                         if args["movie_source"] != "mdoc":
-                            condition = len(glob.glob( os.path.join( raw_dir, "." + name + "*" ))) == args["stream_num_tilts"] * ( number_of_files + 1 )
+                            condition = len(glob_name( os.path.join( raw_dir, "." + name ), "*" )) == args["stream_num_tilts"] * ( number_of_files + 1 )
                         condition_plus = condition and not os.path.isfile( os.path.join( session_dir, "mrc", name + ".rec" ) )
                     else:
                         name = f
@@ -666,7 +666,7 @@ def pyp_daemon_process(args,):
         rawtlt_file = os.path.join( raw_dir, name + ".rawtlt" )
         if data_path.suffix == ".dm4" and "tomo" in parameters["data_mode"].lower() and not os.path.exists(rawtlt_file):
             tilt_angles = []
-            for i in sorted( glob.glob( os.path.join( raw_dir, name + "*" + data_path.suffix ) ) ):
+            for i in sorted( glob_name( os.path.join( raw_dir, name ), "*" + data_path.suffix ) ):
                 dm = dm4.DigitalMicrographReader(i)
                 tilt_angles.append( float(dm.get_tilt_angles()) )
             with open( rawtlt_file,'w' ) as f:
@@ -675,7 +675,7 @@ def pyp_daemon_process(args,):
 
         if 'stream_compress' in args and args['stream_compress'] != "none":
             arguments = []
-            for i in glob.glob( os.path.join( raw_dir, name + "*" + data_path.suffix ) ):
+            for i in glob_name( os.path.join( raw_dir, name ), "*" + data_path.suffix ):
                 arguments.append(((Path(i).with_suffix(""), args['stream_compress'], data_path.suffix)))
             if len(arguments) > 0:
                 mpi.submit_function_to_workers(compress_and_delete,arguments=arguments)
@@ -683,12 +683,12 @@ def pyp_daemon_process(args,):
 
             # simply remove signal files
             if "tomo" in parameters["data_mode"].lower():
-                for fil in glob.glob( os.path.join( raw_dir, "." + name + "*") ):
+                for fil in glob_name( os.path.join( raw_dir, "." + name ), "*" ):
                     if os.path.exists(fil):
                         os.remove(fil)
             else:
                 try:
-                    fil = glob.glob( os.path.join( raw_dir, "." + file + "*") )[0]
+                    fil = glob_name( os.path.join( raw_dir, "." + file ), "*" )[0]
                     if os.path.exists(fil):
                         os.remove(fil)
                 except:
@@ -768,8 +768,8 @@ def clean_pkl_items(parameters, namelist, current_path):
                                 )
                             del metadata["vir"]
                             meta_update = True
-                        [ os.remove(f) for f in glob.glob( os.path.join(current_path,"mrc",name+"_vir????_binned_nad.*") ) ]
-                        [ os.remove(f) for f in glob.glob( os.path.join(current_path,"sva",name+"_vir*.*") ) ]
+                        [ os.remove(f) for f in glob_name( os.path.join(current_path,"mrc",name), "_vir????_binned_nad.*" ) ]
+                        [ os.remove(f) for f in glob_name( os.path.join(current_path,"sva",name), "_vir*.*" ) ]
 
                     if "detect_force" in parameters and parameters["detect_force"] or ( parameters["tomo_spk_method"] == "none" and parameters["tomo_vir_detect_method"] == "none" ):
                         if first:
@@ -779,8 +779,8 @@ def clean_pkl_items(parameters, namelist, current_path):
                         if "box" in metadata:
                             del metadata["box"]
                             meta_update = True
-                        [ os.remove(f) for f in glob.glob( os.path.join(current_path,"sva",name+"_vir*.*") ) ]
-                        [ os.remove(f) for f in glob.glob( os.path.join(current_path,"mod",name+".spk") ) ]
+                        [ os.remove(f) for f in glob_name( os.path.join(current_path,"sva",name), "_vir*.*" ) ]
+                        [ os.remove(f) for f in glob_name( os.path.join(current_path,"mod",name), ".spk" ) ]
 
                     # update current pkl file
                     if meta_update:

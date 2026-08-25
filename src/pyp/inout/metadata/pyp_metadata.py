@@ -322,22 +322,24 @@ class LocalMetadata:
             files = []
 
             if "%s" in file_path:
+                # the name is a literal, so any glob metacharacters it contains must not act as wildcards
+                micrograph_literal = glob.escape(self.micrograph)
                 if key == "ctf_avrot":
                     # sort by indexes given by ctffind tilt ({micrograph}_{index}_ctffind4_avrot.txt)
-                    files = glob.glob(file_path % (self.micrograph))
+                    files = glob.glob(file_path % (micrograph_literal))
                     if self.isTomo():
                         files.sort(key=lambda x: int(x.replace(self.micrograph,"").split("_")[1]))
                     transpose = True
                 if key == "ts_ctf_avgrot":
-                    files = glob.glob(file_path % (self.micrograph))
+                    files = glob.glob(file_path % (micrograph_literal))
                     transpose = True
                 if key == "ctf_tilt":
                     # sort by indexes given by ctffind tilt ({micrograph}_{index}_ctffind4_avrot.txt)
-                    files = glob.glob(file_path % (self.micrograph))
+                    files = glob.glob(file_path % (micrograph_literal))
                     files.sort(key=lambda x: int(x.replace(self.micrograph,"").split("_")[1].replace(".txt","")))
                     transpose = True
                 else:
-                    files = glob.glob(file_path % (self.micrograph))
+                    files = glob.glob(file_path % (micrograph_literal))
             elif key == "drift":
 
                 if Path("frame_list.txt").exists():

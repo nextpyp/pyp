@@ -358,9 +358,10 @@ def load_spr_results(name, parameters, project_path, working_path):
         # TODO: what to do when data_set is not present?
         data_set = ""
 
+    # names are literals, so any glob metacharacters they contain must not act as wildcards
     file_patterns = [
-        f"/ali/{data_set}_???_weights.txt",
-        f"/ali/{name}_P????_frames_matches.png",
+        f"ali/{glob.escape(data_set)}_???_weights.txt",
+        f"ali/{glob.escape(name)}_P????_frames_matches.png",
     ]
 
     filelist = []
@@ -505,11 +506,13 @@ def load_tomo_results(name, parameters, project_path, working_path):
         else:
             logger.warning("Specified path for particle coordinates does not exist")
 
+    # the name is a literal, so any glob metacharacters it contains must not act as wildcards
+    name_literal = glob.escape(name)
     file_patterns = [
-        f"sva/{name}_vir????_cut.txt",
-        f"raw/{name}.order",  # retrieve order file for dose weighting
-        f"mrc/{name}_vir????_binned_nad.mrc",
-        f"mrc/{name}_vir????_binned_nad_seg.mrc"
+        f"sva/{name_literal}_vir????_cut.txt",
+        f"raw/{name_literal}.order",  # retrieve order file for dose weighting
+        f"mrc/{name_literal}_vir????_binned_nad.mrc",
+        f"mrc/{name_literal}_vir????_binned_nad_seg.mrc"
     ]
 
     filelist = []
@@ -609,8 +612,7 @@ def load_csp_results(name, parameters, project_path, working_path):
     ]
 
     filelist = []
-    project_path_escape = Path(glob.escape(str(project_path)))
-    filelist += (str(project_path_escape / f.format(name)) for f in initial_files)
+    filelist += (str(Path(project_path) / f.format(name)) for f in initial_files)
 
     load_results(filelist, project_path, working_path)
 

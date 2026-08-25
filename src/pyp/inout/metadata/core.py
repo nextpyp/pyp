@@ -27,7 +27,7 @@ from pyp.inout.utils import pyp_edit_box_files as imod
 from pyp.system import local_run, project_params, mpi
 from pyp.system.utils import get_imod_path
 from pyp.utils import movie2regex
-from pyp.utils import timer, symlink_relative
+from pyp.utils import glob_name, timer, symlink_relative
 from pyp.analysis.geometry import get_vir_binning_boxsize, spk2Relion, cistem2_alignment2Relion
 
 from pyp.system.logging import logger
@@ -358,7 +358,7 @@ def generateGlobalFrameWeights(dataset):
 
     weightslist = glob.glob("ali/*_weights.txt")
 
-    average_weights = glob.glob("ali/{}_???_weights.txt".format(dataset))
+    average_weights = glob_name("ali/" + dataset, "_???_weights.txt")
 
     # ignore previous weight averages
     for average in average_weights:
@@ -520,7 +520,7 @@ def compileDatabase(inputlist, filename):
     csvwriter.writerow(dict((fn, fn) for fn in list(row.keys())))
     for i in inputlist:
         row["Micrograph"] = i
-        currentfile = glob.glob("raw/" + i + "*")[0]
+        currentfile = glob_name("raw/" + i, "*")[0]
         row["Date and time"] = time.ctime(os.path.getctime(currentfile))
         row["Applied defocus"] = 0.0
         ctffile = "ctf/" + i + ".ctf"
@@ -3345,7 +3345,7 @@ def _symlink_upstream_tilt_series_assets(parameters, micrograph):
     picking_root = _upstream_particle_export_root(parameters)
     if picking_root and os.path.isdir(os.path.join(picking_root, "sva")):
         os.makedirs("sva", exist_ok=True)
-        for src in glob.glob(os.path.join(picking_root, "sva", f"{micrograph}_vir*.txt")):
+        for src in glob_name(os.path.join(picking_root, "sva", micrograph), "_vir*.txt"):
             dst = os.path.join("sva", os.path.basename(src))
             if not os.path.exists(dst):
                 symlink_relative(str(Path(src).resolve()), dst)
@@ -3396,7 +3396,7 @@ def _merge_rec_subtomograms_to_stack(micrograph, extraction_size):
     from pyp.inout.image.core import get_image_dimensions
 
     local_stack = f"{micrograph}_stack.mrc"
-    rec_files = sorted(glob.glob(f"{micrograph}_spk*.rec"))
+    rec_files = sorted(glob_name(micrograph, "_spk*.rec"))
     if not rec_files:
         return None
 

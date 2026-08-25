@@ -4,6 +4,7 @@ from .core import (
     get_project_root,
     get_relative_path,
     get_src_path,
+    glob_name,
     has_files,
     makedirs_list,
     movie2regex,

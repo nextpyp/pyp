@@ -1,4 +1,5 @@
 import errno
+import glob
 import os
 from itertools import chain
 from pathlib import Path
@@ -6,6 +7,17 @@ from typing import Union
 
 cat = "".join
 flatten = chain.from_iterable
+
+
+def glob_name(prefix, pattern="*"):
+    """List files starting with the literal ``prefix``, followed by ``pattern``.
+
+    Raw data names routinely contain glob metacharacters (``[``, ``]``, ``*``,
+    ``?``) that would otherwise be interpreted as wildcards and match either
+    nothing or an unrelated file. Only ``prefix`` is escaped, so ``pattern``
+    keeps its wildcards.
+    """
+    return glob.glob(glob.escape(str(prefix)) + pattern)
 
 
 def has_files(basename, trailers, suffix=False):
