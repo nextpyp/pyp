@@ -689,17 +689,58 @@ def extract(parameters):
 # class2d
 #########
 
+def _class2d_has_class_selection(parameters):
+    """True when this Class2D block is parented directly on Class Selection."""
+    parent = project_params.primary_data_parent(parameters.get("data_parent"))
+    if not parent:
+        return False
+    parent_params = project_params.load_parameters(parent)
+    block = ""
+    if parent_params and parent_params != 0:
+        block = parent_params.get("micromon_block") or ""
+    if block in ("sp-class-selection", "spr_class_select"):
+        return True
+    return Path(parent).name.startswith("sp-class-selection-")
+
+
+def _class2d_input_particles(parameters):
+    """Particle STAR for Class2D, relative to the relion/ working directory.
+
+    After Class Selection, classify the selected subset using particle stacks
+    already extracted by the parent 2D Classification block. Otherwise extract
+    from AutoPick, or reuse an ancestor Extract/particles.star when present.
+    """
+    if _class2d_has_class_selection(parameters):
+        extract_dir = Path("Extract")
+        if not extract_dir.exists():
+            raise Exception(
+                "Cannot find extracted particle stacks from the parent 2D Classification block. "
+                "Run that block before Class Selection, then re-run this 2D Classification."
+            )
+        particles_file = _spa_particles_arg(parameters)
+        count = _star_particle_count(Path(particles_file))
+        logger.info(
+            "Class2D using %s selected particles from Class Selection (%s)",
+            f"{count:,}",
+            particles_file,
+        )
+        return particles_file
+
+    extract_star = Path("Extract/particles.star")
+    if extract_star.is_file() and _star_particle_count(extract_star) > 0:
+        logger.info("Class2D reusing extracted particles from %s", extract_star)
+        return "Extract/particles.star"
+
+    extract(parameters)
+    return "Extract/particles.star"
+
+
 def classify(parameters):
-    """Run relion_find_amyloid using relion_find_amyloid_* options from the project configuration."""
+    """Run Relion 2D classification."""
 
     os.chdir("relion")
-    
-    # merge metadata and extract particles from entire dataset, if needed
-    particles_file = "Extract/particles.star"
-    if not os.path.exists(particles_file):
-    
-        # extract particles
-        extract(parameters)
+
+    particles_file = _class2d_input_particles(parameters)
 
     # allow_coarser         No 
     # ctf_intact_first_peak        Yes 
@@ -853,8 +894,7 @@ def classify(parameters):
 
     os.makedirs("Class2D", exist_ok=True)
     
-    command = f"{executable} --o Class2D/run --grad --class_inactivity_threshold 0.1 --grad_write_iter 10 --iter 200 --i Extract/particles.star  --pad 2  --ctf  --tau2_fudge 2 --particle_diameter 100 --K 25 --flatten_solvent  --zero_mask  --center_classes  --oversampling 1 --psi_step 12 --offset_range 5 --offset_step 2 --norm --scale  --j 11  --pipeline_control Class2D/"
-    command = f"{executable} {opts} --o Class2D/run --i Extract/particles.star --pipeline_control Class2D/"
+    command = f"{executable} {opts} --o Class2D/run --i {particles_file} --pipeline_control Class2D/"
 
     class_counter = 0
     published = set()
@@ -1693,7 +1733,11 @@ def _find_spa_particles_star(parameters):
 
 
 def _spa_particles_arg(parameters):
-    """Return a Relion --i path relative to the relion/ working directory."""
+    """Return a Relion --i path relative to the relion/ working directory.
+
+    Relion treats '@' in --i as stack indexing (N@file.mrcs), so never pass an
+    absolute path — project directories often contain user@host.
+    """
     particles = _materialize_spa_particles_star(parameters)
     if particles is None:
         raise Exception(
@@ -1704,22 +1748,21 @@ def _spa_particles_arg(parameters):
             f"{particles} does not contain any particles. "
             "Select 2D classes in Class Selection, or connect this block directly to 2D Classification."
         )
-    particles = Path(particles)
-    cwd = Path.cwd()
+    particles = Path(particles).resolve()
+    cwd = Path.cwd().resolve()
     try:
-        relative = particles.resolve().relative_to(cwd.resolve())
+        relative = particles.relative_to(cwd)
         return str(relative)
     except ValueError:
         pass
-    if particles.name == "particles.star" and (cwd / "particles.star").exists():
-        return "particles.star"
-    name = particles.name
-    parent_name = particles.parent.name
-    if parent_name in ("Select", "Extract", "Class2D") and (cwd / parent_name / name).exists():
-        return f"{parent_name}/{name}"
-    if particles.is_file():
-        return str(particles)
-    raise Exception(f"Cannot use particles star {particles} from {cwd}")
+    dest = Path("Select") / "particles.star"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() or dest.is_symlink():
+        if dest.resolve() == particles:
+            return "Select/particles.star"
+        dest.unlink()
+    symlink_relative(str(particles), str(dest))
+    return "Select/particles.star"
 
 
 def validate_tomo_relion_upstream(parameters):

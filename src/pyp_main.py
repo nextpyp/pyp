@@ -6370,6 +6370,8 @@ if __name__ == "__main__":
                         autopick_dir = ensure_real_directory("relion/AutoPick")
                         relion5._link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
                         relion5._link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
+                        # Particle stacks from an ancestor Class2D; do not re-extract after Class Selection.
+                        relion5._link_relion_subfolder(parameters, "Extract")
                         for name in imagelist:
                             src = project_params.find_in_data_ancestors(
                                 parameters.get("data_parent"), "mrc", f"{name}.mrc"
@@ -6380,7 +6382,7 @@ if __name__ == "__main__":
                             if src:
                                 symlink_relative(str(Path(src).resolve()), str(dest))
 
-                        if not (
+                        if not (Path("relion/Extract") / "particles.star").exists() and not (
                             (Path(autopick_dir) / "micrographs_autopick.star").exists()
                             and (Path(autopick_dir) / "autopick.star").exists()
                         ):
