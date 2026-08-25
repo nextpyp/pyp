@@ -2797,11 +2797,17 @@ default = 0.0
 
 [tabs.detect_fulltilt.ref]
 name = "Trained model (*.pth)"
-description = "Path to trained model"
+description = "Path to trained model (leave empty to use the model shipped with nextPYP)"
 type = "path"
 path = { type="files" }
 input = { type="trainedModel3D" }
-hidden = true
+
+[tabs.detect_fulltilt.config]
+name = "Model configuration (*.py)"
+description = "Path to model configuration matching the trained model (leave empty to use the configuration shipped with nextPYP)"
+type = "path"
+path = { type="files" }
+advanced = true
 
 [tabs.detect_fulltilt.use_denoised]
 name = "Use denoised"
