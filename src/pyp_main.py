@@ -7772,30 +7772,124 @@ if __name__ == "__main__":
                             x, y, z = get_image_dimensions(image_file)
                             logger.info(f"Original image dimensions: {x:,} x {y:,} ({z:,} frames/tilts)")
 
+                            micrograph_stem = project_params.micrograph_stem_from_raw_name(
+                                os.path.basename(image_file),
+                            )
+                            project_dir = project_params.resolve_project_dir()
+
+                            def write_preview(mrc_file, webp_file, stretch=True):
+                                # every preview goes through the same binning and contrast
+                                # chain, since the website shows them side-by-side and any
+                                # difference in treatment reads as a difference in the data
+                                jpg_file = str(Path(webp_file).with_suffix(".jpg"))
+                                px = get_image_dimensions(mrc_file)[0]
+                                binning = max(1, int(math.floor(px / 768)))
+                                com = f"{get_imod_path()}/bin/newstack -quiet {mrc_file} {mrc_file}~ -bin {binning} -float 2 && mv {mrc_file}~ {mrc_file}"
+                                local_run.run_shell_command(com)
+
+                                # mrc2tif spreads the full value range over 8 bits, so a handful
+                                # of dead or hot pixels is enough to collapse everything else onto
+                                # one level. A gain reference always has some, and its real
+                                # variation is only a few percent, so clipping to the bulk of the
+                                # distribution here is what makes the preview show anything at
+                                # all. Doing it in float also beats the 8-bit stretch below, which
+                                # can only work with levels that survived the conversion.
+                                data = mrc.read(mrc_file)
+                                low, high = [
+                                    float(v) for v in np.percentile(data, [0.1, 99.9])
+                                ]
+                                if high <= low:
+                                    low, high = float(np.min(data)), float(np.max(data))
+                                if high > low:
+                                    mrc.write(np.clip(data, low, high), mrc_file)
+
+                                com = f"{get_imod_path()}/bin/mrc2tif -j -q 100 {mrc_file} {jpg_file}"
+                                local_run.run_shell_command(com)
+                                if stretch:
+                                    contrast_stretch(jpg_file)
+                                img2webp(jpg_file, webp_file)
+                                return low, high
+
+                            # The website lets users flip/rotate the gain reference against an
+                            # uncorrected frame average to find the right orientation. Without a
+                            # gain reference there is nothing to orient, and the uncorrected
+                            # average would just duplicate the output below, so skip both.
+                            gain_file = project_params.gain_reference_for_source_file(
+                                image_file, parameters, project_dir,
+                            ) if parameters.get("gain_reference") else None
+
+                            gain_check = {
+                                "movie": os.path.basename(image_file),
+                                "movieDimensions": [x, y],
+                                "frames": z,
+                            }
+
+                            if gain_file:
+                                # snapshot the gain reference as stored on disk. must run before
+                                # the corrected pass, which overwrites gain.mrc with the
+                                # transformed copy.
+                                untransformed = dict(parameters)
+                                untransformed["gain_fliph"] = False
+                                untransformed["gain_flipv"] = False
+                                untransformed["gain_rotation"] = 0
+                                _, raw_gain = get_gain_reference(
+                                    untransformed, x, y,
+                                    micrograph=micrograph_stem,
+                                    project_dir=project_dir,
+                                    source_file=image_file,
+                                )
+                                if raw_gain is not None and os.path.exists(raw_gain):
+                                    gx, gy, _ = get_image_dimensions(raw_gain)
+                                    logger.info(f"Gain reference dimensions: {gx:,} x {gy:,}")
+                                    gain_check["gain"] = os.path.basename(gain_file)
+                                    gain_check["gainDimensions"] = [gx, gy]
+                                    shutil.move(raw_gain, "gain_reference_raw.mrc")
+                                    # The website multiplies this preview with the frame average
+                                    # to predict the correction, which needs grey levels that
+                                    # still mean something. So no 8-bit stretch on top of the
+                                    # clipping, and the clipped range travels with the image so
+                                    # the levels can be read back as multipliers.
+                                    low, high = write_preview(
+                                        "gain_reference_raw.mrc", "gain_reference.webp",
+                                        stretch=False,
+                                    )
+                                    gain_check["gainDisplayRange"] = [low, high]
+
+                                    align.sum_gain_correct_frames(
+                                        image_file, "frame_average_raw.mrc", parameters,
+                                        micrograph=micrograph_stem, apply_gain=False,
+                                    )
+                                    write_preview("frame_average_raw.mrc", "frame_average.webp")
+                                else:
+                                    logger.warning("Could not read gain reference, skipping orientation previews")
+
                             output_file = "gain_corrected_image.mrc"
                             align.sum_gain_correct_frames(
                                 image_file, output_file, parameters,
-                                micrograph=project_params.micrograph_stem_from_raw_name(
-                                    os.path.basename(image_file),
-                                ),
+                                micrograph=micrograph_stem,
                             )
 
                             if parameters.get("data_bin",1) > 1:
                                 logger.info(f"Image dimensions after binning: {x//parameters['data_bin']:,} x {y//parameters['data_bin']:,} ({z:,} frames/tilts)")
 
-                            x, y, z = get_image_dimensions(output_file)
-                            binning = int(math.floor(x / 768))
-                            com = f"{get_imod_path()}/bin/newstack -quiet {output_file} {output_file}~ -bin {binning} -float 2 && mv {output_file}~ {output_file}"
-                            local_run.run_shell_command(com)
-                            com = f"{get_imod_path()}/bin/mrc2tif -j -q 100 {output_file} gain_corrected.jpg"
-                            local_run.run_shell_command(com)
-                            contrast_stretch("gain_corrected.jpg")
+                            write_preview(output_file, "gain_corrected.webp")
 
-                            img2webp("gain_corrected.jpg","gain_corrected.webp")
+                            # the previewed movie is picked at random and each data path can
+                            # carry its own gain reference, so tell the website what it is showing
+                            import json
+                            with open("gain_check.json", "w") as f:
+                                json.dump(gain_check, f)
+
+                            keep = {
+                                "gain_corrected.webp",
+                                "frame_average.webp",
+                                "gain_reference.webp",
+                                "gain_check.json",
+                            }
                             [
                                 os.remove(f)
                                 for f in glob.glob("*.*")
-                                if f != "gain_corrected.webp"
+                                if f not in keep
                             ]
                             # remove previously cached image
                             if os.path.exists("www/image.small.jpg"):
