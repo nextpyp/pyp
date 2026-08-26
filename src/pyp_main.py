@@ -7771,6 +7771,10 @@ if __name__ == "__main__":
 
                             x, y, z = get_image_dimensions(image_file)
                             logger.info(f"Original image dimensions: {x:,} x {y:,} ({z:,} frames/tilts)")
+                            if parameters.get("data_bin", 1) > 1:
+                                # the previews below ignore this, but it is what the rest of the
+                                # pipeline will bin the data to
+                                logger.info(f"Image dimensions after binning: {x//parameters['data_bin']:,} x {y//parameters['data_bin']:,} ({z:,} frames/tilts)")
 
                             micrograph_stem = project_params.micrograph_stem_from_raw_name(
                                 os.path.basename(image_file),
@@ -7784,7 +7788,12 @@ if __name__ == "__main__":
                                 jpg_file = str(Path(webp_file).with_suffix(".jpg"))
                                 px = get_image_dimensions(mrc_file)[0]
                                 binning = max(1, int(math.floor(px / 768)))
-                                com = f"{get_imod_path()}/bin/newstack -quiet {mrc_file} {mrc_file}~ -bin {binning} -float 2 && mv {mrc_file}~ {mrc_file}"
+                                # -mode 2 keeps the binning in float without touching the values.
+                                # Floating them, which is what -float 2 did here, rescaled the
+                                # image to a nominal mean and spread, and the range measured below
+                                # went out to the website as the gain's real multipliers - a gain
+                                # averaging 1.01 was being reported as averaging 36.
+                                com = f"{get_imod_path()}/bin/newstack -quiet {mrc_file} {mrc_file}~ -bin {binning} -mode 2 && mv {mrc_file}~ {mrc_file}"
                                 local_run.run_shell_command(com)
 
                                 # mrc2tif spreads the full value range over 8 bits, so a handful
@@ -7793,15 +7802,20 @@ if __name__ == "__main__":
                                 # variation is only a few percent, so clipping to the bulk of the
                                 # distribution here is what makes the preview show anything at
                                 # all. Doing it in float also beats the 8-bit stretch below, which
-                                # can only work with levels that survived the conversion.
-                                data = mrc.read(mrc_file)
+                                # can only work with levels that survived the conversion. Counting
+                                # detectors store unsigned integers, where clipping a percentile
+                                # range would otherwise round differently for each preview.
+                                data = mrc.read(mrc_file).astype(np.float32)
                                 low, high = [
                                     float(v) for v in np.percentile(data, [0.1, 99.9])
                                 ]
                                 if high <= low:
                                     low, high = float(np.min(data)), float(np.max(data))
                                 if high > low:
-                                    mrc.write(np.clip(data, low, high), mrc_file)
+                                    data = np.clip(data, low, high)
+                                # mrc2tif reads the file, not this array, so the clipping above
+                                # only counts if it gets written back
+                                mrc.write(data, mrc_file)
 
                                 com = f"{get_imod_path()}/bin/mrc2tif -j -q 100 {mrc_file} {jpg_file}"
                                 local_run.run_shell_command(com)
@@ -7832,7 +7846,7 @@ if __name__ == "__main__":
                                 untransformed["gain_fliph"] = False
                                 untransformed["gain_flipv"] = False
                                 untransformed["gain_rotation"] = 0
-                                _, raw_gain = get_gain_reference(
+                                raw_gain_values, raw_gain = get_gain_reference(
                                     untransformed, x, y,
                                     micrograph=micrograph_stem,
                                     project_dir=project_dir,
@@ -7849,28 +7863,71 @@ if __name__ == "__main__":
                                     # still mean something. So no 8-bit stretch on top of the
                                     # clipping, and the clipped range travels with the image so
                                     # the levels can be read back as multipliers.
-                                    low, high = write_preview(
+                                    write_preview(
                                         "gain_reference_raw.mrc", "gain_reference.webp",
                                         stretch=False,
                                     )
+                                    # Measured on the gain as stored, not on the binned preview
+                                    # write_preview leaves behind. The website reads the preview's
+                                    # grey levels back into multipliers through this range to
+                                    # predict the correction, and the correction it is predicting
+                                    # multiplies every full-resolution pixel, so this has to be the
+                                    # full-resolution spread. Binning averages most of it away:
+                                    # this gain runs 0.75 to 1.43 per pixel but only 0.97 to 1.06
+                                    # once binned for display, which would understate the
+                                    # correction to the point of it barely showing.
+                                    low, high = [
+                                        float(v) for v in np.percentile(raw_gain_values, [0.1, 99.9])
+                                    ]
+                                    logger.info(f"Gain reference multipliers: {low:.3f} to {high:.3f} (mean {float(np.mean(raw_gain_values)):.3f})")
                                     gain_check["gainDisplayRange"] = [low, high]
-
-                                    align.sum_gain_correct_frames(
-                                        image_file, "frame_average_raw.mrc", parameters,
-                                        micrograph=micrograph_stem, apply_gain=False,
-                                    )
-                                    write_preview("frame_average_raw.mrc", "frame_average.webp")
                                 else:
                                     logger.warning("Could not read gain reference, skipping orientation previews")
+                                    gain_file = None
 
-                            output_file = "gain_corrected_image.mrc"
+                            # Average the movie once and take both previews from the result: the
+                            # corrected one is this same average multiplied by the gain. Averaging
+                            # twice, which is what producing them separately meant, cost a second
+                            # pass over a movie that can be thousands of frames, and left the two
+                            # previews with no shared origin to guarantee their contrast ran the
+                            # same way - a guarantee they need, because the website shows them side
+                            # by side and multiplies the uncorrected one by the gain to predict the
+                            # other. Sharing one array makes that hold by construction.
+                            average_file = "frame_average_raw.mrc"
+                            unbinned = dict(parameters)
+                            # data_bin would shrink the average before write_preview bins it again
+                            # for display, and would leave the gain the wrong size to multiply by
+                            unbinned["data_bin"] = 1
                             align.sum_gain_correct_frames(
-                                image_file, output_file, parameters,
-                                micrograph=micrograph_stem,
+                                image_file, average_file, unbinned,
+                                micrograph=micrograph_stem, apply_gain=False,
                             )
 
-                            if parameters.get("data_bin",1) > 1:
-                                logger.info(f"Image dimensions after binning: {x//parameters['data_bin']:,} x {y//parameters['data_bin']:,} ({z:,} frames/tilts)")
+                            output_file = "gain_corrected_image.mrc"
+                            shutil.copy2(average_file, output_file)
+
+                            if gain_file:
+                                # the gain the block's parameters actually ask for. overwrites the
+                                # gain.mrc left behind by the untransformed snapshot above, which
+                                # has already been moved aside.
+                                _, transformed_gain = get_gain_reference(
+                                    parameters, x, y,
+                                    micrograph=micrograph_stem,
+                                    project_dir=project_dir,
+                                    source_file=image_file,
+                                )
+                                com = f'{get_imod_path()}/bin/clip multiply "{output_file}" "{transformed_gain}" "{output_file}~" && mv {output_file}~ {output_file}'
+                                out, _ = local_run.run_shell_command(com)
+                                if "error" in out.lower():
+                                    logger.error(out)
+                                    if "sizes must be equal" in out.lower():
+                                        ax, ay, _ = get_image_dimensions(average_file)
+                                        tx, ty, _ = get_image_dimensions(transformed_gain)
+                                        logger.error(f"Transformed gain reference is {tx:,} x {ty:,} but the frame average is {ax:,} x {ay:,}. Did you apply the correct transformation to the gain reference?")
+                                    raise Exception("Failed to apply gain reference")
+
+                                # only worth showing when there is a correction to compare against
+                                write_preview(average_file, "frame_average.webp")
 
                             write_preview(output_file, "gain_corrected.webp")
 
