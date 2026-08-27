@@ -4512,12 +4512,12 @@ EOF
     return aligned_average
 
 # sum all frames according to parameter values without aligning
-def sum_gain_correct_frames(movie, average, parameters, micrograph=None):
+def sum_gain_correct_frames(movie, average, parameters, micrograph=None, apply_gain=True):
 
     if micrograph is None:
         micrograph = Path(movie).stem
 
-    if parameters["gain_remove_hot_pixels"]:
+    if parameters["gain_remove_hot_pixels"] and apply_gain:
         if Path(movie).suffix == '.mrc':
             logger.info(f"Removing hot pixels")
             preprocess.remove_xrays_from_file(Path(movie).stem)
@@ -4544,11 +4544,16 @@ def sum_gain_correct_frames(movie, average, parameters, micrograph=None):
 
     # resolve and stage the per-micrograph gain reference (local gain.mrc with
     # rotation/flip applied), same path as spr_swarm / align_movie_frames.
-    project_dir = project_params.resolve_project_dir()
-    _, gain_reference_file = get_gain_reference(
-        parameters, x, y,
-        micrograph=micrograph, project_dir=project_dir, source_file=movie,
-    )
+    # apply_gain=False yields the plain average, for callers that need an
+    # uncorrected reference image to compare against.
+    if apply_gain:
+        project_dir = project_params.resolve_project_dir()
+        _, gain_reference_file = get_gain_reference(
+            parameters, x, y,
+            micrograph=micrograph, project_dir=project_dir, source_file=movie,
+        )
+    else:
+        gain_reference_file = None
 
     if Path(movie).suffix.lower() != ".eer" and parameters.get("data_bin", 1) > 1:
         
