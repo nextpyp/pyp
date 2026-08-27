@@ -677,7 +677,7 @@ class LocalMetadata:
         # clean metadata entries based on parameters from pyp
         meta_update = False
         # remove entries that need to be re-calculated
-        pre_processing = parameters.get("micromon_block") in ("tomo-preprocessing","tomo-pure-processing","","tomo-session","tomo-import","tomo-import-pure")
+        pre_processing = parameters.get("micromon_block") in ("tomo-preprocessing","tomo-pure-preprocessing","","tomo-session","tomo-import","tomo-import-pure")
  
         if "ctf_force" in parameters and parameters["ctf_force"] and pre_processing:
             logger.info(
