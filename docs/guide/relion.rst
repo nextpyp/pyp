@@ -81,4 +81,6 @@ Tips
 
 * Prefer walking the blocks one at a time the first time you try Relion inside ``nextPYP``, so logs and resource settings stay easy to interpret.
 * Keep symmetry, particle diameter, and pixel size consistent across native pre-processing, Relion, and M-core stages.
+* ``Resources`` takes ``Threads`` as the total core count and ``Nodes`` as SLURM ``--nodes``; MPI ranks are derived as ``floor((Threads / Nodes) / Computation J)``, forced odd and at least 3 for gold-standard refinement.
+* On a single node Open MPI forks the ranks itself. Across several nodes each rank is started as a SLURM task by ``srun --mpi=pmi2``, which requires a container whose Open MPI was built with SLURM's PMI2 client; a job that asks for more than one node without it fails with a message saying so. SLURM reserves one task per node holding that node's whole core count, and the ranks are then created as a job step inside that reservation.
 * For a full SPA-style walkthrough of the rest of the UI, see the :doc:`single-particle tutorial<../tutorials/spa_empiar_10025>`; for tomography pre-processing, see :doc:`../tutorials/tomo_empiar_10164`.

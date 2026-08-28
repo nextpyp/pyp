@@ -125,7 +125,10 @@ def _run_warptools_command(command, observer=None):
             observer(line)
         return True
 
-    proc = local_run.stream_shell_command(command, observer=_collect_line)
+    # this reports the failure itself, since it also catches the crashes Warp/M exits 0 on
+    proc = local_run.stream_shell_command(
+        command, observer=_collect_line, report_failure=False
+    )
     output = "\n".join(output_lines)
     crash_markers = (
         "cuFFT error",
@@ -140,16 +143,20 @@ def _run_warptools_command(command, observer=None):
         or any(marker in output for marker in crash_markers)
         or _warptools_output_indicates_cli_failure(output)
     ):
-        tail = output[-4000:] if output else "(no output)"
-        logger.error(
-            "Warp/M command failed (exit %s). Output tail:\n%s",
-            proc.returncode,
-            tail,
-        )
-        raise RuntimeError(
-            f"Warp/M command failed (exit {proc.returncode}). Output tail:\n{tail}"
-        )
+        # The output is not repeated here. It was streamed into the log as it arrived, so a tail meant
+        # the same crash appeared twice - once live and once as a 4000 character line whose newlines the
+        # .NET side had escaped, which no reader, human or otherwise, could make sense of.
+        reason = "no output" if not output else _describe_warptools_failure(proc.returncode)
+        logger.error("Warp/M command failed (%s), see the output above", reason)
+        raise RuntimeError(f"Warp/M command failed ({reason})")
     return proc, output
+
+
+def _describe_warptools_failure(returncode):
+    """Warp/M sometimes crashes and exits 0 anyway, so the exit code alone can be misleading."""
+    if returncode == 0:
+        return "reported an error while exiting cleanly"
+    return f"exit {returncode}"
 
 def _population_has_species(population_path):
     """Return True when the population XML lists at least one M species."""
@@ -510,10 +517,10 @@ def ts_etomo_patches(parameters):
     --workers                 List of remote workers to be used instead of locally spawned processes. Formatted as hostname:port, separated by spaces
     """
     
-    binned_pixel_size = parameters.get('scope_pixel_size') * parameters.get('tomo_rec_binning')
+    binned_pixel_size = parameters.get('scope_pixel') * parameters.get('tomo_rec_binning')
     
     # produce single patch size (in A)
-    patch_size_in_A = ( parameters.get('tomo_ali_patches_size_x') + parameters.get('tomo_ali_patches_size_y') ) / 2.0 / parameters.get('scope_pixel_size')
+    patch_size_in_A = ( parameters.get('tomo_ali_patches_size_x') + parameters.get('tomo_ali_patches_size_y') ) / 2.0 / parameters.get('scope_pixel')
     
     command = f"{get_warptools_path()}WarpTools ts_etomo_patches --settings {WARP_EXPORT_SETTINGS} --angpix {binned_pixel_size} --patch_size {patch_size_in_A} --initial_axis {parameters.get('scope_tilt_axis')}"
     command += f" --device_list {_warp_device_list_arg(parameters)}"
@@ -1009,7 +1016,7 @@ def write_native_picks_to_warp_matching(parameters):
 
 def _native_alignment_angpix(parameters):
     """Pixel size (Å) of the binned images used for native tilt-series alignment."""
-    scope = parameters.get("scope_pixel_size") or parameters.get("scope_pixel")
+    scope = parameters.get("scope_pixel")
     if not scope:
         raise ValueError("scope_pixel is required for Warp particle export")
     if parameters.get("tomo_ali_binning"):
@@ -1025,7 +1032,7 @@ def _native_pick_coords_angpix(parameters):
     nextpyp box/spk picks live in the reconstructed tomogram frame
     (``tomo_rec_binning``), not the unbinned / alignment pixel size.
     """
-    scope = parameters.get("scope_pixel_size") or parameters.get("scope_pixel")
+    scope = parameters.get("scope_pixel")
     if not scope:
         raise ValueError("scope_pixel is required for Warp particle export")
 
@@ -2058,7 +2065,7 @@ def _native_tilt_angles_array(tlt):
 
 def _native_alignment_binning(parameters):
     """Integer binning factor between scope pixel size and native alignment angpix."""
-    scope = float(parameters.get("scope_pixel") or parameters.get("scope_pixel_size"))
+    scope = float(parameters.get("scope_pixel"))
     angpix = _native_alignment_angpix(parameters)
     return max(1, int(round(angpix / scope)))
 

@@ -90,7 +90,7 @@ Step 3. Selection and alignment of class averages
 
 .. note::
 
-    Steps 1–3 benefit from threads — set ``Launch, Threads`` under :fa:`cogs` **Resources**.
+    Steps 1–3 benefit from threads — set ``Launch, Threads`` under :fa:`cogs` **Resources**. Each thread becomes one MPI rank. To go beyond a single machine, raise ``Launch, Nodes``: ``Threads`` is then the total core count across those nodes, and the ranks are started as a SLURM job step with ``srun --mpi=pmi2``.
 
 
 Step 4. Alignment of sub-tomograms to reference

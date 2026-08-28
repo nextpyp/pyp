@@ -249,11 +249,7 @@ We also use a feature called **iterative exploration**, which is one of the main
 
           - Enable ``Calculate metrics``
 
-        * On the :fa:`cogs` **Resources** tab:
-
-          - Set ``Logging level`` to *"diagnostic (debug)"*
-
-        Then you will be able to see many different metrics in the logs. Refer to the end of this tutorial for their descriptions.
+        The metrics are logged as diagnostic messages, so after the run set the :fa:`filter` level control in the log to ``Debug`` to see them. Refer to the end of this tutorial for their descriptions.
 
       .. figure:: ../images/surface_milo/iteration_1_embedding.webp
 

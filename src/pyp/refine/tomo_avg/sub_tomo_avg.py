@@ -12,7 +12,7 @@ import numpy as np
 
 from pyp.inout.image.core import get_image_dimensions
 from pyp.inout.image import write_central_slices, write_multiple_slices, writepng, mrc
-from pyp.system import project_params, local_run
+from pyp.system import project_params, local_run, slurm_mpi
 from pyp.system.singularity import get_pyp_configuration, run_slurm
 from pyp.system.utils import get_parameter_files_path
 
@@ -522,6 +522,24 @@ def center_mrc_xy(input_file, output_file):
         mrc.write(centered_data,output_file)
         logger.warning(f"In-plane shift {shift_vector[1:]} applied to: {output_file}")        
 
+def mpi_classification_launcher(mp, ranks, executable):
+    """MPI launcher for MPI_Classification, which is built against MPICH.
+
+    MPICH's PMI client talks to SLURM's pmi2 plugin without any special build
+    options, so multi-node runs need nothing beyond the job step. On one node
+    Hydra forks the ranks locally: SLURM's own variables have to be cleared
+    first or Hydra tries to spawn its proxies with a launcher it cannot reach.
+    """
+    if slurm_mpi.is_multi_node():
+        return slurm_mpi.srun_mpi_launcher(mp, ranks, executable)
+    return (
+        "unset SLURM_JOB_ID && unset SLURM_NODELIST && unset SLURM_PROCID"
+        " && unset SLURM_NTASKS && unset SLURM_JOB_NODELIST"
+        " && export HYDRA_LAUNCHER=fork && export MPICH_INTERFACE_HOSTNAME=localhost"
+        f" && /opt/mpich-3.2.1/bin/mpirun -genv I_MPI_PIN disable -np {ranks} {executable}"
+    )
+
+
 def sva_iterate(mp, sp, iter, submit = True):
     """Iterate 3DAVG job; mode 0 - recenter; mode 1 - classification;
     mode 2 - refine; mode 3 - mra.
@@ -632,6 +650,6 @@ def sva_iterate(mp, sp, iter, submit = True):
             f"\n\n\n\t\t 3DAVG [ iteration {iter} ] [ mode {mode} ] submitted successfully, JOBID = {id} \n\n"
         )
     else:
-        command = f"unset SLURM_JOB_ID && unset SLURM_NODELIST && unset SLURM_PROCID && unset SLURM_NTASKS && unset SLURM_JOB_NODELIST && export HYDRA_LAUNCHER=fork && export MPICH_INTERFACE_HOSTNAME=localhost && /opt/mpich-3.2.1/bin/mpirun -genv I_MPI_PIN disable -np {sp['slurm_tasks']} {executable} {xmlexe}"
-        proc = local_run.stream_shell_command(command)
+        launcher = mpi_classification_launcher(mp, int(sp["slurm_tasks"]), executable)
+        proc = local_run.stream_shell_command(f"{launcher} {xmlexe}")
         assert proc.returncode == 0, f"{proc.stdout.read()}Try increasing the Split, Memory per thread (GB)"

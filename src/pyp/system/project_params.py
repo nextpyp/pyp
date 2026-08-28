@@ -1175,10 +1175,10 @@ def record_gain_reference_in_metadata(metadata, parameters, project_dir=None):
         metadata.data.pop("gain_reference", None)
 
 
-def iter_data_ancestor_roots(parameter, max_depth=8):
-    """Yield cwd, data_parent path(s), and each ancestor block via chained data_parent."""
+def iter_data_ancestor_roots(parameter, max_depth=8, start=None):
+    """Yield start (or cwd), data_parent path(s), and each ancestor block via chained data_parent."""
     seen = set()
-    queue = [os.getcwd()]
+    queue = [start or os.getcwd()]
     for parent in resolve_path_list(parameter):
         if parent not in queue:
             queue.append(parent)
@@ -1212,13 +1212,58 @@ def find_in_data_parents(parameter, *relative_parts):
     return None
 
 
-def find_in_data_ancestors(parameter, *relative_parts):
+def find_in_data_ancestors(parameter, *relative_parts, start=None):
     """Find a file under the project or any ancestor block in the data_parent chain."""
-    for root in iter_data_ancestor_roots(parameter):
+    for root in iter_data_ancestor_roots(parameter, start=start):
         candidate = Path(root).joinpath(*relative_parts)
         if candidate.exists():
             return candidate
     return None
+
+
+def heal_mrc_averages_from_ancestors(parameter, names=None, root=None):
+    """Replace missing or broken mrc/*.mrc links with relative links to ancestor averages.
+
+    Class2D used to write through ``relion/Micrographs`` into the parent picking
+    ``mrc/`` folder, leaving ``../../mrc/*.mrc`` links that point at a
+    project-level folder that does not exist. Re-point those names at the first
+    readable average in the data_parent chain (typically pre-processing).
+    """
+    from pyp.utils import symlink_force
+
+    root = Path(root or os.getcwd())
+    mrc_dir = root / "mrc"
+    mrc_dir.mkdir(exist_ok=True)
+    if names is None:
+        names = []
+        for listing in (root.glob("*.films"), root.glob("*.micrographs")):
+            for listing_file in listing:
+                with open(listing_file) as handle:
+                    names = [line.strip() for line in handle if line.strip()]
+                if names:
+                    break
+            if names:
+                break
+        if not names:
+            names = [
+                path.stem
+                for path in mrc_dir.glob("*.mrc")
+                if not path.name.endswith(("_half1.mrc", "_half2.mrc", "_den.mrc"))
+            ]
+    linked = 0
+    for name in names:
+        src = find_in_data_ancestors(parameter, "mrc", f"{name}.mrc", start=str(root))
+        if src is None:
+            continue
+        src = Path(src).resolve()
+        dest = mrc_dir / f"{name}.mrc"
+        if dest.exists() and dest.resolve() == src:
+            continue
+        if dest.is_symlink() or dest.exists():
+            dest.unlink()
+        symlink_force(str(src), str(dest))
+        linked += 1
+    return linked
 
 
 def glob_in_data_parents(parameter, pattern):
@@ -1328,8 +1373,7 @@ def create_micrographs_list(parameters):
                                 if line.startswith("ImageFile"):
                                     tilt_series_name = str(Path(line.split("=")[-1]).stem).strip()
                                     break
-                        if tilt_series_name == None:
-                            tilt_series_name = str(Path(Path(file).stem).stem)
+                        tilt_series_name = str(Path(Path(file).stem).stem)
                         files.append(tilt_series_name)
                     logger.info("Create micrograph list using mdocs files")
                     # NOTE: one mdoc for one tilt-series (rather than one tilt)
@@ -1970,7 +2014,7 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
             new_parameters["tomo_mem_force"] = False
             new_parameters["tomo_denoise_force"] = False
 
-    if len(differences) > 0 and new_parameters.get("micromon_block") not in ("tomo-particles-train", "tomo-merge", "sp-class2d-refinement"):
+    if len(differences) > 0 and new_parameters.get("micromon_block") not in ("tomo-particles-train", "tomo-merge", "sp-class2d-refinement", "sp-class-selection", "spr_class_select", "sp-initial-refine-relion", "spr_initial_refine_relion", "sp-helix-inimodel2d", "spr_helix_inimodel2d"):
 
         for k in differences:
 

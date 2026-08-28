@@ -26,7 +26,7 @@ from pyp.system import local_run, mpi, project_params, slurm
 from pyp.system.db_comm import save_reconstruction_to_website, save_refinement_bundle_to_website
 from pyp.system.set_up import prepare_frealign_dir
 from pyp.system.singularity import standalone_mode
-from pyp.utils import symlink_force, timer, symlink_relative
+from pyp.utils import glob_name, symlink_force, timer, symlink_relative
 from pyp_main import csp_split
 
 from pyp.postprocess import warptools
@@ -112,22 +112,14 @@ def merge_alignment_parameters(
         Particle metadata in numpy array (before written to parfile)
     """
     extended_parameter_file = parameter_file.replace(".cistem", "_extended.cistem")
+    base_name = parameter_file[: -len(".cistem")] if parameter_file.endswith(".cistem") else parameter_file
     # The alignment for projections has to be ordered 
-    outputs = sorted(
-        [
-            file
-            for file in glob.glob(
-                parameter_file.strip(".cistem") + output_pattern + ".cistem"
-            )
-        ]
-    )
+    outputs = sorted(glob_name(base_name, output_pattern + ".cistem"))
     # original extended parameter file has to be the first one as the starting template, 
     # otherwise, the updated parameters will be overwritten by the old ones
-    outputs_extended = [extended_parameter_file] + [file for file in 
-                                                    glob.glob(
-                                                        extended_parameter_file.strip("_extended.cistem") + output_pattern + "_extended.cistem"
-                                                        )
-                                                    ]
+    outputs_extended = [extended_parameter_file] + glob_name(
+        base_name, output_pattern + "_extended.cistem"
+    )
 
     assert (len(outputs) > 0), "No output parameter file is generated."
 
@@ -822,7 +814,7 @@ def run_reconstruction(
     shutil.rmtree(output_folder, ignore_errors=True)
     os.makedirs(output_folder)
 
-    files_to_keep = glob.glob(name + "*")
+    files_to_keep = glob_name(name, "*")
     for f in files_to_keep:
         symlink_relative(os.path.join(os.getcwd(), f), os.path.join(output_folder, f))
 
@@ -1002,7 +994,7 @@ def run_mpi_reconstruction(
             mpi.submit_function_to_workers(mpi_funcs, mpi_args)
 
             # transfer files to maps directory
-            for file in glob.glob(dataset_name + "*_prs.png"):
+            for file in glob_name(dataset_name, "*_prs.png"):
                 try:
                     shutil.move(file, "../maps")
                 except:
@@ -1305,7 +1297,9 @@ def run_merge(input_dir="scratch", ordering_file="ordering.txt"):
 
     # clean-up the previous parameter file folders if they exist
     refinement_path = Path().cwd() / "frealign" / "maps"
-    parameter_file_folders = refinement_path.glob(f"{fp['data_set']}_r??_??")
+    parameter_file_folders = [
+        Path(f) for f in glob_name(refinement_path / fp["data_set"], "_r??_??")
+    ]
     # [shutil.rmtree(folder) for folder in parameter_file_folders if Path(f"{folder}.bz2").exists()]
     for folder in parameter_file_folders:
         f = Path(f"{folder}.bz2")

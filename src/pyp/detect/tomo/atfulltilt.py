@@ -13,16 +13,16 @@ import numpy as np  # noqa
 
 from fulltilt.util import inference  # noqa
 
-def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_label, diameters, num_queries, nms_threshold, confidence_score_threshold, device ):
+def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_label, diameters, num_queries, nms_threshold, confidence_score_threshold, device, checkpoint_path, config_file ):
 
     # ---------------------------------------------------------
     # 1. Configuration & Initialization
     # ---------------------------------------------------------
 
-    print('Initializing model...')
+    print(f'Initializing model using {checkpoint_path} and {config_file}...')
     model, processor_3d, _ = inference.init_model(
-        config_file='configs/cfg_cryo.py',
-        checkpoint_path='weights/fulltilt.pth',
+        config_file=config_file,
+        checkpoint_path=checkpoint_path,
         num_queries=num_queries,
         device=device,
     )
@@ -109,7 +109,7 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
     
     return centers
 
-def fulltilt_predict( name, dimensions, diameter, num_queries, nms_threshold, confidence_score_threshold, device = 'cuda' ):
+def fulltilt_predict( name, dimensions, diameter, num_queries, nms_threshold, confidence_score_threshold, device = 'cuda', checkpoint_path = 'weights/fulltilt.pth', config_file = 'configs/cfg_cryo.py' ):
 
     particle_coordinates = np.array([])
     
@@ -126,7 +126,7 @@ def fulltilt_predict( name, dimensions, diameter, num_queries, nms_threshold, co
 
         tilt_angles = np.loadtxt( name + ".tlt", dtype='float').tolist()
 
-        particle_coordinates = run_fulltilt( dimensions, name + "_tiltseries.npy", tilt_angles, prompts_xyz, prompts_label, diameters, num_queries, nms_threshold, confidence_score_threshold, device )
+        particle_coordinates = run_fulltilt( dimensions, name + "_tiltseries.npy", tilt_angles, prompts_xyz, prompts_label, diameters, num_queries, nms_threshold, confidence_score_threshold, device, checkpoint_path, config_file )
     else:
         print("No prompts found!")
         
@@ -150,6 +150,10 @@ def main():
 
     parser.add_option("--confidence_score_threshold", type="float", default=0.0, help="Threshold for confidence score")
 
+    parser.add_option("--checkpoint_path", type="string", default="weights/fulltilt.pth", help="Path to trained model weights (*.pth)")
+
+    parser.add_option("--config_file", type="string", default="configs/cfg_cryo.py", help="Path to model configuration file (*.py)")
+
     (options, args) = parser.parse_args()
     
     # Parse the dimensions
@@ -158,7 +162,7 @@ def main():
     else:
         x, y, z = 0, 0, 0
     dimensions = np.array([x, y, z])
-    coordinates = fulltilt_predict( options.name, dimensions, options.diameter, options.num_queries, options.nms_threshold, options.confidence_score_threshold, options.device )
+    coordinates = fulltilt_predict( options.name, dimensions, options.diameter, options.num_queries, options.nms_threshold, options.confidence_score_threshold, options.device, options.checkpoint_path, options.config_file )
 
     # save results to file
     if len(coordinates) > 0:

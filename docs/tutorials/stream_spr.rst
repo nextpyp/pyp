@@ -16,7 +16,7 @@ This tutorial shows how to process micrographs on-the-fly during data collection
 
 * **2D Classification** — monitor particle quality while data arrives
 
-**File transfer** is the main track: use :bdg-primary:`Start` / :bdg-primary:`Stop` there (and :bdg-primary:`Cancel` to stop all tracks). The other tracks expose :bdg-primary:`Restart`, :bdg-primary:`Clear`, and :bdg-primary:`Stop`. Each track also has a **Logs** control.
+**File transfer** is the main track: use :bdg-success:`Start` / :bdg-danger:`Stop` there (and :bdg-danger:`Cancel` to stop all tracks). The other tracks expose :bdg-info:`Restart`, :bdg-warning:`Clear`, and :bdg-danger:`Stop`. Each track also has a **Logs** control.
 
 A session page has three top-level tabs: **View**, **Parameters**, and **Data I/O**.
 
@@ -68,7 +68,7 @@ Step 1: Create a new session
 
         * Continue to the :fa:`cogs` **Resources** tab
 
-      .. md-tab-item:: Resources
+      .. md-tab-item:: :fa:`cogs` Resources
 
         * Set ``Split, Threads`` and other resources as needed (see :doc:`Computing resources<../reference/computing>`)
 
@@ -81,9 +81,9 @@ Step 2: Launch the session
 .. nextpyp:: Start data transfer and pre-processing
   :collapsible: open
 
-  * In the **Daemons** panel (right side), click :bdg-primary:`Start` on the **File transfer** track. This also starts **Data pre-processing** and **2D Classification** unless you enabled ``Skip pre-processing (data transfer only)`` under **Session settings**
+  * In the **Daemons** panel (right side), click :bdg-success:`Start` on the **File transfer** track. This also starts **Data pre-processing** and **2D Classification** unless you enabled ``Skip pre-processing (data transfer only)`` under **Session settings**
 
-  * Use :bdg-primary:`Stop` on an individual track, or :bdg-primary:`Cancel` on **File transfer** to stop all daemons
+  * Use :bdg-danger:`Stop` on an individual track, or :bdg-danger:`Cancel` on **File transfer** to stop all daemons
 
   * Open the **Data I/O** tab to monitor **Storage**, **File Transfers**, **Transfer Speeds**, and **Exports**
 
@@ -98,7 +98,7 @@ Step 3 (optional): Change processing parameters
 
   * Open **Parameters**, adjust settings, and click :bdg-primary:`Save`
 
-  * In the **Daemons** panel, :bdg-primary:`Restart` the **Data pre-processing** and/or **2D Classification** tracks so the new settings take effect
+  * In the **Daemons** panel, :bdg-info:`Restart` the **Data pre-processing** and/or **2D Classification** tracks so the new settings take effect
 
 Step 4: Copy or delete a session
 --------------------------------

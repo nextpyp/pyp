@@ -15,7 +15,7 @@ from pyp.system import project_params
 from pyp.system.local_run import run_shell_command
 from pyp.system.utils import get_imod_path, get_frealign_paths
 from pyp.system.wrapper_functions import newstack
-from pyp.utils import timer
+from pyp.utils import glob_name, timer
 
 from .. import metadata
 from . import digital_micrograph as dm4
@@ -519,7 +519,7 @@ def readDMfile(filename, parameters=0, binning=1):
         root_name = os.path.splitext(filename)[0].split("-0")[0]
 
         # figure out number of frames from file list
-        z = len(glob.glob(root_name + "-????.dm4"))
+        z = len(glob_name(root_name, "-????.dm4"))
 
         if last >= 0 and last <= z:
             z = last
@@ -677,7 +677,7 @@ def readDMfileandsave(filename, parameters=0, binning=1):
         root_name = os.path.splitext(filename)[0].split("-0")[0]
 
         # figure out number of frames from file list
-        z = len(glob.glob(root_name + "-????.dm4"))
+        z = len(glob_name(root_name, "-????.dm4"))
 
         if last >= 0 and last <= z:
             z = last
@@ -799,7 +799,7 @@ def readDMfileandsave(filename, parameters=0, binning=1):
 
     # cleanup
     # [ os.remove(f) for f in frame_list if os.path.exists(f) ]
-    [os.remove(f) for f in glob.glob("%s*.dm4" % filename) if os.path.exists(f)]
+    [os.remove(f) for f in glob_name(filename, "*.dm4") if os.path.exists(f)]
 
     return numpy.array([x, y, z])
 
@@ -1194,7 +1194,7 @@ def collate_and_compress(filename):
     files_to_delete = []
 
     if os.path.exists("{0}/{1}_n0.raw".format(path, name)):
-        frames = len(glob.glob(path + "/" + name + "_n*.raw"))
+        frames = len(glob_name(path + "/" + name, "_n*.raw"))
         for i in range(frames):
             f = name + "_n{}".format(i)
             com = "{0}/bin/raw2mrc -x 4096 -y 4096 -z 1 -c -t long -o 49 -f {1}/{2}.raw {2}_test.mrc".format(
@@ -1215,7 +1215,7 @@ def collate_and_compress(filename):
         com = "{0}/bin/newstack -quiet {1}_n?.mrc {1}_frames.mrc".format(get_imod_path(), name)
         run_shell_command(com)
     elif os.path.exists("{0}/{1}_n0.Mrc".format(path, name)):
-        frames = len(glob.glob(path + "/" + name + "_n*.Mrc"))
+        frames = len(glob_name(path + "/" + name, "_n*.Mrc"))
         for i in range(frames):
             f = name + "_n{}".format(i)
             com = "{0}/bin/newstack -quiet {2}/{1}.Mrc {1}.mrc -rotate -90".format(
@@ -1234,7 +1234,7 @@ def collate_and_compress(filename):
         com = "{0}/bin/newstack -quiet {1}_n*.mrc {1}_frames.mrc".format(get_imod_path(), name)
         run_shell_command(com)
     elif os.path.exists("{0}/{1}_frames_n0.mrc".format(path, name)):
-        frames = len(glob.glob(path + "/" + name + "_frames_n*.mrc"))
+        frames = len(glob_name(path + "/" + name, "_frames_n*.mrc"))
         for i in range(frames):
             f = name + "_frames_n{}".format(i)
             com = "{0}/bin/newstack -quiet {2}/{1}.mrc {1}.mrc -rotate -90".format(
@@ -1289,7 +1289,7 @@ def collate_and_compress(filename):
                 logger.info("Removing %s" % fil)
                 os.remove(fil)
                 # remove signal files as well
-                for i in glob.glob("." + os.path.split(fil)[-1].split(".")[0] + "*"):
+                for i in glob_name("." + os.path.split(fil)[-1].split(".")[0], "*"):
                     logger.info("Removing %s" % i)
                     os.remove(i)
     else:
@@ -1411,7 +1411,7 @@ def compress_and_delete(filename, compression="tbz", fileset=""):
 
                     # remove signal files as well
                     # for fil in glob.glob( '.' + i.split('.')[0][:-4] + '*' ):
-                    for fil in glob.glob("." + name + "*"):
+                    for fil in glob_name("." + name, "*"):
                         if os.path.exists(fil):
                             os.remove(fil)
                             logger.info("Deleting %s" % fil)
@@ -1425,7 +1425,7 @@ def compress_and_delete(filename, compression="tbz", fileset=""):
                 logger.info("Success. Deleting {0}".format(i))
                 os.remove(i)
                 # remove signal files as well
-                for fil in glob.glob("." + name + "*"):
+                for fil in glob_name("." + name, "*"):
                     if os.path.exists(fil):
                         os.remove(fil)
                         logger.info("Deleting %s" % fil)

@@ -129,7 +129,7 @@ Step 3: Pre-processing
 
         - Click on the :fa:`cogs` **Resources** tab
 
-      .. md-tab-item:: Resources
+      .. md-tab-item:: :fa:`cogs` Resources
 
         - Set ``Split, Threads`` to 11
 
@@ -239,7 +239,7 @@ Step 5: Reference-based refinement
 
           - Click on the :fa:`cogs` **Resources** tab
 
-        .. md-tab-item:: Resources
+        .. md-tab-item:: :fa:`cogs` Resources
 
           - Set ``Split, Threads`` to the maximum allowable by your system
 

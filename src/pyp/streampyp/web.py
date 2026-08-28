@@ -12,6 +12,17 @@ import json
 import requests
 from jsonrpcclient import parse, request, Error, Ok
 
+
+def array_id():
+    """
+    Which element of a SLURM job array this process is, or None if it isn't one.
+    """
+    try:
+        return int(os.environ["SLURM_ARRAY_TASK_ID"])
+    except (KeyError, ValueError):
+        return None
+
+
 class Web:
 
     endpoint = "pyp"
@@ -97,13 +108,8 @@ class Web:
         Attempts to send a failure signal to the website.
         Will not throw an exception, so safe to use inside error-handling blocks.
         """
-        # get the array id, if any
         try:
-            arrayid = int(os.environ["SLURM_ARRAY_TASK_ID"])
-        except KeyError:
-            arrayid = None
-        try:
-            self._request("failed",webid=self.webid, arrayid=arrayid)
+            self._request("failed",webid=self.webid, arrayid=array_id())
         except:
             pass
 
@@ -352,14 +358,16 @@ class Web:
         """
         Send a log entry to the website.
 
+        Every array element sends its own log entries, each tagged with the element it came from, so the
+        website can show one element's log at a time.
+
         :param int timestamp: milliseconds from the unix epoch
         :param int level: logging level numeric value
         :param str path: path to the originating python source file
         :param int line: line number in the originating python source file
         :param str msg: the message to log
         """
-        return self._send(
-            "log",
+        params = dict(
             webid=self.webid,
             timestamp=timestamp,
             level=level,
@@ -367,3 +375,12 @@ class Web:
             line=line,
             msg=msg
         )
+
+        # Left out entirely when we aren't an array element, rather than sent as null. That's how the
+        # website tells "this job has no elements" apart from "this pyp is too old to say", which it
+        # has to attribute to element 1 instead.
+        arrayid = array_id()
+        if arrayid is not None:
+            params["arrayid"] = arrayid
+
+        return self._send("log", **params)

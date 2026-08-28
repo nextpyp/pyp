@@ -15,6 +15,7 @@ from pyp import analysis
 from pyp.inout.image import mrc, writepng
 from pyp.system import local_run, project_params, user_comm
 from pyp.system.utils import eman_load_command, qos
+from pyp.utils import glob_name
 
 from pyp.system.logging import logger
 
@@ -332,7 +333,7 @@ def run_relion(rparameters, sparameters, run=True):
 
     com += " --dont_combine_weights_via_disc"
 
-    cmd_name = sorted(glob.glob("*" + rparameters["dataset"] + ".err"))[-1].replace(
+    cmd_name = sorted(glob.glob("*" + glob.escape(rparameters["dataset"]) + ".err"))[-1].replace(
         ".err", ".cmd"
     )
 
@@ -783,25 +784,25 @@ def post_processing(sp, rp):
             if "projects_mmc" in os.getcwd():
                 [
                     os.remove(f)
-                    for f in glob.glob("Class2D/" + rp["dataset"] + "*.*")
+                    for f in glob_name("Class2D/" + rp["dataset"], "*.*")
                     if not "png" in f
                 ]
                 [
                     os.remove(f)
-                    for f in glob.glob("*" + rp["dataset"] + "*.*")
+                    for f in glob.glob("*" + glob.escape(rp["dataset"]) + "*.*")
                     if not "_stack.mrcs" in f
                 ]
             else:
                 [
                     os.remove(f)
-                    for f in glob.glob("Class2D/" + rp["dataset"] + "*.*")
+                    for f in glob_name("Class2D/" + rp["dataset"], "*.*")
                     if not "png" in f
                     and not "_it%03d" % int(rp["iter"]) in f
                     and not "unmasked" in f
                 ]
                 [
                     os.remove(f)
-                    for f in glob.glob("*" + rp["dataset"] + "*.*")
+                    for f in glob.glob("*" + glob.escape(rp["dataset"]) + "*.*")
                     if not "_stack.mrcs" in f and not ".star" in f
                 ]
         return
@@ -809,13 +810,13 @@ def post_processing(sp, rp):
     # 3D Initial Model
     elif "init" in rp["mode"].lower():
         path = "Init3D"
-        last_iteration = sorted(glob.glob(path + "/" + dataset + "_?t???_data.star"))[
+        last_iteration = sorted(glob_name(path + "/" + dataset, "_?t???_data.star"))[
             -1
         ][-13:-10]
-        classes = glob.glob(
-            path + "/" + dataset + "_?t%s_class???.mrc" % last_iteration
+        classes = glob_name(
+            path + "/" + dataset, "_?t%s_class???.mrc" % last_iteration
         )
-        starfile = glob.glob(path + "/" + dataset + "_?t%s_data.star" % last_iteration)[
+        starfile = glob_name(path + "/" + dataset, "_?t%s_data.star" % last_iteration)[
             -1
         ]
 
@@ -839,13 +840,13 @@ def post_processing(sp, rp):
     # 3D Classification
     elif "class" in rp["mode"].lower():
         path = "Class3D"
-        last_iteration = sorted(glob.glob(path + "/" + dataset + "_?t???_data.star"))[
+        last_iteration = sorted(glob_name(path + "/" + dataset, "_?t???_data.star"))[
             -1
         ][-13:-10]
-        classes = glob.glob(
-            path + "/" + dataset + "_?t%s_class???.mrc" % last_iteration
+        classes = glob_name(
+            path + "/" + dataset, "_?t%s_class???.mrc" % last_iteration
         )
-        starfile = glob.glob(path + "/" + dataset + "_?t%s_data.star" % last_iteration)[
+        starfile = glob_name(path + "/" + dataset, "_?t%s_data.star" % last_iteration)[
             -1
         ]
 
@@ -869,7 +870,7 @@ def post_processing(sp, rp):
     # 3D Auto-Refine
     else:
         path = "Refine3D"
-        classes = glob.glob(path + "/" + dataset + "_class???.mrc")
+        classes = glob_name(path + "/" + dataset, "_class???.mrc")
         starfile = path + "/" + dataset + "_data.star"
         half1 = classes[0].replace("class001", "half1_class001_unfil")
         half2 = classes[0].replace("class001", "half2_class001_unfil")

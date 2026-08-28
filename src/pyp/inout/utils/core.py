@@ -1,11 +1,11 @@
 import filecmp
-import glob
 import os
 import shutil
 import logging
 from pathlib import Path
 
 from pyp.system.logging import logger
+from pyp.utils import glob_name
 
 def load_files(current_path,working_path,f):
     if (current_path / f).is_file():
@@ -55,7 +55,7 @@ def save_results(name, files, project_path):
     arguments = []
     for d in files.keys():
         for f in files[d]:
-            for file in glob.glob(name+f):
+            for file in glob_name(name, f):
                 arguments.append(
                     (
                         project_path,

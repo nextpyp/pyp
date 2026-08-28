@@ -1,4 +1,3 @@
-import glob
 import logging
 import math
 import os
@@ -10,7 +9,7 @@ import numpy as np
 
 from pyp import utils, align
 from pyp import preprocess
-from pyp.utils import symlink_force
+from pyp.utils import glob_name, symlink_force
 from pyp.inout.image import mrc
 from pyp.inout.image.core import get_image_dimensions, generate_aligned_tiltseries, get_tilt_axis_angle
 import pyp.inout.image as imageio
@@ -993,7 +992,7 @@ def reconstruct_tomo_halves_from_odd_even_tilts( name, parameters):
             squarey = size_y
         square = max(squarex, squarey)
         
-        aligned_tilts = [ Path(f).stem for f in glob.glob(f"{newname}_????.ali") ]
+        aligned_tilts = [ Path(f).stem for f in glob_name(newname, "_????.ali") ]
         imageio.tiltseries_to_squares(newname, parameters, aligned_tilts, size_z, square, binning=1)
 
         # regenerate aligned tilt-series

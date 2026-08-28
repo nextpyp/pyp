@@ -1,5 +1,5 @@
 import errno
-import subprocess
+import glob
 import os
 from itertools import chain
 from pathlib import Path
@@ -7,6 +7,17 @@ from typing import Union
 
 cat = "".join
 flatten = chain.from_iterable
+
+
+def glob_name(prefix, pattern="*"):
+    """List files starting with the literal ``prefix``, followed by ``pattern``.
+
+    Raw data names routinely contain glob metacharacters (``[``, ``]``, ``*``,
+    ``?``) that would otherwise be interpreted as wildcards and match either
+    nothing or an unrelated file. Only ``prefix`` is escaped, so ``pattern``
+    keeps its wildcards.
+    """
+    return glob.glob(glob.escape(str(prefix)) + pattern)
 
 
 def has_files(basename, trailers, suffix=False):
@@ -25,6 +36,19 @@ def symlink_force(source, target):
         else:
             raise e
 
+def ensure_real_directory(path: Union[Path, str]) -> Path:
+    """Return ``path`` as a real directory, replacing a directory symlink if needed.
+
+    Writing files through a directory symlink can clobber an upstream block
+    (for example Class2D ``relion/Micrographs`` pointing at picking ``mrc/``).
+    """
+    path = Path(path)
+    if path.is_symlink():
+        path.unlink()
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def symlink_relative(target: Union[Path, str], destination: Union[Path, str]):
     """Create a symlink pointing to ``target`` from ``location``.
     Args:
@@ -33,6 +57,10 @@ def symlink_relative(target: Union[Path, str], destination: Union[Path, str]):
     """
     target = Path(target)
     destination = Path(destination)
+    if target.exists():
+        target = target.resolve()
+    elif not target.is_absolute():
+        target = Path.cwd() / target
     target_dir = destination.parent
     target_dir.mkdir(exist_ok=True, parents=True)
     relative_source = os.path.relpath(target, target_dir)
@@ -45,13 +73,19 @@ def symlink_relative(target: Union[Path, str], destination: Union[Path, str]):
 def symlink_relative_pattern(pattern, destination, exclude_substring=None):
     source = Path(pattern).parent
     wildcard = Path(pattern).name
-    exclude_clause = ""
-    if exclude_substring:
-        exclude_clause = f' ! -name "*{exclude_substring}*"'
-    command = f'cd {destination}; find {source}/ -name "{wildcard}"{exclude_clause} -exec ln -rsf {{}} . \\;'
-    subprocess.Popen(
-            command, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, 
-        ).communicate()
+    dest_dir = Path(destination)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    if not source.is_dir():
+        return
+    for src in sorted(source.glob(wildcard)):
+        if exclude_substring and exclude_substring in src.name:
+            continue
+        if not src.is_file() and not src.is_symlink():
+            continue
+        dest = dest_dir / src.name
+        if dest.exists() or dest.is_symlink():
+            dest.unlink()
+        symlink_force(str(src), str(dest))
 
 def makedirs_list(paths):
     [os.makedirs(f) for f in paths if not os.path.exists(f) and not os.path.islink(f)]

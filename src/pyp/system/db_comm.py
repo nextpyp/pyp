@@ -358,9 +358,10 @@ def load_spr_results(name, parameters, project_path, working_path):
         # TODO: what to do when data_set is not present?
         data_set = ""
 
+    # names are literals, so any glob metacharacters they contain must not act as wildcards
     file_patterns = [
-        f"/ali/{data_set}_???_weights.txt",
-        f"/ali/{name}_P????_frames_matches.png",
+        f"ali/{glob.escape(data_set)}_???_weights.txt",
+        f"ali/{glob.escape(name)}_P????_frames_matches.png",
     ]
 
     filelist = []
@@ -449,10 +450,13 @@ def load_tomo_results(name, parameters, project_path, working_path):
         initial_files.append("webp/{0}_rec.webp")
         initial_files.append("webp/{0}_rec.png")
         initial_files.append("webp/{0}_sides.webp")
+        initial_files.append("webp/{0}_mid.webp")
         initial_files.append("webp/{0}_half1_rec.webp")
         initial_files.append("webp/{0}_half1_sides.webp")
+        initial_files.append("webp/{0}_half1_mid.webp")
         initial_files.append("webp/{0}_half2_rec.webp")
         initial_files.append("webp/{0}_half2_sides.webp")
+        initial_files.append("webp/{0}_half2_mid.webp")
 
     
     # transfer aligned tilt-series files if not re-doing alignment
@@ -502,11 +506,13 @@ def load_tomo_results(name, parameters, project_path, working_path):
         else:
             logger.warning("Specified path for particle coordinates does not exist")
 
+    # the name is a literal, so any glob metacharacters it contains must not act as wildcards
+    name_literal = glob.escape(name)
     file_patterns = [
-        f"sva/{name}_vir????_cut.txt",
-        f"raw/{name}.order",  # retrieve order file for dose weighting
-        f"mrc/{name}_vir????_binned_nad.mrc",
-        f"mrc/{name}_vir????_binned_nad_seg.mrc"
+        f"sva/{name_literal}_vir????_cut.txt",
+        f"raw/{name_literal}.order",  # retrieve order file for dose weighting
+        f"mrc/{name_literal}_vir????_binned_nad.mrc",
+        f"mrc/{name_literal}_vir????_binned_nad_seg.mrc"
     ]
 
     filelist = []
@@ -544,7 +550,7 @@ def save_tomo_results(name, parameters, current_path):
         files["mrc"].append('.mrc')
     files[
         "webp"
-    ] = [ '_view.webp', '_?D_ctftilt.webp', '_raw.webp', '_ali.webp', '_sides.webp', '_rec.webp', '_half1_rec.webp', '_half1_sides.webp', '_half2_rec.webp', '_half2_sides.webp', '_vir????_binned_nad.webp' ]
+    ] = [ '_view.webp', '_?D_ctftilt.webp', '_raw.webp', '_ali.webp', '_sides.webp', '_rec.webp', '_mid.webp', '_half1_rec.webp', '_half1_sides.webp', '_half1_mid.webp', '_half2_rec.webp', '_half2_sides.webp', '_half2_mid.webp', '_vir????_binned_nad.webp' ]
 
     files[
         "sva"
@@ -577,7 +583,7 @@ def save_tomo_results_lean(name, parameters, current_path):
 
     files[
         "webp"
-    ] = [ '.webp', '_?D_ctftilt.webp', '_raw.webp', '_ali.webp', '_sides.webp', '_rec.webp', '_half1_rec.webp', '_half1_sides.webp', '_half2_rec.webp', '_half2_sides.webp', '_score.webp', '_rec.png', '_vir????_binned_nad.webp' ]
+    ] = [ '.webp', '_?D_ctftilt.webp', '_raw.webp', '_ali.webp', '_sides.webp', '_rec.webp', '_mid.webp', '_half1_rec.webp', '_half1_sides.webp', '_half1_mid.webp', '_half2_rec.webp', '_half2_sides.webp', '_half2_mid.webp', '_score.webp', '_rec.png', '_vir????_binned_nad.webp' ]
     
     # do not save virions and spikes during sessions
     if not Web.exists or len(parameters.get("micromon_block")) > 0:
@@ -606,8 +612,7 @@ def load_csp_results(name, parameters, project_path, working_path):
     ]
 
     filelist = []
-    project_path_escape = Path(glob.escape(str(project_path)))
-    filelist += (str(project_path_escape / f.format(name)) for f in initial_files)
+    filelist += (str(Path(project_path) / f.format(name)) for f in initial_files)
 
     load_results(filelist, project_path, working_path)
 

@@ -125,6 +125,9 @@ The current list of ``sbatch`` variables used by ``nextPYP`` include:
 * ``mem``
 * ``time``
 * ``gres``
+* ``nodes``
+* ``ntasks``
+* ``ntasks-per-node``
 
 Variable names are case-sensitive, and for any given job, not all of these variables will exist.
 Using a variable that does not exist in a template will result in an error during template evaluation,

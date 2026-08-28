@@ -92,6 +92,7 @@ from pyp.system.db_comm import (
     save_tomo_results_lean,
 )
 from pyp.system.logging import get_verbose_level
+from pyp.system.slurm_mpi import slurm_allocated_hosts
 from pyp.system.set_up import prepare_frealign_dir
 from pyp.system.singularity import (
     get_mpirun_command,
@@ -103,7 +104,7 @@ from pyp.system.singularity import (
 )
 from pyp.system.utils import get_imod_path, get_topaz_path, get_multirun_path, get_parameter_files_path, get_gpu_queue, parse_logger_level
 from pyp.postprocess import warptools
-from pyp.utils import timer, symlink_relative, symlink_relative_pattern, cuda_info, symlink_force
+from pyp.utils import timer, symlink_relative, symlink_relative_pattern, cuda_info, symlink_force, ensure_real_directory
 from pyp.postprocess.warptools import warptools_noise2map
 
 from pyp.refine.tomo_avg import sub_tomo_avg as sub_tomo_avg
@@ -2064,6 +2065,15 @@ def split(parameters):
         cryocare_train = parameters["data_mode"] == "tomo" and parameters["tomo_denoise_method_train"] == "cryocare" and parameters["micromon_block"] == "tomo-denoising-train" 
         heterogeneity = "drgn" in parameters.get("micromon_block")
         relion_classify = parameters["data_mode"] == "spr" and parameters["micromon_block"] == "sp-class2d-refinement"
+        relion_class_ranker = parameters.get("micromon_block") in ("sp-class-selection", "spr_class_select")
+        relion_initial_spa = parameters.get("data_mode") == "spr" and parameters.get("micromon_block") in (
+            "sp-initial-refine-relion",
+            "spr_initial_refine_relion",
+        )
+        relion_helix_inimodel2d = parameters.get("data_mode") == "spr" and parameters.get("micromon_block") in (
+            "sp-helix-inimodel2d",
+            "spr_helix_inimodel2d",
+        )
 
         if gpu:
             # try to get the gpu partition
@@ -2163,16 +2173,75 @@ def split(parameters):
                 run_pyp(command="pyp", script=True),
                 jobtype="relion_classify",
                 jobname="Class2D (gpu)" if gpu else "Class2D",
-                queue=parameters["slurm_queue"],
+                queue=parameters.get("slurm_relion_queue", ""),
                 scratch=0,
-                threads=parameters["slurm_merge_tasks"],
-                gres=parameters["slurm_merge_gres"],
-                account=parameters.get("slurm_merge_account"),
-                memory=parameters["slurm_merge_tasks"]*parameters["slurm_merge_memory_per_task"],
-                walltime=parameters["slurm_merge_walltime"],
+                threads=parameters["slurm_relion_tasks"],
+                gres=parameters["slurm_relion_gres"],
+                account=parameters.get("slurm_relion_account"),
+                memory=parameters["slurm_relion_tasks"]*parameters["slurm_relion_memory_per_task"],
+                walltime=parameters["slurm_relion_walltime"],
                 dependencies="",
                 csp_no_stacks=parameters["csp_no_stacks"],
                 use_gpu=gpu
+            )
+
+        elif relion_class_ranker:
+
+            # Class Selection only needs relion_class_ranker after launch (no split/merge)
+            slurm.submit_jobs(
+                ".",
+                run_pyp(command="pyp", script=True),
+                jobtype="relion_class_ranker",
+                jobname="Class ranker",
+                queue=parameters.get("slurm_relion_queue", ""),
+                scratch=0,
+                threads=parameters["slurm_relion_tasks"],
+                gres=parameters["slurm_relion_gres"],
+                account=parameters.get("slurm_relion_account"),
+                memory=parameters["slurm_relion_tasks"]*parameters["slurm_relion_memory_per_task"],
+                walltime=parameters["slurm_relion_walltime"],
+                dependencies="",
+                csp_no_stacks=parameters["csp_no_stacks"],
+                use_gpu=False
+            )
+
+        elif relion_initial_spa:
+
+            use_gpu = bool(parameters.get("relion_initial_compute_gpu"))
+            slurm.submit_jobs(
+                ".",
+                run_pyp(command="rli", script=True),
+                jobtype="relion_initial_refine",
+                jobname="3D initial reference",
+                queue=get_gpu_queue(parameters) if use_gpu else parameters.get("slurm_relion_queue", ""),
+                scratch=0,
+                threads=parameters["slurm_relion_tasks"],
+                gres=parameters["slurm_relion_gres"],
+                account=parameters.get("slurm_relion_account"),
+                memory=parameters["slurm_relion_tasks"]*parameters["slurm_relion_memory_per_task"],
+                walltime=parameters["slurm_relion_walltime"],
+                dependencies="",
+                csp_no_stacks=parameters["csp_no_stacks"],
+                use_gpu=use_gpu
+            )
+
+        elif relion_helix_inimodel2d:
+
+            slurm.submit_jobs(
+                ".",
+                run_pyp(command="pyp", script=True),
+                jobtype="relion_helix_inimodel2d",
+                jobname="Helix inimodel2d",
+                queue=parameters.get("slurm_relion_queue", ""),
+                scratch=0,
+                threads=parameters["slurm_relion_tasks"],
+                gres=parameters["slurm_relion_gres"],
+                account=parameters.get("slurm_relion_account"),
+                memory=parameters["slurm_relion_tasks"]*parameters["slurm_relion_memory_per_task"],
+                walltime=parameters["slurm_relion_walltime"],
+                dependencies="",
+                csp_no_stacks=parameters["csp_no_stacks"],
+                use_gpu=False
             )
 
         elif prism_train:
@@ -3281,16 +3350,16 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         mpi_funcs.append(ctf_mod.plot_ctffind_tilt)
         mpi_args.append( [(name,parameters,ctf)] )
 
-    if not os.path.exists(f"{name}_rec.webp") or not os.path.exists(f"{name}.webp") or parameters["tomo_rec_force"]:
+    if not os.path.exists(f"{name}_rec.webp") or not os.path.exists(f"{name}.webp") or not os.path.exists(f"{name}_mid.webp") or parameters["tomo_rec_force"]:
         mpi_funcs.append(plot.tomo_slicer_gif)
         mpi_args.append( [(f"{name}.rec", f"{name}_rec.webp", True)] )
 
     if parameters["tomo_rec_generate_halves"] and parameters.get("micromon_block") != "tomo-merge":
-        if not os.path.exists(f"{name}_half1.webp"):
+        if not os.path.exists(f"{name}_half1.webp") or not os.path.exists(f"{name}_half1_mid.webp"):
             mpi_funcs.append(plot.tomo_slicer_gif)
             mpi_args.append( [(f"{name}_half1.rec", f"{name}_half1.webp", True)] )
 
-        if not os.path.exists(f"{name}_half2.webp"):
+        if not os.path.exists(f"{name}_half2.webp") or not os.path.exists(f"{name}_half2_mid.webp"):
             mpi_funcs.append(plot.tomo_slicer_gif)
             mpi_args.append( [(f"{name}_half2.rec", f"{name}_half2.webp", True)] )
 
@@ -5431,7 +5500,7 @@ def tomoswarm_epilogue( new_reconstruction, name, project_path, working_path, pa
         shutil.copy2(scores_name, scores_target)
 
     if denoise or segmentation:
-        extensions = [ ext + "_rec.webp", ext + "_sides.webp", ext + ".webp" ]
+        extensions = [ ext + "_rec.webp", ext + "_sides.webp", ext + ".webp", ext + "_mid.webp" ]
         for pattern in extensions:
             if os.path.exists(name + pattern):
                 target = os.path.join( project_path, 'webp', name + pattern )
@@ -5439,7 +5508,7 @@ def tomoswarm_epilogue( new_reconstruction, name, project_path, working_path, pa
                     os.remove(target)
                 shutil.copy2( name + pattern, target )
     else:
-        extensions = [ "_rec.webp", "_sides.webp", ".webp", "_half1.webp", "_half1_sides.webp", "_half2.webp", "_half2_sides.webp" ]
+        extensions = [ "_rec.webp", "_sides.webp", ".webp", "_mid.webp", "_half1.webp", "_half1_sides.webp", "_half1_mid.webp", "_half2.webp", "_half2_sides.webp", "_half2_mid.webp" ]
         for pattern in extensions:
             if os.path.exists(name + pattern):
                 target = os.path.join( project_path, 'webp', name + pattern )
@@ -5697,7 +5766,37 @@ def sync_parameters(parameters):
 
         parameters = new_parameters.copy()
     return parameters
-    
+
+
+def describe_allocation(tasks_per_node):
+    """Say where this job is running and what SLURM gave it.
+
+    SLURM counts tasks and memory per node, so a job spanning several nodes has
+    that much on each one. Report the totals, since that is what was asked for
+    in the Resources tab, and keep the per-node figures alongside them.
+    """
+    hosts = slurm_allocated_hosts()
+    mem_mb = os.environ.get("SLURM_MEM_PER_NODE")
+    memory_per_node = f"{int(mem_mb) / 1024:.0f} GB of RAM" if mem_mb else ""
+
+    def resources(tasks, memory):
+        return f"{tasks} task(s)" + (f" and {memory}" if memory else "")
+
+    if len(hosts) <= 1:
+        return socket.gethostname(), resources(tasks_per_node, memory_per_node)
+
+    listed = ", ".join(hosts[:4])
+    if len(hosts) > 4:
+        listed += f", and {len(hosts) - 4} more"
+    where = f"{len(hosts)} nodes ({listed})"
+
+    memory_total = (
+        f"{int(mem_mb) * len(hosts) / 1024:.0f} GB of RAM" if mem_mb else ""
+    )
+    used = resources(tasks_per_node * len(hosts), memory_total)
+    return where, f"{used} ({resources(tasks_per_node, memory_per_node)} per node)"
+
+
 if __name__ == "__main__":
 
     try:
@@ -5724,17 +5823,13 @@ if __name__ == "__main__":
 
         # retrieve version number
         version = toml.load(os.path.join(os.environ['PYP_DIR'],"nextpyp.toml"))['version']
-        memory = f"and {int(os.environ['SLURM_MEM_PER_NODE'])/1024:.0f} GB of RAM" if "SLURM_MEM_PER_NODE" in os.environ else "?"
+        where, resources = describe_allocation(mpi_tasks)
 
         if jobid is None:
-            logger.info(
-                "Running nextPYP v{} on {} using {} task(s) {}".format(
-                version, socket.gethostname(), mpi_tasks, memory
-                )
-            )
+            logger.info(f"Running nextPYP v{version} on {where} using {resources}")
         else:
             logger.info(
-                f"Job {jobid} running nextPYP v{version} on {socket.gethostname()} using {mpi_tasks} task(s) {memory}"
+                f"Job {jobid} running nextPYP v{version} on {where} using {resources}"
             )
 
         config = get_pyp_configuration()
@@ -6240,35 +6335,58 @@ if __name__ == "__main__":
 
                         # run relion refinement
                         os.makedirs("relion/Class2D", exist_ok=True)
-                        
-                        assert len(glob.glob(os.path.join(project_params.primary_data_parent(parameters.get('data_parent')),"mrc","*.mrc"))) > 0, f"Cannot find micrographs, frame averages must be saved during pre-processing!"
 
-                        # TODO: link all relion subfolders from parent block
-                        for subfolder in ["Micrographs", "AutoPick"]:
-                            if not os.path.exists(os.path.join("relion", subfolder)) and os.path.exists(os.path.join(project_params.primary_data_parent(parameters.get('data_parent')),"relion",subfolder)):
-                                symlink_relative(os.path.join(project_params.primary_data_parent(parameters.get('data_parent')),"relion",subfolder), os.path.join("relion", subfolder))
-                        
                         data_set = parameters.get("data_set")
                         films_file = "{}.films".format(data_set)
-                        assert os.path.exists(films_file), f"No .films file found in {os.getcwd()}"                            
+                        assert os.path.exists(films_file), f"No .films file found in {os.getcwd()}"
                         imagelist = [line.strip() for line in open(films_file, "r") if line.strip()]
 
-                        from pyp.inout.metadata import pyp_metadata
-                        globalmeta = pyp_metadata.GlobalMetadata(
-                            data_set,
-                            parameters,
-                            imagelist=imagelist,
-                            mode=parameters["data_mode"],
-                            getpickle=True,
-                            parfile='',
-                            path="./pkl"
+                        # Heal broken mrc/ links in this job and the parent picking
+                        # block. Class2D used to write through relion/Micrographs and
+                        # replace picking averages with ../../mrc/*.mrc.
+                        parent_root = project_params.primary_data_parent(parameters.get("data_parent"))
+                        if parent_root:
+                            project_params.heal_mrc_averages_from_ancestors(
+                                parameters.get("data_parent"), imagelist, root=parent_root
                             )
+                        project_params.heal_mrc_averages_from_ancestors(
+                            parameters.get("data_parent"), imagelist
+                        )
+                        readable_mrcs = [
+                            name for name in imagelist
+                            if project_params.find_in_data_ancestors(
+                                parameters.get("data_parent"), "mrc", f"{name}.mrc"
+                            )
+                        ]
+                        assert readable_mrcs, (
+                            "Cannot find micrographs; frame averages must be saved during pre-processing!"
+                        )
 
-                        autopick_dir = os.path.join("relion","AutoPick")
-                        os.makedirs(autopick_dir, exist_ok=True)
-                        globalmeta.weak_meta2Star(imagelist, os.path.join(autopick_dir, "micrographs_autopick.star"), input_dir=os.getcwd(), coords=True)
-                        
+                        # Use real local directories. Folder symlinks to the parent
+                        # Relion tree made later writes clobber picking mrc/ and
+                        # overwrite AutoPick/micrographs_autopick.star with a particle star.
                         from pyp.refine.relion import relion5
+                        micrographs_dir = ensure_real_directory("relion/Micrographs")
+                        autopick_dir = ensure_real_directory("relion/AutoPick")
+                        relion5._link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
+                        relion5._link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
+                        # Particle stacks from an ancestor Class2D; do not re-extract after Class Selection.
+                        relion5._link_relion_subfolder(parameters, "Extract")
+                        for name in imagelist:
+                            src = project_params.find_in_data_ancestors(
+                                parameters.get("data_parent"), "mrc", f"{name}.mrc"
+                            )
+                            dest = Path(micrographs_dir) / f"{name}.mrc"
+                            if dest.is_symlink() or dest.exists():
+                                dest.unlink()
+                            if src:
+                                symlink_relative(str(Path(src).resolve()), str(dest))
+
+                        if not (Path("relion/Extract") / "particles.star").exists() and not (
+                            (Path(autopick_dir) / "micrographs_autopick.star").exists()
+                            and (Path(autopick_dir) / "autopick.star").exists()
+                        ):
+                            relion5.merge(imagelist)
                         relion5.classify(parameters)
                         if parameters.get("relion_classify_general_helical_selection_by_dendrogram"):
                             relion5.filament_selection(parameters)
@@ -6276,6 +6394,36 @@ if __name__ == "__main__":
                     logger.info("nextPYP (relion_classify) finished successfully")
                 except:
                     logger.error("nextPYP (relion_classify) failed")
+                    raise
+
+            elif "relion_class_ranker" in os.environ:
+                try:
+                    del os.environ["relion_class_ranker"]
+
+                    parameters = parse_arguments("pre_process")
+
+                    if parameters != 0:
+                        from pyp.refine.relion import relion5
+                        relion5.class_ranker(parameters)
+
+                    logger.info("nextPYP (relion_class_ranker) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_class_ranker) failed")
+                    raise
+
+            elif "relion_helix_inimodel2d" in os.environ:
+                try:
+                    del os.environ["relion_helix_inimodel2d"]
+
+                    parameters = parse_arguments("pre_process")
+
+                    if parameters != 0:
+                        from pyp.refine.relion import relion5
+                        relion5.helix_inimodel2d(parameters)
+
+                    logger.info("nextPYP (relion_helix_inimodel2d) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_helix_inimodel2d) failed")
                     raise
 
             elif "relion_initial_refine" in os.environ:
@@ -6288,6 +6436,9 @@ if __name__ == "__main__":
                     if parameters != 0:
 
                         from pyp.refine.relion import relion5
+                        os.makedirs("relion", exist_ok=True)
+                        if relion5.is_spa_relion_initial(parameters):
+                            relion5.prepare_spa_relion_initial_upstream(parameters)
                         os.chdir("relion")
                         os.makedirs("InitialModel/job001", exist_ok=True)
                         relion5.initial_refine_relion(parameters)
@@ -6344,8 +6495,15 @@ if __name__ == "__main__":
                             from pyp.refine.relion import relion5
 
                             parameters = relion5.inherit_upstream_tomo_relion_params(parameters)
+                        elif parameters.get("micromon_block") in (
+                            "sp-relion-refinement",
+                            "spr_relion_refine",
+                        ):
+                            from pyp.refine.relion import relion5
 
-                        if "particle_rad" not in parameters.keys() and not "import_mode" in parameters.keys() or parameters["extract_box"] == 0:
+                            parameters = relion5.prepare_spa_relion_refine_upstream(parameters)
+
+                        if "particle_rad" not in parameters.keys() and not "import_mode" in parameters.keys() or parameters.get("extract_box", 0) == 0:
                             logger.error("You need to pick particles before running refinement")
                             raise
 
@@ -6733,6 +6891,22 @@ if __name__ == "__main__":
                                     "relion/stacks/*.mrcs or relion/matching_optimisation_set.star "
                                     "from upstream calculate reconstruction / Warp export"
                                 )
+                            project_params.save_parameters(parameters)
+                            slurm.launch_relion_refine(parameters)
+                        elif parameters.get("micromon_block") in (
+                            "sp-relion-refinement",
+                            "spr_relion_refine",
+                        ):
+                            # Launch-only Relion Refine3D (no CSP split/merge), like tomo Relion refine.
+                            from pyp.refine.relion import relion5
+
+                            # prepare_spa_relion_refine_upstream already ran above
+                            parameters["refine_model"] = project_params.resolve_path(
+                                parameters.get("relion_refine_init_ref")
+                                or parameters.get("refine_model")
+                            )
+                            parameters["refine_parfile"] = "auto"
+                            parameters["refine_iter"] = 2
                             project_params.save_parameters(parameters)
                             slurm.launch_relion_refine(parameters)
                         elif parameters.get("refine_model") is None:
@@ -7597,31 +7771,182 @@ if __name__ == "__main__":
 
                             x, y, z = get_image_dimensions(image_file)
                             logger.info(f"Original image dimensions: {x:,} x {y:,} ({z:,} frames/tilts)")
-
-                            output_file = "gain_corrected_image.mrc"
-                            align.sum_gain_correct_frames(
-                                image_file, output_file, parameters,
-                                micrograph=project_params.micrograph_stem_from_raw_name(
-                                    os.path.basename(image_file),
-                                ),
-                            )
-
-                            if parameters.get("data_bin",1) > 1:
+                            if parameters.get("data_bin", 1) > 1:
+                                # the previews below ignore this, but it is what the rest of the
+                                # pipeline will bin the data to
                                 logger.info(f"Image dimensions after binning: {x//parameters['data_bin']:,} x {y//parameters['data_bin']:,} ({z:,} frames/tilts)")
 
-                            x, y, z = get_image_dimensions(output_file)
-                            binning = int(math.floor(x / 768))
-                            com = f"{get_imod_path()}/bin/newstack -quiet {output_file} {output_file}~ -bin {binning} -float 2 && mv {output_file}~ {output_file}"
-                            local_run.run_shell_command(com)
-                            com = f"{get_imod_path()}/bin/mrc2tif -j -q 100 {output_file} gain_corrected.jpg"
-                            local_run.run_shell_command(com)
-                            contrast_stretch("gain_corrected.jpg")
+                            micrograph_stem = project_params.micrograph_stem_from_raw_name(
+                                os.path.basename(image_file),
+                            )
+                            project_dir = project_params.resolve_project_dir()
 
-                            img2webp("gain_corrected.jpg","gain_corrected.webp")
+                            def write_preview(mrc_file, webp_file, stretch=True):
+                                # every preview goes through the same binning and contrast
+                                # chain, since the website shows them side-by-side and any
+                                # difference in treatment reads as a difference in the data
+                                jpg_file = str(Path(webp_file).with_suffix(".jpg"))
+                                px = get_image_dimensions(mrc_file)[0]
+                                binning = max(1, int(math.floor(px / 768)))
+                                # -mode 2 keeps the binning in float without touching the values.
+                                # Floating them, which is what -float 2 did here, rescaled the
+                                # image to a nominal mean and spread, and the range measured below
+                                # went out to the website as the gain's real multipliers - a gain
+                                # averaging 1.01 was being reported as averaging 36.
+                                com = f"{get_imod_path()}/bin/newstack -quiet {mrc_file} {mrc_file}~ -bin {binning} -mode 2 && mv {mrc_file}~ {mrc_file}"
+                                local_run.run_shell_command(com)
+
+                                # mrc2tif spreads the full value range over 8 bits, so a handful
+                                # of dead or hot pixels is enough to collapse everything else onto
+                                # one level. A gain reference always has some, and its real
+                                # variation is only a few percent, so clipping to the bulk of the
+                                # distribution here is what makes the preview show anything at
+                                # all. Doing it in float also beats the 8-bit stretch below, which
+                                # can only work with levels that survived the conversion. Counting
+                                # detectors store unsigned integers, where clipping a percentile
+                                # range would otherwise round differently for each preview.
+                                data = mrc.read(mrc_file).astype(np.float32)
+                                low, high = [
+                                    float(v) for v in np.percentile(data, [0.1, 99.9])
+                                ]
+                                if high <= low:
+                                    low, high = float(np.min(data)), float(np.max(data))
+                                if high > low:
+                                    data = np.clip(data, low, high)
+                                # mrc2tif reads the file, not this array, so the clipping above
+                                # only counts if it gets written back
+                                mrc.write(data, mrc_file)
+
+                                com = f"{get_imod_path()}/bin/mrc2tif -j -q 100 {mrc_file} {jpg_file}"
+                                local_run.run_shell_command(com)
+                                if stretch:
+                                    contrast_stretch(jpg_file)
+                                img2webp(jpg_file, webp_file)
+                                return low, high
+
+                            # The website lets users flip/rotate the gain reference against an
+                            # uncorrected frame average to find the right orientation. Without a
+                            # gain reference there is nothing to orient, and the uncorrected
+                            # average would just duplicate the output below, so skip both.
+                            gain_file = project_params.gain_reference_for_source_file(
+                                image_file, parameters, project_dir,
+                            ) if parameters.get("gain_reference") else None
+
+                            gain_check = {
+                                "movie": os.path.basename(image_file),
+                                "movieDimensions": [x, y],
+                                "frames": z,
+                            }
+
+                            if gain_file:
+                                # snapshot the gain reference as stored on disk. must run before
+                                # the corrected pass, which overwrites gain.mrc with the
+                                # transformed copy.
+                                untransformed = dict(parameters)
+                                untransformed["gain_fliph"] = False
+                                untransformed["gain_flipv"] = False
+                                untransformed["gain_rotation"] = 0
+                                raw_gain_values, raw_gain = get_gain_reference(
+                                    untransformed, x, y,
+                                    micrograph=micrograph_stem,
+                                    project_dir=project_dir,
+                                    source_file=image_file,
+                                )
+                                if raw_gain is not None and os.path.exists(raw_gain):
+                                    gx, gy, _ = get_image_dimensions(raw_gain)
+                                    logger.info(f"Gain reference dimensions: {gx:,} x {gy:,}")
+                                    gain_check["gain"] = os.path.basename(gain_file)
+                                    gain_check["gainDimensions"] = [gx, gy]
+                                    shutil.move(raw_gain, "gain_reference_raw.mrc")
+                                    # The website multiplies this preview with the frame average
+                                    # to predict the correction, which needs grey levels that
+                                    # still mean something. So no 8-bit stretch on top of the
+                                    # clipping, and the clipped range travels with the image so
+                                    # the levels can be read back as multipliers.
+                                    write_preview(
+                                        "gain_reference_raw.mrc", "gain_reference.webp",
+                                        stretch=False,
+                                    )
+                                    # Measured on the gain as stored, not on the binned preview
+                                    # write_preview leaves behind. The website reads the preview's
+                                    # grey levels back into multipliers through this range to
+                                    # predict the correction, and the correction it is predicting
+                                    # multiplies every full-resolution pixel, so this has to be the
+                                    # full-resolution spread. Binning averages most of it away:
+                                    # this gain runs 0.75 to 1.43 per pixel but only 0.97 to 1.06
+                                    # once binned for display, which would understate the
+                                    # correction to the point of it barely showing.
+                                    low, high = [
+                                        float(v) for v in np.percentile(raw_gain_values, [0.1, 99.9])
+                                    ]
+                                    logger.info(f"Gain reference multipliers: {low:.3f} to {high:.3f} (mean {float(np.mean(raw_gain_values)):.3f})")
+                                    gain_check["gainDisplayRange"] = [low, high]
+                                else:
+                                    logger.warning("Could not read gain reference, skipping orientation previews")
+                                    gain_file = None
+
+                            # Average the movie once and take both previews from the result: the
+                            # corrected one is this same average multiplied by the gain. Averaging
+                            # twice, which is what producing them separately meant, cost a second
+                            # pass over a movie that can be thousands of frames, and left the two
+                            # previews with no shared origin to guarantee their contrast ran the
+                            # same way - a guarantee they need, because the website shows them side
+                            # by side and multiplies the uncorrected one by the gain to predict the
+                            # other. Sharing one array makes that hold by construction.
+                            average_file = "frame_average_raw.mrc"
+                            unbinned = dict(parameters)
+                            # data_bin would shrink the average before write_preview bins it again
+                            # for display, and would leave the gain the wrong size to multiply by
+                            unbinned["data_bin"] = 1
+                            align.sum_gain_correct_frames(
+                                image_file, average_file, unbinned,
+                                micrograph=micrograph_stem, apply_gain=False,
+                            )
+
+                            output_file = "gain_corrected_image.mrc"
+                            shutil.copy2(average_file, output_file)
+
+                            if gain_file:
+                                # the gain the block's parameters actually ask for. overwrites the
+                                # gain.mrc left behind by the untransformed snapshot above, which
+                                # has already been moved aside.
+                                _, transformed_gain = get_gain_reference(
+                                    parameters, x, y,
+                                    micrograph=micrograph_stem,
+                                    project_dir=project_dir,
+                                    source_file=image_file,
+                                )
+                                com = f'{get_imod_path()}/bin/clip multiply "{output_file}" "{transformed_gain}" "{output_file}~" && mv {output_file}~ {output_file}'
+                                out, _ = local_run.run_shell_command(com)
+                                if "error" in out.lower():
+                                    logger.error(out)
+                                    if "sizes must be equal" in out.lower():
+                                        ax, ay, _ = get_image_dimensions(average_file)
+                                        tx, ty, _ = get_image_dimensions(transformed_gain)
+                                        logger.error(f"Transformed gain reference is {tx:,} x {ty:,} but the frame average is {ax:,} x {ay:,}. Did you apply the correct transformation to the gain reference?")
+                                    raise Exception("Failed to apply gain reference")
+
+                                # only worth showing when there is a correction to compare against
+                                write_preview(average_file, "frame_average.webp")
+
+                            write_preview(output_file, "gain_corrected.webp")
+
+                            # the previewed movie is picked at random and each data path can
+                            # carry its own gain reference, so tell the website what it is showing
+                            import json
+                            with open("gain_check.json", "w") as f:
+                                json.dump(gain_check, f)
+
+                            keep = {
+                                "gain_corrected.webp",
+                                "frame_average.webp",
+                                "gain_reference.webp",
+                                "gain_check.json",
+                            }
                             [
                                 os.remove(f)
                                 for f in glob.glob("*.*")
-                                if f != "gain_corrected.webp"
+                                if f not in keep
                             ]
                             # remove previously cached image
                             if os.path.exists("www/image.small.jpg"):

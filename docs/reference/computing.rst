@@ -40,18 +40,7 @@ Each processing block in ``nextPYP`` includes a :fa:`cogs` **Resources** tab whe
   :alt: Job submission options
 
 The :fa:`cogs` **Resources** tab is divided into three sections, one for each phase.
-It also includes a shared ``Logging level`` control that applies to the whole block run.
-
-Logging level
-  Filter which messages appear in the job logs (Launch / Split / Merge).
-  Higher levels produce more detail and larger log files; use them when diagnosing failures.
-
-  * ``normal (info)`` — standard progress and status messages (**default**)
-  * ``diagnostic (debug)`` — extra diagnostic detail useful when debugging a run
-  * ``exhaustive (trace)`` — the most verbose output; typically only for deep troubleshooting
-
-  You can change this per block on **Parameters** → :fa:`cogs` **Resources** before clicking :fa:`play` **Run**.
-  Cluster submission settings (threads, memory, walltime, Gres) are listed by phase below.
+Cluster submission settings (threads, memory, walltime, Gres) are listed by phase below.
 
 .. comment:
    Looks like we're using sphinx-design for panels now?
@@ -142,6 +131,58 @@ Logging level
     
 .. tip::
     To check the status of a job, go to the **Jobs** tab, click on the icon :fa:`file-alt text-primary` next to the job, and select the **Launch** tab.
+
+.. _logging:
+
+Logging
+-------
+
+Every message ``pyp`` writes carries a level saying how important it is: ``INFO`` for ordinary progress, ``DEBUG`` for diagnostic detail, and ``TRACE`` for exhaustive internal detail. The levels are a scale rather than independent choices, so asking for ``DEBUG`` also gives you ``INFO``, and ``TRACE`` gives you everything — a diagnostic message rarely means much without the progress messages around it. Errors and warnings are always shown, whatever level they were logged at.
+
+What differs between the website and the command line is *when* you choose: the website records everything and lets you filter while reading, whereas the command line has to be told in advance.
+
+.. tab-set::
+  :sync-group: interface
+
+  .. tab-item:: Web interface
+    :sync: web
+
+    Jobs launched from the website always record every level, so there is nothing to decide before a run. The ``Logging level`` parameter no longer applies and is hidden in the :fa:`cogs` **Resources** tab.
+
+    Choose how much to see when you read the log instead. Every log panel has a :fa:`filter` control that shows or hides the ``DEBUG`` and ``TRACE`` records already in it:
+
+    * ``Info`` — standard progress and status messages (**default**)
+    * ``Debug`` — extra diagnostic detail useful when debugging a run
+    * ``Trace`` — the most verbose output; typically only for deep troubleshooting
+
+    Switching level takes effect immediately and can be done as often as you like, including while the job is still running, so asking for more detail never means running anything again. Your choice is remembered for the next log you open.
+
+    Only the levels a log actually contains are offered. Logs written by earlier versions of ``nextPYP`` recorded less — often nothing below ``INFO`` — so for those the control offers fewer levels, or does not appear at all.
+
+    .. tip::
+
+      See the :ref:`Jobs/Run panel<jobs-panel>` for how to open logs.
+
+  .. tab-item:: CLI
+    :sync: cli
+
+    There is no log viewer on the command line, so ``pyp`` writes only the messages at or above the level it was given, and asking for more detail afterwards means running the job again.
+
+    Set the level with ``-slurm_verbose_level``:
+
+    .. code-block:: bash
+
+      pyp -slurm_verbose_level debug
+
+    * ``info`` — standard progress and status messages (**default**)
+    * ``debug`` — extra diagnostic detail useful when debugging a run
+    * ``trace`` — the most verbose output; typically only for deep troubleshooting
+
+    The value is saved with the rest of the project parameters, so it applies to subsequent runs in the same directory until you change it.
+
+    .. note::
+
+      The older ``-slurm_verbose`` flag is still accepted, and is equivalent to ``-slurm_verbose_level debug``. Higher levels produce larger log files.
 
 GPU resources
 -------------

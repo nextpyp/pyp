@@ -4512,12 +4512,12 @@ EOF
     return aligned_average
 
 # sum all frames according to parameter values without aligning
-def sum_gain_correct_frames(movie, average, parameters, micrograph=None):
+def sum_gain_correct_frames(movie, average, parameters, micrograph=None, apply_gain=True):
 
     if micrograph is None:
         micrograph = Path(movie).stem
 
-    if parameters["gain_remove_hot_pixels"]:
+    if parameters["gain_remove_hot_pixels"] and apply_gain:
         if Path(movie).suffix == '.mrc':
             logger.info(f"Removing hot pixels")
             preprocess.remove_xrays_from_file(Path(movie).stem)
@@ -4544,11 +4544,16 @@ def sum_gain_correct_frames(movie, average, parameters, micrograph=None):
 
     # resolve and stage the per-micrograph gain reference (local gain.mrc with
     # rotation/flip applied), same path as spr_swarm / align_movie_frames.
-    project_dir = project_params.resolve_project_dir()
-    _, gain_reference_file = get_gain_reference(
-        parameters, x, y,
-        micrograph=micrograph, project_dir=project_dir, source_file=movie,
-    )
+    # apply_gain=False yields the plain average, for callers that need an
+    # uncorrected reference image to compare against.
+    if apply_gain:
+        project_dir = project_params.resolve_project_dir()
+        _, gain_reference_file = get_gain_reference(
+            parameters, x, y,
+            micrograph=micrograph, project_dir=project_dir, source_file=movie,
+        )
+    else:
+        gain_reference_file = None
 
     if Path(movie).suffix.lower() != ".eer" and parameters.get("data_bin", 1) > 1:
         
@@ -4765,6 +4770,7 @@ def align_movie_frames(parameters, name, suffix, isfirst = False):
 
         dose_weighting_options = ""
         if parameters["movie_weights"]:
+            assert dose_rate/total_frames > 0.01, f"Dose per frame is too low to perform dose weighting (dose_rate/total_frames = {dose_rate}/{total_frames} = {dose_rate/total_frames})"
             dose_weighting_options += f" -InitDose {init_dose} -FmDose {dose_rate/total_frames} -PixSize {pixel} -kV {voltage}" 
             dose_weighting_options += " -Cs 0" # NOT do CTF estimation
 
@@ -5447,12 +5453,13 @@ def align_tilt_series(name, parameters, rotation=0, excluded_views=""):
         
         """
         
-        if parameters['tomo_ali_tiltoff'] > 0:
+        if math.fabs(parameters['tomo_ali_tiltoff']) > 0:
             logger.info(f"Adding tilt-axis offset of {parameters['tomo_ali_tiltoff']} degrees")
             # overwrite rawtlt files to reflect the angles offset changes
             rawtlt_file = f"{name}.rawtlt"
             tiltangles = np.loadtxt(rawtlt_file, dtype='float', ndmin=2)
             tiltangles += parameters["tomo_ali_tiltoff"]
+            assert np.max(np.abs(tiltangles)) <= 80, f"Tilt-angles after offset correction are too high to use cosine stretching ({np.max(np.abs(tiltangles))}>80). Try using a smaller tilt-axis offset."
             np.savetxt(rawtlt_file, tiltangles, fmt='%.2f')
 
         tiltxcorr_options = f"-tiltfile {name}.rawtlt -binning {parameters['movie_bin']} -rotation {rotation} -radius1 {radius1} -sigma1 {sigma1} -radius2 {radius2} -sigma2 {sigma2} -iterate {iterate} {border_tapper}"

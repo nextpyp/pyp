@@ -1954,8 +1954,22 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         diameter = int(2 * parameters['tomo_pick_rad'] / parameters['scope_pixel'] / parameters['tomo_rec_binning'] / parameters['data_bin'])
         x, y, z = get_image_dimensions(f"{name}.rec")
  
+        # use user-provided weights, if available
+        checkpoint_path = "weights/fulltilt.pth"
+        if parameters.get("detect_fulltilt_ref"):
+            checkpoint_path = project_params.resolve_path(parameters["detect_fulltilt_ref"])
+            if not os.path.exists(checkpoint_path):
+                raise Exception(f"Trained model not found: {checkpoint_path}")
+
+        # use user-provided model configuration, if available
+        config_file = "configs/cfg_cryo.py"
+        if parameters.get("detect_fulltilt_config"):
+            config_file = project_params.resolve_path(parameters["detect_fulltilt_config"])
+            if not os.path.exists(config_file):
+                raise Exception(f"Model configuration not found: {config_file}")
+
         command = f"export PATH={fulltilt_path}/bin:$PATH; export PYTHONPATH={os.environ['PYP_DIR']}/external/fulltilt:$PYTHONPATH; python "
-        command = command + f"{os.environ['PYP_DIR']}/src/pyp/detect/tomo/atfulltilt.py --name {name} --dimensions {x},{y},{z} --diameter {diameter} --num_queries {parameters['detect_fulltilt_num_queries']} --nms_threshold {parameters['detect_fulltilt_nms_threshold']} --confidence_score_threshold {parameters['detect_fulltilt_confidence_score_threshold']}"
+        command = command + f"{os.environ['PYP_DIR']}/src/pyp/detect/tomo/atfulltilt.py --name {name} --dimensions {x},{y},{z} --diameter {diameter} --num_queries {parameters['detect_fulltilt_num_queries']} --nms_threshold {parameters['detect_fulltilt_nms_threshold']} --confidence_score_threshold {parameters['detect_fulltilt_confidence_score_threshold']} --checkpoint_path '{checkpoint_path}' --config_file '{config_file}'"
         if not parameters.get("detect_fulltilt_use_gpu"):
             command += " --device cpu"
         local_run.stream_shell_command(command)

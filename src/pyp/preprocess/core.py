@@ -21,7 +21,7 @@ from pyp.system import local_run, mpi, project_params
 from pyp.system.utils import get_imod_path
 from pyp.system.wrapper_functions import avgstack, cistem_rescale, cistem_resize
 from pyp.system.project_params import resolve_path, resolve_path_list, glob_data_path_mdoc
-from pyp.utils import movie2regex, timer, cuda_info
+from pyp.utils import glob_name, movie2regex, timer, cuda_info
 from pyp.streampyp.logging import TQDMLogger
 
 from pyp.system.logging import logger
@@ -192,16 +192,23 @@ def read_tilt_series(
         mdoc_pattern = Path(resolve_path(mdoc_path_parts[0])).name
         mdocs = [
             p for p in glob_data_path_mdoc(parameters["data_path_mdoc"])
-            if Path(p).name.startswith(name)
+            if Path(p).name.startswith(name+'_')
         ]
 
     if len(mdocs) == 0:
         # get the mdoc files from the path of raw data if it couldn't find them in mdoc path
         mdocs = list(data_path.glob(mdoc_pattern))
-        mdocs = [str(file) for file in mdocs if str(file.name).startswith(name)]
+        mdocs = [str(file) for file in mdocs if str(file.name).startswith(name+'_')]
 
-    # escape special character in case it contains [
-    filename = glob.escape(filename)
+    if len(mdocs) == 0:
+        # fallback to using single mdoc file with info about all tilts
+        for part in mdoc_path_parts:
+            mdocs = [
+                p for p in glob_data_path_mdoc(part)
+                if Path(p).stem == name
+            ]
+            if len(mdocs) > 0:
+                break
 
     if os.path.isfile(filename + ".tbz"):
         if int(parameters["slurm_tasks"]) > 0:
@@ -220,12 +227,21 @@ def read_tilt_series(
         arguments = []
         if parameters["movie_source"] == "mdoc":
             tilts = frames_from_mdoc(mdocs, parameters)
+            project_dir = Path(project_path) if project_path else Path(current_path)
             for tilt_image in tilts:
                 tilt_image_filename = tilt_image[0]
-                if (project_raw_path / tilt_image_filename).exists():
-                    arguments.append((os.path.join(project_raw_path, tilt_image_filename), "."))
+                source = resolve_mdoc_frame_path(
+                    tilt_image_filename,
+                    project_raw_path,
+                    project_dir / "raw",
+                )
+                if source is not None:
+                    arguments.append((str(source), "."))
+                    tilt_image[0] = source.name
                 else:
-                    raise Exception(f"{tilt_image_filename} indicated inside {name}.mdoc is not found in {project_raw_path}")
+                    raise Exception(
+                        f"{tilt_image_filename} indicated inside {name}.mdoc is not found in {project_raw_path} or {project_dir / 'raw'}"
+                    )
         else:
             options = [parameters["movie_pattern"]]
             if parameters.get("stream_compress"):
@@ -257,7 +273,7 @@ def read_tilt_series(
             # ignore if file already exists
             pass
     elif os.path.exists(filename + ".tif") or os.path.exists(filename + ".tif.mdoc") or os.path.exists(filename + ".tiff") or os.path.exists(filename + ".tiff.mdoc"):
-        for i in glob.glob(filename + ".tif") + glob.glob(filename + ".tif.mdoc") + glob.glob(filename + ".tiff") + glob.glob(filename + ".tiff.mdoc"):
+        for i in glob_name(filename, ".tif") + glob_name(filename, ".tif.mdoc") + glob_name(filename, ".tiff") + glob_name(filename, ".tiff.mdoc"):
             try:
                 shutil.copy2(i, ".")
             except:
@@ -733,7 +749,7 @@ def read_tilt_series(
 
         for idx, tilt in enumerate(sorted_tilts):
             frame_name = tilt[0].replace(file_format, "")
-            s = np.loadtxt(glob.glob(frame_name + "*.xf")[0], dtype=float, ndmin=2)[:, -2:]
+            s = np.loadtxt(glob_name(frame_name, "*.xf")[0], dtype=float, ndmin=2)[:, -2:]
             shifts[idx] = np.array( s[:, :2] )
             shiftsmag[idx] = np.hypot(s[:, 0], s[:, 1]).sum()
 
@@ -877,6 +893,26 @@ def resize_initial_model(mparameters, initial_model, frealign_initial_model):
 
 
 
+def resolve_mdoc_frame_path(frame_name, *directories):
+    """Locate a movie referenced by an mdoc SubFramePath.
+
+    Search each directory for the basename from the mdoc before giving up.
+    """
+    frame_name = Path(frame_name).name
+    seen = set()
+    for directory in directories:
+        if not directory:
+            continue
+        directory = Path(directory)
+        if directory in seen:
+            continue
+        seen.add(directory)
+        candidate = directory / frame_name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
     """ Obtain filename, tilt angles, scanning order from mdoc files
        It is possible that one mdoc file per tilt-series or one mdoc file per tilted image
@@ -977,9 +1013,6 @@ def regenerate_average_quick(
     aligned_tilts = []
 
     name = os.path.basename(filename)
-
-    # escape special character in case it contains [
-    filename = glob.escape(filename)
 
     # generate frame averages, if needed
     if not os.path.exists( os.path.join( Path(frame_list[0]).stem + '.avg') ):

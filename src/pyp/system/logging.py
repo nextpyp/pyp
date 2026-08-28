@@ -23,6 +23,9 @@ __email__ = "alberto@cs.duke.edu"
 
 def get_verbose_level(parameters):
 
+    if Web.exists:
+        return logging.TRACE
+
     if parameters:
         if parameters.get('slurm_verbose_level') == "trace":
             return logging.TRACE
