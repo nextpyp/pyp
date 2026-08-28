@@ -33,6 +33,11 @@ name = "SPA Session Import"
 description = "Session import for SPA"
 tabs = [ "slurm" ]
 
+[blocks.spr_merge_particles]
+name = "SPA Particles Import"
+description = "Particles import for SPA"
+tabs = [ "slurm" ]
+
 [blocks.spr_pre_process]
 name = "SPA pre-processing (legacy)"
 description = "Frame alignment, CTF, and particle picking"
@@ -171,6 +176,11 @@ tabs = [ "movie", "tomo_ali", "ctf", "tomo_rec", "tomo_vir", "tomo_spk", "detect
 [blocks.tomo_merge]
 name = "TOMO Session Import"
 description = "Session import for TOMO"
+tabs = [ "slurm" ]
+
+[blocks.tomo_merge_particles]
+name = "TOMO Particles Import"
+description = "Particles import for TOMO"
 tabs = [ "slurm" ]
 
 [blocks.tomo_pre_process]
