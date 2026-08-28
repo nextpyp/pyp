@@ -395,7 +395,9 @@ def tomotrain(args):
 
     compilation = get_compilation_flags('nn3d',args)
 
-    epoch = [args['detect_nn3d_val_debug_interval']]
+    # The completion marker is emitted only after CET-Pick has finished writing
+    # every debug PNG for that actual epoch.
+    debug_epochs_done = set()
     number_of_slices = int(args['tomo_rec_thickness'] / args['tomo_rec_binning'] / args['detect_nn3d_down_ratio'] )
     if not args['detect_nn3d_compress']:
         number_of_slices *= 2
@@ -445,32 +447,38 @@ def tomotrain(args):
         save_tiltseries_to_website(series, tilt_metadata['web'])
 
     def obs(line):
-        epoch_number = epoch[-1]
-        # This is the output we need to parse:
-        # ################################val: [1][0/2]
-        if '#val_debug:' in line and args['detect_nn3d_val_debug_interval'] <= args['detect_nn3d_num_epochs']:
+        complete_marker = "PYP_VAL_DEBUG_COMPLETE:"
+        for completion in line.split(complete_marker)[1:]:
+            try:
+                epoch_text = completion.split("[", 1)[1].split("]", 1)[0]
+                epoch_number = int(epoch_text)
+            except (IndexError, ValueError):
+                logger.warning(f"Could not parse val_debug completion line: {line.rstrip()}")
+                continue
 
-            remaining_names = image_names.tolist().copy()
+            if epoch_number in debug_epochs_done:
+                continue
+
+            debug_epochs_done.add(epoch_number)
 
             ext = "pred_hm"
-            
-            while len(remaining_names) > 0:
 
-                series_ready = [ series for series in remaining_names if len(list(Path(os.getcwd()).rglob(f'{epoch_number}_{series}{ext}*.png'))) == number_of_slices ]
-                
-                # wait to give the filesystem time to catch up
-                time.sleep(10)
+            montage_arguments = []
+            for series in image_names.tolist():
+                png_count = len(list(Path(os.getcwd()).rglob(f'{epoch_number}_{series}{ext}*.png')))
+                if png_count == 0:
+                    logger.warning(f"No val_debug PNGs found for {series} at epoch {epoch_number}; skipping its montage")
+                    continue
+                if png_count != number_of_slices:
+                    logger.warning(f"Found {png_count} val_debug PNGs for {series} at epoch {epoch_number}; expected {number_of_slices}. Creating a montage from the available images.")
 
-                if len(series_ready) > 0:
-                    arguments = []
-                    for series in series_ready:                    
-                        arguments.append((epoch_number,series,ext,args,train_folder))
-                        remaining_names.remove(series)
-                    
-                    mpi.submit_function_to_workers(generate_montage_from_pngs, arguments)
+                montage_arguments.append((epoch_number, series, ext, args, train_folder))
 
-            # increment epoch counter
-            epoch.append(epoch_number + args['detect_nn3d_val_debug_interval'])
+            if montage_arguments:
+                try:
+                    mpi.submit_function_to_workers(generate_montage_from_pngs, montage_arguments)
+                except Exception as error:
+                    logger.warning(f"Debug montage generation failed at epoch {epoch_number}: {error}")
 
     command = f"{NN_INIT_COMMANDS_3D} python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/main.py semi --down_ratio {args['detect_nn3d_down_ratio']} {compress} {gpu} --num_epochs {args['detect_nn3d_num_epochs']} --bbox {args['detect_nn3d_bbox']} --translation_ratio {args['detect_nn3d_translation_ratio']} --contrastive --exp_id test_reprod --dataset semi --arch unet_4 {debug} --val_interval {args['detect_nn3d_val_interval']} --val_debug_interval {args['detect_nn3d_val_debug_interval']} --save_all --thresh {args['detect_nn3d_thresh']} --cr_weight {args['detect_nn3d_cr_weight']} --temp {args['detect_nn3d_temp']} --tau {args['detect_nn3d_tau']} --K {args['detect_nn3d_max_objects']} --lr {args['detect_nn3d_lr']} --patch_size {args['detect_nn3d_patch_size']} --patch_height {args['detect_nn3d_patch_height']} --loss_size_downscale {args['detect_nn3d_loss_size_downscale']} --loss_height_downscale {args['detect_nn3d_loss_height_downscale']} {masking}{compilation}--train_img_txt '{train_images}' --train_coord_txt '{train_coords}' --val_img_txt '{validation_images}' --val_coord_txt '{validation_coords}' --test_img_txt '{validation_images}' --test_coord_txt '{validation_coords}' 2>&1 | tee {os.path.join(os.getcwd(), 'log', time_stamp + '_cet_pick_train.log')}"
     local_run.stream_shell_command(command, observer=obs)
