@@ -6860,7 +6860,8 @@ if __name__ == "__main__":
                         parameters = sync_parameters(parameters=parameters)
 
                         launch_warp_export = (
-                            parameters.get("micromon_block") == "tomo-initial-reconstruct"
+                            parameters.get("micromon_block")
+                            in ("tomo-initial-reconstruct", "tomo-new-coarse-refinement")
                             and warptools.extract_particle_export_method(parameters) == "warp"
                         )
                         if launch_warp_export:
