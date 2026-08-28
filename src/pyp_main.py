@@ -3074,7 +3074,7 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         ( parameters["tomo_vir_method"] != "none" and parameters["detect_force"] ) or \
         parameters["tomo_vir_force"] or \
         parameters["tomo_rec_force"] or \
-        ( not os.path.exists(os.path.join(project_path,"sva",name+"_stack.mrc")) and parameters.get("class2d_enable") and parameters.get("micromon_block") not in ("tomo-session", "tomo-merge") ) or \
+        ( not os.path.exists(os.path.join(project_path,"sva",name+"_stack.mrc")) and parameters.get("class2d_enable") and parameters.get("micromon_block") not in ("tomo-session", "tomo-merge", "tomo-merge-particles") ) or \
         tomo_subvolume_extract_is_required(parameters) or \
         detect.tomo_vir_is_required(parameters) or \
         not ctf_mod.is_done(metadata, parameters, name=name, project_dir=current_path):
@@ -3199,7 +3199,7 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         merge.reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force=True, erase_fiducials=True)
 
     # calculate/re-calculate half-tomograms, if needed
-    if ( need_half_tomogram_recalculation or not os.path.exists(os.path.join(project_path,'mrc',name+'_half1.rec')) ) and parameters.get("tomo_rec_generate_halves") and parameters.get("micromon_block") != "tomo-merge":
+    if ( need_half_tomogram_recalculation or not os.path.exists(os.path.join(project_path,'mrc',name+'_half1.rec')) ) and parameters.get("tomo_rec_generate_halves") and parameters.get("micromon_block") not in ("tomo-merge", "tomo-merge-particles"):
         merge.reconstruct_tomo_halves( name, parameters, project_path=project_path )
 
     # link binned tomogram to local scratch in case we need it for particle picking
@@ -3354,7 +3354,7 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         mpi_funcs.append(plot.tomo_slicer_gif)
         mpi_args.append( [(f"{name}.rec", f"{name}_rec.webp", True)] )
 
-    if parameters["tomo_rec_generate_halves"] and parameters.get("micromon_block") != "tomo-merge":
+    if parameters["tomo_rec_generate_halves"] and parameters.get("micromon_block") not in ("tomo-merge", "tomo-merge-particles"):
         if not os.path.exists(f"{name}_half1.webp") or not os.path.exists(f"{name}_half1_mid.webp"):
             mpi_funcs.append(plot.tomo_slicer_gif)
             mpi_args.append( [(f"{name}_half1.rec", f"{name}_half1.webp", True)] )

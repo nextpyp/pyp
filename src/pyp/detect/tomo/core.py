@@ -1237,6 +1237,26 @@ def spk_extract_and_process(
         else:
             os.remove(spike_projection_file_name)
 
+# each picking method records the particle radius under its own parameter name, so a block that
+# inherits coordinates from an upstream picking block has to look wherever that block wrote it
+PARTICLE_RADIUS_PARAMETERS = (
+    "tomo_spk_rad",
+    "tomo_pick_rad",
+    "detect_nn3d_rad",
+    "detect_fulltilt_rad",
+    "tomo_srf_detect_rad",
+)
+
+
+def inherited_particle_radius(parameters):
+    """Particle radius, in A, from whichever picking parameter the source block used."""
+    for key in PARTICLE_RADIUS_PARAMETERS:
+        radius = parameters.get(key) or 0
+        if radius > 0:
+            return radius
+    return 0
+
+
 def detect_and_extract_particles( name, parameters, current_path, project_path, binning, x, y, zfact, tilt_angles, tilt_options, exclude_virions ):
 
     surface_mode = parameters.get("tomo_srf_detect_method") != "none" and parameters.get("micromon_block") == "tomo-picking-open"
@@ -1269,11 +1289,23 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
     unbinned_spike_radius = parameters["tomo_spk_rad"] / parameters["scope_pixel"] / parameters['data_bin']
     binned_spike_radius = int(unbinned_spike_radius / binning)
 
-    if parameters.get("micromon_block") in ("tomo-import","") and os.path.exists(f"{name}.spk"):
+    if parameters.get("micromon_block") in ("tomo-import","tomo-merge-particles","") and os.path.exists(f"{name}.spk"):
         coordinates = imod.coordinates_from_mod_file(f"{name}.spk").astype('float')
         if coordinates.size > 0:
             coordinates *= binning
-            coordinates = np.hstack( ( coordinates.copy(), unbinned_spike_radius * np.ones((coordinates.shape[0],1)) ) )
+            # downstream code expects exactly (x, y, z, radius). A .spk saved with -values reads back
+            # as 5 columns carrying the per-particle radius in column 4; column 3 is only the model's
+            # display point size, so it must not be mistaken for the radius.
+            if coordinates.shape[1] == 5:
+                coordinates = coordinates.copy()[:,[0,1,2,4]]
+            else:
+                # no radius in the model file, so fall back to the source block's picking parameter
+                import_radius = unbinned_spike_radius
+                if import_radius <= 0:
+                    import_radius = inherited_particle_radius(parameters) / parameters["scope_pixel"] / parameters['data_bin']
+                if import_radius <= 0:
+                    logger.warning("Could not determine the radius of the imported particles")
+                coordinates = np.hstack( ( coordinates.copy()[:,[0,1,2]], import_radius * np.ones((coordinates.shape[0],1)) ) )
             if not surface_mode and not spike_mode and not virion_mode:
                 spike_mode = True
         else:

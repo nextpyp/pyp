@@ -2003,7 +2003,7 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
         inputlist = []
 
     # initialize all _force parameters if previous run was successful
-    if len(inputlist) and len(get_missing_files(previous_parameters, inputlist, exhaustive=False)) == 0 or new_parameters.get("micromon_block") in ("tomo-merge","tomo-import-pure"):
+    if len(inputlist) and len(get_missing_files(previous_parameters, inputlist, exhaustive=False)) == 0 or new_parameters.get("micromon_block") in ("tomo-merge","tomo-merge-particles","tomo-import-pure"):
         new_parameters["movie_force"] = False
         new_parameters["ctf_force"] = False
         new_parameters["detect_force"] = False
@@ -2014,7 +2014,7 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
             new_parameters["tomo_mem_force"] = False
             new_parameters["tomo_denoise_force"] = False
 
-    if len(differences) > 0 and new_parameters.get("micromon_block") not in ("tomo-particles-train", "tomo-merge", "sp-class2d-refinement", "sp-class-selection", "spr_class_select", "sp-initial-refine-relion", "spr_initial_refine_relion", "sp-helix-inimodel2d", "spr_helix_inimodel2d"):
+    if len(differences) > 0 and new_parameters.get("micromon_block") not in ("tomo-particles-train", "tomo-merge", "tomo-merge-particles", "sp-class2d-refinement", "sp-class-selection", "spr_class_select", "sp-initial-refine-relion", "spr_initial_refine_relion", "sp-helix-inimodel2d", "spr_helix_inimodel2d"):
 
         for k in differences:
 
