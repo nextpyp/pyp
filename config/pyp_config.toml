@@ -13441,14 +13441,16 @@ name = "Warp/M, Threads"
 description = "Number of threads used for the Warp/M job"
 type = "int"
 default = 1
-visible = [ "tomo_mcore_refine" ]
+visible = [ "tomo_mcore_refine", "tomo_initial_reconstruct", "tomo_new_coarse_refine" ]
+condition = { tab="extract", arg="particle_export", value="warp" }
 
 [tabs.slurm.warp_memory_per_task]
 name = "Warp/M, Memory per thread (GB)"
 description = "Amount of memory per thread to request for the Warp/M job"
 type = "int"
 default = 4
-visible = [ "tomo_mcore_refine" ]
+visible = [ "tomo_mcore_refine", "tomo_initial_reconstruct", "tomo_new_coarse_refine" ]
+condition = { tab="extract", arg="particle_export", value="warp" }
 advanced = true
 
 [tabs.slurm.warp_walltime]
@@ -13456,7 +13458,8 @@ name = "Warp/M, Walltime (dd-hh:mm:ss)"
 description = "Max running time for the Warp/M job"
 type = "str"
 default = "1-00:00:00"
-visible = [ "tomo_mcore_refine" ]
+visible = [ "tomo_mcore_refine", "tomo_initial_reconstruct", "tomo_new_coarse_refine" ]
+condition = { tab="extract", arg="particle_export", value="warp" }
 advanced = true
 
 [tabs.slurm.warp_gres]
@@ -13464,7 +13467,8 @@ name = "Warp/M, Gres"
 description = "List of generic resource scheduling options (e.g., lscratch:500,gpu:H100:1)"
 type = "str"
 default = ""
-visible = [ "tomo_mcore_refine" ]
+visible = [ "tomo_mcore_refine", "tomo_initial_reconstruct", "tomo_new_coarse_refine" ]
+condition = { tab="extract", arg="particle_export", value="warp" }
 advanced = true
 
 [tabs.slurm.warp_account]
