@@ -8585,9 +8585,8 @@ EOF
                                     prompts = coordinates[:,:3]
                                 os.remove(next_file)
                                 np.save(f'train/{Path(next_file).stem}_prompts.npy',prompts)
-                            if len(glob.glob(os.path.join("train", "*_prompts.npy"))) > 0:
-                                parameters["tomo_pick_method"] == "pyp-eval"
-                                parameters["tomo_spk_rad"] = parameters["tomo_pick_rad"] = parameters["detect_fulltilt_rad"]
+                            parameters["tomo_pick_method"] = "pyp-eval"
+                            parameters["tomo_spk_rad"] = parameters["tomo_pick_rad"] = parameters["detect_fulltilt_rad"]
 
                         # transfer picking parameters
                         if parameters.get("micromon_block") == "sp-picking":
