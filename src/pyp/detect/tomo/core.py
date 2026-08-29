@@ -1406,6 +1406,15 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         from scipy import ndimage
         gradient = ndimage.gaussian_gradient_magnitude(area.astype('float'), sigma=.25)
         if gradient.max() - gradient.min() > np.finfo(float).eps:
+            # contamination detection runs on a contracted volume, so bring the labels
+            # back to the size of the tomogram used for display
+            display_shape = tuple(reversed(get_image_dimensions("bp.mrc")))
+            if gradient.shape != display_shape:
+                gradient = ndimage.zoom(
+                    gradient,
+                    [ target / current for target, current in zip(display_shape, gradient.shape) ],
+                    order=1,
+                )
             mrc.write((( gradient - gradient.min() ) / ( gradient.max() - gradient.min() ))[::-1,:,:], "area.mrc")
             plot.tomo_slicer_gif( "bp.mrc", name + '.webp', flipyz=True, clipping=True, labels='area.mrc', threshold=0.5 )
         else:
