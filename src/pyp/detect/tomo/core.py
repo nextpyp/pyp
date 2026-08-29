@@ -2295,11 +2295,14 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         imod.coordinates_to_model_file( pyp_coordinates, f"{name}.spk", radius=binned_spike_radius)
 
     # generate *_volumes.txt file and extract particles, if needed
+    # Fulltilt picking still needs the per-tilt-series _vir0000.txt metadata even when
+    # sub-volume extraction is off; otherwise merge writes an empty _original_volumes.txt
+    write_volumes_metadata = parameters.get("micromon_block") == "tomo-fulltilt-eval"
     if (
         os.path.isfile("%s.spk" % name)
         or os.path.isfile("%s.txt" % name)
         or os.path.isfile("%s.openmod" % name)
-    ) and parameters["tomo_ext_size"] > 0 and parameters.get("micromon_block") != "tomo-picking-closed" and parameters.get("micromon_block") != "tomo-picking-open" and not ( parameters.get("micromon_block") == "" and parameters.get("class2d_enable") and os.path.exists(os.path.join(project_path,"sva",f"{name}_stack.mrc")) ):
+    ) and (parameters.get("tomo_ext_size", 0) > 0 or write_volumes_metadata) and parameters.get("micromon_block") != "tomo-picking-closed" and parameters.get("micromon_block") != "tomo-picking-open" and not ( parameters.get("micromon_block") == "" and parameters.get("class2d_enable") and os.path.exists(os.path.join(project_path,"sva",f"{name}_stack.mrc")) ):
         t = timer.Timer(text="Sub-volume extraction took: {}", logger=logger.info)
         t.start()
         extract_spk_direct(
@@ -2377,13 +2380,20 @@ def extract_spk_direct(
         Extracted spk volume
     """
     pad_factor = parameters["tomo_ext_padd"] if "tomo_ext_padd" in parameters else 1
+    ext_binn = parameters["tomo_ext_binn"] if parameters.get("tomo_ext_binn") else 1
 
-    spike_size = pad_factor * ( parameters["tomo_ext_size"] if "tomo_ext_size" in parameters  else 0 ) * parameters["tomo_ext_binn"]
+    spike_size = pad_factor * ( parameters["tomo_ext_size"] if "tomo_ext_size" in parameters  else 0 ) * ext_binn
+    # metadata-only path (e.g. Fulltilt without extraction): reversed-slice checks skip every
+    # particle when spike_size is 0, so fall back to a box from the particle radius
+    if spike_size <= 0:
+        radius_A = inherited_particle_radius(parameters)
+        pixel_size = parameters.get("scope_pixel", 1) * parameters.get("data_bin", 1)
+        spike_size = max(int(2 * radius_A / pixel_size) if radius_A > 0 and pixel_size else 0, 1)
 
     # load spike coordinates
     if os.path.isfile("%s.spk" % name):
         spikes = imod.coordinates_from_mod_file("%s.spk" % name)
-        if parameters.get("micromon_block") not in [ "tomo-picking", "tomo-particles-eval", ""]:
+        if parameters.get("micromon_block") not in [ "tomo-picking", "tomo-particles-eval", "tomo-fulltilt-eval", ""]:
             spikes = spikes[:, [0, 2, 1]]
     # if there's txt file from Wendy and Ye (particles picked in cryolo)
     elif os.path.isfile("%s.txt" % name):
@@ -2656,12 +2666,12 @@ EOF
                     spk + 1,
                     tilt_angles.min(),
                     tilt_angles.max(),
-                    spike_size / (2 * parameters["tomo_ext_binn"]),
-                    spike_size / (2 * parameters["tomo_ext_binn"]),
-                    spike_size / (2 * parameters["tomo_ext_binn"]),
-                    spike_size / parameters["tomo_ext_binn"],
-                    spike_size / parameters["tomo_ext_binn"],
-                    spike_size / parameters["tomo_ext_binn"],
+                    spike_size / (2 * ext_binn),
+                    spike_size / (2 * ext_binn),
+                    spike_size / (2 * ext_binn),
+                    spike_size / ext_binn,
+                    spike_size / ext_binn,
+                    spike_size / ext_binn,
                     normX,
                     normY,
                     normZ,
