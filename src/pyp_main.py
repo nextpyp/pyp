@@ -2066,6 +2066,7 @@ def split(parameters):
         heterogeneity = "drgn" in parameters.get("micromon_block")
         relion_classify = parameters["data_mode"] == "spr" and parameters["micromon_block"] == "sp-class2d-refinement"
         relion_class_ranker = parameters.get("micromon_block") in ("sp-class-selection", "spr_class_select")
+        tomo_class_select = parameters.get("micromon_block") in ("tomo-class-selection", "tomo_class_select")
         relion_initial_spa = parameters.get("data_mode") == "spr" and parameters.get("micromon_block") in (
             "sp-initial-refine-relion",
             "spr_initial_refine_relion",
@@ -2204,6 +2205,11 @@ def split(parameters):
                 csp_no_stacks=parameters["csp_no_stacks"],
                 use_gpu=False
             )
+
+        elif tomo_class_select:
+
+            from pyp.refine.tomo_avg.class_select import run_tomo_class_select
+            run_tomo_class_select(parameters)
 
         elif relion_initial_spa:
 
@@ -6409,6 +6415,21 @@ if __name__ == "__main__":
                     logger.info("nextPYP (relion_class_ranker) finished successfully")
                 except:
                     logger.error("nextPYP (relion_class_ranker) failed")
+                    raise
+
+            elif "tomo_class_select" in os.environ:
+                try:
+                    del os.environ["tomo_class_select"]
+
+                    parameters = parse_arguments("pre_process")
+
+                    if parameters != 0:
+                        from pyp.refine.tomo_avg.class_select import run_tomo_class_select
+                        run_tomo_class_select(parameters)
+
+                    logger.info("nextPYP (tomo_class_select) finished successfully")
+                except:
+                    logger.error("nextPYP (tomo_class_select) failed")
                     raise
 
             elif "relion_helix_inimodel2d" in os.environ:
