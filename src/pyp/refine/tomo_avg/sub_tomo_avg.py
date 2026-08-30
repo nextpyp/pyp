@@ -5,13 +5,12 @@ import os
 import shutil
 import subprocess
 import sys
-from xml.etree.ElementTree import parse
 
 import matplotlib.pyplot as plt
 import numpy as np
 
-from pyp.inout.image.core import get_image_dimensions
 from pyp.inout.image import write_central_slices, write_multiple_slices, writepng, mrc
+from pyp.refine.tomo_avg.sva_protocol import build_sva_protocol, write_sva_protocol
 from pyp.system import project_params, local_run, slurm_mpi
 from pyp.system.singularity import get_pyp_configuration, run_slurm
 from pyp.system.utils import get_parameter_files_path
@@ -34,13 +33,6 @@ def run_3davg(parameters):
     if not os.path.isdir("3DAVG/protocol"):
 
         os.mkdir("3DAVG/protocol")
-
-        for xmlfile in glob.glob("{0}/*.xml".format(get_parameter_files_path())):
-            with open(xmlfile, "r") as f:
-                contents = f.read().replace("DEFAULT_PATTERN", parameters["data_set"])
-
-            with open("3DAVG/protocol/" + os.path.basename(xmlfile), "w") as f:
-                f.write(contents)
 
         # create flags for automatic sub-volume averaging
         for flag in ["classify", "refine", "mra"]:
@@ -316,178 +308,6 @@ def parse_arguments():
     return parameters
 
 
-def parse_xml(mp, sp):
-    """Parse parameters in xml file required for each iteration/mode of 3DAVG
-
-    Args:
-        mp (Dict): Configuration of pyp
-        sp (Dict): Configuration of 3DAVG
-    """
-    xml = "protocol/iteration_%03d_mode_%d.xml" % (int(sp["iter"]), int(sp["mode"]))
-    MODE_LIST = ["recenter", "class", "refine", "mra"]
-
-    # parse data in xml reader
-    data = parse(xml)
-    root = data.getroot()
-
-    # modify general parameters such as volumes size and z correction
-    general = root.find("general")
-    classification_section = root.find("class")
-    volsize = general.find("image_geometry").find("volume_size")
-    volcutoff = general.find("image_geometry").find("volume_cut_offset")
-    volsize.text = str(mp["tomo_ext_size"])
-    volcutoff.text = str(sp["zcorr"])
-
-    if "sva_centering_iterations" in mp:
-        center = root.find("center")
-        center_iterations = center.find("loop_iterations")
-        center_iterations.text = str(mp["sva_centering_iterations"])
-
-        center_symmetry = center.find("apply_rotational_symmetry")
-        if mp["sva_centering_symmetry"]:
-            center_symmetry.text = str(1)
-        else:
-            center_symmetry.text = str(0)
-
-    # modify setting corresponding to the mode
-    mode = int(sp["mode"])
-    # check mode
-    if mode < 0 or mode > 3:
-        logger.error(f"Only modes 0 - 3 are supported")
-        sys.exit(1)
-    # mode 0 (re-centering) uses mra field
-    if mode == 0:
-        mode = 3
-
-    # parse filter, sym, mask parameters in the corresponding field
-    mode_field = root.find(MODE_LIST[mode])
-    sym_text = MODE_LIST[mode] + "_use_symmetrization"
-    window_x_text, window_y_text, window_z_text, window_sigma = [
-        MODE_LIST[mode] + t
-        for t in ["_image_window_x", "_image_window_y", "_image_window_z", "_image_window_sigma"]
-    ]
-    highcut_text = MODE_LIST[mode] + "_high_pass_cutoff"
-    highdecay_text = MODE_LIST[mode] + "_high_pass_decay"
-    lowcut_text = MODE_LIST[mode] + "_low_pass_cutoff"
-    lowdecay_text = MODE_LIST[mode] + "_low_pass_decay"
-
-    sym = mode_field.find(sym_text)
-    x = mode_field.find(window_x_text)
-    y = mode_field.find(window_y_text)
-    z = mode_field.find(window_z_text)
-    sigma = mode_field.find(window_sigma)
-    highcut = mode_field.find(highcut_text)
-    highdecay = mode_field.find(highdecay_text)
-    lowcut = mode_field.find(lowcut_text)
-    lowdecay = mode_field.find(lowdecay_text)
-
-    sym.text = str(sp["symmetry"])
-    # check mask setting
-    try:
-        window_x, window_y, window_z = [size for size in sp["mask"].split(",")]
-        x.text, y.text, z.text = window_x, window_y, window_z
-    except ValueError:
-        logger.error("Mask should be defined by x,y,z, which is separated by comma.")
-        sys.exit(1)
-    sigma.text = str(mp.get("sva_mask_sigma",4))
-    
-    # check filter setting
-    if sp["highpass"] != None and sp["lowpass"] != None:
-        try:
-            high = sp["highpass"].split(",")
-            low = sp["lowpass"].split(",")
-            high_cutoff, high_sigma = high
-            low_cutoff, low_sigma = low
-        except ValueError:
-            logger.error(
-                "Filter should be defined clearly by cutoff,sigma, which is separated by comma."
-            )
-            sys.exit(1)
-
-        if high >= low:
-            logger.error(
-                f"Your low-pass cutoff {low} should be higher than high-pass cutoff {high}"
-            )
-            sys.exit(1)
-        else:
-            highcut.text = high_cutoff
-            highdecay.text = high_sigma
-            lowcut.text = low_cutoff
-            lowdecay.text = low_sigma
-    else:
-        logger.error("Filter setting is required - lowpass and highpass")
-        sys.exit(1)
-
-    # modify rot, shifts if mode is refine or mra
-    if mode == 2 or mode == 3:
-        rot_text = MODE_LIST[mode] + "_out_of_plane_search_range"
-        trans_text = MODE_LIST[mode] + "_shifts_tolerance"
-
-        rot = mode_field.find(rot_text)
-        trans = mode_field.find(trans_text)
-        rot.text = str(sp["tol_angle"])
-        trans.text = str(sp["tol_shifts"])
-
-    # alwasy modify number of classes
-    class_text = "class_number_of_classes"
-    classification = classification_section.find(class_text)
-    classification.text = str(sp["classes"])
-
-    if mode == 1:
-        # modify number of classes if mode == class
-        if "sva_pre_selection_fraction" in mp:
-            class_text = "class_cutoff_percentage_pre"
-            classification = mode_field.find(class_text)
-            classification.text = str(mp["sva_pre_selection_fraction"])
-
-        if "sva_cluster_selection_fraction" in mp:
-            class_text = "class_cutoff_percentage"
-            classification = mode_field.find(class_text)
-            classification.text = str(mp["sva_cluster_selection_fraction"])
-
-        if "sva_class_selection_fraction" in mp:
-            class_text = "class_cutoff_selection"
-            classification = mode_field.find(class_text)
-            classification.text = str(mp["sva_class_selection_fraction"])
-
-    elif mode == 2:
-        if "sva_class_refinement_iterations" in mp:
-            refine_text = "refinement_iterations"
-            refine = mode_field.find(refine_text)
-            refine.text = str(mp["sva_class_refinement_iterations"])
-    elif mode == 3:
-        # set threshold fraction during centering
-        if "sva_pre_selection_fraction_centering" in mp:
-            class_text = "class_cutoff_percentage"
-            classification = root.find("class").find(class_text)
-            classification.text = str(mp["sva_pre_selection_fraction_centering"])
-
-    # configure metric and options if in centering, refine or mra modes
-    if mode in [0, 2, 3]:
-        if mp.get("sva_use_mutual_correlation") == False:
-            mutual = general.find("metric").find("use_mutual_correlation")
-            mutual.text = str(0)
-
-    if mode in [2, 3]:
-        peaks = general.find("metric").find("number_of_candidate_peaks_to_search")
-        peaks.text = str(mp.get("sva_peaks_to_search", 25))
-
-        if mp.get("sva_use_missing_wedge") == False:
-            mw = general.find("metric").find("use_missing_wedge")
-            mw.text = str(0)
-        elif mp.get("use_missing_wedge_overlap_normalization") == False:
-            mwn_norm = general.find("metric").find("use_missing_wedge_overlap_normalization")
-            mwn_norm.text = str(0)
-            
-    if mode == 3:
-        if mp.get("sva_reset_alignments") == False:
-            reset_text = MODE_LIST[mode] + "_reset_initial_alignments"
-            reset = mode_field.find(reset_text)
-            reset.text = str(0)
-
-    # write out modified xml for actual 3DAVG refinement
-    data.write(xml.replace(".xml", ".exe.xml"), encoding="utf-8", xml_declaration=True)
-
 def center_of_mass(arr):
     if arr.ndim != 2:
         raise ValueError(f"Expected 2D image, got {arr.ndim}D")
@@ -561,8 +381,12 @@ def sva_iterate(mp, sp, iter, submit = True):
         logger.error(f"Re-cetering (mode 0) can only be used with iter 1.")
         sys.exit(1)
 
-    # parse parameters into xml needed for running 3DAVG
-    parse_xml(mp, sp)
+    # snapshot current settings and generate the MPI_Classification XML
+    try:
+        write_sva_protocol(build_sva_protocol(mp, sp), dest_dir="protocol")
+    except ValueError as exc:
+        logger.error(str(exc))
+        sys.exit(1)
 
     if mode == 2:
         from pyp.refine.tomo_avg.ettk_helper import patch_averages_bin_average

@@ -108,7 +108,7 @@ from pyp.utils import timer, symlink_relative, symlink_relative_pattern, cuda_in
 from pyp.postprocess.warptools import warptools_noise2map
 
 from pyp.refine.tomo_avg import sub_tomo_avg as sub_tomo_avg
-from pyp.system.set_up import prepare_3davg_dir, prepare_3davg_xml
+from pyp.system.set_up import prepare_3davg_dir
 
 __author__ = "Alberto Bartesaghi"
 __maintainer__ = "Alberto Bartesaghi"
@@ -3966,27 +3966,6 @@ def sva_initialize_and_run(parameters,dataset,iter,mode="0"):
     
     sva_parameters['slurm_tasks'] = parameters['slurm_tasks']
     
-    # create xml file in protocol folder
-    if mode != "3":
-        if mode == "1" and iter > 1:
-            volumes = f"{dataset}_iteration_{iter-1:03d}_alignments_to_reference_0.txt"
-        else:
-            volumes = None
-        '''
-        if mode == "3":
-            volumes = f"{dataset}_iteration_{iter:03d}_refined_volumes.txt"
-        elif mode == "2":
-            volumes = f"{dataset}_iteration_{iter:03d}_volumes.txt"
-        elif mode == "1":
-            if iter == "1":
-                volumes = f"{dataset}_volumes_pre_centered_clean_1.txt"
-            else:
-                volumes = f"{dataset}_iteration_{iter-1:03d}_alignments_to_reference_0.txt"
-        else:
-            volumes = None
-        '''
-        prepare_3davg_xml(dataset,volumes,iter,mode)
-
     sub_tomo_avg.sva_iterate(parameters, sva_parameters, iter, submit = False)
     
     if os.path.exists(filter_map+'.filtered.mrc'):
@@ -4318,8 +4297,6 @@ def sva_split(parameters):
                 assert Path(sub_volume_file).is_file(), f"Sub-volume file {sub_volume_file} does not exist, please run sub-volume extraction in parent block first"
                 break
 
-    assert iteration < 8, f"Currently only support iterations 1 - 7"
-
     sva_mode = parameters.get('sva_mode')
    
     if sva_mode == '0':
@@ -4399,11 +4376,6 @@ def sva_split(parameters):
             files = [
                 line.strip() for line in f
             ]
-
-        # create xml fle for mode 3 so all workers don't have to
-        os.chdir("3DAVG")
-        prepare_3davg_xml(dataset=dataset,volumes=None,iter=iteration,mode=3)
-        os.chdir(project_dir)
 
         swarm_folder = os.path.join(project_dir,'swarm')
         if not os.path.exists(swarm_folder):
