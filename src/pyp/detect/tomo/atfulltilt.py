@@ -13,6 +13,15 @@ import numpy as np  # noqa
 
 from fulltilt.util import inference  # noqa
 
+
+def load_fulltilt_angles(path_stem):
+    """Load angles prepared for Fulltilt ({stem}_fulltilt.tlt), else fall back to {stem}.tlt."""
+    fulltilt_tlt = f"{path_stem}_fulltilt.tlt"
+    if os.path.exists(fulltilt_tlt):
+        return np.loadtxt(fulltilt_tlt, dtype=float, ndmin=1).tolist()
+    return np.loadtxt(f"{path_stem}.tlt", dtype=float, ndmin=1).tolist()
+
+
 def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_label, diameters, num_queries, nms_threshold, confidence_score_threshold, device, checkpoint_path, config_file ):
 
     # ---------------------------------------------------------
@@ -69,12 +78,18 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
         ts_min, ts_max = prompt_tiltseries.min(), prompt_tiltseries.max()
         prompt_tiltseries = (prompt_tiltseries - ts_min) / (ts_max - ts_min) * 255
 
+        # use prompt series angles when available (must match prompt_tiltseries channels)
+        if os.path.exists('prompts_fulltilt.tlt'):
+            prompt_tilt_angles = np.loadtxt('prompts_fulltilt.tlt', dtype=float, ndmin=1).tolist()
+        else:
+            prompt_tilt_angles = tilt_angles
+
         print('Getting prototypes...')
         prototypes_dict = inference.pipeline_get_prototypes(
             model=model,
             tomogram_whd=tomogram_whd,
             tiltseries=prompt_tiltseries,
-            thetas=tilt_angles,
+            thetas=prompt_tilt_angles,
             prompts_xyz=prompts_xyz,
             prompts_label=prompts_label,
             diameters=diameters,
@@ -87,7 +102,7 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
             processor_3d=processor_3d,
             tomogram_whd=tomogram_whd,  # reuse; set a different one if applicable
             tiltseries=tiltseries,
-            thetas=tilt_angles,  # reuse; set a different one if applicable
+            thetas=tilt_angles,
             prototypes_dict=prototypes_dict,
             nms_threshold=nms_threshold,
             confidence_score_threshold=confidence_score_threshold,
@@ -124,7 +139,7 @@ def fulltilt_predict( name, dimensions, diameter, num_queries, nms_threshold, co
         # Provide diameter (in pixels) for the target objects
         diameters = diameter * np.ones((prompts_xyz.shape[0]), dtype='float')
 
-        tilt_angles = np.loadtxt( name + ".tlt", dtype='float').tolist()
+        tilt_angles = load_fulltilt_angles(name)
 
         particle_coordinates = run_fulltilt( dimensions, name + "_tiltseries.npy", tilt_angles, prompts_xyz, prompts_label, diameters, num_queries, nms_threshold, confidence_score_threshold, device, checkpoint_path, config_file )
     else:

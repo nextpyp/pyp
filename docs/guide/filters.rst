@@ -1,6 +1,6 @@
-==============================
-Filter micrographs/tilt-series
-==============================
+=================
+Cleaning datasets
+=================
 
 **Filters** select a subset of micrographs or tilt-series for downstream blocks.
 Create them in the **Table** view of a block that shows the Filters toolbar (typically :bdg-secondary:`Pre-processing`, and also many import, picking, denoising, and session views), then choose the saved filter name when you add the next block.
@@ -62,7 +62,7 @@ Applying filters
 
 - Choose the filter in the block form. The dropdown label depends on modality and block:
 
-  - Single-particle: ``Filter micrographs (Table)`` (and, when prismPYP filters exist upstream, ``Filter micrographs (prismPYP)`` — see :doc:`prismpyp`)
+  - Single-particle: ``Filter micrographs (Table)`` (and, when prismPYP filters exist upstream, ``Filter micrographs (prismPYP)`` — see :doc:`/guide/prismpyp`)
 
   - Tomography: ``Filter tomograms`` or ``Filter tilt-series``, depending on the block
 

@@ -39,7 +39,7 @@ For a local installation on macOS, for example, follow these steps:
 Data pre-processing
 ^^^^^^^^^^^^^^^^^^^
 
-Since ``MiLoPYP`` operates on reconstructed tomograms, you first need to pre-process your tilt-series using the :bdg-secondary:`Pre-processing` block (see examples of how to do this in the :doc:`tomography<../tutorials/tomo_empiar_10164>` and :doc:`classification<../tutorials/tomo_empiar_10304>` tutorials)
+Since ``MiLoPYP`` operates on reconstructed tomograms, you first need to pre-process your tilt-series using the :bdg-secondary:`Pre-processing` block (see examples of how to do this in the :doc:`tomography</tutorials/tomo_empiar_10164>` and :doc:`classification</tutorials/tomo_empiar_10304>` tutorials)
 
 Pattern mining (training)
 -------------------------
@@ -50,7 +50,7 @@ To train the mining/exploration module:
 
 #. Set the training parameters as needed
 
-#. (optional) If you want to train MiLoPYP on a subset of tomograms from your dataset, create a :doc:`Filter<filters>` in the :bdg-secondary:`Pre-processing` block and select its name from the **Filter tomograms** dropdown menu at the top of the form. For datasets with many tomograms, doing this will considerably speed up training
+#. (optional) If you want to train MiLoPYP on a subset of tomograms from your dataset, create a :doc:`Filter</guide/filters>` in the :bdg-secondary:`Pre-processing` block and select its name from the **Filter tomograms** dropdown menu at the top of the form. For datasets with many tomograms, doing this will considerably speed up training
 
 #. Click :fa:`play` **Run**
 
@@ -175,7 +175,7 @@ The last step is to evaluate the model and obtain the final particle positions o
 
 #. Once the run completes, navigate to the :bdg-secondary:`Particle picking (eval)` block to inspect the particle picking results
 
-The resulting set of particles can be used for 3D refinement using the :bdg-secondary:`Particle refinement` block (see examples of how to do this in the :doc:`tomography<../tutorials/tomo_empiar_10164>` and :doc:`classification<../tutorials/tomo_empiar_10304>` tutorials)
+The resulting set of particles can be used for 3D refinement using the :bdg-secondary:`Particle refinement` block (see examples of how to do this in the :doc:`tomography</tutorials/tomo_empiar_10164>` and :doc:`classification</tutorials/tomo_empiar_10304>` tutorials)
 
 .. tip::
 

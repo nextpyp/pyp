@@ -1,12 +1,12 @@
-==========================
-SLURM submission templates
-==========================
+===============
+SLURM templates
+===============
 
 SLURM job submission can be customized in ``nextPYP`` by creating different submission templates for different situations.
 These template files generate a batch script that gets sent to ``sbatch`` during job submission. The primary way to
 configure SLURM during ``sbatch`` job submission is by emitting ``#BATCH`` directives into the shell script.
 
-Administrators can also create and edit templates from the web UI on the :doc:`admin` page (``Templates`` tab).
+Administrators can also create and edit templates from the web UI on the :doc:`/reference/admin` page (``Templates`` tab).
 Filesystem edits described below remain fully supported.
 
 During cluster attachment, you already downloaded the default template. The default template is a very basic template
@@ -151,7 +151,7 @@ the job, rather than any properties of the job itself. The following variables a
   ``nextPYP`` supports defining arbitrary values with user accounts and those values are accessible to the template
   system via this ``user.properties`` namespace.
 
-  To configure a user property, edit that user in the :doc:`admin page<../reference/admin>`. At the bottom of the
+  To configure a user property, edit that user in the :doc:`admin page</reference/admin>`. At the bottom of the
   edit panel, you'll find a section called "Custom Properties".
 
   .. figure:: ../images/user_properties.webp

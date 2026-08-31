@@ -1,3 +1,5 @@
+:orphan:
+
 ==================
 Orphaned Documents
 ==================
@@ -7,22 +9,15 @@ Orphaned Documents
    :maxdepth: 2
    :caption: Menu
 
-   introduction
-   dump/contributing
    dump/releases
-   guide/denoising
-   guide/segmentation
    cli/constrained
    cli/streampyp
-   workshop/pre_processing
+   about/contributing
 
 
 This file just links to documents that aren't linked anywhere else,
 to cut down on console warning spam when running Sphinx.
-
-Ironically, this document itself causes Sphinx to emit such a warning.
-Adding this document to its own toctree causes a different warning,
-so sadly the minimal number of toctree warnings we can have seems to be one.
+The ``:orphan:`` marker at the top keeps this document itself from warning.
 
 As you find places in the documentation to link to these orphaned documents,
 remove their links in this document to stay in sync.

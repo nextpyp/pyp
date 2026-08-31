@@ -1237,6 +1237,116 @@ def spk_extract_and_process(
         else:
             os.remove(spike_projection_file_name)
 
+# each picking method records the particle radius under its own parameter name, so a block that
+# inherits coordinates from an upstream picking block has to look wherever that block wrote it
+PARTICLE_RADIUS_PARAMETERS = (
+    "tomo_spk_rad",
+    "tomo_pick_rad",
+    "detect_nn3d_rad",
+    "detect_fulltilt_rad",
+    "tomo_srf_detect_rad",
+)
+
+
+def inherited_particle_radius(parameters):
+    """Particle radius, in A, from whichever picking parameter the source block used."""
+    for key in PARTICLE_RADIUS_PARAMETERS:
+        radius = parameters.get(key) or 0
+        if radius > 0:
+            return radius
+    return 0
+
+
+def _parse_exclude_list_0based(exclude_views_or_tilt_options):
+    """Parse IMOD EXCLUDELIST2 (1-based) into sorted unique 0-based tilt indexes."""
+    if not exclude_views_or_tilt_options or "EXCLUDELIST2" not in exclude_views_or_tilt_options:
+        return []
+    after = exclude_views_or_tilt_options.split("EXCLUDELIST2")[-1].strip()
+    if not after:
+        return []
+    token = after.split()[0]
+    if not token:
+        return []
+    return sorted({int(x) - 1 for x in token.split(",") if x.strip()})
+
+
+def _excluded_tilt_indexes_0based(name=None, tilt_options=""):
+    """Return 0-based excluded tilt indexes from tilt_options and/or exclude_views.mod."""
+    indexes = _parse_exclude_list_0based(tilt_options)
+    if indexes:
+        return indexes
+    if name and os.path.isfile(f"{name}_exclude_views.mod"):
+        return sorted({int(i) for i in imod.indexes_from_mod_file(f"{name}_exclude_views.mod")})
+    return []
+
+
+def _filter_tilts_for_fulltilt(tiltseries, tilt_angles, exclude_indexes, series_label="tiltseries"):
+    """Drop excluded tilts from both the stack and angle list for Fulltilt input only."""
+    tilt_angles = np.asarray(tilt_angles, dtype=float).ravel()
+    n = tiltseries.shape[0]
+    if n != len(tilt_angles):
+        raise ValueError(
+            f"Number of tilt angles must match number of channels in {series_label}, "
+            f"got {len(tilt_angles)} and {n}"
+        )
+    if not exclude_indexes:
+        return tiltseries, tilt_angles
+
+    exclude_set = set(int(i) for i in exclude_indexes)
+    invalid = sorted(i for i in exclude_set if i < 0 or i >= n)
+    if invalid:
+        raise ValueError(
+            f"Excluded tilt index(es) out of range for {series_label} "
+            f"(n={n}): {invalid}"
+        )
+
+    keep = [i for i in range(n) if i not in exclude_set]
+    logger.info(
+        f"Excluding {len(exclude_set)} tilt(s) from Fulltilt input for {series_label}: "
+        f"{sorted(i + 1 for i in exclude_set)} (1-based)"
+    )
+    return tiltseries[keep], tilt_angles[keep]
+
+
+def _load_tilt_angles_and_excludes_for_series(series_name, project_path):
+    """Load tilt angles and 0-based exclude indexes for a tilt-series.
+
+    Prefers files in the working directory, then project pickle metadata.
+    """
+    tlt_path = f"{series_name}.tlt"
+    if os.path.exists(tlt_path):
+        angles = np.loadtxt(tlt_path, dtype=float, ndmin=1)
+        excludes = _excluded_tilt_indexes_0based(name=series_name)
+        return angles, excludes
+
+    pkl_path = os.path.join(project_path, "pkl", f"{series_name}.pkl")
+    if not os.path.exists(pkl_path):
+        raise FileNotFoundError(
+            f"Cannot find tilt angles for {series_name}: "
+            f"no .tlt in working directory and no {pkl_path}"
+        )
+
+    meta = pyp_metadata.LocalMetadata(pkl_path, is_spr=False)
+    if "tlt" not in meta.data:
+        raise FileNotFoundError(f"No tilt angles in metadata for {series_name}")
+
+    angles = np.asarray(meta.data["tlt"].to_numpy(), dtype=float).ravel()
+    excludes = []
+    if "exclude" in meta.data and meta.data["exclude"] is not None and len(meta.data["exclude"]) > 0:
+        arr = meta.data["exclude"].to_numpy()
+        # Fresh exclude models store the index in exclude_view (last column). After some
+        # YZ-swap round-trips it can land in column 1; accept the first plausible set.
+        for col in (-1, 1):
+            if abs(col) > arr.shape[1]:
+                continue
+            candidates = arr[:, col].astype(int)
+            if len(candidates) and np.all((candidates >= 0) & (candidates < len(angles))):
+                excludes = sorted(set(candidates.tolist()))
+                break
+
+    return angles, excludes
+
+
 def detect_and_extract_particles( name, parameters, current_path, project_path, binning, x, y, zfact, tilt_angles, tilt_options, exclude_virions ):
 
     surface_mode = parameters.get("tomo_srf_detect_method") != "none" and parameters.get("micromon_block") == "tomo-picking-open"
@@ -1269,11 +1379,23 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
     unbinned_spike_radius = parameters["tomo_spk_rad"] / parameters["scope_pixel"] / parameters['data_bin']
     binned_spike_radius = int(unbinned_spike_radius / binning)
 
-    if parameters.get("micromon_block") in ("tomo-import","") and os.path.exists(f"{name}.spk"):
+    if parameters.get("micromon_block") in ("tomo-import","tomo-merge-particles","") and os.path.exists(f"{name}.spk"):
         coordinates = imod.coordinates_from_mod_file(f"{name}.spk").astype('float')
         if coordinates.size > 0:
             coordinates *= binning
-            coordinates = np.hstack( ( coordinates.copy(), unbinned_spike_radius * np.ones((coordinates.shape[0],1)) ) )
+            # downstream code expects exactly (x, y, z, radius). A .spk saved with -values reads back
+            # as 5 columns carrying the per-particle radius in column 4; column 3 is only the model's
+            # display point size, so it must not be mistaken for the radius.
+            if coordinates.shape[1] == 5:
+                coordinates = coordinates.copy()[:,[0,1,2,4]]
+            else:
+                # no radius in the model file, so fall back to the source block's picking parameter
+                import_radius = unbinned_spike_radius
+                if import_radius <= 0:
+                    import_radius = inherited_particle_radius(parameters) / parameters["scope_pixel"] / parameters['data_bin']
+                if import_radius <= 0:
+                    logger.warning("Could not determine the radius of the imported particles")
+                coordinates = np.hstack( ( coordinates.copy()[:,[0,1,2]], import_radius * np.ones((coordinates.shape[0],1)) ) )
             if not surface_mode and not spike_mode and not virion_mode:
                 spike_mode = True
         else:
@@ -1374,6 +1496,15 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         from scipy import ndimage
         gradient = ndimage.gaussian_gradient_magnitude(area.astype('float'), sigma=.25)
         if gradient.max() - gradient.min() > np.finfo(float).eps:
+            # contamination detection runs on a contracted volume, so bring the labels
+            # back to the size of the tomogram used for display
+            display_shape = tuple(reversed(get_image_dimensions("bp.mrc")))
+            if gradient.shape != display_shape:
+                gradient = ndimage.zoom(
+                    gradient,
+                    [ target / current for target, current in zip(display_shape, gradient.shape) ],
+                    order=1,
+                )
             mrc.write((( gradient - gradient.min() ) / ( gradient.max() - gradient.min() ))[::-1,:,:], "area.mrc")
             plot.tomo_slicer_gif( "bp.mrc", name + '.webp', flipyz=True, clipping=True, labels='area.mrc', threshold=0.5 )
         else:
@@ -1934,9 +2065,16 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         max_prompt_len = 256
         """
 
-        # save tomogram and tilt-series as npy arrays
-        np.save(f"{name}_tiltseries.npy", mrc.read(f"{name}_bin.ali"))
-        
+        # save tilt-series as npy, dropping excluded tilts so angles and channels match
+        tiltseries = mrc.read(f"{name}_bin.ali")
+        exclude_indexes = _excluded_tilt_indexes_0based(name=name, tilt_options=tilt_options)
+        tiltseries, fulltilt_angles = _filter_tilts_for_fulltilt(
+            tiltseries, tilt_angles, exclude_indexes, series_label=name
+        )
+        np.save(f"{name}_tiltseries.npy", tiltseries)
+        # companion angle file for Fulltilt only; do not overwrite project {name}.tlt
+        np.savetxt(f"{name}_fulltilt.tlt", fulltilt_angles, fmt="%.2f")
+
         # copy prompts to working directory
         [shutil.copy2(file,os.getcwd()) for file in glob.glob(os.path.join(project_path,'train','*_prompts.npy'))]
 
@@ -1944,11 +2082,24 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
             prompts_tiltseries = glob.glob('*_prompts.npy')
             assert len(prompts_tiltseries) > 0, f"No prompts found!"
             prompts_tiltseries_name = prompts_tiltseries[0].split('_prompts.npy')[0]
-            np.save(f"prompts_tiltseries.npy", mrc.read(f"{os.path.join(project_path,'mrc',prompts_tiltseries_name+'_bin.ali')}"))
+            prompt_tiltseries = mrc.read(
+                os.path.join(project_path, "mrc", f"{prompts_tiltseries_name}_bin.ali")
+            )
+            prompt_angles, prompt_excludes = _load_tilt_angles_and_excludes_for_series(
+                prompts_tiltseries_name, project_path
+            )
+            prompt_tiltseries, prompt_angles = _filter_tilts_for_fulltilt(
+                prompt_tiltseries,
+                prompt_angles,
+                prompt_excludes,
+                series_label=prompts_tiltseries_name,
+            )
+            np.save("prompts_tiltseries.npy", prompt_tiltseries)
+            np.savetxt("prompts_fulltilt.tlt", prompt_angles, fmt="%.2f")
             os.rename(prompts_tiltseries_name+'_prompts.npy','prompts.npy')
         else:
             shutil.copy2(f"{name}_prompts.npy",'prompts.npy')
-        
+
         fulltilt_path = f"{os.environ['PYP_DIR']}/external/fulltilt/.pixi/envs/default"
         
         diameter = int(2 * parameters['tomo_pick_rad'] / parameters['scope_pixel'] / parameters['tomo_rec_binning'] / parameters['data_bin'])
@@ -2144,11 +2295,14 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         imod.coordinates_to_model_file( pyp_coordinates, f"{name}.spk", radius=binned_spike_radius)
 
     # generate *_volumes.txt file and extract particles, if needed
+    # Fulltilt picking still needs the per-tilt-series _vir0000.txt metadata even when
+    # sub-volume extraction is off; otherwise merge writes an empty _original_volumes.txt
+    write_volumes_metadata = parameters.get("micromon_block") == "tomo-fulltilt-eval"
     if (
         os.path.isfile("%s.spk" % name)
         or os.path.isfile("%s.txt" % name)
         or os.path.isfile("%s.openmod" % name)
-    ) and parameters["tomo_ext_size"] > 0 and parameters.get("micromon_block") != "tomo-picking-closed" and parameters.get("micromon_block") != "tomo-picking-open" and not ( parameters.get("micromon_block") == "" and parameters.get("class2d_enable") and os.path.exists(os.path.join(project_path,"sva",f"{name}_stack.mrc")) ):
+    ) and (parameters.get("tomo_ext_size", 0) > 0 or write_volumes_metadata) and parameters.get("micromon_block") != "tomo-picking-closed" and parameters.get("micromon_block") != "tomo-picking-open" and not ( parameters.get("micromon_block") == "" and parameters.get("class2d_enable") and os.path.exists(os.path.join(project_path,"sva",f"{name}_stack.mrc")) ):
         t = timer.Timer(text="Sub-volume extraction took: {}", logger=logger.info)
         t.start()
         extract_spk_direct(
@@ -2226,13 +2380,20 @@ def extract_spk_direct(
         Extracted spk volume
     """
     pad_factor = parameters["tomo_ext_padd"] if "tomo_ext_padd" in parameters else 1
+    ext_binn = parameters["tomo_ext_binn"] if parameters.get("tomo_ext_binn") else 1
 
-    spike_size = pad_factor * ( parameters["tomo_ext_size"] if "tomo_ext_size" in parameters  else 0 ) * parameters["tomo_ext_binn"]
+    spike_size = pad_factor * ( parameters["tomo_ext_size"] if "tomo_ext_size" in parameters  else 0 ) * ext_binn
+    # metadata-only path (e.g. Fulltilt without extraction): reversed-slice checks skip every
+    # particle when spike_size is 0, so fall back to a box from the particle radius
+    if spike_size <= 0:
+        radius_A = inherited_particle_radius(parameters)
+        pixel_size = parameters.get("scope_pixel", 1) * parameters.get("data_bin", 1)
+        spike_size = max(int(2 * radius_A / pixel_size) if radius_A > 0 and pixel_size else 0, 1)
 
     # load spike coordinates
     if os.path.isfile("%s.spk" % name):
         spikes = imod.coordinates_from_mod_file("%s.spk" % name)
-        if parameters.get("micromon_block") not in [ "tomo-picking", "tomo-particles-eval", ""]:
+        if parameters.get("micromon_block") not in [ "tomo-picking", "tomo-particles-eval", "tomo-fulltilt-eval", ""]:
             spikes = spikes[:, [0, 2, 1]]
     # if there's txt file from Wendy and Ye (particles picked in cryolo)
     elif os.path.isfile("%s.txt" % name):
@@ -2505,12 +2666,12 @@ EOF
                     spk + 1,
                     tilt_angles.min(),
                     tilt_angles.max(),
-                    spike_size / (2 * parameters["tomo_ext_binn"]),
-                    spike_size / (2 * parameters["tomo_ext_binn"]),
-                    spike_size / (2 * parameters["tomo_ext_binn"]),
-                    spike_size / parameters["tomo_ext_binn"],
-                    spike_size / parameters["tomo_ext_binn"],
-                    spike_size / parameters["tomo_ext_binn"],
+                    spike_size / (2 * ext_binn),
+                    spike_size / (2 * ext_binn),
+                    spike_size / (2 * ext_binn),
+                    spike_size / ext_binn,
+                    spike_size / ext_binn,
+                    spike_size / ext_binn,
                     normX,
                     normY,
                     normZ,

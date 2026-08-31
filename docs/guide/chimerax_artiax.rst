@@ -1,6 +1,6 @@
-=========================
-3D visualization (ArtiaX)
-=========================
+=====================
+ArtiaX visualization
+=====================
 
 Use this path when you want particles and a map placed back into a tomogram in `ChimeraX <https://www.cgl.ucsf.edu/chimerax/>`_ using the `ArtiaX <https://github.com/FrangakisLab/ArtiaX>`_ plugin.
 ``nextPYP`` writes the files ChimeraX/ArtiaX needs.

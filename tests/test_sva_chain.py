@@ -1,0 +1,418 @@
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+
+from pyp.refine.tomo_avg.sva_chain import (
+    apply_sva_mra_class_selection,
+    apply_sva_refine_class_selection,
+    force_sva_mode,
+    resolve_sva_class_selection,
+    resolve_sva_iteration,
+    resolve_volumes_source,
+    stage_sva_list_files,
+    stage_sva_parent_3davg,
+    sva_filter_map_name,
+)
+
+
+DATASET = "empiar_test"
+
+
+def test_filter_map_for_each_mode():
+    assert sva_filter_map_name(DATASET, "0", 1) == f"{DATASET}_global_average.mrc"
+    assert sva_filter_map_name(DATASET, "1", 1) == f"{DATASET}_global_average.mrc"
+    assert sva_filter_map_name(DATASET, "1", 2) == f"{DATASET}_iteration_001_refined_selected_average_0.mrc"
+    assert sva_filter_map_name(DATASET, "2", 3, 10) == f"{DATASET}_iteration_003_level_10_average_000.mrc"
+    assert sva_filter_map_name(DATASET, "3", 3, 10) == f"{DATASET}_iteration_003_refined_level_10_average_000.mrc"
+
+
+def test_force_mode_from_new_block():
+    params = {"micromon_block": "tomo-sva-classify", "sva_mode": "0"}
+    assert force_sva_mode(params) == "1"
+    assert params["sva_mode"] == "1"
+
+
+def test_force_mode_from_command_overrides_block():
+    params = {"micromon_block": "tomo_sva_center", "sva_mode": "0"}
+    assert force_sva_mode(params, command="svr") == "2"
+    assert params["sva_mode"] == "2"
+
+
+def test_legacy_block_keeps_user_mode():
+    params = {"micromon_block": "tomo-sva", "sva_mode": "3"}
+    assert force_sva_mode(params) == "3"
+    assert params["sva_mode"] == "3"
+
+
+def test_mode0_iteration_is_always_one():
+    params = {"micromon_block": "tomo_sva_center", "sva_mode": "0", "sva_refine_iter": 4}
+    assert resolve_sva_iteration(params) == 1
+    assert params["sva_refine_iter"] == 1
+
+
+def test_mode1_after_mode0_is_iter_1(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    (parent / ".pyp_config.toml").write_text('sva_mode = "0"\nsva_refine_iter = 1\n')
+    params = {
+        "micromon_block": "tomo_sva_classify",
+        "sva_mode": "1",
+        "data_parent": str(parent),
+        "data_set": DATASET,
+    }
+    monkeypatch.setattr(
+        "pyp.system.project_params.primary_data_parent",
+        lambda value: Path(value) if value else None,
+    )
+    monkeypatch.setattr(
+        "pyp.system.project_params.load_parameters",
+        lambda path: {"sva_mode": "0", "sva_refine_iter": 1, "micromon_block": "tomo-sva-center"},
+    )
+    assert resolve_sva_iteration(params) == 1
+
+
+def test_mode1_after_mode3_increments(monkeypatch):
+    params = {
+        "micromon_block": "tomo_sva_classify",
+        "sva_mode": "1",
+        "data_parent": "/tmp/parent",
+        "data_set": DATASET,
+    }
+    monkeypatch.setattr(
+        "pyp.system.project_params.primary_data_parent",
+        lambda value: Path(value) if value else None,
+    )
+    monkeypatch.setattr(
+        "pyp.system.project_params.load_parameters",
+        lambda path: {"sva_mode": "3", "sva_refine_iter": 8, "micromon_block": "tomo-sva-mra"},
+    )
+    monkeypatch.setattr("os.path.isdir", lambda path: True)
+    assert resolve_sva_iteration(params) == 9
+    assert params["sva_refine_iter"] == 9
+
+
+def test_mode2_and_mode3_copy_parent_iter(monkeypatch):
+    monkeypatch.setattr(
+        "pyp.system.project_params.primary_data_parent",
+        lambda value: Path(value) if value else None,
+    )
+    monkeypatch.setattr(
+        "pyp.system.project_params.load_parameters",
+        lambda path: {"sva_mode": "1", "sva_refine_iter": 3, "micromon_block": "tomo-sva-classify"},
+    )
+    monkeypatch.setattr("os.path.isdir", lambda path: True)
+    refine = {
+        "micromon_block": "tomo_sva_align",
+        "sva_mode": "2",
+        "data_parent": "/tmp/parent",
+    }
+    assert resolve_sva_iteration(refine) == 3
+    mra = {
+        "micromon_block": "tomo_sva_mra",
+        "sva_mode": "3",
+        "data_parent": "/tmp/parent",
+    }
+    assert resolve_sva_iteration(mra) == 3
+
+
+def test_legacy_iteration_not_overridden():
+    params = {"micromon_block": "tomo-sva", "sva_mode": "2", "sva_refine_iter": 5}
+    assert resolve_sva_iteration(params) == 5
+    assert params["sva_refine_iter"] == 5
+
+
+def test_stage_symlinks_maps_and_copies_averages(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    parent_avg = parent / "3DAVG"
+    parent_avg.mkdir(parents=True)
+    child = tmp_path / "child"
+    child.mkdir()
+
+    vol = parent_avg / f"{DATASET}_volumes_pre_centered_clean.txt"
+    vol.write_text("number\tfile\n")
+    averages = parent_avg / f"{DATASET}_iteration_002_averages.txt"
+    averages.write_text("number\tkeep\tfile\n")
+    mrc = parent_avg / f"{DATASET}_iteration_002_level_4_average_000.mrc"
+    mrc.write_bytes(b"mrc")
+    (parent_avg / "protocol").mkdir()
+    (parent_avg / "protocol" / "skip.xml").write_text("<xml/>")
+
+    monkeypatch.setattr(
+        "pyp.system.project_params.primary_data_parent",
+        lambda value: parent,
+    )
+    monkeypatch.setattr(
+        "pyp.system.project_params.load_parameters",
+        lambda path: {"sva_mode": "1", "sva_refine_iter": 2, "micromon_block": "tomo-sva-classify"},
+    )
+
+    params = {
+        "micromon_block": "tomo_sva_align",
+        "sva_mode": "2",
+        "sva_refine_iter": 2,
+        "sva_class_num": 4,
+        "data_parent": str(parent),
+        "data_set": DATASET,
+    }
+    stage_sva_parent_3davg(params, dest_root=child)
+
+    child_avg = child / "3DAVG"
+    dest_mrc = child_avg / mrc.name
+    dest_avg = child_avg / averages.name
+    dest_vol = child_avg / vol.name
+    assert dest_mrc.is_symlink()
+    assert dest_vol.is_symlink()
+    assert dest_avg.is_file() and not dest_avg.is_symlink()
+    assert dest_avg.read_text() == averages.read_text()
+    assert not (child_avg / "protocol").exists()
+    dest_avg.write_text("rewritten\n")
+    assert averages.read_text() != "rewritten\n"
+
+
+def test_resolve_volumes_falls_back_to_numbered_clean(tmp_path):
+    avg = tmp_path / "3DAVG"
+    avg.mkdir()
+    numbered = avg / f"{DATASET}_volumes_pre_centered_clean_1.txt"
+    numbered.write_text("number\tfile\n")
+    found = resolve_volumes_source(avg, DATASET, 1, 1)
+    assert found == numbered
+
+
+def _averages_row(class_idx, flag, filename):
+    cols = ["0"] * 31 + [str(flag), filename]
+    cols[0] = str(class_idx)
+    return "\t".join(cols) + "\n"
+
+
+def test_resolve_class_selection_prefers_parameter():
+    params = {"sva_class_selection": "5,1,3"}
+    assert resolve_sva_class_selection(params) == [5, 1, 3]
+
+
+def test_resolve_class_selection_reads_parent_file(tmp_path, monkeypatch):
+    parent = tmp_path / "classify"
+    parent.mkdir()
+    (parent / "selected_classes.txt").write_text("2\n7\n4\n")
+    monkeypatch.setattr(
+        "pyp.system.project_params.primary_data_parent",
+        lambda value: parent,
+    )
+    params = {"data_parent": str(parent), "sva_class_selection": ""}
+    assert resolve_sva_class_selection(params) == [2, 7, 4]
+
+
+def test_refine_remumbers_to_selected_class_count(tmp_path, monkeypatch):
+    avg = tmp_path / "3DAVG"
+    avg.mkdir()
+    header = "number\t" + "\t".join(f"c{i}" for i in range(30)) + "\tcutOffset\tfilename\n"
+    rows = "".join(
+        _averages_row(
+            i,
+            0,
+            f"{DATASET}_iteration_002_level_10_average_{i:03d}.mrc",
+        )
+        for i in range(10)
+    )
+    (avg / f"{DATASET}_iteration_002_averages.txt").write_text(header + rows)
+    for i in range(10):
+        (avg / f"{DATASET}_iteration_002_level_10_average_{i:03d}.mrc").write_bytes(b"mrc")
+        (avg / f"{DATASET}_iteration_002_level_10_average_{i:03d}.webp").write_bytes(b"webp")
+
+    params = {
+        "micromon_block": "tomo_sva_align",
+        "sva_mode": "2",
+        "sva_class_num": 10,
+        "sva_class_selection": "",
+        "data_parent": str(tmp_path / "parent"),
+    }
+    (tmp_path / "parent").mkdir()
+    (tmp_path / "parent" / "selected_classes.txt").write_text("5\n1\n3\n")
+
+    monkeypatch.setattr(
+        "pyp.system.project_params.primary_data_parent",
+        lambda value: tmp_path / "parent",
+    )
+    selected = apply_sva_refine_class_selection(params, avg, DATASET, 2)
+
+    assert selected == [5, 1, 3]
+    assert params["sva_class_num"] == 3
+    assert params["sva_class_selection"] == "1,2,3"
+    for new_idx, old_idx in enumerate((4, 0, 2)):
+        dst = avg / f"{DATASET}_iteration_002_level_3_average_{new_idx:03d}.mrc"
+        src = avg / f"{DATASET}_iteration_002_level_10_average_{old_idx:03d}.mrc"
+        assert dst.exists()
+        assert dst.resolve() == src.resolve()
+    averages = (avg / f"{DATASET}_iteration_002_averages.txt").read_text()
+    assert averages.count("\n") == 4  # header + 3 rows
+    assert "_level_3_average_000.mrc" in averages
+    assert "_level_3_average_002.mrc" in averages
+    assert "\t-1\t" in averages
+    assert (tmp_path / "selected_classes.txt").read_text() == "1\n2\n3\n"
+
+
+def test_legacy_refine_keeps_original_class_count(tmp_path):
+    avg = tmp_path / "3DAVG"
+    avg.mkdir()
+    header = "number\t" + "\t".join(f"c{i}" for i in range(30)) + "\tcutOffset\tfilename\n"
+    rows = "".join(
+        _averages_row(
+            i,
+            0,
+            f"{DATASET}_iteration_002_level_10_average_{i:03d}.mrc",
+        )
+        for i in range(10)
+    )
+    (avg / f"{DATASET}_iteration_002_averages.txt").write_text(header + rows)
+    params = {
+        "micromon_block": "tomo-sva",
+        "sva_mode": "2",
+        "sva_class_num": 10,
+        "sva_class_selection": "5,1,3",
+    }
+    apply_sva_refine_class_selection(params, avg, DATASET, 2)
+    assert params["sva_class_num"] == 10
+    flags = [
+        line.split("\t")[-2]
+        for line in (avg / f"{DATASET}_iteration_002_averages.txt").read_text().splitlines()
+        if line and not line.startswith("number")
+    ]
+    assert flags[4] == "-1"
+    assert flags[0] == "1"
+    assert flags[2] == "1"
+    assert flags[1] == "0"
+
+
+def test_stage_aliases_parent_dataset_to_child(tmp_path, monkeypatch):
+    parent = tmp_path / "tomo-sva-center-parentJob"
+    parent_avg = parent / "3DAVG"
+    parent_avg.mkdir(parents=True)
+    child = tmp_path / "tomo-sva-classify-childJob"
+    child.mkdir()
+
+    parent_dataset = parent.name
+    child_dataset = child.name
+    vol = parent_avg / f"{parent_dataset}_volumes_pre_centered_clean.txt"
+    vol.write_text("number\tfile\n")
+    (parent_avg / f"{parent_dataset}_global_average.mrc").write_bytes(b"mrc")
+
+    monkeypatch.setattr(
+        "pyp.system.project_params.primary_data_parent",
+        lambda value: parent,
+    )
+    monkeypatch.setattr(
+        "pyp.system.project_params.load_parameters",
+        lambda path: {
+            "sva_mode": "0",
+            "sva_refine_iter": 1,
+            "micromon_block": "tomo-sva-center",
+            "data_set": parent_dataset,
+        },
+    )
+
+    params = {
+        "micromon_block": "tomo_sva_classify",
+        "sva_mode": "1",
+        "sva_refine_iter": 1,
+        "data_parent": str(parent),
+        "data_set": child_dataset,
+    }
+    stage_sva_parent_3davg(params, dest_root=child)
+
+    child_avg = child / "3DAVG"
+    child_vol = child_avg / f"{child_dataset}_volumes_pre_centered_clean.txt"
+    assert child_vol.exists()
+    assert child_vol.read_text() == "number\tfile\n"
+    assert (child_avg / f"{child_dataset}_global_average.mrc").exists()
+
+
+def test_stage_list_files_from_parent(tmp_path, monkeypatch):
+    parent = tmp_path / "tomo-sva-refine-parent"
+    parent.mkdir()
+    (parent / "tomo-sva-refine-parent.films").write_text("TS-001\nTS-002\n")
+    (parent / "tomo-sva-refine-parent.micrographs").write_text("TS-001\nTS-002\n")
+    child = tmp_path / "tomo-sva-mra-child"
+    child.mkdir()
+
+    monkeypatch.setattr(
+        "pyp.system.project_params.iter_data_ancestor_roots",
+        lambda parameter, start=None: [start or str(child), str(parent)],
+    )
+    monkeypatch.setattr(
+        "pyp.system.project_params.load_parameters",
+        lambda path: {"data_set": "tomo-sva-refine-parent"} if "refine" in str(path) else {},
+    )
+
+    params = {
+        "data_parent": str(parent),
+        "data_set": "tomo-sva-mra-child",
+    }
+    staged = stage_sva_list_files(params, dest_root=child)
+    assert "tomo-sva-mra-child.films" in staged
+    films = child / "tomo-sva-mra-child.films"
+    assert films.is_symlink() or films.is_file()
+    assert films.read_text() == "TS-001\nTS-002\n"
+
+
+def _particle_row(index, class_0, filename):
+    cols = ["0"] * 31 + [str(class_0), filename]
+    cols[0] = str(index)
+    return "\t".join(cols) + "\n"
+
+
+def test_mra_remumbers_refined_subset(tmp_path, monkeypatch):
+    avg = tmp_path / "3DAVG"
+    avg.mkdir()
+    header = "number\t" + "\t".join(f"c{i}" for i in range(30)) + "\tcutOffset\tfilename\n"
+    rows = "".join(
+        _averages_row(
+            i,
+            -1 if i == 0 else 1,
+            f"{DATASET}_iteration_001_refined_level_10_average_{i:03d}.mrc",
+        )
+        for i in range(6)
+    )
+    (avg / f"{DATASET}_iteration_001_refined_averages.txt").write_text(header + rows)
+    particles = header + "".join(
+        _particle_row(i + 1, i % 6, f"part_{i:04d}.rec") for i in range(12)
+    )
+    (avg / f"{DATASET}_iteration_001_refined_classes.txt").write_text(particles)
+    (avg / f"{DATASET}_iteration_001_refined_volumes.txt").write_text(particles)
+    for i in range(6):
+        (avg / f"{DATASET}_iteration_001_refined_level_10_average_{i:03d}.mrc").write_bytes(b"mrc")
+        (avg / f"{DATASET}_iteration_001_refined_level_10_average_{i:03d}.webp").write_bytes(b"webp")
+
+    params = {
+        "micromon_block": "tomo_sva_mra",
+        "sva_mode": "3",
+        "sva_class_num": 10,
+        "sva_class_selection": "1,2,3,5",
+        "data_parent": str(tmp_path / "parent"),
+    }
+    monkeypatch.setattr(
+        "pyp.system.project_params.primary_data_parent",
+        lambda value: tmp_path / "parent",
+    )
+    selected = apply_sva_mra_class_selection(params, avg, DATASET, 1)
+
+    assert selected == [1, 2, 3, 5]
+    assert params["sva_class_num"] == 4
+    assert params["sva_class_selection"] == "1,2,3,4"
+    for new_idx, old_idx in enumerate((0, 1, 2, 4)):
+        dst = avg / f"{DATASET}_iteration_001_refined_level_4_average_{new_idx:03d}.mrc"
+        src = avg / f"{DATASET}_iteration_001_refined_level_10_average_{old_idx:03d}.mrc"
+        assert dst.exists()
+        assert dst.resolve() == src.resolve()
+    averages = (avg / f"{DATASET}_iteration_001_refined_averages.txt").read_text()
+    assert averages.count("\n") == 5
+    assert "_refined_level_4_average_000.mrc" in averages
+    assert "_refined_level_4_average_003.mrc" in averages
+    classes = (avg / f"{DATASET}_iteration_001_refined_classes.txt").read_text()
+    cut = [
+        line.split("\t")[-2]
+        for line in classes.splitlines()
+        if line and not line.startswith("number")
+    ]
+    assert cut == ["0", "1", "2", "3", "0", "1", "2", "3"]
+    assert (tmp_path / "selected_classes.txt").read_text() == "1\n2\n3\n4\n"

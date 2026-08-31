@@ -6,7 +6,7 @@
 plus interactive manual picking and import/export of coordinates.
 
 Start from ``Tomograms`` produced by :bdg-secondary:`Pre-processing` (or :bdg-secondary:`Pre-processing (warp)`).
-See the :doc:`classification tutorial<../tutorials/tomo_empiar_10304>` for a worked example.
+See the :doc:`classification tutorial</tutorials/tomo_empiar_10304>` for a worked example.
 
 
 Main particle picking block
@@ -143,7 +143,7 @@ Particle picking from virions
 
 #. Click :fa:`play` **Run**
 
-For open membranes and filaments, use :bdg-secondary:`Segmentation (membrain/tardis)` followed by :bdg-secondary:`Particle picking (surfaces, filaments)` (see :doc:`segmentation`).
+For open membranes and filaments, use :bdg-secondary:`Segmentation (membrain/tardis)` followed by :bdg-secondary:`Particle picking (surfaces, filaments)` (see :doc:`/guide/segmentation`).
 
 
 Neural-network picking blocks
@@ -157,7 +157,7 @@ Model training
 
 #. Click ``Particles`` (from :bdg-secondary:`Particle picking` or surface picking) or ``MiLoPYP particles`` from :bdg-secondary:`MiLoPYP (eval)`, then choose :bdg-primary:`Particle picking (train)`
 
-#. Set training parameters (see :doc:`milopyp` when starting from MiLoPYP)
+#. Set training parameters (see :doc:`/guide/milopyp` when starting from MiLoPYP)
 
 #. Click :fa:`play` **Run**
 

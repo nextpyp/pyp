@@ -108,7 +108,7 @@ If a 3D reference is available, the ``csp`` command can be used to align the par
 .. tip::
 
     - To only search for in-plane rotations (i.e., rotation angle Psi), set the tolerance of the other two rotations ``csp_ToleranceParticlesPhi`` and ``csp_ToleranceParticlesTheta`` to zero.
-    - ``csp`` can also use initial alignments from other software packages such as Relion or EMAN. For example, see :doc:`Tomo import/export <tomo_import_export>` to import alignments from Relion.
+    - ``csp`` can also use initial alignments from other software packages such as Relion or EMAN. For example, see :doc:`Tomo import/export </cli/tomo_import_export>` to import alignments from Relion.
 
 Step 6: Fully constrained refinement
 ====================================

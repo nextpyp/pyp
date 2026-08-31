@@ -28,8 +28,11 @@ project = "nextPYP"
 copyright = "2026, Bartesaghi Lab"
 # author = "Alberto Bartesaghi"
 
-# The full version, including alpha/beta/rc tags
-release = "0.1"
+# The version is the single source of truth shared with micromon, so read it
+# rather than duplicating it here.
+VERSION_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir, "nextpyp.toml"))
+version = toml.load(VERSION_PATH)["version"]
+release = version
 
 html_favicon = '_static/favicon.png'
 
@@ -47,8 +50,45 @@ extensions = [
     "sphinx_copybutton",
     "sphinx_immaterial",
     "myst_parser",
-    "sphinx_new_tab_link"
+    "sphinx_new_tab_link",
+    "sphinx_reredirects",
 ]
+
+# The 2026 restructure moved a number of pages. Keep the old URLs working, since they are
+# linked from publications, bookmarks and the previously published versioned builds.
+# Targets are resolved relative to the location of the generated redirect file.
+redirects = {
+    # the old "Home" tab duplicated the site root
+    "home": "index.html",
+    "introduction": "index.html",
+    # install/ became start/, with troubleshooting moving to help/
+    "install/install-web": "../start/install-web.html",
+    "install/attach-slurm": "../start/attach-slurm.html",
+    "install/enable-remote-access": "../start/enable-remote-access.html",
+    "install/enable-login": "../start/enable-login.html",
+    "install/troubleshooting": "../help/troubleshooting.html",
+    # support pages gathered under help/
+    "known-issues": "help/known-issues.html",
+    # project pages gathered under about/
+    "about": "about/index.html",
+    "changelog": "about/changelog.html",
+    "license": "about/license.html",
+    "references": "about/index.html#references",
+    "about/references": "../about/index.html#references",
+    "dump/contributing": "../about/contributing.html",
+    # workshop/ became workshops/
+    "workshop/uw": "../workshops/uw.html",
+    "workshop/dhvi_day1": "../workshops/dhvi_day1.html",
+    "workshop/dhvi_day2": "../workshops/dhvi_day2.html",
+    "workshop/dhvi_day3": "../workshops/dhvi_day3.html",
+    "workshop/dhvi_day4": "../workshops/dhvi_day4.html",
+    "workshop/nysbc_day1": "../workshops/nysbc_day1.html",
+    "workshop/nysbc_day2": "../workshops/nysbc_day2.html",
+    "workshop/pre_processing": "../workshops/pre_processing.html",
+    # surface-constrained MiLoPYP reads as picking guidance rather than a dataset
+    # walk-through, so it moved from tutorials/ into the guide's picking section
+    "tutorials/surface_milo": "../guide/surface_milo.html",
+}
 
 # MyST parser config options
 myst_enable_extensions = [
@@ -77,7 +117,16 @@ add_module_names = False
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
 # This pattern also affects html_static_path and html_extra_path.
-exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
+exclude_patterns = [
+    "_build",
+    "Thumbs.db",
+    ".DS_Store",
+    # reference/conventions.rst describes RELION's coordinate and Euler angle
+    # conventions rather than nextPYP's, so it is kept out of the build until it is
+    # rewritten. Excluding it, rather than deleting it, preserves the source text;
+    # the page has never been published, so no URL or redirect depends on it.
+    "reference/conventions.rst",
+]
 
 
 # -- Options for HTML output -------------------------------------------------
@@ -103,31 +152,45 @@ html_theme = "sphinx_immaterial"
 
 html_theme_options = { 
                       "globaltoc_collapse": True,
+                      # Disable the theme's Google Fonts integration: it downloads web
+                      # fonts at build time into a user cache, which would make the
+                      # docs build depend on network access to fonts.googleapis.com.
+                      # The font stacks are set instead in _static/brand.css.
+                      "font": False,
+                      # The exact brand colors are set per color scheme in
+                      # _static/brand.css; these named palettes only pick the
+                      # light/dark base and wire up the toggle.
                       "palette": [
                             {
                                 "media": "(prefers-color-scheme: light)",
                                 "scheme": "default",
-                                "primary": "indigo",
+                                "primary": "blue",
                                 "accent": "blue",
                                 "toggle": {
-                                    "icon": "material/lightbulb-outline",
+                                    "icon": "octicons/sun-24",
                                     "name": "Switch to dark mode",
                                 },
                             },
                             {
                                 "media": "(prefers-color-scheme: dark)",
                                 "scheme": "slate",
-                                "primary": "pink",
-                                "accent": "lime",
+                                "primary": "blue",
+                                "accent": "blue",
                                 "toggle": {
-                                    "icon": "material/lightbulb",
+                                    "icon": "octicons/moon-24",
                                     "name": "Switch to light mode",
                                 },
                             },
                         ],
+                      # NOTE: "navigation.expand" is deliberately absent. It contradicts
+                      # "globaltoc_collapse" above and forces every section of every tab
+                      # open at once, which made the sidebar extremely tall.
+                      # Section landing pages need no feature flag: unlike
+                      # mkdocs-material's "navigation.indexes", sphinx-immaterial treats
+                      # non-leaf documents as the normal case.
                       "features": [
-                            "navigation.expand",
                             #"navigation.path",
+                            "announce.dismiss",
                             "navigation.tabs",
                             "navigation.tabs.sticky",
                             "navigation.sections",
@@ -137,12 +200,12 @@ html_theme_options = {
                             # "navigation.tracking",
                             "search.highlight",
                             "search.share",
+                            "search.suggest",
                             #"toc.integrate",
                             "toc.follow",
                             "toc.sticky",
                             "content.tabs.link",
                             "content.code.annotate",
-                            "announce.dismiss",
                         ],
                       "repo_url": "https://github.com/nextpyp/pyp", 
                       "site_url": "https://nextpyp.app", 
@@ -179,8 +242,16 @@ html_theme_options = {
                         ],
                       }
 
+# The Material header is always filled with the primary color, which is dark in both
+# color schemes, so the white logo variant is the correct one for light and dark alike.
 html_logo = "_static/nextPYP_logo_white.svg"
-html_title = ""
+
+# Used as the suffix of every browser tab title and in search results.
+html_title = "nextPYP"
+
+# Keep the footer quiet: Sphinx/theme attribution is redundant next to the custom
+# version / cite / lab line in _templates/layout.html.
+html_show_sphinx = False
 
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,
@@ -189,15 +260,16 @@ html_static_path = ["_static"]
 
 html_css_files = [
     "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css",
-    "customizations.css",
-    "versions.css"
+    "brand.css",
+    "landing.css",
 ]
 
 # define custom admonition
 sphinx_immaterial_custom_admonitions = [
     {
         "name": "nextpyp",
-        "color": (0, 123, 255),
+        # the blue used in the nextPYP logo, matching --nextpyp-blue in brand.css
+        "color": (5, 124, 255),
         "icon": "fontawesome/regular/note-sticky",
     },
 ]
@@ -230,22 +302,3 @@ def linkcode_resolve(domain, info):
         filename = info["module"].replace(".", "/") + ".py"
 
     return "https://gitlab.cs.duke.edu/bartesaghilab/pyp/-/blob/master/%s" % filename
-
-
-def setup(app):
-    # Sphinx API docs: https://www.sphinx-doc.org/en/master/extdev/index.html#dev-extensions
-
-    app.add_css_file('my_theme.css')
-
-    # read the current version from the config file
-    version_path = os.path.abspath(os.path.join(app.srcdir, '../nextpyp.toml'))
-    print(f"Reading nextPYP version number from config {version_path} ...")
-    version = toml.load(version_path)['version']
-    print(f"nextPYP version: {version}")
-
-    # bake the version into the docs build
-    app.add_js_file(None, body=f"window.nextpypVersion = '{version}';")
-
-    # add the other version js files after the version js file, to get the right load order
-    app.add_js_file("version-info.js")
-    app.add_js_file("versions.js")

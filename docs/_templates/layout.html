@@ -1,0 +1,79 @@
+{#-
+  Adds an announcement banner above the header, and a quieter footer credit line
+  with version, citation, and lab links.
+
+  The `announce` and `footer` blocks are declared in the theme's base.html; the
+  "!" prefix extends the theme's own layout.html rather than this file.
+  Dismiss is enabled via announce.dismiss. Do not fade the bar in CSS: that
+  animation restarts on every page and reads as a flash.
+
+  The footer is overridden wholesale because the theme footer is pulled in with
+  `{% include %}`, so a child `extracopyright` block is never reached.
+-#}
+{% extends "!layout.html" %}
+
+{% block announce %}
+  <span class="nextpyp-announce">
+    nextPYP {{ version }} is available &mdash;
+    <a href="{{ pathto('about/changelog') }}">see what&rsquo;s new</a>
+    or
+    <a href="{{ pathto('start/index') }}">install it</a>.
+  </span>
+{% endblock %}
+
+{% block footer %}
+<footer class="md-footer">
+  {% if page.previous_page or page.next_page %}
+    {% if page.meta and page.meta.hide %}
+      {% set hidden = "hidden" if "footer" in page.meta.hide %}
+    {% endif %}
+    <nav class="md-footer__inner md-grid" aria-label="Footer" {{ hidden }}>
+      {% if page.previous_page %}
+        <a href="{{ page.previous_page.url | url }}" class="md-footer__link md-footer__link--prev" aria-label="Previous: {{ page.previous_page.title | e }}" rel="prev">
+          <div class="md-footer__button md-icon">
+            {% include ".icons/material/arrow-left.svg" %}
+          </div>
+          <div class="md-footer__title">
+            <div class="md-ellipsis">
+              <span class="md-footer__direction">Previous</span>
+              {{ page.previous_page.title }}
+            </div>
+          </div>
+        </a>
+      {% endif %}
+      {% if page.next_page %}
+        <a href="{{ page.next_page.url | url }}" class="md-footer__link md-footer__link--next" aria-label="Next: {{ page.next_page.title | e }}" rel="next">
+          <div class="md-footer__title">
+            <div class="md-ellipsis">
+              <span class="md-footer__direction">Next</span>
+              {{ page.next_page.title }}
+            </div>
+          </div>
+          <div class="md-footer__button md-icon">
+            {% include ".icons/material/arrow-right.svg" %}
+          </div>
+        </a>
+      {% endif %}
+    </nav>
+  {% endif %}
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+        <div class="md-footer-copyright__highlight">
+          &#169; Copyright {{ copyright }}.
+        </div>
+        <div class="nextpyp-footer-links">
+          nextPYP {{ version }}
+          &middot;
+          <a href="{{ pathto('about/index') }}#references">Cite</a>
+          &middot;
+          <a href="http://cryoem.cs.duke.edu" rel="noopener">Bartesaghi Lab</a>
+        </div>
+      </div>
+      {% if config.extra.social %}
+        {% include "partials/social.html" %}
+      {% endif %}
+    </div>
+  </div>
+</footer>
+{% endblock %}

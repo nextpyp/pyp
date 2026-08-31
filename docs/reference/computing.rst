@@ -243,7 +243,7 @@ Troubleshooting GPU issues
   ``nextPYP`` can automatically detect available GPUs in your computer if they are NVidia Cuda-capable GPUs.
   Currently, no other GPU types (including AMD or Intel GPUs) are supported.
 
-  To see how many GPUs were detected by ``nextPYP``, head to the :doc:`administration page<../reference/admin>`
+  To see how many GPUs were detected by ``nextPYP``, head to the :doc:`administration page</reference/admin>`
   in your web browser and navigate to the "Standalone Jobs" tab. At the top of that tab is a "Resources" section
   that shows the total number of GPUs detected, as well as how many are currently being used, or available for use.
 

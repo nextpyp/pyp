@@ -1,6 +1,6 @@
-##################################
-Tomography tutorial (EMPIAR-10164)
-##################################
+#####################################
+Sub-tomogram averaging (HIV-1 Gag)
+#####################################
 
 This tutorial shows how to convert raw tilt-series from `EMPIAR-10164 <https://www.ebi.ac.uk/empiar/EMPIAR-10164/>`_ into a ~3A resolution structure of immature HIV-1 Gag protein.
 
@@ -141,7 +141,7 @@ Step 3: Pre-processing
 
         - Set ``Split, Threads`` to 11. This tells ``nextPYP`` to use 11 threads to process each tilt-series
 
-        - Set other runtime parameters as needed (see :doc:`Computing resources<../reference/computing>`)
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**. Follow the status of the run on the **Jobs** tab. On that tab, open cluster logs with the :fa:`file-alt` control next to a job (tabs such as **Launch**, **Split**, and **Merge**); logs dock at the bottom — maximize with :fa:`chevron-up` and restore with :fa:`chevron-down`
 

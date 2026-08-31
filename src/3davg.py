@@ -12,7 +12,7 @@ from pyp.refine.tomo_avg.sub_tomo_avg import (
     parse_arguments,
     sva_iterate
 )
-from pyp.system.set_up import prepare_3davg_dir, prepare_3davg_xmls
+from pyp.system.set_up import prepare_3davg_dir
 from pyp.system import project_params
 from pyp.system.logging import logger
 
@@ -31,17 +31,11 @@ if __name__ == "__main__":
     # load 3DAVG parameters
     sva_parameters = parse_arguments()
 
-    # prepare xmls in protocol folder if they do not exist
-    prepare_3davg_xmls(sva_parameters["dataset"])
-
     # go onother level up to project directory
     mparameters = project_params.load_pyp_parameters("..")
 
-    dataset = sva_parameters["dataset"]
-
     iter = int(sva_parameters["iter"])
-    if iter > 0 and iter <= 7:
-        sva_iterate(mparameters, sva_parameters, iter)
-    else:
-        logger.error(f"Currently only support iter 1 - 7.")
+    if iter < 1:
+        logger.error("Iteration must be a positive integer.")
         sys.exit(1)
+    sva_iterate(mparameters, sva_parameters, iter)

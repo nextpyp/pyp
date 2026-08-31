@@ -8,7 +8,7 @@ Older projects may still use :bdg-secondary:`Pre-processing (legacy)`, which emb
 
 Particle positions are stored as named **lists**. You can keep several lists per picking block.
 
-For an end-to-end example, see the :doc:`single-particle tutorial<../tutorials/spa_empiar_10025>`.
+For an end-to-end example, see the :doc:`single-particle tutorial</tutorials/spa_empiar_10025>`.
 
 
 Import coordinates

@@ -1,0 +1,6 @@
+#!/bin/bash
+# Wrapper to run pyp in SVA multi-reference alignment mode
+
+pyp=`dirname "$0"`/pyp
+
+svm=svm $pyp "$@"
