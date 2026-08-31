@@ -480,7 +480,7 @@ def tomotrain(args):
                 except Exception as error:
                     logger.warning(f"Debug montage generation failed at epoch {epoch_number}: {error}")
 
-    command = f"{NN_INIT_COMMANDS_3D} python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/main.py semi --down_ratio {args['detect_nn3d_down_ratio']} {compress} {gpu} --num_epochs {args['detect_nn3d_num_epochs']} --bbox {args['detect_nn3d_bbox']} --translation_ratio {args['detect_nn3d_translation_ratio']} --contrastive --exp_id test_reprod --dataset semi --arch unet_4 {debug} --val_interval {args['detect_nn3d_val_interval']} --val_debug_interval {args['detect_nn3d_val_debug_interval']} --save_all --thresh {args['detect_nn3d_thresh']} --cr_weight {args['detect_nn3d_cr_weight']} --temp {args['detect_nn3d_temp']} --tau {args['detect_nn3d_tau']} --K {args['detect_nn3d_max_objects']} --lr {args['detect_nn3d_lr']} --patch_size {args['detect_nn3d_patch_size']} --patch_height {args['detect_nn3d_patch_height']} --loss_size_downscale {args['detect_nn3d_loss_size_downscale']} --loss_height_downscale {args['detect_nn3d_loss_height_downscale']} {masking}{compilation}--train_img_txt '{train_images}' --train_coord_txt '{train_coords}' --val_img_txt '{validation_images}' --val_coord_txt '{validation_coords}' --test_img_txt '{validation_images}' --test_coord_txt '{validation_coords}' 2>&1 | tee {os.path.join(os.getcwd(), 'log', time_stamp + '_cet_pick_train.log')}"
+    command = f"{NN_INIT_COMMANDS_3D} python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/main.py semi --down_ratio {args['detect_nn3d_down_ratio']} {compress} {gpu} --num_epochs {args['detect_nn3d_num_epochs']} --bbox {args['detect_nn3d_bbox']} --translation_ratio {args['detect_nn3d_translation_ratio']} --contrastive --exp_id test_reprod --dataset semi --arch unet_4 {debug} --val_intervals {args['detect_nn3d_val_interval']} --val_debug_intervals {args['detect_nn3d_val_debug_interval']} --save_all --cr_weight {args['detect_nn3d_cr_weight']} --temp {args['detect_nn3d_temp']} --tau {args['detect_nn3d_tau']} --K {args['detect_nn3d_max_objects']} --lr {args['detect_nn3d_lr']} --patch_size {args['detect_nn3d_patch_size']} --patch_height {args['detect_nn3d_patch_height']} --loss_size_downscale {args['detect_nn3d_loss_size_downscale']} --loss_height_downscale {args['detect_nn3d_loss_height_downscale']} {masking}{compilation}--train_img_txt '{train_images}' --train_coord_txt '{train_coords}' --val_img_txt '{validation_images}' --val_coord_txt '{validation_coords}' --test_img_txt '{validation_images}' --test_coord_txt '{validation_coords}' 2>&1 | tee {os.path.join(os.getcwd(), 'log', time_stamp + '_cet_pick_train.log')}"
     local_run.stream_shell_command(command, observer=obs)
 
     # display log if available
@@ -684,6 +684,9 @@ def milotrain(args):
     args : args
         pyp parameters
     """
+    if args.get('detect_milo_bidirectional_extract'):
+        raise ValueError("Bidirectional extraction is not supported by CET-Pick")
+
     train_folder = os.path.join( os.getcwd(), "train" )
     train_image_list = os.path.join( train_folder, "current_list.txt" )
     """
@@ -767,7 +770,6 @@ def milotrain(args):
         if not os.path.exists(project_params.resolve_path(args.get('detect_milo_segmentation_dir'))):
             raise Exception("Please provide a valid segmentation directory")
 
-        bidirectional_extract = "--bidirectional_extract " if args['detect_milo_bidirectional_extract'] else ""
         offset = f"--offset {args['detect_milo_offset']} " if args['detect_milo_use_dog'] != 1 else ""
         min_distance = f"--dog_min_distance {args['detect_milo_dog_min_distance']} " if args['detect_milo_use_dog'] != 0 else ""
         max_distance = f"--dog_max_distance {args['detect_milo_dog_max_distance']} " if args['detect_milo_use_dog'] != 0 else ""
@@ -809,7 +811,6 @@ def milotrain(args):
                        f"{gpu} "
                        f"--segmentation_dir {args['detect_milo_segmentation_dir']} "
                        f"--use_dog {args['detect_milo_use_dog']} "
-                       f"{bidirectional_extract}"
                        f"{offset}"
                        f"{min_distance}"
                        f"{max_distance}"
@@ -846,7 +847,6 @@ def milotrain(args):
                        f"{gpu} "
                        f"--segmentation_dir {args['detect_milo_segmentation_dir']} "
                        f"--use_dog {args['detect_milo_use_dog']} "
-                       f"{bidirectional_extract}"
                        f"{offset}"
                        f"{min_distance}"
                        f"{max_distance}"
@@ -1142,6 +1142,9 @@ def generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates ):
 
 def miloeval(args):
 
+    if args.get('detect_milo_bidirectional_extract'):
+        raise ValueError("Bidirectional extraction is not supported by CET-Pick")
+
     project_dir = os.getcwd()
     train_folder = os.path.join( os.getcwd(), "train" ) 
     rec_folder = os.path.join( os.getcwd(), "mrc" ) 
@@ -1229,7 +1232,6 @@ def miloeval(args):
             if not os.path.exists(project_params.resolve_path(args.get('detect_milo_segmentation_dir'))):
                 raise Exception("Please provide a valid segmentation directory")
 
-            bidirectional_extract = "--bidirectional_extract " if args['detect_milo_bidirectional_extract'] else ""
             offset = f"--offset {args['detect_milo_offset']} " if args['detect_milo_use_dog'] != 1 else ""
             min_distance = f"--dog_min_distance {args['detect_milo_dog_min_distance']} " if args['detect_milo_use_dog'] != 0 else ""
             max_distance = f"--dog_max_distance {args['detect_milo_dog_max_distance']} " if args['detect_milo_use_dog'] != 0 else ""
@@ -1268,7 +1270,6 @@ def miloeval(args):
                            f"{gpu} "
                            f"--segmentation_dir {args['detect_milo_segmentation_dir']} "
                            f"--use_dog {args['detect_milo_use_dog']} "
-                           f"{bidirectional_extract}"
                            f"{offset}"
                            f"{min_distance}"
                            f"{max_distance}"
@@ -1302,7 +1303,6 @@ def miloeval(args):
                            f"{gpu} "
                            f"--segmentation_dir {args['detect_milo_segmentation_dir']} "
                            f"--use_dog {args['detect_milo_use_dog']} "
-                           f"{bidirectional_extract}"
                            f"{offset}"
                            f"{min_distance}"
                            f"{max_distance}"
