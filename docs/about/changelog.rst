@@ -12,6 +12,8 @@ v0.7.4
 
    - Split sub-tomogram averaging into four STA blocks (:bdg-secondary:`STA centering`, :bdg-secondary:`STA classification`, :bdg-secondary:`STA refinement`, :bdg-secondary:`STA alignment`). See :doc:`/guide/subtomogramaveraging`.
 
+   - New :bdg-secondary:`STA class selection` block for choosing classes after sub-tomogram averaging classification.
+
    - Add option to control saving of intermediate frame averages to optimize storage usage (off by default).
 
    - Support recursive raw-data import using ``**`` in Location paths (e.g. ``/data/project/**/*.eer``). Duplicate file names are assigned unique suffixes using the same logic as multi-source imports.

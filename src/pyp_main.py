@@ -6530,10 +6530,18 @@ if __name__ == "__main__":
                                 parameters["refine_model"] = os.path.join( os.getcwd(), "frealign", "maps", parameters["data_set"] + "_r01" + "_%02d.mrc" % ( parameters.get("refine_iter") - 1 ) )
                             assert os.path.exists(parameters["refine_model"]), f"Could not find reference file {parameters['refine_model']}!"
                             
-                            # resolve parameter file (*.txt from parent block)
-                            parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
-                            assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
-                            parameters["refine_parfile_tomo"] = parfile
+                            from pyp.refine.tomo_avg.class_select import (
+                                parent_is_sva_classify,
+                                run_tomo_class_select,
+                            )
+                            if parent_is_sva_classify(parameters):
+                                dest, _ = run_tomo_class_select(parameters)
+                                parameters["refine_parfile_tomo"] = str(Path(dest).resolve())
+                            else:
+                                # resolve parameter file (*.txt from parent block)
+                                parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
+                                assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
+                                parameters["refine_parfile_tomo"] = parfile
                         
                         # reference-based
                         elif parameters.get("micromon_block") == "tomo-reference-refinement":
@@ -6579,10 +6587,18 @@ if __name__ == "__main__":
                             assert parameters.get("csp_tomo_reference_model") and os.path.exists(project_params.resolve_path(parameters.get("csp_tomo_reference_model"))), f"Reference is missing!"
                             parameters["refine_model"] = parameters.get("csp_tomo_reference_model")
                             
-                            # resolve parameter file (*.txt from parent block)
-                            parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
-                            assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
-                            parameters["refine_parfile_tomo"] = parfile
+                            from pyp.refine.tomo_avg.class_select import (
+                                parent_is_sva_classify,
+                                run_tomo_class_select,
+                            )
+                            if parent_is_sva_classify(parameters):
+                                dest, _ = run_tomo_class_select(parameters)
+                                parameters["refine_parfile_tomo"] = str(Path(dest).resolve())
+                            else:
+                                # resolve parameter file (*.txt from parent block)
+                                parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
+                                assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
+                                parameters["refine_parfile_tomo"] = parfile
 
                         # reference-free
                         elif parameters.get("micromon_block") == "tomo-initial-reconstruct":
