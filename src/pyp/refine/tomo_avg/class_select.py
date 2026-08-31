@@ -1,4 +1,4 @@
-"""Filter 3DAVG particle lists to classes chosen in the Class Selection UI."""
+"""Filter 3DAVG particle lists to classes chosen on SVA classification."""
 
 from __future__ import annotations
 
@@ -13,12 +13,32 @@ from pyp.utils import symlink_relative
 
 
 TOMO_CLASS_SELECT_BLOCKS = ("tomo-class-selection", "tomo_class_select")
+SPLIT_CLASSIFY_BLOCKS = ("tomo-sva-classify", "tomo_sva_classify")
 
 _STANDARD_3DAVG_COLUMNS = 33
 
 
 def is_tomo_class_select(parameters) -> bool:
     return (parameters or {}).get("micromon_block") in TOMO_CLASS_SELECT_BLOCKS
+
+
+def parent_is_sva_classify(parameters) -> bool:
+    """True when Calculate reconstruction (or Class Selection) is downstream of SVA classification."""
+    parent = project_params.primary_data_parent((parameters or {}).get("data_parent"))
+    if not parent:
+        return False
+    parent_path = Path(parent)
+    if parent_path.name.startswith("tomo-sva-classify"):
+        return True
+    if not parent_path.is_dir():
+        return False
+    try:
+        parent_params = project_params.load_parameters(str(parent_path))
+    except Exception:
+        return False
+    if not parent_params:
+        return False
+    return parent_params.get("micromon_block") in SPLIT_CLASSIFY_BLOCKS
 
 
 def read_selected_class_nums(parameters=None):
@@ -343,7 +363,7 @@ def run_tomo_class_select(parameters):
     selected = read_selected_class_nums(parameters)
     if not selected:
         raise Exception(
-            "No classes selected. Include at least one class on the View tab, then run Class Selection."
+            "No classes selected. Include at least one class on the STA classification View tab."
         )
 
     parent = project_params.primary_data_parent(parameters.get("data_parent"))

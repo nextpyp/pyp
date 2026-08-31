@@ -1,0 +1,6 @@
+#!/bin/bash
+# Wrapper to run pyp in SVA refine (class-average alignment) mode
+
+pyp=`dirname "$0"`/pyp
+
+svr=svr $pyp "$@"

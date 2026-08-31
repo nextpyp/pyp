@@ -1,0 +1,822 @@
+"""Split-block SVA helpers: force mode, resolve iteration, stage parent 3DAVG."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from pathlib import Path
+
+from pyp.refine.tomo_avg.sva_protocol import (
+    build_sva_protocol,
+    volumes_filename,
+    write_sva_protocol,
+)
+from pyp.system import project_params
+from pyp.system.logging import logger
+from pyp.utils import symlink_relative
+
+SPLIT_REFINE_BLOCKS = ("tomo-sva-align", "tomo_sva_align")
+SPLIT_MRA_BLOCKS = ("tomo-sva-mra", "tomo_sva_mra")
+_AVERAGE_NAME = re.compile(r"_level_(\d+)_average_(\d{3})(\.[^.]+)?$")
+_REFINED_LEVEL = re.compile(r"_refined_level_(\d+)_average_000\.mrc$")
+
+
+NEW_BLOCK_MODES = {
+    "tomo-sva-center": "0",
+    "tomo_sva_center": "0",
+    "tomo-sva-classify": "1",
+    "tomo_sva_classify": "1",
+    "tomo-sva-refine": "2",
+    "tomo_sva_align": "2",
+    "tomo-sva-mra": "3",
+    "tomo_sva_mra": "3",
+}
+
+COMMAND_MODES = {
+    "svc": "1",
+    "svr": "2",
+    "svm": "3",
+}
+
+_ITERATION_NAME = re.compile(r"iteration_(\d{3})")
+_DATASET_SUFFIXES = (
+    "_volumes_pre_centered_clean.txt",
+    "_original_volumes.txt",
+    "_global_average.mrc",
+)
+_DATASET_ITERATION = re.compile(r"^(.+)_iteration_\d{3}_")
+
+
+def infer_dataset_from_avg(avg_dir: Path, fallback: str = "") -> str:
+    """Read the 3DAVG file prefix when data_set is missing from parent params."""
+    if avg_dir.is_dir():
+        for item in avg_dir.iterdir():
+            for suffix in _DATASET_SUFFIXES:
+                if item.name.endswith(suffix):
+                    return item.name[: -len(suffix)]
+            match = _DATASET_ITERATION.match(item.name)
+            if match:
+                return match.group(1)
+        numbered = next(iter(sorted(avg_dir.glob("*_volumes_pre_centered_clean_*.txt"))), None)
+        if numbered is not None:
+            return numbered.name.rsplit("_volumes_pre_centered_clean_", 1)[0]
+    return fallback
+
+
+def sva_filter_map_name(dataset, mode, iteration, class_num=None) -> str:
+    """MRC that Test_Metric_Filter should apply the current XML settings to."""
+    mode = str(mode)
+    try:
+        iteration = int(iteration)
+    except (TypeError, ValueError):
+        iteration = 1
+    if mode == "0":
+        return f"{dataset}_global_average.mrc"
+    if mode == "1":
+        if iteration == 1:
+            return f"{dataset}_global_average.mrc"
+        return f"{dataset}_iteration_{iteration - 1:03d}_refined_selected_average_0.mrc"
+    if mode == "2":
+        return f"{dataset}_iteration_{iteration:03d}_level_{class_num}_average_000.mrc"
+    if mode == "3":
+        return f"{dataset}_iteration_{iteration:03d}_refined_level_{class_num}_average_000.mrc"
+    return ""
+
+
+def is_split_refine_block(parameters) -> bool:
+    return (parameters or {}).get("micromon_block") in SPLIT_REFINE_BLOCKS
+
+
+def is_split_mra_block(parameters) -> bool:
+    return (parameters or {}).get("micromon_block") in SPLIT_MRA_BLOCKS
+
+
+def _unique_positive_classes(values) -> list[int]:
+    seen = set()
+    out = []
+    for value in values:
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            continue
+        if number < 1 or number in seen:
+            continue
+        seen.add(number)
+        out.append(number)
+    return out
+
+
+def _read_selected_classes_file(path: Path) -> list[int]:
+    if not path.is_file():
+        return []
+    nums = []
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        token = line.strip()
+        if token.isdigit():
+            nums.append(int(token))
+    return _unique_positive_classes(nums)
+
+
+def resolve_sva_class_selection(parameters, extra_paths=None) -> list[int]:
+    """1-based class numbers, reference first.
+
+    Prefer the explicit ``sva_class_selection`` list (legacy refine form). The
+    split classify → refine path stores the website selection in
+    ``selected_classes.txt`` on this job or its parent.
+    """
+    raw = (parameters or {}).get("sva_class_selection")
+    if raw:
+        selected = _unique_positive_classes(str(raw).split(","))
+        if selected:
+            return selected
+    candidates = [Path("selected_classes.txt")]
+    for path in extra_paths or []:
+        candidates.append(Path(path))
+    parent = project_params.primary_data_parent((parameters or {}).get("data_parent"))
+    if parent:
+        candidates.append(Path(parent) / "selected_classes.txt")
+    for path in candidates:
+        selected = _read_selected_classes_file(path)
+        if selected:
+            return selected
+    return []
+
+
+def _rewrite_averages_flags(path: Path, reference_0: int, keep_0: set[int]):
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    lines = text.splitlines(keepends=True)
+    if not lines:
+        return
+    rewritten = []
+    class_counter = 0
+    for line in lines:
+        raw = line.rstrip("\n")
+        ending = "\n" if line.endswith("\n") else ""
+        if not raw.strip() or raw.startswith("number"):
+            rewritten.append(line)
+            continue
+        parts = raw.split("\t") if "\t" in raw else raw.split()
+        if len(parts) < 2:
+            rewritten.append(line)
+            continue
+        if class_counter == reference_0:
+            flag = "-1"
+        elif class_counter in keep_0:
+            flag = "1"
+        else:
+            flag = "0"
+        parts[-2] = flag
+        rewritten.append("\t".join(parts) + ending)
+        class_counter += 1
+    path.write_text("".join(rewritten), encoding="utf-8")
+
+
+def _rewrite_averages_subset(
+    path: Path, selected_1based: list[int], old_level: int, new_level: int
+):
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    lines = text.splitlines(keepends=True)
+    header = []
+    rows = []
+    for line in lines:
+        raw = line.rstrip("\n")
+        ending = "\n" if line.endswith("\n") else ""
+        if not raw.strip() or raw.startswith("number"):
+            header.append(line)
+            continue
+        parts = raw.split("\t") if "\t" in raw else raw.split()
+        if len(parts) < 2:
+            continue
+        rows.append((parts, ending))
+
+    by_old = {index: row for index, row in enumerate(rows)}
+    rewritten = list(header)
+    for new_idx, old_1based in enumerate(selected_1based):
+        old_idx = old_1based - 1
+        if old_idx not in by_old:
+            raise AssertionError(
+                f"{path.name} has no class {old_1based} (only {len(rows)} classes)"
+            )
+        parts, ending = by_old[old_idx]
+        parts = list(parts)
+        parts[-2] = "-1" if new_idx == 0 else "1"
+        match = _AVERAGE_NAME.search(parts[-1])
+        if match:
+            suffix = match.group(3) or ""
+            prefix = parts[-1][: match.start()]
+            parts[-1] = f"{prefix}_level_{new_level}_average_{new_idx:03d}{suffix}"
+        rewritten.append("\t".join(parts) + ending)
+    path.write_text("".join(rewritten), encoding="utf-8")
+
+
+def _alias_class_average(src: Path, dst: Path):
+    if not src.exists() or src == dst:
+        return
+    _replace_path(dst)
+    if src.is_symlink() or src.is_file():
+        symlink_relative(src, dst)
+
+
+def remumber_sva_class_averages(
+    avg_dir: Path,
+    dataset: str,
+    iteration: int,
+    selected_1based: list[int],
+    old_level: int,
+    kind: str = "level",
+):
+    """Expose selected class averages as a contiguous 0..K-1, level-K set."""
+    new_level = len(selected_1based)
+    avg_dir = Path(avg_dir)
+    suffixes = (".mrc", ".webp")
+    for new_idx, old_1based in enumerate(selected_1based):
+        old_idx = old_1based - 1
+        for suffix in suffixes:
+            src = (
+                avg_dir
+                / f"{dataset}_iteration_{iteration:03d}_{kind}_{old_level}_average_{old_idx:03d}{suffix}"
+            )
+            dst = (
+                avg_dir
+                / f"{dataset}_iteration_{iteration:03d}_{kind}_{new_level}_average_{new_idx:03d}{suffix}"
+            )
+            _alias_class_average(src, dst)
+    avg_name = (
+        f"{dataset}_iteration_{iteration:03d}_refined_averages.txt"
+        if kind == "refined_level"
+        else f"{dataset}_iteration_{iteration:03d}_averages.txt"
+    )
+    averages = avg_dir / avg_name
+    if averages.is_file():
+        _ensure_writable_copy(averages)
+        _rewrite_averages_subset(averages, selected_1based, old_level, new_level)
+    return new_level
+
+
+def apply_sva_refine_class_selection(parameters, avg_dir, dataset, iteration):
+    """Mark / remumber the classes chosen on the parent classify block.
+
+    The split refine block copies ``sva_class_num`` from classification, so the
+    Classes tab would otherwise list every class. After this runs, the refine
+    job's ``sva_class_num`` is the number of selected classes and the 3DAVG
+    averages are remumbered to match.
+    """
+    parameters = parameters or {}
+    avg_dir = Path(avg_dir)
+    selected = resolve_sva_class_selection(
+        parameters,
+        extra_paths=[
+            avg_dir / "selected_classes.txt",
+            avg_dir.parent / "selected_classes.txt",
+        ],
+    )
+    try:
+        original_n = int(parameters.get("sva_class_num") or 0)
+    except (TypeError, ValueError):
+        original_n = 0
+    selected = [number for number in selected if original_n < 1 or number <= original_n]
+    if not selected:
+        logger.warning(
+            f"SVA refine found no class selection from the previous block; "
+            f"keeping all {original_n or 'available'} classes"
+        )
+        return []
+
+    keep_0 = {number - 1 for number in selected[1:]}
+    reference_0 = selected[0] - 1
+    split_refine = is_split_refine_block(parameters)
+    remumber = split_refine and original_n > 0 and len(selected) != original_n
+
+    if remumber:
+        new_n = remumber_sva_class_averages(
+            avg_dir, dataset, iteration, selected, original_n
+        )
+        parameters["sva_class_num"] = new_n
+        parameters["sva_class_selection"] = ",".join(
+            str(index + 1) for index in range(new_n)
+        )
+        (avg_dir.parent / "selected_classes.txt").write_text(
+            "\n".join(str(index + 1) for index in range(new_n)) + "\n",
+            encoding="utf-8",
+        )
+        logger.info(
+            f"SVA refine using {new_n} of {original_n} classes from the previous block: {selected}"
+        )
+    else:
+        averages = avg_dir / f"{dataset}_iteration_{iteration:03d}_averages.txt"
+        if averages.is_file():
+            _rewrite_averages_flags(averages, reference_0, keep_0)
+        parameters["sva_class_selection"] = ",".join(str(number) for number in selected)
+        logger.info(
+            f"SVA refine aligning classes {selected[1:] or selected[:1]} to reference {selected[0]}"
+        )
+    return selected
+
+
+def _infer_refined_level(avg_dir: Path, dataset: str, iteration: int) -> int | None:
+    avg_dir = Path(avg_dir)
+    levels = []
+    for item in avg_dir.glob(
+        f"{dataset}_iteration_{iteration:03d}_refined_level_*_average_000.mrc"
+    ):
+        match = _REFINED_LEVEL.search(item.name)
+        if match:
+            levels.append(int(match.group(1)))
+    return max(levels) if levels else None
+
+
+def _ensure_writable_copy(path: Path) -> bool:
+    path = Path(path)
+    if not path.exists() and not path.is_symlink():
+        return False
+    if path.is_symlink():
+        real = path.resolve()
+        path.unlink()
+        if real.is_file():
+            shutil.copy2(real, path)
+            return True
+        return False
+    return path.is_file()
+
+
+def _filter_refined_particle_list(path: Path, selected_1based: list[int]) -> int:
+    """Keep particles whose cutOffset is in the selected compacted classes; remumber 0..K-1."""
+    path = Path(path)
+    if not _ensure_writable_copy(path):
+        return 0
+    old_to_new = {old - 1: new for new, old in enumerate(selected_1based)}
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    lines = text.splitlines(keepends=True)
+    if not lines:
+        return 0
+    rewritten = []
+    kept = 0
+    for line in lines:
+        raw = line.rstrip("\n")
+        ending = "\n" if line.endswith("\n") else ""
+        if not raw.strip() or raw.startswith("number"):
+            rewritten.append(line)
+            continue
+        parts = raw.split("\t") if "\t" in raw else raw.split()
+        if len(parts) < 2:
+            continue
+        try:
+            old_class = int(float(parts[-2]))
+        except (TypeError, ValueError):
+            continue
+        if old_class not in old_to_new:
+            continue
+        parts = list(parts)
+        kept += 1
+        parts[0] = str(kept)
+        parts[-2] = str(old_to_new[old_class])
+        delim = "\t" if "\t" in raw else " "
+        rewritten.append(delim.join(parts) + ending)
+    path.write_text("".join(rewritten), encoding="utf-8")
+    return kept
+
+
+def _reorder_refined_averages_bin(path: Path, selected_1based: list[int]):
+    """Put selected references in slots 0..K-1 so mode 3 reads the include set."""
+    path = Path(path)
+    if not path.exists() and not path.is_symlink():
+        return
+    try:
+        from pyp.refine.tomo_avg.ettk_helper import (
+            patch_averages_bin_average,
+            read_average,
+        )
+    except Exception as exc:
+        logger.warning("Could not load averages.bin helper: %s", exc)
+        return
+    if not _ensure_writable_copy(path):
+        return
+    try:
+        arrays = [read_average(path, old - 1) for old in selected_1based]
+        for new_idx, arr in enumerate(arrays):
+            patch_averages_bin_average(path, new_idx, arr, path)
+    except Exception as exc:
+        logger.warning("Could not reorder refined_averages.bin: %s", exc)
+
+
+def apply_sva_mra_class_selection(parameters, avg_dir, dataset, iteration):
+    """Remumber refined class averages / particles to the refine-block include set."""
+    parameters = parameters or {}
+    avg_dir = Path(avg_dir)
+    selected = resolve_sva_class_selection(
+        parameters,
+        extra_paths=[
+            avg_dir / "selected_classes.txt",
+            avg_dir.parent / "selected_classes.txt",
+        ],
+    )
+    try:
+        original_n = int(parameters.get("sva_class_num") or 0)
+    except (TypeError, ValueError):
+        original_n = 0
+    file_level = _infer_refined_level(avg_dir, dataset, iteration) or original_n
+    selected = [
+        number
+        for number in selected
+        if file_level < 1 or number <= file_level
+    ]
+    if not selected:
+        logger.warning(
+            f"SVA MRA found no class selection from the previous block; "
+            f"keeping all {file_level or original_n or 'available'} refined classes"
+        )
+        return []
+
+    if not is_split_mra_block(parameters):
+        parameters["sva_class_selection"] = ",".join(str(number) for number in selected)
+        return selected
+
+    new_n = remumber_sva_class_averages(
+        avg_dir,
+        dataset,
+        iteration,
+        selected,
+        file_level,
+        kind="refined_level",
+    )
+    parameters["sva_class_num"] = new_n
+    parameters["sva_class_selection"] = ",".join(
+        str(index + 1) for index in range(new_n)
+    )
+    (avg_dir.parent / "selected_classes.txt").write_text(
+        "\n".join(str(index + 1) for index in range(new_n)) + "\n",
+        encoding="utf-8",
+    )
+    kept = 0
+    for name in (
+        f"{dataset}_iteration_{iteration:03d}_refined_classes.txt",
+        f"{dataset}_iteration_{iteration:03d}_refined_volumes.txt",
+    ):
+        kept = max(kept, _filter_refined_particle_list(avg_dir / name, selected))
+    _reorder_refined_averages_bin(
+        avg_dir / f"{dataset}_iteration_{iteration:03d}_refined_averages.bin",
+        selected,
+    )
+    logger.info(
+        f"SVA MRA using {new_n} of {file_level or original_n} refined classes "
+        f"{selected}"
+        + (f" ({kept:,} particles)" if kept else "")
+    )
+    return selected
+
+
+def is_new_sva_block(parameters) -> bool:
+    return mode_for_block(parameters) is not None
+
+
+def mode_for_block(parameters) -> str | None:
+    block = (parameters or {}).get("micromon_block")
+    return NEW_BLOCK_MODES.get(block)
+
+
+def force_sva_mode(parameters, command=None) -> str:
+    """Force sva_mode for new split blocks / commands. Leave legacy user-selected."""
+    parameters = parameters or {}
+    if command in COMMAND_MODES:
+        parameters["sva_mode"] = COMMAND_MODES[command]
+        return parameters["sva_mode"]
+    forced = mode_for_block(parameters)
+    if forced is not None:
+        parameters["sva_mode"] = forced
+    return str(parameters.get("sva_mode") or "0")
+
+
+def parent_sva_info(parameters):
+    parent = project_params.primary_data_parent((parameters or {}).get("data_parent"))
+    if not parent or not os.path.isdir(parent):
+        return None
+    parent_params = project_params.load_parameters(parent) or {}
+    mode = NEW_BLOCK_MODES.get(parent_params.get("micromon_block"))
+    if mode is None and parent_params.get("sva_mode") is not None:
+        mode = str(parent_params.get("sva_mode"))
+    raw_iter = parent_params.get("sva_refine_iter")
+    try:
+        parent_iter = int(raw_iter) if raw_iter is not None else None
+    except (TypeError, ValueError):
+        parent_iter = None
+    root = Path(parent)
+    return {
+        "root": root,
+        "params": parent_params,
+        "mode": mode,
+        "iter": parent_iter,
+        "avg": root / "3DAVG",
+        "dataset": parent_params.get("data_set")
+        or infer_dataset_from_avg(root / "3DAVG", root.name),
+    }
+
+
+def resolve_volumes_source(avg_dir: Path, dataset: str, iteration, mode):
+    """Locate the volumes txt produced by the parent mode, including numbered fallbacks."""
+    avg_dir = Path(avg_dir)
+    name = volumes_filename(dataset, iteration, int(mode))
+    direct = avg_dir / name
+    if direct.exists():
+        return direct
+    if int(mode) == 1 and int(iteration) == 1:
+        numbered = sorted(avg_dir.glob(f"{dataset}_volumes_pre_centered_clean_*.txt"))
+        for candidate in reversed(numbered):
+            if candidate.exists():
+                return candidate
+        original = avg_dir / f"{dataset}_original_volumes.txt"
+        if original.exists():
+            return original
+    return None
+
+
+def _alias_dataset_prefix(avg_dir: Path, src_dataset: str, dst_dataset: str):
+    """Expose parent-prefixed 3DAVG files under this job's data_set name."""
+    if not src_dataset or not dst_dataset or src_dataset == dst_dataset:
+        return
+    prefix = f"{src_dataset}_"
+    for item in list(avg_dir.iterdir()):
+        if not item.name.startswith(prefix):
+            continue
+        alias = avg_dir / f"{dst_dataset}_{item.name[len(prefix):]}"
+        if alias.exists() or alias.is_symlink():
+            continue
+        _symlink_into(item, alias)
+
+
+def _infer_iteration_from_files(avg_dir: Path, mode: str, dataset: str) -> int | None:
+    if not avg_dir.is_dir():
+        return None
+    if mode == "1":
+        if (avg_dir / f"{dataset}_volumes_pre_centered_clean.txt").is_file() or (
+            avg_dir / f"{dataset}_global_average.mrc"
+        ).is_file():
+            alignments = sorted(avg_dir.glob(f"{dataset}_iteration_*_alignments_to_reference_0.txt"))
+            if alignments:
+                match = _ITERATION_NAME.search(alignments[-1].name)
+                if match:
+                    return int(match.group(1)) + 1
+            return 1
+        alignments = sorted(avg_dir.glob(f"{dataset}_iteration_*_alignments_to_reference_0.txt"))
+        if alignments:
+            match = _ITERATION_NAME.search(alignments[-1].name)
+            if match:
+                return int(match.group(1)) + 1
+        return None
+    if mode == "2":
+        averages = sorted(avg_dir.glob(f"{dataset}_iteration_*_level_*_average_000.mrc"))
+        if averages:
+            match = _ITERATION_NAME.search(averages[-1].name)
+            if match:
+                return int(match.group(1))
+        return None
+    if mode == "3":
+        refined = sorted(avg_dir.glob(f"{dataset}_iteration_*_refined_level_*_average_000.mrc"))
+        if refined:
+            match = _ITERATION_NAME.search(refined[-1].name)
+            if match:
+                return int(match.group(1))
+        return None
+    return None
+
+
+def resolve_sva_iteration(parameters) -> int:
+    """Set parameters['sva_refine_iter'] from the parent chain for new blocks."""
+    parameters = parameters or {}
+    if not is_new_sva_block(parameters):
+        try:
+            return int(parameters.get("sva_refine_iter") or 1)
+        except (TypeError, ValueError):
+            return 1
+
+    mode = str(parameters.get("sva_mode") or force_sva_mode(parameters) or "0")
+    if mode == "0":
+        parameters["sva_refine_iter"] = 1
+        return 1
+
+    parent = parent_sva_info(parameters)
+    parent_mode = parent["mode"] if parent else None
+    parent_iter = parent["iter"] if parent else None
+    dataset = parameters.get("data_set") or ""
+    inferred = None
+    if parent and parent["avg"].is_dir():
+        inferred = _infer_iteration_from_files(
+            parent["avg"], mode, parent.get("dataset") or dataset
+        )
+
+    if mode == "1":
+        if parent_mode == "3" and parent_iter:
+            value = parent_iter + 1
+        elif parent_mode == "0":
+            value = 1
+        elif inferred is not None:
+            value = inferred
+        else:
+            value = 1
+    else:
+        if parent_iter:
+            value = parent_iter
+        elif inferred is not None:
+            value = inferred
+        else:
+            raise AssertionError(
+                f"Cannot resolve SVA iteration for mode {mode}: parent has no sva_refine_iter "
+                f"and no matching 3DAVG precursor files"
+            )
+
+    parameters["sva_refine_iter"] = value
+    return value
+
+
+def _replace_path(dst: Path):
+    if dst.is_symlink() or dst.is_file():
+        dst.unlink()
+    elif dst.is_dir():
+        shutil.rmtree(dst)
+
+
+def _symlink_into(src: Path, dst: Path):
+    if not src.exists():
+        return False
+    _replace_path(dst)
+    symlink_relative(src, dst)
+    return True
+
+
+def _copy_into(src: Path, dst: Path):
+    if not src.is_file():
+        return False
+    _replace_path(dst)
+    shutil.copy2(src, dst)
+    return True
+
+
+def stage_sva_list_files(parameters, dest_root="."):
+    """Symlink {data_set}.films / .micrographs from an upstream block.
+
+    Mode 3 reads the local films list to launch per-tilt-series MRA jobs. The
+    split ``svm`` path does not always run the general parent-link step that
+    creates those files for classify/refine.
+    """
+    parameters = parameters or {}
+    dest_root = Path(dest_root)
+    dataset = parameters.get("data_set") or dest_root.name
+    parent = parameters.get("data_parent")
+    staged = []
+    dest_resolved = dest_root.resolve()
+    for ext in (".films", ".micrographs"):
+        dest = dest_root / f"{dataset}{ext}"
+        if dest.exists() or dest.is_symlink():
+            continue
+        src = None
+        for root in project_params.iter_data_ancestor_roots(parent, start=str(dest_root)):
+            if Path(root).resolve() == dest_resolved:
+                continue
+            ancestor_params = project_params.load_parameters(root)
+            ancestor_set = None
+            if ancestor_params and ancestor_params != 0:
+                ancestor_set = ancestor_params.get("data_set")
+            candidates = []
+            if ancestor_set:
+                candidates.append(Path(root) / f"{ancestor_set}{ext}")
+            candidates.extend(sorted(Path(root).glob(f"*{ext}")))
+            for candidate in candidates:
+                if candidate.is_file() or candidate.is_symlink():
+                    src = candidate
+                    break
+            if src is not None:
+                break
+        if src is None:
+            continue
+        _symlink_into(src, dest)
+        staged.append(dest.name)
+    if staged:
+        logger.info("Staged SVA list files %s from parent blocks", ", ".join(staged))
+    return staged
+
+
+def write_split_sva_protocol(parameters, dest_root="."):
+    """Write 3DAVG/protocol/iteration_XXX_mode_Y.xml for this split block."""
+    parameters = parameters or {}
+    dest_root = Path(dest_root)
+    protocol_dir = dest_root / "3DAVG" / "protocol"
+    dataset = parameters.get("data_set") or dest_root.name
+    mode = str(parameters.get("sva_mode") or "0")
+    try:
+        iteration = int(parameters.get("sva_refine_iter") or 1)
+    except (TypeError, ValueError):
+        iteration = 1
+    sp = {key[4:]: value for key, value in parameters.items() if key.startswith("sva_")}
+    sp["iter"] = iteration
+    sp["mode"] = mode
+    sp["dataset"] = dataset
+    sp["classes"] = parameters.get("sva_class_num")
+    sp["symmetry"] = parameters.get("sva_symmetry")
+    xml_path = write_sva_protocol(
+        build_sva_protocol(parameters, sp), dest_dir=str(protocol_dir)
+    )
+    logger.info("Wrote SVA protocol %s", xml_path)
+    return xml_path
+
+
+def stage_sva_parent_3davg(parameters, dest_root="."):
+    """Stage parent 3DAVG artifacts into this job. Symlink read-only; copy rewritten files."""
+    parameters = parameters or {}
+    dest_root = Path(dest_root)
+    child_avg = dest_root / "3DAVG"
+    child_avg.mkdir(parents=True, exist_ok=True)
+    frealign = dest_root / "frealign"
+    if not frealign.exists() and not frealign.is_symlink():
+        symlink_relative(child_avg, frealign)
+
+    mode = str(parameters.get("sva_mode") or "0")
+    if mode == "0":
+        return child_avg
+
+    parent = parent_sva_info(parameters)
+    if parent is None or not parent["avg"].is_dir():
+        raise AssertionError("Cannot find upstream 3DAVG directory (data_parent)")
+
+    parent_avg = parent["avg"]
+    parent_dataset = parent.get("dataset") or parent["root"].name
+    dataset = parameters.get("data_set") or dest_root.name
+    try:
+        iteration = int(parameters.get("sva_refine_iter") or 1)
+    except (TypeError, ValueError):
+        iteration = 1
+    class_num = parameters.get("sva_class_num")
+
+    vol_src = resolve_volumes_source(parent_avg, parent_dataset, iteration, mode)
+    child_vol = volumes_filename(dataset, iteration, int(mode))
+    if vol_src is not None:
+        _symlink_into(vol_src, child_avg / child_vol)
+
+    parent_vol_name = vol_src.name if vol_src is not None else volumes_filename(
+        parent_dataset, iteration, int(mode)
+    )
+    parent_averages = f"{parent_dataset}_iteration_{iteration:03d}_averages.txt"
+    mode3_copies = {
+        f"{parent_dataset}_iteration_{iteration:03d}_refined_averages.txt",
+        f"{parent_dataset}_iteration_{iteration:03d}_refined_classes.txt",
+        f"{parent_dataset}_iteration_{iteration:03d}_refined_volumes.txt",
+    }
+
+    for item in parent_avg.iterdir():
+        if item.name in ("protocol", "swarm") or item.name == parent_vol_name:
+            continue
+        dest = child_avg / item.name
+        rewrite_averages = mode == "2" and item.is_file() and item.name == parent_averages
+        copy_refined = mode == "3" and item.is_file() and item.name in mode3_copies
+        if rewrite_averages or copy_refined:
+            _copy_into(item, dest)
+        elif item.is_file() or item.is_symlink():
+            _symlink_into(item, dest)
+
+    _alias_dataset_prefix(child_avg, parent_dataset, dataset)
+
+    if mode == "2":
+        child_averages = f"{dataset}_iteration_{iteration:03d}_averages.txt"
+        src = parent_avg / parent_averages
+        dest_averages = child_avg / child_averages
+        if src.is_file() and (not dest_averages.is_file() or dest_averages.is_symlink()):
+            _copy_into(src, dest_averages)
+        if class_num is not None:
+            pattern = f"{parent_dataset}_iteration_{iteration:03d}_level_{class_num}_average_*"
+            for src in parent_avg.glob(pattern):
+                _symlink_into(src, child_avg / src.name)
+    elif mode == "3" and class_num is not None:
+        pattern = f"{parent_dataset}_iteration_{iteration:03d}_refined_level_{class_num}_average_*"
+        for src in parent_avg.glob(pattern):
+            _symlink_into(src, child_avg / src.name)
+
+    _alias_dataset_prefix(child_avg, parent_dataset, dataset)
+
+    logger.info(
+        "Staged parent 3DAVG from %s into %s (mode %s, iteration %s)",
+        parent_avg,
+        child_avg,
+        mode,
+        iteration,
+    )
+    return child_avg
+
+
+def link_mode0_parfile(parameters, dest_root="."):
+    """Symlink sva_parfile into 3DAVG/{dataset}_original_volumes.txt (mode 0 only)."""
+    dataset = parameters.get("data_set")
+    volumes_file = project_params.resolve_path(parameters.get("sva_parfile"))
+    dest = Path(dest_root) / "3DAVG" / f"{dataset}_original_volumes.txt"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    assert volumes_file and os.path.exists(volumes_file), f"Volumes file {volumes_file} does not exist"
+    _replace_path(dest)
+    symlink_relative(volumes_file, dest)
+    with open(volumes_file) as handle:
+        for line in handle.readlines():
+            if not line.startswith("number"):
+                sub_volume_file = line.split("\t")[-1].rstrip()
+                assert Path(sub_volume_file).is_file(), (
+                    f"Sub-volume file {sub_volume_file} does not exist, "
+                    "please run sub-volume extraction in parent block first"
+                )
+                break
+    return dest

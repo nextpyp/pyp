@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from copy import deepcopy
 from xml.etree.ElementTree import Element, ElementTree
 
@@ -382,15 +383,17 @@ def write_toml(data, path):
 
 
 def write_sva_protocol(protocol, dest_dir="protocol"):
-    """Write a TOML snapshot and the ``.exe.xml`` used by MPI_Classification."""
+    """Write a TOML snapshot and the XML used by MPI_Classification / MRA swarm."""
     os.makedirs(dest_dir, exist_ok=True)
     stem = protocol_stem(protocol["iter"], protocol["mode"])
     toml_path = os.path.join(dest_dir, f"{stem}.toml")
-    xml_path = os.path.join(dest_dir, f"{stem}.exe.xml")
+    xml_exe = os.path.join(dest_dir, f"{stem}.exe.xml")
+    xml_path = os.path.join(dest_dir, f"{stem}.xml")
 
     write_toml(deepcopy(protocol), toml_path)
-    write_sva_xml(protocol, xml_path)
-    return xml_path
+    write_sva_xml(protocol, xml_exe)
+    shutil.copy2(xml_exe, xml_path)
+    return xml_exe
 
 
 def required_xml_fields_present(xml_root):

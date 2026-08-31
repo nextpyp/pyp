@@ -108,6 +108,18 @@ from pyp.utils import timer, symlink_relative, symlink_relative_pattern, cuda_in
 from pyp.postprocess.warptools import warptools_noise2map
 
 from pyp.refine.tomo_avg import sub_tomo_avg as sub_tomo_avg
+from pyp.refine.tomo_avg.sva_chain import (
+    apply_sva_mra_class_selection,
+    apply_sva_refine_class_selection,
+    force_sva_mode,
+    link_mode0_parfile,
+    resolve_sva_iteration,
+    stage_sva_list_files,
+    stage_sva_parent_3davg,
+    sva_filter_map_name,
+    write_split_sva_protocol,
+)
+from pyp.refine.tomo_avg.sva_protocol import volumes_filename
 from pyp.system.set_up import prepare_3davg_dir
 
 __author__ = "Alberto Bartesaghi"
@@ -3950,17 +3962,7 @@ def sva_initialize_and_run(parameters,dataset,iter,mode="0"):
     sva_parameters['dataset'] = dataset
     sva_parameters['classes'] = parameters['sva_class_num']
     sva_parameters['symmetry'] = parameters['sva_symmetry']
-    if mode == "1":
-        if iter == 1:
-            filter_map = f"{dataset}_global_average.mrc"
-        else:
-            filter_map = f"{dataset}_iteration_{iter-1:03d}_refined_selected_average_0.mrc"
-    elif mode == "2":
-        filter_map = f"{dataset}_iteration_{iter:03d}_level_{parameters['sva_class_num']}_average_000.mrc"
-    elif mode == "3":
-        filter_map = f"{dataset}_iteration_{iter:03d}_refined_level_{parameters['sva_class_num']}_average_000.mrc"
-    else:
-        filter_map = ""
+    filter_map = sva_filter_map_name(dataset, mode, iter, parameters.get('sva_class_num'))
     sva_parameters['filter_map'] = filter_map
     sva_parameters['slurm_queue'] = None
     
@@ -4125,7 +4127,16 @@ def sva_swarm(filename, parameters, iteration):
             symlink_relative(os.path.join(project_dir,"3DAVG", prefix+i),prefix+i)
             
         xml_file = f"iteration_{iteration:03d}_mode_{parameters['sva_mode']}.xml"
-        shutil.copy2( os.path.join(project_dir,"3DAVG","protocol",xml_file), os.path.join(avg_directory,"protocol",xml_file) )
+        xml_src = os.path.join(project_dir, "3DAVG", "protocol", xml_file)
+        if not os.path.exists(xml_src):
+            xml_src = os.path.join(
+                project_dir,
+                "3DAVG",
+                "protocol",
+                f"iteration_{iteration:03d}_mode_{parameters['sva_mode']}.exe.xml",
+            )
+        if os.path.exists(xml_src):
+            shutil.copy2(xml_src, os.path.join(avg_directory, "protocol", xml_file))
         logger.info(f"### Aligning all volumes to new reference ###")
 
         sva_initialize_and_run(
@@ -4153,6 +4164,9 @@ def sva_swarm(filename, parameters, iteration):
             files_to_save.append(f"{dataset}_iteration_{iteration:03d}_refined_selected_average_0.webp")
             files_to_save.append(f"{dataset}_iteration_{iteration:03d}_refined_selected_average_0_filtered.mrc")
             files_to_save.append(f"{dataset}_iteration_{iteration:03d}_refined_selected_average_0_filtered.webp")
+            for name in (f"{dataset}_test_metric_filtered.mrc", f"{dataset}_test_metric_filtered.webp"):
+                if os.path.exists(name):
+                    files_to_save.append(name)
 
             arguments = []
             for f in files_to_save:
@@ -4269,6 +4283,20 @@ def sva_split(parameters):
     # go to 3DAVG directory
     project_dir = os.getcwd()
 
+    force_sva_mode(parameters)
+    resolve_sva_iteration(parameters)
+    stage_sva_parent_3davg(parameters, dest_root=project_dir)
+    stage_sva_list_files(parameters, dest_root=project_dir)
+    if str(parameters.get("sva_mode") or "0") == "3":
+        apply_sva_mra_class_selection(
+            parameters,
+            Path(project_dir) / "3DAVG",
+            parameters.get("data_set"),
+            parameters.get("sva_refine_iter"),
+        )
+        project_params.save_parameters(parameters, path=project_dir)
+    write_split_sva_protocol(parameters, dest_root=project_dir)
+
     if not os.path.exists('3DAVG'):
         os.mkdir('3DAVG')
     if not os.path.exists('frealign'):
@@ -4276,28 +4304,11 @@ def sva_split(parameters):
     os.chdir('3DAVG')
 
     dataset = parameters.get('data_set')
+    sva_mode = str(parameters.get('sva_mode') or '0')
+    iteration = parameters.get('sva_refine_iter')
 
-    # create symlink to volumes file in 3DAVG folder
-    volumes_file = project_params.resolve_path(parameters.get('sva_parfile'))
-    local_volumes_file = f"{dataset}_original_volumes.txt"
-    if os.path.exists(local_volumes_file):
-        os.remove(local_volumes_file)
-    symlink_relative( volumes_file, local_volumes_file)
-
-    iteration = parameters.get('sva_refine_iter')    
-
-    # do some sanity checks
-    assert os.path.exists(volumes_file), f"Volumes file {volumes_file} does not exist"
-    
-    # check whether sub-volumes have been extracted
-    with open(volumes_file) as f:
-        for line in f.readlines():
-            if not line.startswith('number'):
-                sub_volume_file = line.split('\t')[-1].rstrip()
-                assert Path(sub_volume_file).is_file(), f"Sub-volume file {sub_volume_file} does not exist, please run sub-volume extraction in parent block first"
-                break
-
-    sva_mode = parameters.get('sva_mode')
+    if sva_mode == '0':
+        link_mode0_parfile(parameters, dest_root=project_dir)
    
     if sva_mode == '0':
         
@@ -4305,50 +4316,23 @@ def sva_split(parameters):
     
     elif sva_mode == '1':
         
-        if iteration == 1:
-            assert os.path.exists(f"{dataset}_volumes_pre_centered_clean.txt"), f"Cannot run Mode 1, Iteration {iteration} without running Mode 0, Iteration {iteration} first"
-        else:
-            assert os.path.exists(f"{dataset}_iteration_{iteration-1:03}_alignments_to_reference_0.txt"), f"Cannot run Mode 1, Iteration {iteration} without running Mode 3, Iteration {iteration-1} first"
+        required_volumes = volumes_filename(dataset, iteration, 1)
+        assert os.path.exists(required_volumes), (
+            f"Cannot run Mode 1, Iteration {iteration}: missing {required_volumes}. "
+            "PYP stages this from the parent SVA-centering (iteration 1) or MRA (later iterations) 3DAVG folder."
+        )
 
     elif sva_mode == '2':
         
         assert os.path.exists(f"{dataset}_iteration_{iteration:03}_level_{parameters['sva_class_num']}_average_000.mrc"), f"Cannot run Mode 2, Iteration {iteration} without running Mode 1, Iteration {iteration} first"
 
-        # udpate class selection based on user-parameters
-        if parameters.get('sva_class_selection') and len(parameters.get('sva_class_selection').split(',')) > 0:
-            selected_classes = sorted([ int(num)-1 for num in parameters.get('sva_class_selection').split(',')[1:] ])
-            reference_class = int(parameters.get('sva_class_selection').split(',')[0])-1
-            classes_file = f"{dataset}_iteration_{iteration:03}_averages.txt"
-            classes_file_tmp = classes_file + "~"
+        if parameters.get("sva_reference_mode") == "external":
+            external_reference = project_params.resolve_path(parameters["sva_external_reference_path"])
+            assert os.path.exists(external_reference), f"Cannot find external reference at {external_reference}"
+            assert get_image_dimensions(external_reference)[0] == parameters["tomo_ext_size"], f"External reference {external_reference} dimensions {get_image_dimensions(external_reference)} do not match sub-volume extraction size!"
 
-            if parameters.get("sva_reference_mode") == "external":
-                external_reference = project_params.resolve_path(parameters["sva_external_reference_path"])
-                assert os.path.exists(external_reference), f"Cannot find external reference at {external_reference}"
-                assert get_image_dimensions(external_reference)[0] == parameters["tomo_ext_size"], f"External reference {external_reference} dimensions {get_image_dimensions(external_reference)} do not match sub-volume extraction size!"
-                reference = f"{external_reference}"
-            else:
-                reference = f"class {int(reference_class)+1}"
-
-            logger.info(f"### Aligning classes {[int(n)+1 for n in selected_classes]} to reference {reference} ###")
-            with open(classes_file_tmp,'w') as output:
-                class_counter = 0
-                with open(classes_file) as input:
-                    for line in input.readlines():
-                        if line.startswith('number'):
-                            output.write(line)
-                        else:
-                            if class_counter == reference_class:
-                                # use first class as reference
-                                output.write('\t'.join( line.split('\t')[:-2] + ['-1'] + [line.split('\t')[-1]]))
-                            elif class_counter in selected_classes:
-                                # classes to keep
-                                output.write('\t'.join( line.split('\t')[:-2] + ['1'] + [line.split('\t')[-1]]))
-                            else:
-                                # classes to ignore
-                                output.write('\t'.join( line.split('\t')[:-2] + ['0'] + [line.split('\t')[-1]]))
-                            class_counter += 1
-            # substitute old file with new one
-            shutil.move(classes_file_tmp,classes_file)
+        apply_sva_refine_class_selection(parameters, Path("."), dataset, iteration)
+        project_params.save_parameters(parameters, path=project_dir)
         
     if sva_mode == '0' or sva_mode == '1' or sva_mode == '2':
         
@@ -4371,8 +4355,14 @@ def sva_split(parameters):
         # go back to project directory
         os.chdir(project_dir)
 
+        films_file = "{}.films".format(parameters["data_set"])
+        assert os.path.exists(films_file), (
+            f"Cannot run Mode 3: missing {films_file}. "
+            "PYP stages this from an upstream .films list (data_parent)."
+        )
+
         # read list of micrographs
-        with open("{}.films".format(parameters["data_set"])) as f:
+        with open(films_file) as f:
             files = [
                 line.strip() for line in f
             ]
@@ -6617,8 +6607,14 @@ if __name__ == "__main__":
                             mrc.write(A, dummy_reference)
                             parameters["refine_model"] = dummy_reference
                             
-                            # resolve parameter file
-                            if parameters.get("csp_tomo_free_format") == "bz2":
+                            from pyp.refine.tomo_avg.class_select import (
+                                parent_is_sva_classify,
+                                run_tomo_class_select,
+                            )
+                            if parent_is_sva_classify(parameters):
+                                dest, _ = run_tomo_class_select(parameters)
+                                parameters["refine_parfile_tomo"] = str(Path(dest).resolve())
+                            elif parameters.get("csp_tomo_free_format") == "bz2":
                                 assert parameters["csp_tomo_free_parfile"], f"Metadata file is missing!"
                                 parameters["refine_parfile"] = project_params.resolve_path(parameters["csp_tomo_free_parfile"])
                             elif parameters.get("csp_tomo_free_format") == "txt":
@@ -7053,10 +7049,11 @@ if __name__ == "__main__":
                     logger.error("nextPYP (csp_local_merge) failed")
                     raise
 
-            elif "sva" in os.environ:
+            elif any(cmd in os.environ for cmd in ("sva", "svc", "svr", "svm")):
 
                 try:
-                    del os.environ["sva"]
+                    sva_command = next(cmd for cmd in ("svc", "svr", "svm", "sva") if cmd in os.environ)
+                    del os.environ[sva_command]
 
                     """
                     if iter == 2:
@@ -7068,15 +7065,17 @@ if __name__ == "__main__":
                     """
                     
                     args = parse_arguments("sva")
+                    if args != 0:
+                        force_sva_mode(args, command=sva_command)
                     project_params.save_parameters(args)
 
                     if args != 0:
                         
                         sva_split(args)
                             
-                        logger.info("nextPYP (sva) finished successfully")
+                        logger.info(f"nextPYP ({sva_command}) finished successfully")
                 except:
-                    logger.error("nextPYP (sva) failed")
+                    logger.error(f"nextPYP ({sva_command if 'sva_command' in locals() else 'sva'}) failed")
                     raise
 
             elif "svarun" in os.environ:

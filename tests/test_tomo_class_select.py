@@ -9,6 +9,7 @@ from pyp.refine.tomo_avg.class_select import (
     ensure_sva_layout,
     filter_rows,
     find_class_assigned_list,
+    parent_is_sva_classify,
     parse_particle_table,
     render_table,
 )
@@ -136,6 +137,16 @@ def test_prefers_iteration_classes_over_refined_classes(tmp_path):
     kept = filter_rows(rows, class_index, one_indexed, [10])
     assert len(kept) == 1
     assert kept[0][-1] == "b.rec"
+
+
+def test_parent_is_sva_classify_uses_job_folder_name(tmp_path):
+    classify = tmp_path / "tomo-sva-classify-abc123"
+    classify.mkdir()
+    assert parent_is_sva_classify({"data_parent": str(classify)}) is True
+    other = tmp_path / "tomo-sva-center-abc123"
+    other.mkdir()
+    assert parent_is_sva_classify({"data_parent": str(other)}) is False
+    assert parent_is_sva_classify({}) is False
 
 
 def test_ensure_sva_layout_replaces_empty_frealign_with_symlink(tmp_path, monkeypatch):

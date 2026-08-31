@@ -360,6 +360,43 @@ def mpi_classification_launcher(mp, ranks, executable):
     )
 
 
+def apply_test_metric_filter(sp, iter, submit=False):
+    """Apply Test_Metric_Filter to the representative map for this mode."""
+    mode = int(sp["mode"])
+    test_mrc = sp.get("filter_map") or ""
+    filtered = f"{test_mrc}.filtered.mrc"
+    if not test_mrc or not os.path.exists(test_mrc):
+        return False
+    if os.path.exists(filtered):
+        return True
+    xmlexe = "protocol/iteration_%03d_mode_%d.exe.xml" % (iter, mode)
+    test_filter = r"${PYP_DIR}/external/TOMO" + "/Test_Metric_Filter"
+    if not submit:
+        test_command = f"{test_filter} {xmlexe} -1 {test_mrc}"
+    else:
+        test_command = f"module load FFTW/3.3.7; {test_filter} {xmlexe} -1 {test_mrc}"
+    try:
+        local_run.stream_shell_command(test_command)
+        logger.info(f"Apply filter on {test_mrc}")
+        if submit:
+            montage_original = write_central_slices(test_mrc)
+            montage_filtered = write_central_slices(filtered)
+            writepng(montage_original, test_mrc + ".png")
+            writepng(montage_filtered, test_mrc + ".filtered.mrc.png")
+            command = f"montage -geometry 600x200 -tile 1x2 {test_mrc+'.png'} {test_mrc+'.filtered.mrc.png'} {test_mrc+'.filtered.png'}"
+            logger.info(
+                subprocess.check_output(
+                    command, stderr=subprocess.STDOUT, shell=True, text=True
+                )
+            )
+            os.remove(test_mrc + ".png")
+            os.remove(test_mrc + ".filtered.mrc.png")
+        return os.path.exists(filtered)
+    except Exception:
+        logger.warning("Cannot apply Test_Metric_Filter to test your parameters")
+        return False
+
+
 def sva_iterate(mp, sp, iter, submit = True):
     """Iterate 3DAVG job; mode 0 - recenter; mode 1 - classification;
     mode 2 - refine; mode 3 - mra.
@@ -372,9 +409,7 @@ def sva_iterate(mp, sp, iter, submit = True):
     mode = int(sp["mode"])
     dataset = str(sp["dataset"])
     xmlexe = "protocol/iteration_%03d_mode_%d.exe.xml" % (iter, mode)
-    test_mrc = sp["filter_map"]
     executable = r"${PYP_DIR}/external/TOMO" + "/MPI_Classification"
-    test_filter = r"${PYP_DIR}/external/TOMO" + "/Test_Metric_Filter"
     queue = sp["slurm_queue"]
 
     if iter != 1 and mode == 0:
@@ -390,7 +425,12 @@ def sva_iterate(mp, sp, iter, submit = True):
 
     if mode == 2:
         from pyp.refine.tomo_avg.ettk_helper import patch_averages_bin_average
-        reference_class = int(mp.get('sva_class_selection').split(',')[0])-1
+        from pyp.refine.tomo_avg.sva_chain import resolve_sva_class_selection
+        selected = resolve_sva_class_selection(mp)
+        if not selected:
+            reference_class = 0
+        else:
+            reference_class = selected[0] - 1
         reference_class_file = f"{dataset}_iteration_{iter:03d}_level_{mp['sva_class_num']}_average_{reference_class:03d}.mrc"
         overwrite_reference = False
         if mp.get("sva_reference_mode") == "external":
@@ -416,33 +456,8 @@ def sva_iterate(mp, sp, iter, submit = True):
     [os.remove(f) for f in glob.glob("./*.matlab")]
     [os.remove(f) for f in glob.glob("./*.tmp")]
 
-    # Apply xml settings to the global average (or other mrcs if a different map is given)
-    # and save them as montaged png
-    if not submit:
-        test_command = f"{test_filter} {xmlexe} -1 {test_mrc}"
-    else:
-        test_command = f"module load FFTW/3.3.7; {test_filter} {xmlexe} -1 {test_mrc}"
-    if os.path.exists(test_mrc):
-        try:
-            local_run.stream_shell_command(test_command)
-            logger.info(f"Apply filter on {test_mrc}")
-
-            if submit:
-                montage_original = write_central_slices(test_mrc)
-                montage_filtered = write_central_slices(test_mrc + ".filtered.mrc")
-                writepng(montage_original, test_mrc + ".png")
-                writepng(montage_filtered, test_mrc + ".filtered.mrc.png")
-                command = f"montage -geometry 600x200 -tile 1x2 {test_mrc+'.png'} {test_mrc+'.filtered.mrc.png'} {test_mrc+'.filtered.png'}"
-                logger.info(
-                    subprocess.check_output(
-                        command, stderr=subprocess.STDOUT, shell=True, text=True
-                    )
-                )
-                # clean up
-                os.remove(test_mrc + ".png")
-                os.remove(test_mrc + ".filtered.mrc.png")
-        except:
-            logger.warning("Cannot apply Test_Metric_Filter to test your parameters")
+    # Apply xml settings to a representative map when it already exists (modes 1–3).
+    apply_test_metric_filter(sp, iter, submit=submit)
 
     # submit job using slurm
     if submit:
@@ -477,3 +492,5 @@ def sva_iterate(mp, sp, iter, submit = True):
         launcher = mpi_classification_launcher(mp, int(sp["slurm_tasks"]), executable)
         proc = local_run.stream_shell_command(f"{launcher} {xmlexe}")
         assert proc.returncode == 0, f"{proc.stdout.read()}Try increasing the Split, Memory per thread (GB)"
+        # Mode 0 produces the global average during this run; apply the filter now.
+        apply_test_metric_filter(sp, iter, submit=False)
