@@ -10,6 +10,8 @@ v0.7.4
 
    :fa:`star` **New features**
 
+   - Split sub-tomogram averaging into four STA blocks (:bdg-secondary:`STA centering`, :bdg-secondary:`STA classification`, :bdg-secondary:`STA refinement`, :bdg-secondary:`STA alignment`). See :doc:`/guide/subtomogramaveraging`.
+
    - Add option to control saving of intermediate frame averages to optimize storage usage (off by default).
 
    - Support recursive raw-data import using ``**`` in Location paths (e.g. ``/data/project/**/*.eer``). Duplicate file names are assigned unique suffixes using the same logic as multi-source imports.
@@ -143,6 +145,8 @@ v0.7.4
    - Constrain Relion refinement blocks to connect only to the native nextPYP calculate reconstruction and 3D refinement blocks.
 
    - Show a toast notification when copying files and data.
+
+   - Generate sub-tomogram averaging job files on the fly instead of using fixed templates, so the number of iterations is no longer limited to 7.
 
    :fa:`bug` **Bug fixes**
 

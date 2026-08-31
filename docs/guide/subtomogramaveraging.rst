@@ -6,6 +6,9 @@ Traditional alignment-through-classification is a strong *de novo* strategy: cla
 align class averages, then align particles to the combined reference, as in `Bartesaghi et al., 2008 <https://doi.org/10.1016/j.jsb.2008.02.008>`_.
 High-SNR references from this path can seed later high-resolution refinement on 2D projections.
 
+In ``nextPYP`` this path is four **STA** (sub-tomogram averaging) blocks, one per mode.
+Each block runs one step and writes its own ``3DAVG`` folder; the next block stages those files automatically.
+
 
 Requirements
 ------------
@@ -14,18 +17,29 @@ Requirements
 - Sub-volumes exported for 3DAVG (see Step 0)
 
 
-Modes of operation
-------------------
+The four STA blocks
+-------------------
 
-:bdg-secondary:`Sub-tomogram averaging` supports four modes:
+Add them in this order. The Graph only allows the connections below.
 
-#. **Mode 0 – Global averaging and iterative centering**. Average all sub-volumes; optionally center with translation-only alignment (optionally against a radially symmetrized average).
+#. :bdg-secondary:`STA centering` — global average and iterative centering (mode 0). Average all sub-volumes; optionally center with translation-only alignment (optionally against a radially symmetrized average).
 
-#. **Mode 1 – 3D classification**. Cluster sub-volumes from the latest alignments and form class averages.
+#. :bdg-secondary:`STA classification` — 3D classification (mode 1). Cluster sub-volumes from the latest alignments and form class averages. Include or exclude classes and pick the reference class on this block (no separate Class Selection step).
 
-#. **Mode 2 – Class average alignment**. Align selected class averages to a reference class, then average the keepers into a new reference.
+#. :bdg-secondary:`STA refinement` — class-average alignment (mode 2). Align the included class averages to the reference class, then average the keepers into a new reference.
 
-#. **Mode 3 – Sub-volume alignment to reference**. Align each sub-tomogram to that reference (global SO(3) or restricted in-plane search around a normal).
+#. :bdg-secondary:`STA alignment` — sub-volume alignment to that reference (mode 3). Align each sub-tomogram (global SO(3) or restricted in-plane search around a normal).
+
+After :bdg-secondary:`STA alignment`, add another :bdg-secondary:`STA classification` to start the next iteration (classification → refinement → alignment → classification …).
+The iteration number is set from the parent block; you do not type it.
+
+:bdg-secondary:`Calculate reconstruction` can follow :bdg-secondary:`STA centering` or :bdg-secondary:`STA classification`.
+Ab-initio and reference-based reconstruction can follow centering only.
+
+.. note::
+
+    Existing projects may still have a single :bdg-secondary:`Sub-tomogram averaging (legacy)` block that switches modes with ``Refinement mode``.
+    New projects should use the four STA blocks. The legacy :bdg-secondary:`Class Selection` block remains available after that combined block only.
 
 
 Masks and filters for alignment and classification
@@ -49,54 +63,56 @@ Step 0. Preparation
     Larger boxes increase cost quickly.
 
 
-Step 1. Global average and centering
-------------------------------------
+Step 1. STA centering
+---------------------
 
-#. Click ``Particles`` and choose :bdg-primary:`Sub-tomogram averaging`
+#. Click ``Particles`` and choose :bdg-primary:`STA centering`
 
 #. Under ``Alignments from sub-volume averaging (*.txt)``, open the upstream ``frealign`` folder and select ``*_original_volumes.txt``
-
-#. Set ``Refinement mode`` to ``mode 0 - global average and centering``
 
 #. Optionally enable ``Rotational symmetry``, set centering iterations, and adjust masks/filters
 
 #. Click :fa:`play` **Run**
 
-#. Review the **Global averages** tab
+#. Review the global average and the **Filtered reference** tab
 
 
-Step 2. 3D classification
--------------------------
+Step 2. STA classification
+--------------------------
 
-#. On the project Graph, open the block menu :fa:`ellipsis-v` and choose :fa:`edit` Edit
+#. Click ``Particles`` on :bdg-secondary:`STA centering` and choose :bdg-primary:`STA classification`
 
-#. Set ``Refinement mode`` to ``mode 1 - classification`` and choose the class count
-
-#. Click :fa:`play` **Run**
-
-#. Inspect the **Classes** tab
-
-
-Step 3. Selection and alignment of class averages
--------------------------------------------------
-
-#. Edit the block; set ``Refinement mode`` to ``mode 2 - alignment of averages``
-
-#. List classes with the reference first (for example ``5,1,3,4`` aligns 1, 3, and 4 to 5)
+#. Set ``Classes`` and adjust masks/filters if needed
 
 #. Click :fa:`play` **Run**
 
-#. Review **Classes (aligned)**
+#. On the **Classification** tab, include or exclude classes and click the reference class (the first included class is used if you do not pick one)
+
+Class tiles show occupancy and, when the log has it, a **3-fold symmetry score** (first classification) or **Distance to reference** (later iterations).
+
+You can send included classes to :bdg-secondary:`STA refinement` or to :bdg-secondary:`Calculate reconstruction`.
+
+
+Step 3. STA refinement
+----------------------
+
+#. Click ``Particles`` on :bdg-secondary:`STA classification` and choose :bdg-primary:`STA refinement`
+
+#. The included classes and reference come from the classification block. Adjust masks/filters if needed
+
+#. Click :fa:`play` **Run**
+
+#. Review the refined class averages
 
 .. note::
 
     Steps 1–3 benefit from threads — set ``Launch, Threads`` under :fa:`cogs` **Resources**. Each thread becomes one MPI rank. To go beyond a single machine, raise ``Launch, Nodes``: ``Threads`` is then the total core count across those nodes, and the ranks are started as a SLURM job step with ``srun --mpi=pmi2``.
 
 
-Step 4. Alignment of sub-tomograms to reference
------------------------------------------------
+Step 4. STA alignment
+---------------------
 
-#. Edit the block; set ``Refinement mode`` to ``mode 3 - alignment to reference``
+#. Click ``Particles`` on :bdg-secondary:`STA refinement` and choose :bdg-primary:`STA alignment`
 
 #. Set rotational/translational search plus masks/filters
 
@@ -109,18 +125,20 @@ Step 4. Alignment of sub-tomograms to reference
 You can also enable options such as aligning classes to an external reference or centering via center of mass when those controls appear on the form.
 
 
-Step 5. Iterative refinement
-----------------------------
+Step 5. Next iteration
+----------------------
 
-#. Edit the block, raise ``Iteration number``, and repeat steps 2–4
+#. Click ``Particles`` on :bdg-secondary:`STA alignment` and choose :bdg-primary:`STA classification`
 
-``Iteration number`` is not capped. Each run writes a protocol snapshot of the settings used
-under ``3DAVG/protocol/`` (``iteration_NNN_mode_M.toml``) and the XML that ``MPI_Classification``
-consumes (``iteration_NNN_mode_M.exe.xml``).
+#. Run classification, then add (or re-run) :bdg-secondary:`STA refinement` and :bdg-secondary:`STA alignment` as in steps 2–4
+
+Each run writes a protocol snapshot of the settings used under ``3DAVG/protocol/``
+(``iteration_NNN_mode_M.toml``) and the XML that ``MPI_Classification`` consumes
+(``iteration_NNN_mode_M.exe.xml``).
 
 Example schedule:
 
-- **Iteration 1**: modes 0–3 (steps 1–4)
-- **Iteration 2+**: modes 1–3 (steps 2–4)
+- **Iteration 1**: centering → classification → refinement → alignment
+- **Iteration 2+**: classification → refinement → alignment
 
-Running modes manually the first few iterations usually produces better maps than fully automating every switch.
+Running the first few iterations as separate blocks usually produces better maps than fully automating every switch.

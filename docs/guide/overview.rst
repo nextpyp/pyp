@@ -240,7 +240,7 @@ Names below match the labels shown in the app (use these exact strings in other 
 
       **Description**: Ab-initio, reconstruction, reference-based and 3D refinement/classification, plus legacy particle refinement.
 
-      Blocks: :bdg-secondary:`Ab-initio reconstruction`, :bdg-secondary:`Calculate reconstruction`, :bdg-secondary:`Reference-based refinement`, :bdg-secondary:`3D refinement`, :bdg-secondary:`3D classification`, :bdg-secondary:`Particle refinement (legacy)`, :bdg-secondary:`Particle filtering`, :bdg-secondary:`Sub-tomogram averaging`
+      Blocks: :bdg-secondary:`Ab-initio reconstruction`, :bdg-secondary:`Calculate reconstruction`, :bdg-secondary:`Reference-based refinement`, :bdg-secondary:`3D refinement`, :bdg-secondary:`3D classification`, :bdg-secondary:`Particle refinement (legacy)`, :bdg-secondary:`Particle filtering`, :bdg-secondary:`STA centering`, :bdg-secondary:`STA classification`, :bdg-secondary:`STA refinement`, :bdg-secondary:`STA alignment`
 
       **Input** / **Output**: ``Particles`` (typical)
 

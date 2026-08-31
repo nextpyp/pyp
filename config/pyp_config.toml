@@ -277,12 +277,12 @@ description = "3D classification of sub-volumes (mode 1)"
 tabs = [ "sva", "slurm" ]
 
 [blocks.tomo_sva_align]
-name = "STA refine"
+name = "STA refinement"
 description = "Alignment of class averages (mode 2)"
 tabs = [ "sva", "slurm" ]
 
 [blocks.tomo_sva_mra]
-name = "STA align"
+name = "STA alignment"
 description = "Alignment of sub-volumes to reference (mode 3)"
 tabs = [ "sva", "slurm" ]
 
