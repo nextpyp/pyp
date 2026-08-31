@@ -30,7 +30,7 @@ Step 1: Create a new session
 
   * Start a single-particle session with :bdg-primary:`Start Single-Particle`
 
-  * Open the **Parameters** tab. On the ``Session`` tab, set ``Name`` and ``Group`` (see :doc:`Administration<../reference/admin>` to create and manage user groups). *Optional*: change ``Location`` and ``Folder name`` for where session files are stored (these cannot be changed after the session is created)
+  * Open the **Parameters** tab. On the ``Session`` tab, set ``Name`` and ``Group`` (see :doc:`Administration</reference/admin>` to create and manage user groups). *Optional*: change ``Location`` and ``Folder name`` for where session files are stored (these cannot be changed after the session is created)
 
   * Configure processing under the remaining parameter tabs:
 
@@ -70,7 +70,7 @@ Step 1: Create a new session
 
       .. md-tab-item:: :fa:`cogs` Resources
 
-        * Set ``Split, Threads`` and other resources as needed (see :doc:`Computing resources<../reference/computing>`)
+        * Set ``Split, Threads`` and other resources as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :bdg-primary:`Save`
 
@@ -118,6 +118,6 @@ Step 5 (optional): Filter and export micrographs
 .. nextpyp:: Filter micrographs and export in star format
   :collapsible: open
 
-  * Under **View** → **Table**, build a filter with :bdg-primary:`Add filter` (live match; see :doc:`../guide/filters`). Type a filter name and click :bdg-primary:`Save`. Use the **Status** column or **Detail** pane to include/exclude rows as needed, then :bdg-primary:`Save` again
+  * Under **View** → **Table**, build a filter with :bdg-primary:`Add filter` (live match; see :doc:`/guide/filters`). Type a filter name and click :bdg-primary:`Save`. Use the **Status** column or **Detail** pane to include/exclude rows as needed, then :bdg-primary:`Save` again
 
   * Click :bdg-primary:`Export` to export in ``star`` format. A dialog asks for resource parameters for the export job. After you confirm with :bdg-primary:`Export`, the job appears under **Data I/O** → **Exports**. Use the location icon :fa:`location-arrow` to open the exported path

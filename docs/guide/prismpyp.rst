@@ -2,7 +2,7 @@
 Self-Supervised Micrograph Quality Assessment (prismPYP)
 ========================================================
 
-`prismPYP <https://nextpyp.app/prismpyp/>`_ is a label-free pipeline for classifying cryo-EM micrographs using both real-space and Fourier-space features, as described in `He and Bartesaghi (2026) <https://www.cell.com/structure/fulltext/S0969-2126(26)00057-2>`_.
+`prismPYP <https://nextpyp.app/prismpyp/>`_ is a label-free pipeline for classifying cryo-EM micrographs using both real-space and Fourier-space features, as described in `He and Bartesaghi (2026) <https://doi.org/10.1016/j.str.2026.02.014>`_.
 
 
 
@@ -26,7 +26,7 @@ To analyze the results of ``prismPYP`` interactively, you need to install and ru
 
 For a local installation on macOS, follow these steps:
 
-#. Download and install Miniconda following `these instructions <https://docs.conda.io/en/latest/miniconda.html>`_
+#. Download and install Miniconda following `these instructions <https://docs.conda.io/en/latest/miniconda.html>`__
 
 #. Activate the Miniconda installation, create a new conda environment and install Phoenix:
   
@@ -43,7 +43,7 @@ For a local installation on macOS, follow these steps:
 Data pre-processing
 -------------------
 
-``prismPYP`` operates on frame-aligned and CTF-corrected micrographs. Consequently, it is run as the last step of the :bdg-secondary:`Pre-processing` block. For examples of how to pre-process single-particle data in nextPYP, see the :doc:`single-particle<../tutorials/spa_empiar_10025>` tutorial.
+``prismPYP`` operates on frame-aligned and CTF-corrected micrographs. Consequently, it is run as the last step of the :bdg-secondary:`Pre-processing` block. For examples of how to pre-process single-particle data in nextPYP, see the :doc:`single-particle</tutorials/spa_empiar_10025>` tutorial.
 
 .. figure:: ../images/prismpyp_params.webp
     :alt: prismPYP parameters
@@ -52,7 +52,7 @@ Data pre-processing
 
 #. Click on ``Sort using prismPYP`` to enable training and inference.
 
-#. If you have pre-processed the data in cryoSPARC and have the corresponding ``.cs`` results, you can import them using the ``Relative ice thickness (.cs)`` field by clicking on the :fa:`search` icon and navigating to the directory where the file is available. For more information on processing your data in cryoSPARC for prismPYP, see `these instructions <https://nextpyp.app/prismpyp/prerequisites/#data-processing-prerequisites>`_.
+#. If you have pre-processed the data in cryoSPARC and have the corresponding ``.cs`` results, you can import them using the ``Relative ice thickness (.cs)`` field by clicking on the :fa:`search` icon and navigating to the directory where the file is available. For more information on processing your data in cryoSPARC for prismPYP, see `these instructions <https://nextpyp.app/prismpyp/prerequisites/#data-processing-prerequisites>`__.
 
 #. Set the training parameters as needed. You can find more information about parameters used for `training <https://nextpyp.app/prismpyp/ref_train/>`_, `2D evaluation <https://nextpyp.app/prismpyp/ref_eval2d/>`_, and `3D evaluation <https://nextpyp.app/prismpyp/ref_eval3d>`_ by clicking on the hyperlinks. 
 
@@ -177,7 +177,7 @@ With Phoenix now running, click on the ``image_embeddings`` link to load the int
 
 * Unlike filtering by class ID, you *do not* have to save a filter in order to perform the intersection.
 
-For more information about how to use Phoenix to make a selection, see the documentation `here <https://nextpyp.app/prismpyp/phoenix/#expected-results>`_
+For more information about how to use Phoenix to make a selection, see the documentation `here <https://nextpyp.app/prismpyp/phoenix/#expected-results>`__
 
 Performing consensus filtering
 ------------------------------
@@ -193,6 +193,6 @@ Now that we have identified high-quality features in both domains, we can take t
 
 * Otherwise, if you uploaded two ``.parquet`` files from Phoenix, you do not need to select any filters.
 
-* prismPYP filtering can be used in conjunction with traditional "table filtering" approaches. For more information on table filtering, see the documentation `here <https://nextpyp.app/files/pyp/latest/docs/guide/filters.html>`_. 
+* prismPYP filtering can be used in conjunction with traditional "table filtering" approaches. For more information on table filtering, see the documentation `here <https://nextpyp.app/files/pyp/latest/docs/guide/filters.html>`__. 
 
 * In either case, when :bdg-primary:`Particle refinement` is executed, the first step will be to filter images before further processing.

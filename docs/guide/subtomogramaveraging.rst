@@ -114,6 +114,10 @@ Step 5. Iterative refinement
 
 #. Edit the block, raise ``Iteration number``, and repeat steps 2–4
 
+``Iteration number`` is not capped. Each run writes a protocol snapshot of the settings used
+under ``3DAVG/protocol/`` (``iteration_NNN_mode_M.toml``) and the XML that ``MPI_Classification``
+consumes (``iteration_NNN_mode_M.exe.xml``).
+
 Example schedule:
 
 - **Iteration 1**: modes 0–3 (steps 1–4)

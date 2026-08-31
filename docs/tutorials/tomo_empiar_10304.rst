@@ -1,6 +1,6 @@
-######################################
-Classification tutorial (EMPIAR-10304)
-######################################
+#################
+3D classification
+#################
 
 This tutorial shows how to convert raw tilt-series from `EMPIAR-10304 (E. coli. ribosomes) <https://www.ebi.ac.uk/empiar/EMPIAR-10304/>`_ into a ~4.9A resolution structure and resolve 8 different conformations. 
 
@@ -133,7 +133,7 @@ Step 3: Pre-processing
 
         - Set ``Split, Threads`` to 11
 
-        - Set other runtime parameters as needed (see :doc:`Computing resources<../reference/computing>`)
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**. Follow the status of the run on the **Jobs** tab. On that tab, open cluster logs with the :fa:`file-alt` control next to a job (tabs such as **Launch**, **Split**, and **Merge**); logs dock at the bottom — maximize with :fa:`chevron-up` and restore with :fa:`chevron-down`
 
@@ -173,7 +173,7 @@ Step 4: Particle picking
 
   .. note::
 
-      In this tutorial, we use the ``size-based`` method for particle detection. Other :doc:`methods<../guide/picking3d>` are available, including manual, geometry-based, and neural network-based picking, and :doc:`molecular pattern mining<../guide/milopyp>`.
+      In this tutorial, we use the ``size-based`` method for particle detection. Other :doc:`methods</guide/picking3d>` are available, including manual, geometry-based, and neural network-based picking, and :doc:`molecular pattern mining</guide/milopyp>`.
 
 Step 5: Reference-based refinement
 ----------------------------------

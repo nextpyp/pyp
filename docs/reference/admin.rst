@@ -71,7 +71,7 @@ Edit cluster templates
 
     - Click :bdg-primary:`Save`
 
-Template language, front-matter, and variables are documented in :doc:`templates`.
+Template language, front-matter, and variables are documented in :doc:`/reference/templates`.
 Editing templates here updates the files ``nextPYP`` reads on the next job launch; you do not need to restart the daemon for ordinary template edits.
 
 

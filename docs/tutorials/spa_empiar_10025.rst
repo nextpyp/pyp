@@ -1,6 +1,6 @@
-#######################################
-Single-particle tutorial (EMPIAR-10025)
-#######################################
+##############################################
+Single-particle reconstruction (T20S)
+##############################################
 
 This tutorial shows how to convert raw movies from `EMPIAR-10025 (T20S proteasome) <https://www.ebi.ac.uk/empiar/EMPIAR-10025/>`_ into a ~3A resolution structure. 
 
@@ -128,7 +128,7 @@ Step 3: Pre-processing
 
         * Set ``Split, Threads`` to 7
 
-        * Set other runtime parameters as needed (see :doc:`Computing resources<../reference/computing>`)
+        * Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**. Monitor progress on the **Jobs** tab. On that tab, open cluster logs with the :fa:`file-alt` control next to a job (tabs such as **Launch**, **Split**, and **Merge**); logs dock at the bottom — maximize with :fa:`chevron-up` and restore with :fa:`chevron-down`
 
@@ -166,7 +166,7 @@ Step 3: Pre-processing
 
       On the **Micrographs** tab, use the navigation bar to move between micrographs.
       Enable ``Generate half-micrographs`` on **Parameters** if you want the ``Half 1`` / ``Half 2`` nested tabs (even/odd half-micrographs, not Relion half-maps).
-      See :doc:`../guide/picking2d` for picking details used in the next step.
+      See :doc:`/guide/picking2d` for picking details used in the next step.
 
   .. tip::
 
@@ -410,7 +410,7 @@ Step 9: Local refinement
       :alt: Iteration 7
 
 Step 10: Particle-based CTF refinement
--------------------------------------
+--------------------------------------
 
 .. nextpyp:: Per-particle CTF refinement using most recent reconstruction (:fa:`stopwatch` 9 min)
   :collapsible: open

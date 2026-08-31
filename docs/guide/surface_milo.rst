@@ -1,6 +1,6 @@
-###########################################
-Surface constrained MiLoPYP tutorial (beta)
-###########################################
+########################################
+Membrane-aware MiLoPYP tutorial (beta)
+########################################
 
 This tutorial explains the workflow for surface-constrained MiLoPYP and demonstrates the full pipeline by detecting spike proteins from SARS-CoV-2 virions.
 

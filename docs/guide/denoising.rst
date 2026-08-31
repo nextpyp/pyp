@@ -26,7 +26,7 @@ Training
 
 * Pick the method and training parameters
 
-* Optionally limit training tomograms with a :doc:`Filter<filters>` via ``Filter tomograms``
+* Optionally limit training tomograms with a :doc:`Filter</guide/filters>` via ``Filter tomograms``
 
 * Click :fa:`play` **Run**
 

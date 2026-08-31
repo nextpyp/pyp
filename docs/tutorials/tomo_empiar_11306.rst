@@ -134,7 +134,7 @@ Step 3: Pre-processing
 
         - Set ``Split, Threads`` to 11
 
-        - Set other runtime parameters as needed (see :doc:`Computing resources<../reference/computing>`)
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**. Follow the status of the run on the **Jobs** tab. On that tab, open cluster logs with the :fa:`file-alt` control next to a job (tabs such as **Launch**, **Split**, and **Merge**); logs dock at the bottom — maximize with :fa:`chevron-up` and restore with :fa:`chevron-down`
 

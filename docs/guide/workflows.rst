@@ -5,7 +5,7 @@ Workflows
 A **Workflow** is a reusable sequence of blocks you can drop into a project in one step.
 ``nextPYP`` ships system workflows for the main tutorials, and you can save and edit your own.
 
-Pre-loaded workflows cover the :doc:`Single-particle<../tutorials/spa_empiar_10025>`, :doc:`Tomography<../tutorials/tomo_empiar_10164>`, and :doc:`Classification<../tutorials/tomo_empiar_10304>` tutorials.
+Pre-loaded workflows cover the :doc:`Single-particle</tutorials/spa_empiar_10025>`, :doc:`Tomography</tutorials/tomo_empiar_10164>`, and :doc:`Classification</tutorials/tomo_empiar_10304>` tutorials.
 
 
 Import a workflow
@@ -16,7 +16,7 @@ Import a workflow
 3. Filter workflows by source (**System**, **Mine**, **Shared**) and search by name if the list is long.
    Workflows are organized by type; each entry shows how many blocks it contains.
 4. Click the workflow card you want. There is no separate Import button — selecting the card starts the import.
-5. If the workflow needs parameters (raw data locations, :fa:`cogs` **Resources**, and so on — see :doc:`../reference/computing`), fill in the form and click :bdg-primary:`Save`.
+5. If the workflow needs parameters (raw data locations, :fa:`cogs` **Resources**, and so on — see :doc:`/reference/computing`), fill in the form and click :bdg-primary:`Save`.
    If it has no parameters, ``nextPYP`` skips the form and creates the blocks immediately.
 6. Open the **Run** tab and click :bdg-primary:`Start Run for N blocks` (``N`` is the number of blocks in the workflow; you can deselect blocks first if you only want a subset).
 

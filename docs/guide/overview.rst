@@ -3,7 +3,7 @@ Overview of UI
 ==============
 
 This page introduces the main pieces of the ``nextPYP`` web interface: the **Projects** page, project views, blocks, the **Jobs/Run** panel, and **Sessions**.
-If you are new to ``nextPYP``, skim this page once, then follow a :doc:`tutorial<../tutorials/spa_empiar_10025>` end to end.
+If you are new to ``nextPYP``, skim this page once, then follow a :doc:`tutorial</tutorials/spa_empiar_10025>` end to end.
 
 .. note::
 
@@ -89,7 +89,7 @@ Sessions
 
 Streaming data collection lives under **Sessions** (from **Projects**, click :bdg-primary:`Go to Sessions`).
 A session page has three tabs: **View**, **Parameters**, and **Data I/O**, plus a **Daemons** side panel for file transfer and on-the-fly processing.
-See the :doc:`single-particle<../tutorials/stream_spr>` and :doc:`tomography<../tutorials/stream_tomo>` session tutorials.
+See the :doc:`single-particle</tutorials/stream_spr>` and :doc:`tomography</tutorials/stream_tomo>` session tutorials.
 
 
 Block connectivity
@@ -114,9 +114,9 @@ Names below match the labels shown in the app (use these exact strings in other 
 
     .. nextpyp:: :fa:`layer-group` Import
 
-      **Description**: Use :bdg-primary:`Import Data` (**Single Particle** tab): :bdg-primary:`Raw Data`, :bdg-primary:`From nextPYP`, or :bdg-primary:`From Relion` (plus collapsed **Legacy import options**). See :doc:`import_export`.
+      **Description**: Use :bdg-primary:`Import Data` (**Single Particle** tab): :bdg-primary:`Raw Data`, :bdg-primary:`From nextPYP`, :bdg-primary:`From nextPYP (particles)`, or :bdg-primary:`From Relion` (plus collapsed **Legacy import options**). See :doc:`/guide/import_export`.
 
-      Common blocks: :bdg-secondary:`Single Particle (from Raw Data)`, :bdg-secondary:`Single Particle (from nextPYP)`, :bdg-secondary:`Single Particle (from Star)`, and legacy :bdg-secondary:`Single Particle (from Project)` / :bdg-secondary:`Single Particle (from Session)`.
+      Common blocks: :bdg-secondary:`Single Particle (from Raw Data)`, :bdg-secondary:`Single Particle (from nextPYP)`, :bdg-secondary:`Single Particle (particles from nextPYP)`, :bdg-secondary:`Single Particle (from Star)`, and legacy :bdg-secondary:`Single Particle (from Project)` / :bdg-secondary:`Single Particle (from Session)`.
 
       **Output**: ``Movies`` (or related particle/micrograph sockets depending on the import path)
 
@@ -140,7 +140,7 @@ Names below match the labels shown in the app (use these exact strings in other 
 
     .. nextpyp:: :fa:`draw-polygon` Segmentation / :fa:`gem` prismPYP
 
-      **Description**: Micrograph segmentation and self-supervised micrograph evaluation (:doc:`prismPYP<prismpyp>`).
+      **Description**: Micrograph segmentation and self-supervised micrograph evaluation (:doc:`prismPYP</guide/prismpyp>`).
 
       Blocks: :bdg-secondary:`Segmentation`, :bdg-secondary:`prismPYP`.
 
@@ -190,9 +190,9 @@ Names below match the labels shown in the app (use these exact strings in other 
 
     .. nextpyp:: :fa:`cubes` Import
 
-      **Description**: Use :bdg-primary:`Import Data` (**Tomography** tab): :bdg-primary:`Raw Data`, :bdg-primary:`From nextPYP`, or :bdg-primary:`From Relion` (plus collapsed **Legacy import options**). See :doc:`import_export`.
+      **Description**: Use :bdg-primary:`Import Data` (**Tomography** tab): :bdg-primary:`Raw Data`, :bdg-primary:`From nextPYP`, :bdg-primary:`From nextPYP (particles)`, or :bdg-primary:`From Relion` (plus collapsed **Legacy import options**). See :doc:`/guide/import_export`.
 
-      Common blocks: :bdg-secondary:`Tomography (from Raw Data)`, :bdg-secondary:`Tomography (from nextPYP)`, :bdg-secondary:`Tomography (from Star)`, and legacy :bdg-secondary:`Tomography (from Project)` / :bdg-secondary:`Tomography (from legacy Project)` / :bdg-secondary:`Tomography (from Session)`.
+      Common blocks: :bdg-secondary:`Tomography (from Raw Data)`, :bdg-secondary:`Tomography (from nextPYP)`, :bdg-secondary:`Tomography (particles from nextPYP)`, :bdg-secondary:`Tomography (from Star)`, and legacy :bdg-secondary:`Tomography (from Project)` / :bdg-secondary:`Tomography (from legacy Project)` / :bdg-secondary:`Tomography (from Session)`.
 
       **Output**: ``Tilt-series``
 
@@ -232,7 +232,7 @@ Names below match the labels shown in the app (use these exact strings in other 
 
     .. nextpyp:: :fa:`fingerprint` MiLoPYP
 
-      **Description**: Pattern mining train/eval (:doc:`MiLoPYP<milopyp>`).
+      **Description**: Pattern mining train/eval (:doc:`MiLoPYP</guide/milopyp>`).
 
       Blocks: :bdg-secondary:`MiLoPYP (train)`, :bdg-secondary:`MiLoPYP (eval)`
 
@@ -254,7 +254,7 @@ Names below match the labels shown in the app (use these exact strings in other 
 
       Blocks: :bdg-secondary:`Relion initial refinement`, :bdg-secondary:`Relion refinement`, :bdg-secondary:`M-core refinement`
 
-      See :doc:`relion` and :doc:`warp_mcore` for step-by-step guidance.
+      See :doc:`/guide/relion` and :doc:`/guide/warp_mcore` for step-by-step guidance.
 
       .. note::
 
@@ -263,7 +263,7 @@ Names below match the labels shown in the app (use these exact strings in other 
 
     .. nextpyp:: :fa:`dragon` tomoDRGN
 
-      **Description**: Continuous heterogeneity (:doc:`tomoDRGN<tomodrgn>`).
+      **Description**: Continuous heterogeneity (:doc:`tomoDRGN</guide/tomodrgn>`).
 
       Blocks: :bdg-secondary:`tomoDRGN (train-vae)`, :bdg-secondary:`tomoDRGN (analyze)`, :bdg-secondary:`tomoDRGN (analyze volumes)`, :bdg-secondary:`tomoDRGN (filter-star)`
 
@@ -289,7 +289,7 @@ Open block-level operations from the menu icon :fa:`ellipsis-v` on the block (to
 * :fa:`eraser` **Delete files and data**
 * :fa:`trash` **Delete** the block (cannot be undone; downstream connected blocks may be removed after confirmation)
 
-Select blocks on the Graph (click titles, **right-drag** a box on empty canvas, or **Select All** in the **Selection** menu) and use that menu for :bdg-primary:`Export as workflow …` (see :doc:`workflows`).
+Select blocks on the Graph (click titles, **right-drag** a box on empty canvas, or **Select All** in the **Selection** menu) and use that menu for :bdg-primary:`Export as workflow …` (see :doc:`/guide/workflows`).
 
 
 Status
@@ -355,7 +355,7 @@ Use the disclosure chevrons :fa:`chevron-right` / :fa:`chevron-down` to expand o
 Folding state and related UI preferences persist between visits.
 The **Older** group can offer :bdg-primary:`Load older runs` when more history is available.
 
-Most cluster jobs have *Launch*, *Split*, and *Merge* phases. See :doc:`Compute resources<../reference/computing>`.
+Most cluster jobs have *Launch*, *Split*, and *Merge* phases. See :doc:`Compute resources</reference/computing>`.
 
 .. tip::
 

@@ -14,7 +14,7 @@ When to use
 
 * You already have particles and a reconstruction path in ``nextPYP`` (picking → :bdg-secondary:`Calculate reconstruction` or similar).
 * You want Relion ab-initio and/or high-resolution refinement without leaving the web UI.
-* You plan to continue into :doc:`Warp/M M-core refinement<warp_mcore>` after Relion Refine3D-style outputs are ready.
+* You plan to continue into :doc:`Warp/M M-core refinement</guide/warp_mcore>` after Relion Refine3D-style outputs are ready.
 
 
 Typical path
@@ -26,7 +26,7 @@ A common sequence (see also the integrated EMPIAR-10491 workflow shipped with ``
 2. :bdg-secondary:`Calculate reconstruction` (or another native block that yields particles suitable for Relion)
 3. :bdg-secondary:`Relion initial refinement`
 4. :bdg-secondary:`Relion refinement`
-5. Optionally :bdg-secondary:`M-core refinement` (:doc:`warp_mcore`)
+5. Optionally :bdg-secondary:`M-core refinement` (:doc:`/guide/warp_mcore`)
 
 
 Relion initial refinement
@@ -73,7 +73,7 @@ Relion refinement
 Importing Relion projects
 -------------------------
 
-To bring an existing Relion 4/5 tomography project into ``nextPYP``, use :bdg-secondary:`Tomography (from Star)` as described in :doc:`import_export`.
+To bring an existing Relion 4/5 tomography project into ``nextPYP``, use :bdg-secondary:`Tomography (from Star)` as described in :doc:`/guide/import_export`.
 
 
 Tips
@@ -83,4 +83,4 @@ Tips
 * Keep symmetry, particle diameter, and pixel size consistent across native pre-processing, Relion, and M-core stages.
 * ``Resources`` takes ``Threads`` as the total core count and ``Nodes`` as SLURM ``--nodes``; MPI ranks are derived as ``floor((Threads / Nodes) / Computation J)``, forced odd and at least 3 for gold-standard refinement.
 * On a single node Open MPI forks the ranks itself. Across several nodes each rank is started as a SLURM task by ``srun --mpi=pmi2``, which requires a container whose Open MPI was built with SLURM's PMI2 client; a job that asks for more than one node without it fails with a message saying so. SLURM reserves one task per node holding that node's whole core count, and the ranks are then created as a job step inside that reservation.
-* For a full SPA-style walkthrough of the rest of the UI, see the :doc:`single-particle tutorial<../tutorials/spa_empiar_10025>`; for tomography pre-processing, see :doc:`../tutorials/tomo_empiar_10164`.
+* For a full SPA-style walkthrough of the rest of the UI, see the :doc:`single-particle tutorial</tutorials/spa_empiar_10025>`; for tomography pre-processing, see :doc:`/tutorials/tomo_empiar_10164`.

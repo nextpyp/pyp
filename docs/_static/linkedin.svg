@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LinkedIn "in" bug, drawn to match the square aspect of the sibling gitlab.svg
+     and orcid.svg badges. Used only to label links to profiles on linkedin.com. -->
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+	<rect width="256" height="256" rx="26" fill="#0A66C2"/>
+	<!-- glyph is authored on a 448x448 grid, inset to leave the bug's padding -->
+	<g transform="translate(53.33 53.33) scale(0.33333)" fill="#FFFFFF">
+		<path d="M100.28,448H7.4V148.9h92.88V448z M53.79,108.1C24.09,108.1,0,83.5,0,53.8C0,24.1,24.09,0,53.79,0
+			c29.7,0,53.79,24.1,53.79,53.8C107.58,83.5,83.49,108.1,53.79,108.1z M447.9,448h-92.68V302.4c0-34.7-0.7-79.2-48.29-79.2
+			c-48.29,0-55.69,37.7-55.69,76.7V448h-92.78V148.9h89.08v40.8h1.3c12.4-23.5,42.69-48.3,87.88-48.3
+			c94.03,0,111.28,61.9,111.28,142.3V448z"/>
+	</g>
+</svg>

@@ -2,7 +2,7 @@
 Tomogram segmentation
 =====================
 
-Segment closed surfaces (virions / vesicles) or open membranes and filaments, then hand results to geometry-aware picking (:doc:`picking3d`).
+Segment closed surfaces (virions / vesicles) or open membranes and filaments, then hand results to geometry-aware picking (:doc:`/guide/picking3d`).
 
 
 Closed surfaces
@@ -14,7 +14,7 @@ Energy-based segmentation follows `Bartesaghi et al. (2005) <https://cryoem.cs.d
 Find centers
 ~~~~~~~~~~~~
 
-Place a marker inside each virion or vesicle with any :doc:`3D picking<picking3d>` method:
+Place a marker inside each virion or vesicle with any :doc:`3D picking</guide/picking3d>` method:
 
 * Click ``Tomograms`` on :bdg-secondary:`Pre-processing` and choose :bdg-primary:`Particle picking`
 
@@ -39,7 +39,7 @@ Segment surfaces
 Implicit surfaces use one threshold per virion. Pick columns ``1``–``8``, or ``-`` to ignore that object.
 Selections save when you click a column. Repeat for every tilt-series you care about.
 
-Continue with :bdg-secondary:`Particle picking (closed surfaces)` as described in :doc:`picking3d`.
+Continue with :bdg-secondary:`Particle picking (closed surfaces)` as described in :doc:`/guide/picking3d`.
 
 
 Open surfaces and filaments

@@ -26,6 +26,8 @@ Primary cards (current path)
     - :bdg-secondary:`Single Particle (from Raw Data)` or :bdg-secondary:`Tomography (from Raw Data)`
   * - :bdg-primary:`From nextPYP`
     - :bdg-secondary:`Single Particle (from nextPYP)` or :bdg-secondary:`Tomography (from nextPYP)`
+  * - :bdg-primary:`From nextPYP (particles)`
+    - :bdg-secondary:`Single Particle (particles from nextPYP)` or :bdg-secondary:`Tomography (particles from nextPYP)`
   * - :bdg-primary:`From Relion`
     - :bdg-secondary:`Single Particle (from Star)` or :bdg-secondary:`Tomography (from Star)`
 
@@ -95,6 +97,7 @@ From nextPYP
 
 Use this to pull micrographs or tilt-series (and associated preprocessing results) from sessions or from pre-processing blocks in this or other projects.
 This replaces the older separate “from Session” / “from Project” primary flows.
+The block outputs micrographs or tilt-series; to import particles instead, use :bdg-primary:`From nextPYP (particles)` below.
 
 .. nextpyp:: Merge sources from sessions or projects
   :collapsible: open
@@ -128,6 +131,40 @@ This replaces the older separate “from Session” / “from Project” primary
 .. note::
 
   The form requires at least one selected source. Session sources are labeled like ``Session: …``; block sources use block numbers/names and may include the project name in brackets when they come from another project.
+
+
+From nextPYP (particles)
+========================
+
+Use this to pull particles from blocks in this or other projects, and feed refinement directly.
+Sources are particle-picking blocks (including MiLoPYP and Fulltilt evaluation), legacy pre-processing blocks that carry particles, and other particles-import blocks.
+Sessions are not available here, since particles come from blocks.
+
+.. nextpyp:: Import particles from existing blocks
+  :collapsible: open
+
+  * Open a project and click :bdg-primary:`Import Data`
+
+  * Choose **Single Particle** or **Tomography**, then click :bdg-primary:`From nextPYP (particles)`. The corresponding :bdg-secondary:`Single Particle (particles from nextPYP)` or :bdg-secondary:`Tomography (particles from nextPYP)` block appears on the Graph
+
+  * Open the block's **Parameters** tab
+
+  * On the **Sources** tab:
+
+    - Under **Search in**, pick one scope: ``This project``, ``My projects``, or ``Projects shared with me``
+
+    - Type at least two characters in the search box (``Search particle blocks...``)
+
+    - Click results to add them under **Selected sources** (you can select multiple)
+
+  * Adjust any other form tabs as needed
+
+  * Click :fa:`play` **Run**
+
+.. note::
+
+  The form requires at least one selected source. Sources are labeled by block number and name, for example ``B3-Particle Picking``, with the project name in brackets when they come from another project.
+  The block's output port is ``Particles``, so it connects to refinement, classification, and picking-training blocks.
 
 
 From Relion

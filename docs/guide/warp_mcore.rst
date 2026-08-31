@@ -7,7 +7,7 @@ Warp/M and M-core
 * :bdg-secondary:`Pre-processing (warp)` — WarpTools-style tilt-series pre-processing producing ``Tomograms``
 * :bdg-secondary:`M-core refinement` — M / MCore high-resolution refinement that consumes Relion Refine3D-style outputs
 
-Both blocks are preview integrations. Upstream Relion stages are documented in :doc:`relion`.
+Both blocks are preview integrations. Upstream Relion stages are documented in :doc:`/guide/relion`.
 
 
 When to use
@@ -35,7 +35,7 @@ Pre-processing (warp)
   #. Open :bdg-secondary:`Pre-processing (warp)` to inspect tomograms and logs
 
 Downstream picking, denoising, and segmentation work the same way as after native :bdg-secondary:`Pre-processing`
-(see :doc:`picking3d`, :doc:`denoising`, :doc:`segmentation`).
+(see :doc:`/guide/picking3d`, :doc:`/guide/denoising`, :doc:`/guide/segmentation`).
 
 
 M-core refinement
@@ -86,7 +86,7 @@ Connection rules
 .. tip::
 
   Half-map denoising during refinement can use Warp's `Noise2Map <https://warpem.github.io/warp/reference/noise2map/noise2map/>`_ wrappers where those options appear on the form.
-  Tomogram denoising methods (including IsoNet2) are covered in :doc:`denoising`.
+  Tomogram denoising methods (including IsoNet2) are covered in :doc:`/guide/denoising`.
 
 
 Tips
@@ -94,4 +94,4 @@ Tips
 
 * Keep pixel size, particle diameter, and symmetry aligned with the Relion stage that produced the inputs.
 * If M-core fails to find Relion products, confirm the upstream :bdg-secondary:`Relion refinement` finished successfully and that you did not wire from :bdg-secondary:`Relion initial refinement`.
-* Related overview of all tomography blocks: :doc:`overview`.
+* Related overview of all tomography blocks: :doc:`/guide/overview`.
