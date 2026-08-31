@@ -2182,7 +2182,7 @@ default = "topaz"
 
 [tabs.detect2d_nn.iterations]
 name = "Iterations"
-description = "Number of iterations to use for NN training" 
+description = "Number of iterations to use for NN training"
 type = "int"
 default = 120000
 hidden = ["tomo_pre_process", "stream_spr"]
@@ -2190,7 +2190,7 @@ condition = { arg="method", value="spr_pick" }
 
 [tabs.detect2d_nn.alpha]
 name = "Alpha"
-description = "Weighting coefficient to use for loss function" 
+description = "Weighting coefficient to use for loss function"
 type = "float"
 default = 0.95
 hidden = ["tomo_pre_process", "stream_spr"]
@@ -2198,7 +2198,7 @@ condition = { arg="method", value="spr_pick" }
 
 [tabs.detect2d_nn.batch_size]
 name = "Batch size"
-description = "Number of training samples to use before the model parameters are updated" 
+description = "Number of training samples to use before the model parameters are updated"
 type = "int"
 default = 32
 hidden = ["tomo_pre_process", "stream_spr"]
@@ -2206,7 +2206,7 @@ condition = { arg="method", value="spr_pick" }
 
 [tabs.detect2d_nn.tau]
 name = "Percentage of positives"
-description = "Value for positive unlabeled learning (Tau)" 
+description = "Value for positive unlabeled learning (Tau)"
 type = "float"
 default = 0.08
 hidden = ["tomo_pre_process", "stream_spr"]
@@ -2229,7 +2229,7 @@ condition = { arg="method", value="spr_pick" }
 
 [tabs.detect2d_nn.algorithm]
 name = "Training algorithm"
-description = "Algorithm used for training" 
+description = "Algorithm used for training"
 type = "str"
 default = "ssdn"
 hidden = ["tomo_pre_process", "stream_spr"]
@@ -2238,7 +2238,7 @@ condition = { arg="method", value="spr_pick" }
 
 [tabs.detect2d_nn.noise_value]
 name = "Noise estimation"
-description = "Whether the noise value should be estimated" 
+description = "Whether the noise value should be estimated"
 type = "str"
 default = "var"
 hidden = ["tomo_pre_process", "stream_spr"]
@@ -2247,7 +2247,7 @@ condition = { arg="method", value="spr_pick" }
 
 [tabs.detect2d_nn.num]
 name = "Evaluation samples"
-description = "Number of eval samples during training" 
+description = "Number of eval samples during training"
 type = "int"
 default = 1
 hidden = ["tomo_pre_process", "stream_spr"]
@@ -2577,6 +2577,20 @@ description = "Weight for contrastive regularization term"
 type = "float"
 default = 0.1
 hidden = ["stream_spr", "stream_tomo", "tomo_particles_eval" ]
+
+[tabs.detect_nn3d.cr_hm_bridge]
+name = "CR-to-heatmap bridge"
+description = "Allow contrastive projection features to refine heatmap logits"
+type = "bool"
+default = false
+hidden = ["stream_spr", "stream_tomo"]
+
+[tabs.detect_nn3d.hm_fullres]
+name = "Full-resolution heatmaps"
+description = "Predict heatmaps and contrastive projections at native X/Y resolution"
+type = "bool"
+default = false
+hidden = ["stream_spr", "stream_tomo"]
 
 [tabs.detect_nn3d.max_objects]
 name = "Max number of particles"
@@ -11084,12 +11098,12 @@ default = false
 condition = { arg="skip_align", value="false" }
 
 #    ====== Helical reconstruction (in development...) =====
-#                       --helix (false) : Perform 3D classification or refinement for helices?  
+#                       --helix (false) : Perform 3D classification or refinement for helices?
 #        --helical_outer_diameter (-1.) : Outer diameter of helical tubes in Angstroms (for masks of helical references and particles)
 #                 --bimodal_psi (false) : Do bimodal searches of psi angle?
 #     --ignore_helical_symmetry (false) : Ignore helical symmetry?
 #           --helical_rise_initial (0.) : Helical rise (in Angstroms)
-        
+
 [tabs.relion_classify_general.helix]
 name = "Classify 2D helical segments?"
 description = "Perform 3D classification or refinement for helices?"
