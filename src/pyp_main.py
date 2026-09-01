@@ -3774,12 +3774,13 @@ def csp_split(parameters, iteration):
     os.makedirs("swarm", exist_ok=True)
     os.chdir("swarm")
 
-    slurm.launch_csp(micrograph_list=files,
+    job_id = slurm.launch_csp(micrograph_list=files,
                     parameters=parameters,
                     swarm_folder=Path().cwd(),
                     )
 
     os.chdir(workdir)
+    return job_id
 
 
 def csp_extract_frames(
@@ -4564,6 +4565,21 @@ def csp_swarm(filename, parameters, iteration, skip, debug):
     except:
         logger.error("Failed to clean up local scratch")
         pass
+
+    if warptools.should_generate_native_warp_assets_in_swarm(parameters):
+        os.chdir(current_path)
+        try:
+            item = warptools.generate_native_warp_assets_for_series(parameters, filename)
+            if item is None:
+                logger.warning(
+                    "Native Warp assets were not generated for %s; export job will retry",
+                    filename,
+                )
+        except Exception:
+            logger.exception(
+                "Failed to generate native Warp assets for %s; export job will retry",
+                filename,
+            )
 
 
 def csp_merge(parameters):
@@ -6904,6 +6920,7 @@ if __name__ == "__main__":
                             # Native CSP reconstruction still runs; skip relion/ stacks.
                             parameters["extract_stacks"] = False
 
+                        csp_job_id = ""
                         if parameters.get("micromon_block") == "tomo-initial-refine-relion":
                             from pyp.refine.relion import relion5
 
@@ -7025,7 +7042,7 @@ if __name__ == "__main__":
                                 if relion_tomo_inputs_ready and parameters.get("micromon_block") == "tomo-relion-refinement":
                                     slurm.launch_relion_refine(parameters)
                                 else:
-                                    csp_split(parameters, iteration)
+                                    csp_job_id = csp_split(parameters, iteration) or ""
                             else:
                                 logger.warning(
                                     "CSPT files already exist. Please delete if you want to re-create them."
@@ -7035,7 +7052,9 @@ if __name__ == "__main__":
 
                         if launch_warp_export:
                             project_params.save_parameters(parameters)
-                            slurm.launch_warp_export_particles(parameters)
+                            slurm.launch_warp_export_particles(
+                                parameters, dependencies=csp_job_id
+                            )
 
                         logger.info("nextPYP (csp) finished successfully")
                 except:

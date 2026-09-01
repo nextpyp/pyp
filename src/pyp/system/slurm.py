@@ -672,6 +672,12 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
         PYP parameters
     swarm_folder : Path
         Path to the swarm folder
+
+    Returns
+    -------
+    str
+        Slurm id of the split array (or merge if swarm was skipped), for
+        downstream dependencies such as Warp particle export.
     """
 
     current_directory = Path().cwd()
@@ -692,6 +698,7 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
     # submit jobs to batch system
     import glob
     scratch_folder = swarm_folder.parents[0] / 'frealign' / 'scratch'
+    swarm_id = ""
     if parameters["slurm_merge_only"] and os.path.exists(scratch_folder) and len(glob.glob(str(scratch_folder / '*.bz2'))) > 0 and parameters["class_num"] == 1:
         logger.warning(f"Found {len(glob.glob(str(scratch_folder / '*.bz2'))):,} refinement results from a previous run, attempting to resume!")
         id = ""
@@ -707,6 +714,7 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
                 threads=2,
                 memory=20
             ).strip()
+            swarm_id = id
         else:
             (id, procs) = submit_jobs(
                 ".",
@@ -723,8 +731,9 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
                 csp_no_stacks=parameters["csp_no_stacks"]
             )
 
+            swarm_id = id.strip()
             # just use the first array job as prerequisite
-            id = id.strip() + "_1"
+            id = swarm_id + "_1"
 
     if parameters["class_num"] > 1 and iteration > 2:
 
@@ -767,7 +776,7 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
     else:
         gpu = False
         
-    submit_jobs(
+    merge_id = submit_jobs(
         ".",
         run_pyp(command="pyp"),
         jobtype,
@@ -784,6 +793,13 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
     )
 
     os.chdir(current_directory)
+    # Downstream jobs that consume per-series swarm outputs (Warp assets)
+    # must wait for the whole array, not merge's first-task dependency.
+    if swarm_id:
+        return swarm_id
+    if isinstance(merge_id, str):
+        return merge_id.strip()
+    return merge_id or ""
 
 def launch_sva_mra(micrograph_list: list, parameters: dict, swarm_folder: Path):
     """launch_sva Launch sva
@@ -1021,8 +1037,17 @@ def create_warp_export_particles_swarm_file(parameters, swarm_file="warp_export_
     return swarm_file
 
 
-def launch_warp_export_particles(parameters: dict):
-    """Launch Warp ts_export_particles on GPU."""
+def launch_warp_export_particles(parameters: dict, dependencies=""):
+    """Launch Warp ts_export_particles on GPU.
+
+    Parameters
+    ----------
+    parameters : dict
+        PYP parameters
+    dependencies : str
+        Optional Slurm job id (typically the CSP split array) that must
+        finish before export, so per-series Warp assets are already on disk.
+    """
 
     swarm_file = create_warp_export_particles_swarm_file(
         parameters, "warp_export_particles.swarm"
@@ -1045,6 +1070,7 @@ def launch_warp_export_particles(parameters: dict):
         gres=parameters["slurm_warp_gres"],
         account=parameters.get("slurm_warp_account"),
         walltime=parameters["slurm_warp_walltime"],
+        dependencies=dependencies or "",
         csp_no_stacks=parameters.get("csp_no_stacks", False),
         use_gpu=True,
     )
