@@ -98,8 +98,7 @@ Where to next
       :link: /tutorials/index
       :link-type: doc
 
-      Take a public dataset from raw data to a final structure using single-particle
-      cryo-EM or sub-tomogram averaging.
+      Take a public dataset from raw data to a final structure using SPA or STA pipelines.
 
    .. grid-item-card:: :fa:`book-open` User guide
       :link: /guide/index

@@ -12,7 +12,7 @@ v0.7.4
 
    - Split sub-tomogram averaging into four STA blocks (:bdg-secondary:`STA centering`, :bdg-secondary:`STA classification`, :bdg-secondary:`STA refinement`, :bdg-secondary:`STA alignment`). See :doc:`/guide/subtomogramaveraging`.
 
-   - New :bdg-secondary:`STA class selection` block for choosing classes after sub-tomogram averaging classification.
+   - New :bdg-secondary:`STA class selection` block for choosing classes after sub-tomogram averaging classification (including after the legacy STA block), with an option to select the current class only.
 
    - Add option to control saving of intermediate frame averages to optimize storage usage (off by default).
 
@@ -20,7 +20,7 @@ v0.7.4
 
    - Support multiple source data paths (and corresponding gain references) when importing raw data.
 
-   - New Relion-based blocks for ab-initio reconstruction and 3D refinement, including multi-class (K>1) refinement and helical processing.
+   - New Relion-based blocks for ab-initio reconstruction, 3D refinement, and 3D classification (SPA and STA), including multi-class (K>1) refinement and helical processing. Exposed parameters now match Relion's GUI, and GPU resources are used when appropriate.
 
    - New Warp/M refinement pipeline and MCore blocks for Relion/Warp/M workflows.
 
@@ -150,6 +150,18 @@ v0.7.4
 
    - Generate sub-tomogram averaging job files on the fly instead of using fixed templates, so the number of iterations is no longer limited to 7.
 
+   - Show only selected blocks in the Run panel to make navigation easier in large projects.
+
+   - Add Start/Cancel controls to the session status bar.
+
+   - Deleting files and data in sessions also removes existing logs.
+
+   - Set M's per-device parameter from the value specified in the Resources tab.
+
+   - Generate Relion/M refinement assets during the CSP split job for better performance.
+
+   - Tighten connection rules for Relion and STA blocks, and improve backwards compatibility and parameter visibility.
+
    :fa:`bug` **Bug fixes**
 
    - Fix bug when specifying GPU resources for running template matching using `pytom-match-pick <https://sbc-utrecht.github.io/pytom-match-pick/>`_.
@@ -231,6 +243,8 @@ v0.7.4
    - Remove ignored tilts from the aligned tilt-series before running Fulltilt, and write the corresponding volume-list artifacts after picking (including a non-empty ``*_original_volumes.txt`` file).
 
    - Fix incorrect binning of the contamination mask that prevented correct rendering of segmentation artifacts.
+
+   - Prevent the session status bar from wrapping onto a second line.
 
 v0.7.3
 ------

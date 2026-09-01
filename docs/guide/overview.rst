@@ -89,6 +89,7 @@ Sessions
 
 Streaming data collection lives under **Sessions** (from **Projects**, click :bdg-primary:`Go to Sessions`).
 A session page has three tabs: **View**, **Parameters**, and **Data I/O**, plus a **Daemons** side panel for file transfer and on-the-fly processing.
+Use :fa:`play` **Start** / :fa:`ban` **Cancel** (which becomes **Canceling…**) on the session status bar to start the session or cancel all daemons.
 See the :doc:`single-particle</tutorials/stream_spr>` and :doc:`tomography</tutorials/stream_tomo>` session tutorials.
 
 
