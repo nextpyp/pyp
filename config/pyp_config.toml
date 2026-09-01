@@ -11379,7 +11379,7 @@ default = -1
 condition = { arg="enable", value="true" }
 
 # Relion "3D initial reference" job (SPA InitialModel / VDAM)
-# Matches Relion GUI tabs: CTF, Optimisation, Compute (+ slurm for Running)
+# Matches Relion GUI tabs: CTF, Optimization, Compute (+ slurm for Running)
 
 [tabs.relion_initial_ctf]
 _name = "CTF"
@@ -11399,14 +11399,21 @@ default = false
 condition = { arg="ctf", value="true" }
 
 [tabs.relion_initial_optimize]
-_name = "Optimisation"
+_name = "Optimization"
 _description = "VDAM settings for Relion 3D initial reference"
+
+[tabs.relion_initial_optimize.iter]
+name = "Number of iterations (--iter)"
+description = "Passed to relion_refine as --iter. Relion's Initial Model GUI calls this the number of VDAM mini-batches; 200 has given good results for many data sets."
+type = "int"
+default = 200
 
 [tabs.relion_initial_optimize.vdam_minibatches]
 name = "Number of VDAM mini-batches"
-description = "How many iterations (mini-batches) to perform with the VDAM algorithm. 200 has given good results for many data sets; 100 runs faster at some cost in quality."
+description = "Legacy alias for --iter. Used only when Number of iterations is unset."
 type = "int"
 default = 200
+hidden = [ "spr_initial_refine_relion", "tomo_initial_refine_relion" ]
 
 [tabs.relion_initial_optimize.tau2_fudge]
 name = "Regularisation parameter T"
@@ -11570,8 +11577,8 @@ default = false
 condition = { arg="ctf", value="true" }
 
 [tabs.relion_gui_optim]
-_name = "Optimisation"
-_description = "Optimisation options matching the Relion 5.1 GUI"
+_name = "Optimization"
+_description = "Optimization options matching the Relion 5.1 GUI"
 
 [tabs.relion_gui_optim.k]
 name = "Number of classes"

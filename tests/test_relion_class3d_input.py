@@ -1,0 +1,126 @@
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+
+from pyp.refine.relion import relion5
+
+
+OPT_SET = """
+# version 50001
+
+data_
+
+_rlnTomoParticlesFile               {particles}
+_rlnTomoTomogramsFile               tomograms.star
+_rlnTomoTrajectoriesFile            ""
+"""
+
+
+def _write_opt_set(path, particles):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(OPT_SET.format(particles=particles), encoding="utf-8")
+    return path
+
+
+def _write_particles(path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("data_particles\n\nloop_\n_rlnCoordinateX #1\n1.0\n", encoding="utf-8")
+    return path
+
+
+def test_optimisation_set_iteration_prefers_final():
+    assert relion5._optimisation_set_iteration("run_it019_optimisation_set.star") == 19
+    assert relion5._optimisation_set_iteration("run_it100_optimisation_set.star") == 100
+    assert relion5._optimisation_set_iteration("run_optimisation_set.star") > 100
+
+
+def test_latest_optimisation_set_in_family(tmp_path):
+    _write_opt_set(tmp_path / "InitialModel/job001/run_it010_optimisation_set.star", "x")
+    latest = _write_opt_set(tmp_path / "InitialModel/job001/run_it100_optimisation_set.star", "x")
+    _write_opt_set(tmp_path / "InitialModel/job001/run_it050_optimisation_set.star", "x")
+    assert relion5._latest_optimisation_set_in_family(tmp_path, "InitialModel") == latest
+
+    refine = _write_opt_set(tmp_path / "Refine3D/job001/run_optimisation_set.star", "y")
+    _write_opt_set(tmp_path / "Refine3D/job001/run_it019_optimisation_set.star", "y")
+    assert relion5._latest_optimisation_set_in_family(tmp_path, "Refine3D") == refine
+
+
+def test_choose_prefers_initial_model_over_matching_only(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    opt = _write_opt_set(
+        tmp_path / "InitialModel/job001/run_it100_optimisation_set.star",
+        "InitialModel/job001/run_it100_data.star",
+    )
+    _write_particles(tmp_path / "InitialModel/job001/run_it100_data.star")
+    chosen = relion5._choose_class3d_optimisation_set([opt])
+    assert chosen == opt
+
+
+def test_choose_prefers_refine3d_over_initial_model(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    initial = _write_opt_set(
+        tmp_path / "InitialModel/job001/run_it100_optimisation_set.star",
+        "InitialModel/job001/run_it100_data.star",
+    )
+    _write_particles(tmp_path / "InitialModel/job001/run_it100_data.star")
+    refine = _write_opt_set(
+        tmp_path / "Refine3D/job001/run_optimisation_set.star",
+        "Refine3D/job001/run_data.star",
+    )
+    _write_particles(tmp_path / "Refine3D/job001/run_data.star")
+    chosen = relion5._choose_class3d_optimisation_set([initial, refine])
+    assert chosen == refine
+
+
+def test_choose_skips_local_class3d_output(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    local = _write_opt_set(
+        tmp_path / "Class3D/job001/run_it001_optimisation_set.star",
+        "Class3D/job001/run_it001_data.star",
+    )
+    _write_particles(tmp_path / "Class3D/job001/run_it001_data.star")
+    initial = _write_opt_set(
+        tmp_path / "InitialModel/job001/run_it100_optimisation_set.star",
+        "InitialModel/job001/run_it100_data.star",
+    )
+    _write_particles(tmp_path / "InitialModel/job001/run_it100_data.star")
+    chosen = relion5._choose_class3d_optimisation_set([local, initial])
+    assert chosen == initial
+
+
+def test_tomo_ios_uses_initial_model_relative_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _write_opt_set(
+        tmp_path / "InitialModel/job001/run_it100_optimisation_set.star",
+        "InitialModel/job001/run_it100_data.star",
+    )
+    _write_particles(tmp_path / "InitialModel/job001/run_it100_data.star")
+    Path(tmp_path / "matching_optimisation_set.star").write_text("data_\n", encoding="utf-8")
+    ios = relion5._tomo_class3d_ios_arg({"data_parent": str(tmp_path / "missing-parent")})
+    assert ios == "InitialModel/job001/run_it100_optimisation_set.star"
+
+
+def test_tomo_ios_falls_back_to_matching_set(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path(tmp_path / "matching_optimisation_set.star").write_text("data_\n", encoding="utf-8")
+    ios = relion5._tomo_class3d_ios_arg({"data_parent": str(tmp_path / "missing-parent")})
+    assert ios == "matching_optimisation_set.star"
+
+
+def test_sidecar_rewrites_class3d_particles(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    parent = tmp_path / "parent" / "relion"
+    opt = _write_opt_set(
+        parent / "Class3D/job001/run_it025_optimisation_set.star",
+        "Class3D/job001/run_it025_data.star",
+    )
+    particles = _write_particles(parent / "Class3D/job001/run_it025_data.star")
+    ios = relion5._materialize_class3d_ios_sidecar(opt)
+    assert ios == "class3d_input_optimisation_set.star"
+    text = Path(ios).read_text(encoding="utf-8")
+    assert "_rlnTomoParticlesFile               class3d_input_particles.star" in text
+    assert Path("class3d_input_particles.star").resolve() == particles.resolve()

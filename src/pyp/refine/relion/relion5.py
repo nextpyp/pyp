@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import numpy as np
 from pathlib import Path
 import pickle
@@ -1006,6 +1007,11 @@ SPA_INITIAL_REFINE_BLOCKS = (
     "spr_initial_refine_relion",
 )
 
+TOMO_INITIAL_REFINE_BLOCKS = (
+    "tomo-initial-refine-relion",
+    "tomo_initial_refine_relion",
+)
+
 SPA_REFINE_BLOCKS = (
     "sp-relion-refinement",
     "spr_relion_refine",
@@ -1090,14 +1096,17 @@ def apply_relion_gui_aliases(parameters):
             parameters[new_key] = old_val
     if _param_has_value(parameters.get("relion_gui_io_sym")):
         parameters["particle_sym"] = parameters["relion_gui_io_sym"]
-    diameter = parameters.get("relion_gui_optim_particle_diameter")
-    if diameter not in (None, "", -1):
-        try:
-            parsed = float(diameter)
-            if parsed > 0:
-                parameters["particle_rad"] = parsed / 2.0
-        except (TypeError, ValueError):
-            pass
+    # Refine/Class3D mask diameter can ride along as a leftover default (200).
+    # Do not let that overwrite particle_rad on Initial Model jobs.
+    if not is_relion_initial_block(parameters):
+        diameter = parameters.get("relion_gui_optim_particle_diameter")
+        if diameter not in (None, "", -1):
+            try:
+                parsed = float(diameter)
+                if parsed > 0:
+                    parameters["particle_rad"] = parsed / 2.0
+            except (TypeError, ValueError):
+                pass
     return parameters
 
 
@@ -1113,12 +1122,18 @@ def is_relion_refine_block(parameters):
     )
 
 
+def is_relion_initial_block(parameters):
+    return (parameters.get("micromon_block") or "") in (
+        SPA_INITIAL_REFINE_BLOCKS + TOMO_INITIAL_REFINE_BLOCKS
+    )
+
+
 def is_spa_relion_initial(parameters):
     """True when Relion InitialModel should read SPA particles instead of a tomo optimisation set."""
     block = parameters.get("micromon_block") or ""
     if block in SPA_INITIAL_REFINE_BLOCKS:
         return True
-    if block == "tomo-initial-refine-relion":
+    if block in TOMO_INITIAL_REFINE_BLOCKS:
         return False
     return parameters.get("data_mode") == "spr"
 
@@ -1161,12 +1176,15 @@ def _lookup_param_in_ancestors(parameters, *keys):
 
 
 def _spa_initial_iter_count(parameters):
-    value = _lookup_param_in_ancestors(
-        parameters,
+    """--iter for Initial Model: form field, then legacy VDAM mini-batches, then Relion's 200."""
+    for key in (
+        "relion_initial_optimize_iter",
         "relion_initial_optimize_vdam_minibatches",
-        "relion_refine_general_iter",
-    )
-    return int(value) if _param_is_set(value) else 200
+    ):
+        value = parameters.get(key)
+        if _param_is_set(value):
+            return int(value)
+    return 200
 
 
 def _spa_initial_num_classes(parameters):
@@ -1179,14 +1197,15 @@ def _spa_initial_num_classes(parameters):
 
 
 def _spa_initial_particle_diameter(parameters):
-    """Mask diameter in Angstroms, matching Relion's 3D initial reference job."""
-    value = _lookup_param_in_ancestors(
-        parameters,
-        "relion_initial_optimize_particle_diameter",
-        "relion_classify_optimize_particle_diameter",
-    )
+    """Mask diameter in Angstroms from the Initial Model Optimisation tab."""
+    value = parameters.get("relion_initial_optimize_particle_diameter")
     if _param_is_set(value):
-        return float(value)
+        try:
+            parsed = float(value)
+            if parsed > 0:
+                return parsed
+        except (TypeError, ValueError):
+            pass
     if _param_is_set(parameters.get("particle_rad")):
         return 2 * float(parameters["particle_rad"])
     return 200.0
@@ -1202,11 +1221,10 @@ def _spa_initial_symmetry(parameters):
 
 
 def _ensure_spa_initial_particle_params(parameters):
-    """Fill particle_rad from the Relion mask diameter so map publishing works."""
+    """Keep particle_rad in sync with the Optimisation-tab mask diameter."""
     diameter = _spa_initial_particle_diameter(parameters)
     parameters["relion_initial_optimize_particle_diameter"] = diameter
-    if not _param_is_set(parameters.get("particle_rad")):
-        parameters["particle_rad"] = diameter / 2.0
+    parameters["particle_rad"] = diameter / 2.0
     return diameter
 
 
@@ -1369,8 +1387,80 @@ def _filter_star_by_class_numbers(src, dest, class_nums):
     return kept
 
 
+def _spa_relion_3d_data_rank(path):
+    name = Path(path).name
+    if name == "run_data.star":
+        return 10**9
+    match = re.search(r"run_it(\d+)_data\.star$", name)
+    return int(match.group(1)) if match else -1
+
+
+def _is_local_class3d_data_star(path):
+    path = Path(path).resolve()
+    cwd = Path.cwd().resolve()
+    for base in (cwd, cwd / "relion"):
+        try:
+            rel = path.relative_to(base)
+        except ValueError:
+            continue
+        parts = rel.parts
+        if len(parts) >= 2 and parts[0] == "Class3D" and parts[1] == "job001":
+            return True
+        if len(parts) >= 3 and parts[:3] == ("relion", "Class3D", "job001"):
+            return True
+    return False
+
+
+def _find_spa_relion_3d_particles_star(parameters):
+    """Latest Refine3D / Class3D particle STAR when Class3D follows a Relion 3D block."""
+    patterns_by_family = (
+        (
+            "Class3D",
+            (
+                "relion/Class3D/job001/run_it*_data.star",
+                "relion/Class3D/*/run_it*_data.star",
+                "Class3D/job001/run_it*_data.star",
+                "Class3D/*/run_it*_data.star",
+            ),
+        ),
+        (
+            "Refine3D",
+            (
+                "relion/Refine3D/job001/run_data.star",
+                "relion/Refine3D/*/run_data.star",
+                "relion/Refine3D/job001/run_it*_data.star",
+                "Refine3D/job001/run_data.star",
+                "Refine3D/job001/run_it*_data.star",
+            ),
+        ),
+    )
+    for _family, patterns in patterns_by_family:
+        found = []
+        for pattern in patterns:
+            found.extend(
+                Path(path) for path in sorted(glob.glob(pattern)) if _star_particle_count(path) > 0
+            )
+            ancestor_pattern = pattern if pattern.startswith("relion/") else f"relion/{pattern}"
+            found.extend(
+                Path(path)
+                for path in project_params.glob_in_data_ancestors(
+                    parameters.get("data_parent"), ancestor_pattern
+                )
+                if _star_particle_count(path) > 0
+            )
+        usable = [path for path in found if not _is_local_class3d_data_star(path)]
+        if usable:
+            return max(usable, key=_spa_relion_3d_data_rank)
+    return None
+
+
 def _materialize_spa_particles_star(parameters):
     """Return a non-empty particle STAR, building one from Class2D + selected classes if needed."""
+    if is_relion_class3d_block(parameters):
+        relion_3d = _find_spa_relion_3d_particles_star(parameters)
+        if relion_3d is not None:
+            logger.info("Class3D particles: %s", relion_3d)
+            return relion_3d
     root = _spa_relion_root()
     dest = root / "particles.star"
     if dest.is_file() and _star_particle_count(dest) > 0:
@@ -2038,6 +2128,179 @@ def _symlink_upstream_relion_subtree(parameters, relative_path):
     symlink_relative(str(Path(found).resolve()), str(local))
 
 
+
+_RELION_OPT_SET_FAMILIES = ("Class3D", "Refine3D", "InitialModel")
+_CLASS3D_IOS_NAME = "class3d_input_optimisation_set.star"
+_CLASS3D_PARTICLES_NAME = "class3d_input_particles.star"
+
+
+def _optimisation_set_iteration(path):
+    """Sort key: final run_optimisation_set.star ranks above run_itNNN."""
+    name = Path(path).name
+    if name == "run_optimisation_set.star":
+        return 10**9
+    match = re.search(r"run_it(\d+)_optimisation_set\.star$", name)
+    if match:
+        return int(match.group(1))
+    return -1
+
+
+def _latest_optimisation_set_in_family(root, family):
+    root = Path(root)
+    matches = list(root.glob(f"{family}/*/run_it*_optimisation_set.star"))
+    matches.extend(root.glob(f"{family}/*/run_optimisation_set.star"))
+    matches = [path for path in matches if path.is_file()]
+    if not matches:
+        return None
+    return max(matches, key=_optimisation_set_iteration)
+
+
+def _relion_dir_for_optimisation_set(opt_set):
+    """.../relion/Family/jobXXX/run_*_optimisation_set.star -> .../relion."""
+    return Path(opt_set).resolve().parent.parent.parent
+
+
+def _optimisation_set_has_particles(opt_set):
+    particles = _star_scalar(opt_set, ("_rlnTomoParticlesFile",))
+    if not particles:
+        return False
+    particles_path = Path(particles)
+    if not particles_path.is_absolute():
+        particles_path = _relion_dir_for_optimisation_set(opt_set) / particles
+    return particles_path.is_file()
+
+
+def _is_local_class3d_output(opt_set):
+    """True when opt_set lives in this job's Class3D/job001 output directory."""
+    opt_set = Path(opt_set).resolve()
+    for base in (Path.cwd().resolve(), (Path.cwd() / "relion").resolve()):
+        try:
+            rel = opt_set.relative_to(base)
+        except ValueError:
+            continue
+        parts = rel.parts
+        if len(parts) >= 2 and parts[0] == "Class3D" and parts[1] == "job001":
+            return True
+        if len(parts) >= 3 and parts[:3] == ("relion", "Class3D", "job001"):
+            return True
+    return False
+
+
+def _choose_class3d_optimisation_set(candidates):
+    by_family = {}
+    for path in candidates:
+        path = Path(path)
+        if not path.is_file() or _is_local_class3d_output(path):
+            continue
+        family = path.parent.parent.name
+        current = by_family.get(family)
+        if current is None or _optimisation_set_iteration(path) > _optimisation_set_iteration(current):
+            by_family[family] = path
+    for family in _RELION_OPT_SET_FAMILIES:
+        chosen = by_family.get(family)
+        if chosen is not None and _optimisation_set_has_particles(chosen):
+            return chosen
+    return None
+
+
+def _collect_class3d_optimisation_sets(parameters):
+    candidates = []
+    for root in (Path("."), Path("relion")):
+        if not root.exists():
+            continue
+        for family in _RELION_OPT_SET_FAMILIES:
+            found = _latest_optimisation_set_in_family(root, family)
+            if found is not None:
+                candidates.append(found)
+    for family in _RELION_OPT_SET_FAMILIES:
+        for pattern in (
+            f"relion/{family}/*/run_it*_optimisation_set.star",
+            f"relion/{family}/*/run_optimisation_set.star",
+        ):
+            candidates.extend(
+                project_params.glob_in_data_ancestors(parameters.get("data_parent"), pattern)
+            )
+    return candidates
+
+
+def _materialize_class3d_ios_sidecar(opt_set):
+    """Rewrite --ios so Class3D/job001 output does not hide parent Class3D particles."""
+    opt_set = Path(opt_set)
+    particles = _star_scalar(opt_set, ("_rlnTomoParticlesFile",))
+    if not particles:
+        raise FileNotFoundError(f"{opt_set} has no _rlnTomoParticlesFile")
+    relion_dir = _relion_dir_for_optimisation_set(opt_set)
+    src_particles = Path(particles)
+    if not src_particles.is_absolute():
+        src_particles = relion_dir / particles
+    dest_particles = Path(_CLASS3D_PARTICLES_NAME)
+    if dest_particles.exists() or dest_particles.is_symlink():
+        dest_particles.unlink()
+    symlink_relative(str(src_particles.resolve()), str(dest_particles))
+
+    dest_ios = Path(_CLASS3D_IOS_NAME)
+    rewritten = []
+    for line in opt_set.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True):
+        if line.lstrip().startswith("_rlnTomoParticlesFile"):
+            rewritten.append(f"_rlnTomoParticlesFile               {_CLASS3D_PARTICLES_NAME}\n")
+        else:
+            rewritten.append(line)
+    dest_ios.write_text("".join(rewritten), encoding="utf-8")
+    return _CLASS3D_IOS_NAME
+
+
+def _tomo_class3d_ios_arg(parameters):
+    """Return Relion --ios path relative to the relion/ working directory."""
+    chosen = _choose_class3d_optimisation_set(_collect_class3d_optimisation_sets(parameters))
+    if chosen is None:
+        if Path("matching_optimisation_set.star").is_file():
+            logger.info("Class3D particles: matching_optimisation_set.star (no upstream Relion poses)")
+            return "matching_optimisation_set.star"
+        raise FileNotFoundError(
+            "Cannot find a Relion optimisation set or matching_optimisation_set.star for Class3D"
+        )
+
+    cwd = Path.cwd().resolve()
+    try:
+        rel = chosen.resolve().relative_to(cwd)
+    except ValueError:
+        rel = None
+
+    if rel is not None and rel.parts[:2] != ("Class3D", "job001"):
+        logger.info("Class3D particles: %s", rel)
+        return str(rel)
+
+    ios = _materialize_class3d_ios_sidecar(chosen)
+    logger.info("Class3D particles: %s (from %s)", ios, chosen)
+    return ios
+
+
+def _relion_subtree_has_outputs(path):
+    path = Path(path)
+    if not path.exists():
+        return False
+    return bool(
+        list(path.glob("*/run_it*_optimisation_set.star"))
+        or list(path.glob("*/run_optimisation_set.star"))
+        or list(path.glob("*/run_data.star"))
+    )
+
+
+def _link_or_replace_empty_relion_subtree(parameters, relative_path):
+    """Symlink an upstream Relion job tree, replacing an empty local leftover dir."""
+    local = Path(relative_path)
+    if local.is_symlink():
+        return
+    if _relion_subtree_has_outputs(local):
+        return
+    if local.exists():
+        if local.is_dir():
+            shutil.rmtree(local)
+        else:
+            local.unlink()
+    _symlink_upstream_relion_subtree(parameters, relative_path)
+
+
 def _ensure_local_relion_job_dir(relative_path):
     """Ensure a relion job output directory is local, not a symlink to upstream."""
     local = Path(relative_path)
@@ -2139,6 +2402,8 @@ def prepare_spa_relion_refine_upstream(parameters):
     _link_relion_subfolder(parameters, "Extract")
     _link_relion_subfolder(parameters, "Select")
     _link_relion_subfolder(parameters, "InitialModel")
+    if is_relion_class3d_block(parameters):
+        _link_relion_subfolder(parameters, "Refine3D")
     particles = _materialize_spa_particles_star(parameters)
     if particles is None:
         raise Exception(
@@ -2208,7 +2473,13 @@ def prepare_tomo_relion_refine_upstream(parameters):
 
     _symlink_upstream_relion_subtree(parameters, "relion/stacks")
     _symlink_upstream_relion_subtree(parameters, "relion/InitialModel")
-    _ensure_local_relion_job_dir("relion/Refine3D/job001")
+    if is_relion_class3d_block(parameters):
+        # Keep parent Refine3D poses readable. The shared Refine3D prepare path
+        # used to create an empty local Refine3D/job001 that hid them.
+        _link_or_replace_empty_relion_subtree(parameters, "relion/Refine3D")
+        _ensure_local_relion_job_dir("relion/Class3D/job001")
+    else:
+        _ensure_local_relion_job_dir("relion/Refine3D/job001")
     _link_upstream_warp_assets_for_relion_export(parameters, Path("relion"))
 
     init_model = _default_auto_refine_initial_model(parameters)
@@ -2464,7 +2735,7 @@ def _empty_reconstruction_payload():
 
 
 def _initial_model_map_radius(parameters):
-    if is_spa_relion_initial(parameters):
+    if is_relion_initial_block(parameters) or is_spa_relion_initial(parameters):
         radius_a = _spa_initial_particle_diameter(parameters) / 2.0
     else:
         radius_a = float(parameters.get("particle_rad") or 0)
@@ -3255,18 +3526,31 @@ def _initial_refine_relion_spa(parameters):
 
 
 def _initial_refine_relion_tomo(parameters):
-    """Tomography InitialModel using the existing Relion refine parameter tabs."""
-    iter_count = int(parameters["relion_refine_general_iter"])
-    particle_diameter = 2 * parameters["particle_rad"]
-    sym = parameters.get("particle_sym") or "C1"
+    """Tomography InitialModel from the Relion initial Optimisation / Compute tabs."""
+    _ensure_spa_initial_particle_params(parameters)
+    iter_count = _spa_initial_iter_count(parameters)
+    particle_diameter = _spa_initial_particle_diameter(parameters)
+    num_classes = _spa_initial_num_classes(parameters)
+    sym = _spa_initial_symmetry(parameters)
     threads = _relion_initial_model_threads(parameters)
+    tau2 = parameters.get("relion_initial_optimize_tau2_fudge")
+    if not _param_is_set(tau2):
+        tau2 = parameters.get("relion_refine_general_tau2_fudge", 4)
+    pool = parameters.get("relion_initial_compute_pool")
+    if not _param_is_set(pool):
+        pool = parameters.get("relion_refine_computation_pool", 3)
+    healpix = parameters.get("relion_refine_orientations_healpix_order", 2)
+    offset_range = parameters.get("relion_refine_orientations_offset_range", 5)
+    offset_step = parameters.get("relion_refine_orientations_offset_step", 1)
+    oversampling = parameters.get("relion_refine_orientations_oversampling", 1)
+    sigma_tilt = parameters.get("relion_initial_optimize_sigma_tilt", -1)
 
     initial_model = f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc"
     os.makedirs("InitialModel/job001", exist_ok=True)
 
     flatten_solvent = (
         " --flatten_solvent"
-        if parameters.get("relion_refine_general_flatten_solvent", True)
+        if parameters.get("relion_initial_optimize_flatten_solvent", True)
         else ""
     )
 
@@ -3276,30 +3560,33 @@ def _initial_refine_relion_tomo(parameters):
 
     command = (
         f"{get_relion_path()}/relion_refine"
-        f" --K {parameters['relion_refine_general_k']}"
+        f" --K {num_classes}"
         f" --iter {iter_count}"
-        f" --tau2_fudge {parameters['relion_refine_general_tau2_fudge']}"
+        f" --tau2_fudge {tau2}"
         f" --particle_diameter {particle_diameter}"
         f"{flatten_solvent}"
         f" --sym {sym}"
-        f" --sigma_tilt -1"
-        f" --ctf"
+        f" --sigma_tilt {sigma_tilt}"
         f" --j {threads}"
         f" --grad"
         f" --denovo_3dref"
-        f" --healpix_order {parameters['relion_refine_orientations_healpix_order']}"
-        f" --offset_range {parameters['relion_refine_orientations_offset_range']}"
-        f" --offset_step {parameters['relion_refine_orientations_offset_step']}"
-        f" --pool {parameters['relion_refine_computation_pool']}"
+        f" --healpix_order {healpix}"
+        f" --offset_range {offset_range}"
+        f" --offset_step {offset_step}"
+        f" --pool {pool}"
         f" --pad 1"
         f" --dont_combine_weights_via_disc"
-        f" --oversampling {parameters['relion_refine_orientations_oversampling']}"
+        f" --oversampling {oversampling}"
         f" --ios matching_optimisation_set.star"
         f" --o InitialModel/job001/run"
         f" --pipeline_control InitialModel/job001/"
         f"{_relion_gpu_options(parameters)}"
         f"{_relion_blush_options(parameters)}"
     )
+    if parameters.get("relion_initial_ctf_ctf", True):
+        command += " --ctf"
+        if parameters.get("relion_initial_ctf_intact_first_peak"):
+            command += " --ctf_intact_first_peak"
     logger.info("Initial model (de novo): %s", command)
 
     published_iterations = set()
@@ -3920,7 +4207,7 @@ def class3d_relion(parameters):
     else:
         command = (
             f"{refine_launcher}"
-            f" --o Class3D/job001/run --ios matching_optimisation_set.star --ref {refine_model}"
+            f" --o Class3D/job001/run --ios {_tomo_class3d_ios_arg(parameters)} --ref {refine_model}"
             f"{options} --pipeline_control Class3D/job001/"
         )
     logger.info("Class3D: %s", command)
