@@ -118,6 +118,31 @@ def get_gpu_ids(parameters,base_zero=False,separator=","):
 def get_gpu_file():
     return os.path.join(os.environ["PYP_SCRATCH"],"gpu_device.id")
 
+RELION_GPU_BLOCKS = (
+    "sp-relion-refinement",
+    "spr_relion_refine",
+    "tomo-relion-refinement",
+    "tomo_relion_refine",
+    "sp-relion-class3d",
+    "spr_relion_class3d",
+    "tomo-relion-class3d",
+    "tomo_relion_class3d",
+    "sp-initial-refine-relion",
+    "spr_initial_refine_relion",
+    "tomo-initial-refine-relion",
+    "tomo_initial_refine_relion",
+)
+
+
+def relion_wants_gpu(parameters):
+    """True when a Relion Compute-tab GPU checkbox is enabled."""
+    return bool(
+        parameters.get("relion_gui_compute_gpu")
+        or parameters.get("relion_refine_computation_gpu")
+        or parameters.get("relion_initial_compute_gpu")
+    )
+
+
 def needs_gpu(parameters):
     # enable Nvidia GPU?
     
@@ -195,6 +220,8 @@ def needs_gpu(parameters):
 
     gpu_for_mcore = block == "tomo-mcore-refine"
 
+    gpu_for_relion = (block or "") in RELION_GPU_BLOCKS and relion_wants_gpu(parameters)
+
     return (
         gpu_for_movies
         or gpu_for_alignment
@@ -205,6 +232,7 @@ def needs_gpu(parameters):
         or gpu_for_picking
         or gpu_for_heterogeneity
         or gpu_for_mcore
+        or gpu_for_relion
     ) 
 
 def get_gpu_queue(parameters):

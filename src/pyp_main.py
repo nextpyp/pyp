@@ -102,7 +102,7 @@ from pyp.system.singularity import (
     run_slurm,
     run_ssh,
 )
-from pyp.system.utils import get_imod_path, get_topaz_path, get_multirun_path, get_parameter_files_path, get_gpu_queue, parse_logger_level
+from pyp.system.utils import get_imod_path, get_topaz_path, get_multirun_path, get_parameter_files_path, get_gpu_queue, parse_logger_level, relion_wants_gpu
 from pyp.postprocess import warptools
 from pyp.utils import timer, symlink_relative, symlink_relative_pattern, cuda_info, symlink_force, ensure_real_directory
 from pyp.postprocess.warptools import warptools_noise2map
@@ -2225,7 +2225,7 @@ def split(parameters):
 
         elif relion_initial_spa:
 
-            use_gpu = bool(parameters.get("relion_initial_compute_gpu"))
+            use_gpu = relion_wants_gpu(parameters)
             slurm.submit_jobs(
                 ".",
                 run_pyp(command="rli", script=True),
@@ -6431,6 +6431,30 @@ if __name__ == "__main__":
                     logger.error("nextPYP (relion_initial_refine) failed")
                     raise
 
+            elif "relion_class3d" in os.environ:
+
+                try:
+                    del os.environ["relion_class3d"]
+                    os.environ.pop("relion_refine", None)
+
+                    parameters = parse_arguments("relion_refine")
+
+                    if parameters != 0:
+
+                        if "particle_rad" not in parameters.keys() and not "import_mode" in parameters.keys() or parameters["extract_box"] == 0:
+                            logger.error("You need to pick particles before running 3D classification")
+                            raise
+
+                        from pyp.refine.relion import relion5
+                        os.chdir("relion")
+                        os.makedirs("Class3D/job001", exist_ok=True)
+                        relion5.class3d_relion(parameters)
+
+                    logger.info("nextPYP (relion_class3d) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_class3d) failed")
+                    raise
+
             elif "relion_refine" in os.environ:
                 
                 try:
@@ -6474,6 +6498,7 @@ if __name__ == "__main__":
                         if parameters.get("micromon_block") in (
                             "tomo-initial-refine-relion",
                             "tomo-relion-refinement",
+                            "tomo-relion-class3d",
                         ):
                             from pyp.refine.relion import relion5
 
@@ -6481,6 +6506,8 @@ if __name__ == "__main__":
                         elif parameters.get("micromon_block") in (
                             "sp-relion-refinement",
                             "spr_relion_refine",
+                            "sp-relion-class3d",
+                            "spr_relion_class3d",
                         ):
                             from pyp.refine.relion import relion5
 
@@ -6769,9 +6796,13 @@ if __name__ == "__main__":
                             # also update .films file
                             symlink_force(micrograph_file,films_file)    
                             
-                        if parameters.get("micromon_block") == "tomo-relion-refinement":
+                        if parameters.get("micromon_block") in (
+                            "tomo-relion-refinement",
+                            "tomo-relion-class3d",
+                        ):
                             parameters["refine_model"] = project_params.resolve_path(
-                                parameters.get("relion_refine_init_ref")
+                                parameters.get("relion_gui_io_ref")
+                                or parameters.get("relion_refine_init_ref")
                             )
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
@@ -6885,7 +6916,8 @@ if __name__ == "__main__":
 
                             relion5.prepare_tomo_relion_refine_upstream(parameters)
                             parameters["refine_model"] = project_params.resolve_path(
-                                parameters.get("relion_refine_init_ref")
+                                parameters.get("relion_gui_io_ref")
+                                or parameters.get("relion_refine_init_ref")
                             )
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
@@ -6899,6 +6931,27 @@ if __name__ == "__main__":
                                 )
                             project_params.save_parameters(parameters)
                             slurm.launch_relion_refine(parameters)
+                        elif parameters.get("micromon_block") == "tomo-relion-class3d":
+                            from pyp.refine.relion import relion5
+
+                            relion5.prepare_tomo_relion_refine_upstream(parameters)
+                            os.makedirs("relion/Class3D/job001", exist_ok=True)
+                            parameters["refine_model"] = project_params.resolve_path(
+                                parameters.get("relion_gui_io_ref")
+                                or parameters.get("relion_refine_init_ref")
+                            )
+                            parameters["refine_parfile"] = "auto"
+                            parameters["extract_stacks"] = True
+                            parameters["reconstruct_export_enable"] = True
+                            parameters["refine_iter"] = 2
+                            if not relion5.relion_tomo_refinement_inputs_ready("relion"):
+                                raise Exception(
+                                    "Relion tomography classification inputs missing; need "
+                                    "relion/stacks/*.mrcs or relion/matching_optimisation_set.star "
+                                    "from upstream calculate reconstruction / Warp export"
+                                )
+                            project_params.save_parameters(parameters)
+                            slurm.launch_relion_class3d(parameters)
                         elif parameters.get("micromon_block") in (
                             "sp-relion-refinement",
                             "spr_relion_refine",
@@ -6908,13 +6961,30 @@ if __name__ == "__main__":
 
                             # prepare_spa_relion_refine_upstream already ran above
                             parameters["refine_model"] = project_params.resolve_path(
-                                parameters.get("relion_refine_init_ref")
+                                parameters.get("relion_gui_io_ref")
+                                or parameters.get("relion_refine_init_ref")
                                 or parameters.get("refine_model")
                             )
                             parameters["refine_parfile"] = "auto"
                             parameters["refine_iter"] = 2
                             project_params.save_parameters(parameters)
                             slurm.launch_relion_refine(parameters)
+                        elif parameters.get("micromon_block") in (
+                            "sp-relion-class3d",
+                            "spr_relion_class3d",
+                        ):
+                            from pyp.refine.relion import relion5
+
+                            parameters["refine_model"] = project_params.resolve_path(
+                                parameters.get("relion_gui_io_ref")
+                                or parameters.get("relion_refine_init_ref")
+                                or parameters.get("refine_model")
+                            )
+                            parameters["refine_parfile"] = "auto"
+                            parameters["refine_iter"] = 2
+                            os.makedirs("relion/Class3D/job001", exist_ok=True)
+                            project_params.save_parameters(parameters)
+                            slurm.launch_relion_class3d(parameters)
                         elif parameters.get("refine_model") is None:
                             raise Exception(
                                 "No reference provided. Cannot run refinement without an initial reference."

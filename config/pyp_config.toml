@@ -82,7 +82,14 @@ forwarded_tabs = [ "data", "scope", "particle", "extract" ]
 [blocks.spr_relion_refine]
 name = "Relion refinement"
 description = "3D refinement (Relion Refine3D)"
-tabs = [ "relion_refine_general", "relion_refine_init", "relion_refine_orientations", "relion_refine_corrections", "relion_refine_stochastic_grad_desc", "relion_refine_computation", "relion_refine_expert", "slurm" ]
+tabs = [ "relion_gui_io", "relion_gui_ctf", "relion_gui_optim", "relion_gui_autosampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
+forwarded_tabs = [ "data", "scope", "particle", "extract" ]
+
+
+[blocks.spr_relion_class3d]
+name = "Relion 3D classification"
+description = "3D classification (Relion Class3D)"
+tabs = [ "relion_gui_io", "relion_gui_ctf", "relion_gui_optim", "relion_gui_sampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope", "particle", "extract" ]
 
 [blocks.spr_coarse_refine]
@@ -294,13 +301,20 @@ tabs = [ "slurm" ]
 [blocks.tomo_relion_refine]
 name = "Relion Refinement"
 description = "3D refinement (relion)"
-tabs = [ "relion_refine_general", "relion_refine_init", "relion_refine_orientations", "relion_refine_corrections", "relion_refine_stochastic_grad_desc", "relion_refine_subtomogram_averaging", "relion_refine_computation", "relion_refine_expert", "slurm" ]
+tabs = [ "relion_gui_io", "relion_gui_ctf", "relion_gui_optim", "relion_gui_autosampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
+forwarded_tabs = [ "data", "scope" ]
+
+
+[blocks.tomo_relion_class3d]
+name = "Relion 3D classification"
+description = "3D classification (Relion Class3D)"
+tabs = [ "relion_gui_io", "relion_gui_ctf", "relion_gui_optim", "relion_gui_sampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope" ]
 
 [blocks.tomo_initial_refine_relion]
 name = "Relion initial refinement"
 description = "De novo 3D model generation"
-tabs = [ "relion_refine_general", "relion_refine_init", "relion_refine_orientations", "relion_refine_corrections", "relion_refine_stochastic_grad_desc", "relion_refine_subtomogram_averaging", "relion_refine_computation", "relion_refine_expert", "slurm" ]
+tabs = [ "relion_initial_ctf", "relion_initial_optimize", "relion_initial_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope" ]
 
 [blocks.tomo_mcore_refine]
@@ -11223,6 +11237,20 @@ description = "Re-center classes based on their center-of-mass?"
 type = "bool"
 default = true
 
+[tabs.relion_classify_optimize.blush]
+name = "Use Blush regularisation?"
+description = "Perform the reconstruction with the Blush algorithm"
+type = "bool"
+default = false
+
+[tabs.relion_classify_optimize.blush_version]
+name = "Blush model"
+description = "Which version of the Blush network to use. v1.0 is the original; amy-v1.0 is trained for amyloid filaments."
+type = "enum"
+enum = { v1_0 = "v1.0", amy_v1_0 = "amy-v1.0" }
+default = "v1_0"
+condition = { arg="blush", value="true" }
+
 
 # Class Selection (SPA Relion subset selection)
 
@@ -11416,6 +11444,29 @@ description = "Apply a spherical mask and enforce all values in the reference to
 type = "bool"
 default = true
 
+[tabs.relion_initial_optimize.blush]
+name = "Use Blush regularisation?"
+description = "Perform the reconstruction with the Blush algorithm"
+type = "bool"
+default = false
+hidden = [ "spr_initial_refine_relion" ]
+
+[tabs.relion_initial_optimize.blush_version]
+name = "Blush model"
+description = "Which version of the Blush network to use. v1.0 is the original; amy-v1.0 is trained for amyloid filaments."
+type = "enum"
+enum = { v1_0 = "v1.0", amy_v1_0 = "amy-v1.0" }
+default = "v1_0"
+condition = { arg="blush", value="true" }
+hidden = [ "spr_initial_refine_relion" ]
+
+[tabs.relion_initial_optimize.sigma_tilt]
+name = "Prior width on tilt angle (deg)"
+description = "Stddev on the second Euler angle for local angular searches (tomography)"
+type = "float"
+default = -1
+visible = [ "tomo_initial_refine_relion" ]
+
 [tabs.relion_initial_compute]
 _name = "Compute"
 _description = "Compute options for Relion 3D initial reference"
@@ -11440,9 +11491,9 @@ default = false
 
 [tabs.relion_initial_compute.scratch_dir]
 name = "Copy particles to scratch directory"
-description = "If set, particles are copied to this local scratch disk (e.g. SSD) before refinement"
-type = "str"
-default = ""
+description = "Copy particle stacks to the nextPYP scratch folder before refinement (PYP_SCRATCH). Shown only when particles are not pre-read into RAM."
+type = "bool"
+default = false
 condition = { arg="preread_images", value="false" }
 
 [tabs.relion_initial_compute.combine_thru_disc]
@@ -11453,16 +11504,490 @@ default = false
 
 [tabs.relion_initial_compute.gpu]
 name = "Use GPU acceleration?"
-description = "Use available GPUs for some calculations"
+description = "Use available GPUs for some calculations. Device ids are assigned by nextPYP from the job allocation."
 type = "bool"
 default = false
 
-[tabs.relion_initial_compute.gpu_ids]
-name = "Which GPUs to use"
-description = "Leave empty to auto-allocate. Override with GPU ids, e.g. 0,1,2,3. MPI processes are separated by ':' and threads by ','."
+# Relion 5.1 GUI tabs shared by Refine3D / Class3D (and leftovers stay on relion_refine_*)
+
+[tabs.relion_gui_io]
+_name = "I/O"
+_description = "Input/output options matching the Relion 5.1 GUI"
+
+[tabs.relion_gui_io.ref]
+name = "Reference map"
+description = "Reference map used for refinement or classification. Compulsory for 3D jobs."
+type = "path"
+path = { type="files" }
+input = { type="initialModel" }
+
+[tabs.relion_gui_io.solvent_mask]
+name = "Reference mask (optional)"
+description = "User-provided mask for the references (default is a spherical mask with the mask diameter)"
+type = "path"
+path = { type="files" }
+input = { type="initialModel" }
+
+[tabs.relion_gui_io.firstiter_cc]
+name = "Ref. map is on absolute greyscale?"
+description = "If No, Relion calculates cross-correlation in the first iteration (use this if references are not on the absolute intensity scale)"
+type = "bool"
+default = false
+
+[tabs.relion_gui_io.trust_ref_size]
+name = "Resize reference if needed?"
+description = "Trust the pixel and box size of the input reference. If No, Relion dies when these differ from the first optics group."
+type = "bool"
+default = true
+
+[tabs.relion_gui_io.ini_high]
+name = "Initial low-pass filter (A)"
+description = "Resolution to which to limit refinement in the first iteration"
+type = "float"
+default = 60
+
+[tabs.relion_gui_io.sym]
+name = "Symmetry"
+description = "Point-group symmetry (C1, C2, D2, O, I, ...)"
+type = "str"
+default = "C1"
+
+[tabs.relion_gui_ctf]
+_name = "CTF"
+_description = "CTF correction matching the Relion 5.1 GUI"
+
+[tabs.relion_gui_ctf.ctf]
+name = "Do CTF-correction?"
+description = "Correct CTFs inside the MAP refinement. CTF parameters must be present in the input STAR file."
+type = "bool"
+default = true
+
+[tabs.relion_gui_ctf.ctf_intact_first_peak]
+name = "Ignore CTFs until first peak?"
+description = "Only perform CTF-amplitude correction from the first peak of each CTF onward"
+type = "bool"
+default = false
+condition = { arg="ctf", value="true" }
+
+[tabs.relion_gui_optim]
+_name = "Optimisation"
+_description = "Optimisation options matching the Relion 5.1 GUI"
+
+[tabs.relion_gui_optim.k]
+name = "Number of classes"
+description = "Number of references to be refined"
+type = "int"
+default = 1
+hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
+
+[tabs.relion_gui_optim.tau2_fudge]
+name = "Regularisation parameter T"
+description = "Values greater than 1 put more weight on the experimental data. Relion uses 4 for SPA Class3D."
+type = "float"
+default = 4.0
+hidden = [ "spr_relion_refine", "tomo_relion_refine", "tomo_relion_class3d" ]
+
+[tabs.relion_gui_optim.tau2_fudge_tomo]
+name = "Regularisation parameter T"
+description = "Values greater than 1 put more weight on the experimental data. Relion uses 1 for tomography Class3D."
+type = "float"
+default = 1.0
+visible = [ "tomo_relion_class3d" ]
+
+[tabs.relion_gui_optim.iter]
+name = "Number of iterations"
+description = "Maximum number of iterations to perform"
+type = "int"
+default = 25
+hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
+
+[tabs.relion_gui_optim.fast_subsets]
+name = "Use fast subsets (for large data sets)?"
+description = "Use faster optimisation by using subsets of the data in the first 15 iterations"
+type = "bool"
+default = false
+hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
+
+[tabs.relion_gui_optim.particle_diameter]
+name = "Mask diameter (A)"
+description = "Soft circular mask diameter applied to the experimental images. Do not set this too small or signal will be masked away."
+type = "float"
+default = 200
+
+[tabs.relion_gui_optim.zero_mask]
+name = "Mask individual particles with zeros?"
+description = "Mask surrounding background in particles to zero (by default the solvent area is filled with random noise)"
+type = "bool"
+default = true
+
+[tabs.relion_gui_optim.strict_highres_exp]
+name = "Limit resolution E-step to (A)"
+description = "High resolution limit to restrict probability calculations in the expectation step. -1 means no limit."
+type = "float"
+default = -1
+hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
+
+[tabs.relion_gui_optim.solvent_correct_fsc]
+name = "Use solvent-flattened FSCs?"
+description = "Correct FSC curve for the effects of the solvent mask"
+type = "bool"
+default = false
+hidden = [ "spr_relion_class3d", "tomo_relion_class3d" ]
+
+[tabs.relion_gui_optim.blush]
+name = "Use Blush regularisation?"
+description = "Perform the reconstruction with the Blush algorithm"
+type = "bool"
+default = false
+
+[tabs.relion_gui_optim.blush_version]
+name = "Blush model"
+description = "Which version of the Blush network to use. v1.0 is the original; amy-v1.0 is trained for amyloid filaments."
+type = "enum"
+enum = { v1_0 = "v1.0", amy_v1_0 = "amy-v1.0" }
+default = "v1_0"
+condition = { arg="blush", value="true" }
+
+[tabs.relion_gui_sampling]
+_name = "Sampling"
+_description = "Angular and translational sampling matching the Relion 5.1 GUI"
+
+[tabs.relion_gui_sampling.skip_align]
+name = "Skip image alignment?"
+description = "Skip orientational assignment and only classify"
+type = "bool"
+default = false
+hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
+
+[tabs.relion_gui_sampling.healpix_order]
+name = "Angular sampling interval"
+description = "Healpix order for the angular sampling (before oversampling) on the 3D sphere: hp2=15deg, hp3=7.5deg, etc"
+type = "int"
+default = 2
+condition = { arg="skip_align", value="false" }
+
+[tabs.relion_gui_sampling.offset_range]
+name = "Offset search range (pix)"
+description = "Search range for origin offsets"
+type = "int"
+default = 5
+condition = { arg="skip_align", value="false" }
+
+[tabs.relion_gui_sampling.offset_step]
+name = "Offset search step (pix)"
+description = "Sampling rate (before oversampling) for origin offsets"
+type = "int"
+default = 1
+condition = { arg="skip_align", value="false" }
+
+[tabs.relion_gui_sampling.local_searches]
+name = "Perform local angular searches?"
+description = "Restrict angular searches to a local range around the current orientations"
+type = "bool"
+default = false
+hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
+condition = { arg="skip_align", value="false" }
+
+[tabs.relion_gui_sampling.sigma_ang]
+name = "Local angular search range (deg)"
+description = "Local searches within +/- this many degrees of the previous orientation. Relion applies a Gaussian prior with stddev = range / 3."
+type = "float"
+default = 5
+condition = { arg="local_searches", value="true" }
+hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
+
+[tabs.relion_gui_sampling.relax_sym]
+name = "Relax symmetry"
+description = "Symmetry to be relaxed"
 type = "str"
 default = ""
-condition = { arg="gpu", value="true" }
+condition = { arg="local_searches", value="true" }
+hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
+
+[tabs.relion_gui_sampling.allow_coarser_sampling]
+name = "Allow coarser sampling?"
+description = "In 3D classification, allow coarser angular and translational samplings if accuracies are bad"
+type = "bool"
+default = false
+hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
+condition = { arg="skip_align", value="false" }
+
+[tabs.relion_gui_sampling.sigma_tilt]
+name = "Prior width on tilt angle (deg)"
+description = "Width of the prior on the tilt angle: searches are +/- 3 times this value. Used for tomography particles picked as filaments, on spheres, or on manifolds. Negative disables the prior."
+type = "float"
+default = -1
+visible = [ "tomo_relion_class3d" ]
+condition = { arg="skip_align", value="false" }
+
+[tabs.relion_gui_autosampling]
+_name = "Auto-sampling"
+_description = "Auto-sampling options matching the Relion 5.1 GUI"
+
+[tabs.relion_gui_autosampling.healpix_order]
+name = "Angular sampling interval"
+description = "Healpix order for the first iteration(s) only. Auto-sampling increases the rate after that: hp2=15deg, hp3=7.5deg, etc"
+type = "int"
+default = 2
+visible = [ "spr_relion_refine", "tomo_relion_refine" ]
+
+[tabs.relion_gui_autosampling.offset_range]
+name = "Offset search range (pix)"
+description = "Search range for origin offsets in the first iteration(s) only. Auto-sampling increases the rate after that."
+type = "int"
+default = 5
+visible = [ "spr_relion_refine", "tomo_relion_refine" ]
+
+[tabs.relion_gui_autosampling.offset_step]
+name = "Offset search step (pix)"
+description = "Sampling rate (before oversampling) for origin offsets in the first iteration(s) only"
+type = "int"
+default = 1
+visible = [ "spr_relion_refine", "tomo_relion_refine" ]
+
+[tabs.relion_gui_autosampling.auto_local_healpix_order]
+name = "Local searches from auto-sampling"
+description = "Minimum healpix order (before oversampling) from which auto-sampling will use local searches"
+type = "int"
+default = 4
+
+[tabs.relion_gui_autosampling.relax_sym]
+name = "Relax symmetry"
+description = "Symmetry to be relaxed. Poses related by this point group are also explored during auto-sampling."
+type = "str"
+default = ""
+visible = [ "spr_relion_refine", "tomo_relion_refine" ]
+
+[tabs.relion_gui_autosampling.auto_ignore_angles]
+name = "Use finer angular sampling faster?"
+description = "In auto-refinement, update angular sampling regardless of changes in orientations for faster convergence"
+type = "bool"
+default = false
+
+[tabs.relion_gui_autosampling.auto_resol_angles]
+name = "Use resolution-based sampling?"
+description = "In auto-refinement, update angular sampling based on resolution-based required sampling"
+type = "bool"
+default = false
+hidden = true
+
+[tabs.relion_gui_autosampling.sigma_tilt]
+name = "Prior width on tilt angle (deg)"
+description = "Width of the prior on the tilt angle: searches are +/- 3 times this value. Used for tomography particles picked as filaments, on spheres, or on manifolds. Negative disables the prior."
+type = "float"
+default = -1
+visible = [ "tomo_relion_refine" ]
+
+[tabs.relion_gui_helix]
+_name = "Helix"
+_description = "Helical reconstruction options matching the Relion 5.1 GUI"
+
+[tabs.relion_gui_helix.helix]
+name = "Do helical reconstruction?"
+description = "Perform 3D classification or refinement for helices"
+type = "bool"
+default = false
+
+[tabs.relion_gui_helix.helical_inner_diameter]
+name = "Tube diameter - inner (A)"
+description = "Inner diameter of the reconstructed helix. Set negative if the helix is not hollow."
+type = "float"
+default = -1
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.helical_outer_diameter]
+name = "Tube diameter - outer (A)"
+description = "Outer diameter of helical tubes in Angstroms (for masks of helical references and particles). Slightly larger than the filament width."
+type = "float"
+default = -1
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.range_rot]
+name = "Angular search range - rot (deg)"
+description = "Search +/- this many degrees around the previous rot. Negative means no rot prior. Relion uses sigma = range / 3. Ignored if Sampling skips alignment or uses local angular searches."
+type = "float"
+default = -1
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.range_tilt]
+name = "Angular search range - tilt (deg)"
+description = "Search +/- this many degrees around the tilt prior (typically 90°). A range of 15° means sigma = 5°. Ignored if Sampling skips alignment or uses local angular searches."
+type = "float"
+default = 15
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.range_psi]
+name = "Angular search range - psi (deg)"
+description = "Search +/- this many degrees around the in-plane (psi) prior. A range of 15° means sigma = 5°. Ignored if Sampling skips alignment or uses local angular searches."
+type = "float"
+default = 10
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.helical_range_distance]
+name = "Local averaging - range (box)"
+description = "Average orientations and translations within +/- this value × box size along each filament. ~2 is recommended. Negative disables local averaging (N-start is then ignored)."
+type = "float"
+default = -1
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.helical_nstart]
+name = "Local averaging - N-start symmetry"
+description = "N-start number of the helical symmetry (e.g. 2 for tau PHFs, 1 for tau SFs). Used only when the local-averaging range is positive."
+type = "int"
+default = 1
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.helical_keep_tilt_prior_fixed]
+name = "Keep tilt-prior fixed?"
+description = "If Yes, the tilt prior stays fixed during optimisation. If No, it moves to the optimal tilt from the previous iteration."
+type = "bool"
+default = true
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.helical_nr_asu]
+name = "Number of unique asymmetrical units"
+description = "Unique helical asymmetrical units in each segment box (inter-box distance / rise). Must be at least 1."
+type = "int"
+default = 1
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.helical_twist_initial]
+name = "Initial helical twist (deg)"
+description = "Initial helical twist in degrees. Positive for a right-handed helix. Should lie within the twist search range if local searches are on."
+type = "float"
+default = 0
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.helical_rise_initial]
+name = "Initial helical rise (A)"
+description = "Initial helical rise in Angstroms (always positive). Should lie within the rise search range if local searches are on."
+type = "float"
+default = 0
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.helical_z_percentage]
+name = "Central Z length (%)"
+description = "Central fraction of the box along Z used for searching and imposing helical symmetry. Values around 30% are common."
+type = "float"
+default = 30
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.do_local_search_helical_symmetry]
+name = "Do local searches of symmetry?"
+description = "Search locally for helical twist and rise within the ranges below"
+type = "bool"
+default = false
+condition = { arg="helix", value="true" }
+
+[tabs.relion_gui_helix.helical_twist_min]
+name = "Helical twist search (deg) - Min"
+description = "Minimum helical twist (degrees). Positive for a right-handed helix."
+type = "float"
+default = 0
+condition = { arg="do_local_search_helical_symmetry", value="true" }
+
+[tabs.relion_gui_helix.helical_twist_max]
+name = "Helical twist search (deg) - Max"
+description = "Maximum helical twist (degrees). Positive for a right-handed helix."
+type = "float"
+default = 0
+condition = { arg="do_local_search_helical_symmetry", value="true" }
+
+[tabs.relion_gui_helix.helical_twist_inistep]
+name = "Helical twist search (deg) - Step"
+description = "Initial twist search step. 0 lets Relion choose (typically <1°, 5–1000 samples)."
+type = "float"
+default = 0
+condition = { arg="do_local_search_helical_symmetry", value="true" }
+
+[tabs.relion_gui_helix.helical_rise_min]
+name = "Helical rise search (A) - Min"
+description = "Minimum helical rise in Angstroms"
+type = "float"
+default = 0
+condition = { arg="do_local_search_helical_symmetry", value="true" }
+
+[tabs.relion_gui_helix.helical_rise_max]
+name = "Helical rise search (A) - Max"
+description = "Maximum helical rise in Angstroms"
+type = "float"
+default = 0
+condition = { arg="do_local_search_helical_symmetry", value="true" }
+
+[tabs.relion_gui_helix.helical_rise_inistep]
+name = "Helical rise search (A) - Step"
+description = "Initial rise search step. 0 lets Relion choose (typically <1% of the initial rise)."
+type = "float"
+default = 0
+condition = { arg="do_local_search_helical_symmetry", value="true" }
+
+[tabs.relion_gui_compute]
+_name = "Compute"
+_description = "Compute options matching the Relion 5.1 GUI"
+
+[tabs.relion_gui_compute.parallel_disc_io]
+name = "Use parallel disc I/O?"
+description = "If Yes, all MPI processes read their own images from disc. Parallel file systems handle this well; NFS may not."
+type = "bool"
+default = true
+
+[tabs.relion_gui_compute.no_parallel_disc_io]
+name = "Disable parallel disc I/O?"
+description = "If Yes, do NOT let parallel MPI processes access the disc simultaneously (use this option with NFS)"
+type = "bool"
+default = false
+hidden = true
+
+[tabs.relion_gui_compute.pool]
+name = "Number of pooled particles"
+description = "Particles processed together per thread to reduce disk access"
+type = "int"
+default = 3
+
+[tabs.relion_gui_compute.pad]
+name = "Skip padding?"
+description = "If Yes, use --pad 1 (no Fourier padding). If No, Relion pads references 2× before Fourier transforms."
+type = "bool"
+default = false
+
+[tabs.relion_gui_compute.preread_images]
+name = "Pre-read all particles into RAM?"
+description = "Read all particle images into memory. Faster on slow disks, but needs enough RAM."
+type = "bool"
+default = false
+
+[tabs.relion_gui_compute.scratch_dir]
+name = "Copy particles to scratch directory"
+description = "Copy particle stacks to the nextPYP scratch folder before refinement (PYP_SCRATCH). Shown only when particles are not pre-read into RAM."
+type = "bool"
+default = false
+condition = { arg="preread_images", value="false" }
+
+[tabs.relion_gui_compute.combine_thru_disc]
+name = "Combine iterations through disc?"
+description = "If Yes, MPI ranks write accumulated results to disc between iterations instead of sending them over the network."
+type = "bool"
+default = false
+
+[tabs.relion_gui_compute.dont_combine_weights_via_disc]
+name = "Send weights over MPI (not disc)?"
+description = "Send the large arrays of summed weights through the MPI network, instead of writing large files to disc"
+type = "bool"
+default = true
+hidden = true
+
+[tabs.relion_gui_compute.gpu]
+name = "Use GPU acceleration?"
+description = "Use available GPUs for some calculations. Device ids are assigned by nextPYP from the job allocation."
+type = "bool"
+default = false
+
+[tabs.relion_gui_compute.additional_args]
+name = "Additional arguments"
+description = "Extra arguments appended to the Relion command line"
+type = "str"
+default = ""
+hidden = true
 
 [tabs.relion_refine_general]
 _name = "General"
@@ -11491,50 +12016,22 @@ _description = "General options"
 #       --low_resol_join_halves (-1) : Resolution (in Angstrom) up to which the two random half-reconstructions will not be independent to prevent diverging orientations
 #           --center_classes (false) : Re-center classes based on their center-of-mass?
 
-[tabs.relion_refine_general.iter]
-name = "Max iterations"
-description = "Maximum number of iterations to perform"
-type = "int"
-default = -1
-
-[tabs.relion_refine_general.tau2_fudge]
-name = "Tau2 fudge"
-description = "Regularization parameter (values higher than 1 give more weight to the data)"
-type = "int"
-default = -1
-
 [tabs.relion_refine_general.tau2_fudge_scheme]
+advanced = true
 name = "Tau2 fudge factor updates scheme"
 description = "Valid values are plain or <deflate>-step. Where <deflate> is the deflate factor during initial stage"
 type = "str"
 default = ""
 
-[tabs.relion_refine_general.k]
-name = "Number of classes"
-description = "Number of references to be refined"
-type = "int"
-default = 1
-
-[tabs.relion_refine_general.zero_mask]
-name = "Set background to zero"
-description = "Mask surrounding background in particles to zero (by default the solvent area is filled with random noise)"
-type = "bool"
-default = true
-
 [tabs.relion_refine_general.flatten_solvent]
+advanced = true
 name = "Mask references"
 description = "Perform masking on the references as well?"
 type = "bool"
 default = true
 
-[tabs.relion_refine_general.solvent_mask]
-name = "Solvent mask (*.mrc)"
-description = "User-provided mask for the references (default is to use spherical mask with particle_diameter)"
-type = "path"
-path = { type="files" }
-input = { type="initialModel" }
-
 [tabs.relion_refine_general.solvent_mask2]
+advanced = true
 name = "Second solvent mask (*.mrc)"
 description = "User-provided mask for low-pass filtering"
 type = "path"
@@ -11542,6 +12039,7 @@ path = { type="files" }
 input = { type="initialModel" }
 
 [tabs.relion_refine_general.lowpass_mask]
+advanced = true
 name = "Lowpass mask (*.mrc)"
 description = "User-provided secondary mask (with its own average density)"
 type = "path"
@@ -11549,12 +12047,14 @@ path = { type="files" }
 input = { type="initialModel" }
 
 [tabs.relion_refine_general.lowpass]
+advanced = true
 name = "Lowpass filter"
 description = "User-provided cutoff for region specified above"
 type = "float"
 default = 0
 
 [tabs.relion_refine_general.tau]
+advanced = true
 name = "Tau2-spectrum (*.star)"
 description = "STAR file with input tau2-spectrum (to be kept constant)"
 type = "path"
@@ -11562,6 +12062,7 @@ path = { type="files" }
 input = { type="starfile" }
 
 [tabs.relion_refine_general.local_symmetry]
+advanced = true
 name = "Local symmetry"
 description = "Local symmetry description file containing list of masks and their operators"
 type = "path"
@@ -11575,12 +12076,14 @@ default = true
 hidden = true
 
 [tabs.relion_refine_general.low_resol_join_halves]
+advanced = true
 name = "Split random halves resolution (A)"
 description = "Resolution up to which the two random half-reconstructions will not be independent to prevent diverging orientations"
 type = "float"
 default = -1
 
 [tabs.relion_refine_general.center_classes]
+advanced = true
 name = "Re-center classes"
 description = "Re-center classes based on their center-of-mass?"
 type = "bool"
@@ -11598,36 +12101,18 @@ _description = "Initialization"
 #                    --ini_high (-1) : Resolution (in Angstroms) to which to limit refinement in the first iteration
 
 [tabs.relion_refine_init.denovo_3dref]
+advanced = true
 name = "Denovo 3D reference"
 description = "Make an initial 3D model from randomly oriented 2D particles"
 type = "bool"
 default = false
 
-[tabs.relion_refine_init.ref]
-name = "Initial model (*.mrc)"
-description = "Initial model used for refinement"
-type = "path"
-path = { type="files" }
-input = { type="initialModel" }
-condition = { arg="denovo_3dref", value="false" }
-
 [tabs.relion_refine_init.offset]
+advanced = true
 name = "Offset stddev (A)"
 description = "Initial estimated stddev for the origin offsets"
 type = "float"
 default = 10
-
-[tabs.relion_refine_init.firstiter_cc]
-name = "First iter CC"
-description = "Calculate CC in the first iteration (use this if references are not on the absolute intensity scale)"
-type = "bool"
-default = false
-
-[tabs.relion_refine_init.ini_high]
-name = "First iteration high resolution limit (A)"
-description = "Resolution to which to limit refinement in the first iteration"
-type = "float"
-default = -1
 
 [tabs.relion_refine_orientations]
 _name = "Orientations"
@@ -11659,132 +12144,98 @@ _description = "Orientations"
 #              --bimodal_psi (false) : Do bimodal searches of psi angle?
 
 [tabs.relion_refine_orientations.oversampling]
+advanced = true
 name = "Oversampling"
 description = "Adaptive oversampling order to speed-up calculations (0=no oversampling, 1=2x, 2=4x, etc)"
 type = "int"
 default = 1
 
-[tabs.relion_refine_orientations.healpix_order]
-name = "Healpix order"
-description = "Healpix order for the angular sampling (before oversampling) on the (3D) sphere: hp2=15deg, hp3=7.5deg, etc"
-type = "int"
-default = 2
-
 [tabs.relion_refine_orientations.psi_step]
+advanced = true
 name = "Psi step"
 description = "Sampling rate (before oversampling) for the in-plane angle (default=10deg for 2D, hp sampling for 3D)"
 type = "int"
 default = -1
 
 [tabs.relion_refine_orientations.limit_tilt]
+advanced = true
 name = "Limit tilt"
 description = "Limited tilt angle: positive for keeping side views, negative for keeping top views"
 type = "int"
 default = -91
 
-[tabs.relion_refine_orientations.relax_sym]
-name = "Relax symmetry"
-description = "Symmetry to be relaxed"
-type = "str"
-default = ""
-
-[tabs.relion_refine_orientations.offset_range]
-name = "Offset range (pixels)"
-description = "Search range for origin offsets"
-type = "int"
-default = 6
-
-[tabs.relion_refine_orientations.offset_step]
-name = "Offset step (pixels)"
-description = "Sampling rate (before oversampling) for origin offsets"
-type = "int"
-default = 2
-
 [tabs.relion_refine_orientations.offset_range_x]
+advanced = true
 name = "Offset Range X"
 description = "Range for sampling offsets in X-direction (in Angstrom; default=auto)"
 type = "int"
 default = -1
 
 [tabs.relion_refine_orientations.offset_range_y]
+advanced = true
 name = "Offset range Y (A)"
 description = "Range for sampling offsets in Y-direction (-1=auto)"
 type = "float"
 default = -1
 
 [tabs.relion_refine_orientations.offset_range_z]
+advanced = true
 name = "Offset range Z (A)"
 description = "Range for sampling offsets in Z-direction (-1=auto)"
 type = "float"
 default = -1
 
 [tabs.relion_refine_orientations.helical_offset_step]
+advanced = true
 name = "Helical offset step (A)"
 description = "Sampling rate (before oversampling) for offsets along helical axis"
 type = "float"
 default = -1
 
 [tabs.relion_refine_orientations.perturb]
+advanced = true
 name = "Perturbation"
 description = "Perturbation factor for the angular sampling (0=no perturb; 0.5=perturb)"
 type = "float"
 default = 0.5
 
 [tabs.relion_refine_orientations.auto_refine]
+advanced = true
 name = "Auto refine"
 description = "Perform 3D auto-refine procedure?"
 type = "bool"
 default = true
 
 [tabs.relion_refine_orientations.auto_sampling]
+advanced = true
 name = "Auto sampling"
 description = "Perform auto-sampling (outside the 3D auto-refine procedure)?"
 type = "bool"
 default = false
 
-[tabs.relion_refine_orientations.auto_local_healpix_order]
-name = "Auto local healpix order"
-description = "Minimum healpix order (before oversampling) from which autosampling procedure will use local searches"
-type = "int"
-default = 4
-
-[tabs.relion_refine_orientations.sigma_ang]
-name = "Sigma ang"
-description = "Stddev on all three Euler angles for local angular searches (of +/- 3 stddev)"
-type = "float"
-default = -1
-
 [tabs.relion_refine_orientations.sigma_rot]
+advanced = true
 name = "Sigma rot"
 description = "Stddev on the first Euler angle for local angular searches (of +/- 3 stddev)"
 type = "float"
 default = -1
 
-[tabs.relion_refine_orientations.sigma_tilt]
-name = "Sigma tilt"
-description = "Stddev on the second Euler angle for local angular searches (of +/- 3 stddev)"
-type = "float"
-default = -1
-
 [tabs.relion_refine_orientations.sigma_psi]
+advanced = true
 name = "Sigma psi"
 description = "Stddev on the in-plane angle for local angular searches (of +/- 3 stddev)"
 type = "float"
 default = -1
 
-[tabs.relion_refine_orientations.skip_align]
-name = "Skip align"
-description = "Skip orientational assignment (only classify)?"
-type = "bool"
-default = false
-
 [tabs.relion_refine_orientations.skip_rotate]
+advanced = true
 name = "Skip rotate"
 description = "Skip rotational assignment (only translate and classify)?"
 type = "bool"
 default = false
 
 [tabs.relion_refine_orientations.bimodal_psi]
+advanced = true
 name = "Bimodal psi"
 description = "Do bimodal searches of psi angle?"
 type = "bool"
@@ -11806,26 +12257,16 @@ _description = "Corrections"
 #                  --no_norm (false) : Switch off normalisation-error correction?
 #                 --no_scale (false) : Switch off intensity-scale corrections on image groups?
 
-[tabs.relion_refine_corrections.ctf]
-name = "CTF correction"
-description = "Perform CTF correction?"
-type = "bool"
-default = true
-
 [tabs.relion_refine_corrections.pad_ctf]
+advanced = true
 name = "CTF padding"
 description = "Perform CTF padding to treat CTF aliasing better?"
 type = "bool"
 default = false
 hidden = ["spr_class_refine"]
 
-[tabs.relion_refine_corrections.ctf_intact_first_peak]
-name = "CTF intact firstpeak"
-description = "Ignore CTFs until their first peak?"
-type = "bool"
-default = false
-
 [tabs.relion_refine_corrections.ctf_uncorrected_ref]
+advanced = true
 name = "CTF uncorrected ref"
 description = "Have the input references not been CTF-amplitude corrected?"
 type = "bool"
@@ -11833,6 +12274,7 @@ default = false
 hidden = ["spr_class_refine"]
 
 [tabs.relion_refine_corrections.ctf_phase_flipped]
+advanced = true
 name = "CTF phase flipped"
 description = "Have the data been CTF phase-flipped?"
 type = "bool"
@@ -11840,6 +12282,7 @@ default = false
 hidden = ["spr_class_refine"]
 
 [tabs.relion_refine_corrections.only_flip_phases]
+advanced = true
 name = "Only flip phases"
 description = "Only perform CTF phase-flipping? (default is full amplitude-correction)"
 type = "bool"
@@ -11847,6 +12290,7 @@ default = false
 hidden = ["spr_class_refine"]
 
 [tabs.relion_refine_corrections.norm]
+advanced = true
 name = "Normalisation error correction"
 description = "Perform normalisation-error correction?"
 type = "bool"
@@ -11854,18 +12298,21 @@ default = true
 hidden = ["spr_class_refine"]
 
 [tabs.relion_refine_corrections.scale]
+advanced = true
 name = "Intensity scale correction"
 description = "Perform intensity-scale corrections on image groups?"
 type = "bool"
 default = true
 
 [tabs.relion_refine_corrections.no_norm]
+advanced = true
 name = "No normalisation error correction"
 description = "Switch off normalisation-error correction?"
 type = "bool"
 default = false
 
 [tabs.relion_refine_corrections.no_scale]
+advanced = true
 name = "No intensity scale correction"
 description = "Switch off intensity-scale corrections on image groups?"
 type = "bool"
@@ -11899,126 +12346,147 @@ _description = "Stochastic gradient descent"
 #   --class_inactivity_threshold (0) : Replace classes with little activity during gradient based classification.
 
 [tabs.relion_refine_stochastic_grad_desc.grad]
+advanced = true
 name = "Grad"
 description = "Perform gradient based optimisation (instead of default expectation-maximization)"
 type = "bool"
 default = false
 
 [tabs.relion_refine_stochastic_grad_desc.grad_em_iters]
+advanced = true
 name = "Grad EM iters"
 description = "Number of iterations at the end of a gradient refinement using Expectation-Maximization"
 type = "int"
 default = 0
 
 [tabs.relion_refine_stochastic_grad_desc.grad_ini_frac]
+advanced = true
 name = "Grad ini frac"
 description = "Fraction of iterations in the initial phase of refinement"
 type = "float"
 default = 0.3
 
 [tabs.relion_refine_stochastic_grad_desc.grad_fin_frac]
+advanced = true
 name = "Grad fin frac"
 description = "Fraction of iterations in the final phase of refinement"
 type = "float"
 default = 0.2
 
 [tabs.relion_refine_stochastic_grad_desc.grad_min_resol]
+advanced = true
 name = "Grad min resol"
 description = "Adjusting the signal under-estimation during gradient optimization to this resolution"
 type = "float"
 default = 20.0
 
 [tabs.relion_refine_stochastic_grad_desc.grad_ini_resol]
+advanced = true
 name = "Grad ini resol (A)"
 description = "Resolution cutoff during the initial gradient refinement iterations"
 type = "float"
 default = -1
 
 [tabs.relion_refine_stochastic_grad_desc.grad_fin_resol]
+advanced = true
 name = "Grad fin resol (A)"
 description = "Resolution cutoff during the final gradient refinement iterations"
 type = "float"
 default = -1
 
 [tabs.relion_refine_stochastic_grad_desc.grad_ini_subset]
+advanced = true
 name = "Grad ini subset"
 description = "Mini-batch size during the initial gradient refinement iterations"
 type = "int"
 default = -1
 
 [tabs.relion_refine_stochastic_grad_desc.grad_fin_subset]
+advanced = true
 name = "Grad fin subset"
 description = "Mini-batch size during the final gradient refinement iterations"
 type = "int"
 default = -1
 
 [tabs.relion_refine_stochastic_grad_desc.mu]
+advanced = true
 name = "Mu"
 description = "Momentum parameter for gradient refinement updates"
 type = "float"
 default = 0.9
 
 [tabs.relion_refine_stochastic_grad_desc.grad_stepsize]
+advanced = true
 name = "Grad stepsize"
 description = "Step size parameter for gradient optimisation"
 type = "float"
 default = -1
 
 [tabs.relion_refine_stochastic_grad_desc.grad_stepsize_scheme]
+advanced = true
 name = "Grad stepsize scheme"
 description = "Gradient step size updates scheme. Valid values are plain or <inflate>-step. Where <inflate> is the initial inflate."
 type = "str"
 default = ""
 
 [tabs.relion_refine_stochastic_grad_desc.grad_write_iter]
+advanced = true
 name = "Grad write iter"
 description = "Write out model every so many iterations in SGD (default is writing out all iters)"
 type = "int"
 default = 10
 
 [tabs.relion_refine_stochastic_grad_desc.maxsig]
+advanced = true
 name = "Maxsig"
 description = "Maximum number of most significant poses & translations to consider"
 type = "int"
 default = -1
 
 [tabs.relion_refine_stochastic_grad_desc.no_init_blobs]
+advanced = true
 name = "No init blobs"
 description = "Use this to switch off initializing models with random Gaussians (which is new in relion-4.0)"
 type = "bool"
 default = false
 
 [tabs.relion_refine_stochastic_grad_desc.som]
+advanced = true
 name = "Som"
 description = "Calculate self-organizing map instead of classification"
 type = "bool"
 default = false
 
 [tabs.relion_refine_stochastic_grad_desc.som_ini_nodes]
+advanced = true
 name = "Som ini nodes"
 description = "Number of initial SOM nodes"
 type = "int"
 default = 2
 
 [tabs.relion_refine_stochastic_grad_desc.som_connectivity]
+advanced = true
 name = "Som connectivity"
 description = "Number of average active neighbour connections"
 type = "float"
 default = 5.0
 
 [tabs.relion_refine_stochastic_grad_desc.som_inactivity_threshold]
+advanced = true
 name = "Som inactivity threshold"
 description = "Threshold for inactivity before node is dropped"
 type = "float"
 default = 0.01
 
 [tabs.relion_refine_stochastic_grad_desc.som_neighbour_pull]
+advanced = true
 name = "Som neighbour pull"
 description = "Portion of gradient applied to connected nodes"
 type = "float"
 default = 0.2
 
 [tabs.relion_refine_stochastic_grad_desc.class_inactivity_threshold]
+advanced = true
 name = "Class inactivity threshold"
 description = "Replace classes with little activity during gradient based classification"
 type = "float"
@@ -12035,24 +12503,28 @@ _description = "Sub-volume averaging"
 #         --subtomo_multi_thr (0.01) : Threshold to remove marginal voxels during expectation
 
 [tabs.relion_refine_subtomogram_averaging.normalised_subtomo]
+advanced = true
 name = "Normalised subtomo"
 description = "Have subtomograms been multiplicity normalised?"
 type = "bool"
 default = false
 
 [tabs.relion_refine_subtomogram_averaging.skip_subtomo_multi]
+advanced = true
 name = "Skip subtomo multi"
 description = "Skip subtomo multiplicity correction"
 type = "bool"
 default = false
 
 [tabs.relion_refine_subtomogram_averaging.ctf3d_not_squared]
+advanced = true
 name = "CTF3D not squared"
 description = "CTF3D files contain sqrt(CTF^2) patterns"
 type = "bool"
 default = false
 
 [tabs.relion_refine_subtomogram_averaging.subtomo_multi_thr]
+advanced = true
 name = "Subtomo multi thr"
 description = "Threshold to remove marginal voxels during expectation"
 type = "float"
@@ -12077,73 +12549,44 @@ _description = "General options"
 #                      --gpu (false) : Use available gpu resources for some calculations
 #              --free_gpu_memory (0) : GPU device memory (in Mb) to leave free after allocation.
 
-[tabs.relion_refine_computation.pool]
-name = "Pool"
-description = "Number of images to pool for each thread task"
-type = "int"
-default = 1
-
-[tabs.relion_refine_computation.dont_combine_weights_via_disc]
-name = "Dont combine weights via disc"
-description = "Send the large arrays of summed weights through the MPI network, instead of writing large files to disc"
-type = "bool"
-default = false
-
 [tabs.relion_refine_computation.onthefly_shifts]
+advanced = true
 name = "On-the-fly shifts"
 description = "Calculate shifted images on-the-fly, do not store precalculated ones in memory"
 type = "bool"
 default = false
 
-[tabs.relion_refine_computation.no_parallel_disc_io]
-name = "No parallel disc IO"
-description = "Do NOT let parallel (MPI) processes access the disc simultaneously (use this option with NFS)"
-type = "bool"
-default = false
-
-[tabs.relion_refine_computation.preread_images]
-name = "Pre-read images"
-description = "Use this to let the leader process read all particles into memory. Be careful you have enough RAM for large data sets!"
-type = "bool"
-default = false
-
-[tabs.relion_refine_computation.scratch_dir]
-name = "Scratch dir"
-description = "If provided, particle stacks will be copied to this local scratch disk prior to refinement"
-type = "str"
-default = ""
-
 [tabs.relion_refine_computation.keep_free_scratch]
+advanced = true
 name = "Keep free scratch"
 description = "Space available for copying particle stacks (in Gb)"
 type = "int"
 default = 10
 
 [tabs.relion_refine_computation.reuse_scratch]
+advanced = true
 name = "Reuse scratch"
 description = "Re-use data on scratchdir, instead of wiping it and re-copying all data"
 type = "bool"
 default = false
 
 [tabs.relion_refine_computation.keep_scratch]
+advanced = true
 name = "Keep scratch"
 description = "Don't remove scratch after convergence. Following jobs that use EXACTLY the same particles should use --reuse_scratch"
 type = "bool"
 default = false
 
-[tabs.relion_refine_computation.fast_subsets]
-name = "Fast subsets"
-description = "Use faster optimisation by using subsets of the data in the first 15 iterations"
-type = "bool"
-default = false
-
-[tabs.relion_refine_computation.gpu]
-name = "Use GPU"
-description = "Use available gpu resources for some calculations"
-type = "bool"
-default = false
+[tabs.relion_refine_computation.scratch_dir]
+advanced = true
+hidden = true
+name = "Scratch directory (legacy)"
+description = "Legacy path field. The Compute tab now uses a checkbox that copies particles to PYP_SCRATCH."
+type = "str"
+default = ""
 
 [tabs.relion_refine_computation.free_gpu_memory]
+advanced = true
 name = "Free GPU memory"
 description = "GPU device memory (in Mb) to leave free after allocation"
 type = "int"
@@ -12191,66 +12634,78 @@ _description = "Expert options"
 #                          --version : Print RELION version and exit
 
 [tabs.relion_refine_expert.pad]
-name = "Pad"
-description = "Oversampling factor for the Fourier transforms of the references"
+advanced = true
+hidden = true
+name = "Pad factor (legacy)"
+description = "Legacy integer pad factor. The Compute tab now uses Skip padding? (Yes → --pad 1)."
 type = "int"
 default = 2
 
 [tabs.relion_refine_expert.ref_angpix]
+advanced = true
 name = "Ref angpix (A)"
 description = "Pixel size for the input reference (default is to read from header)"
 type = "float"
 default = -1.0
 
 [tabs.relion_refine_expert.nn]
+advanced = true
 name = "Nearest-neighbour interpolation"
 description = "Perform nearest-neighbour instead of linear Fourier-space interpolation?"
 type = "bool"
 default = false
 
 [tabs.relion_refine_expert.r_min_nn]
+advanced = true
 name = "R min NN"
 description = "Minimum number of Fourier shells to perform linear Fourier-space interpolation"
 type = "int"
 default = 10
 
 [tabs.relion_refine_expert.random_seed]
+advanced = true
 name = "Random seed"
 description = "Number for the random seed generator"
 type = "int"
 default = -1
 
 [tabs.relion_refine_expert.coarse_size]
+advanced = true
 name = "Coarse size"
 description = "Maximum image size for the first pass of the adaptive sampling approach"
 type = "int"
 default = -1
 
 [tabs.relion_refine_expert.adaptive_fraction]
+advanced = true
 name = "Adaptive fraction"
 description = "Fraction of the weights to be considered in the first pass of adaptive oversampling"
 type = "float"
 default = 0.999
 
 [tabs.relion_refine_expert.maskedge]
+advanced = true
 name = "Maskedge (pixels)"
 description = "Width of the soft edge of the spherical mask"
 type = "int"
 default = 5
 
 [tabs.relion_refine_expert.fix_sigma_noise]
+advanced = true
 name = "Fix sigma noise"
 description = "Fix the experimental noise spectra?"
 type = "bool"
 default = false
 
 [tabs.relion_refine_expert.fix_sigma_offset]
+advanced = true
 name = "Fix sigma offset"
 description = "Fix the stddev in the origin offsets?"
 type = "bool"
 default = false
 
 [tabs.relion_refine_expert.incr_size]
+advanced = true
 name = "Incr size"
 description = "Number of Fourier shells beyond the current resolution to be included in refinement"
 type = "int"
@@ -12270,105 +12725,72 @@ type = "bool"
 default = false
 hidden = true
 
-[tabs.relion_refine_expert.strict_highres_exp]
-name = "Strict highres exp (A)"
-description = "High resolution limit to restrict probability calculations in the expectation step"
-type = "float"
-default = -1.0
-
 [tabs.relion_refine_expert.strict_lowres_exp]
+advanced = true
 name = "Strict lowres exp (A)"
 description = "Low resolution limit to restrict probability calculations in the expectation step"
 type = "float"
 default = -1.0
 
 [tabs.relion_refine_expert.dont_check_norm]
+advanced = true
 name = "Don't check norm"
 description = "Skip the check whether the images are normalised correctly"
 type = "bool"
 default = false
 
 [tabs.relion_refine_expert.always_cc]
+advanced = true
 name = "Always CC"
 description = "Perform CC-calculation in all iterations (useful for faster denovo model generation)?"
 type = "bool"
 default = false
 
-[tabs.relion_refine_expert.solvent_correct_fsc]
-name = "Solvent correct FSC"
-description = "Correct FSC curve for the effects of the solvent mask?"
-type = "bool"
-default = false
-
 [tabs.relion_refine_expert.skip_maximize]
+advanced = true
 name = "Skip maximize"
 description = "Skip maximization step (only write out data.star file)?"
 type = "bool"
 default = false
 
 [tabs.relion_refine_expert.failsafe_threshold]
+advanced = true
 name = "Failsafe threshold"
 description = "Maximum number of particles permitted to be handled by fail-safe mode, due to zero sum of weights, before exiting with an error (GPU only)"
 type = "int"
 default = 40
 
-[tabs.relion_refine_expert.blush]
-name = "Blush"
-description = "Perform the reconstruction with the Blush algorithm"
-type = "bool"
-default = false
-hidden = true
-
 [tabs.relion_refine_expert.blush_skip_spectral_trailing]
+advanced = true
+condition = { arg="blush", value="true", tab="relion_gui_optim" }
 name = "Blush skip spectral trailing"
 description = "Skip spectral trailing during Blush reconstruction (WARNING: This may inflate resolution estimates)"
 type = "bool"
 default = false
-condition = { arg="blush", value="true" }
 
 [tabs.relion_refine_expert.external_reconstruct]
+advanced = true
 name = "External reconstruct"
 description = "Perform the reconstruction step outside relion_refine, e.g. for learned priors?"
 type = "bool"
 default = false
 
 [tabs.relion_refine_expert.auto_iter_max]
+advanced = true
 name = "Auto iter max"
 description = "In auto-refinement, stop at this iteration"
 type = "int"
 default = 999
 
-[tabs.relion_refine_expert.auto_ignore_angles]
-name = "Auto ignore angles"
-description = "In auto-refinement, update angular sampling regardless of changes in orientations for convergence. This makes convergence faster"
-type = "bool"
-default = false
-
-[tabs.relion_refine_expert.auto_resol_angles]
-name = "Auto resol angles"
-description = "In auto-refinement, update angular sampling based on resolution-based required sampling. This makes convergence faster"
-type = "bool"
-default = false
-
-[tabs.relion_refine_expert.allow_coarser_sampling]
-name = "Allow coarser sampling"
-description = "In 2D/3D classification, allow coarser angular and translational samplings if accuracies are bad (typically in earlier iterations)"
-type = "bool"
-default = false
-
-[tabs.relion_refine_expert.trust_ref_size]
-name = "Trust ref size"
-description = "Trust the pixel and box size of the input reference; by default the program will die if these are different from the first optics group of the data"
-type = "bool"
-default = true
-
 [tabs.relion_refine_expert.nr_parts_sigma2noise]
+advanced = true
 name = "Nr parts sigma2noise"
 description = "Number of particles (per optics group) for initial noise spectra estimation (default 1000 for SPA and 100 for STA)"
 type = "int"
 default = -1
 
 [tabs.relion_refine_expert.dont_skip_gridding]
+advanced = true
 name = "Don't skip gridding"
 description = "Perform gridding in the reconstruction step (obsolete)?"
 type = "bool"
@@ -13121,7 +13543,7 @@ name = "Split, Threads"
 description = "Number of threads used for processing each micrograph/tilt-series"
 type = "int"
 default = 1
-hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 
 [tabs.slurm.nodes]
 name = "Split, Nodes"
@@ -13145,7 +13567,7 @@ hidden = [
   "tomo_new_coarse_classification", "tomo_new_coarse_refine", "tomo_par_close", "tomo_par_open",
   "tomo_particles_eval", "tomo_particles_train", "tomo_picking", "tomo_pre_process",
   "tomo_pure_preprocess", "tomo_reference_refine", "tomo_segment_close", "tomo_segment_open",
-  "tomo_session", "tomo_warp_preprocess", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion",
+  "tomo_session", "tomo_warp_preprocess", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion",
   "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra"
 ]
 
@@ -13154,7 +13576,7 @@ name = "Split, Memory per thread (GB)"
 description = "Amount of memory per thread to request for Split job"
 type = "int"
 default = 4
-hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.memory]
@@ -13170,14 +13592,14 @@ description = "Delete scratch folders from Split jobs that have been idle for th
 type = "int"
 default = 600
 advanced = true
-hidden = [ "map_post_process", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = [ "map_post_process", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 
 [tabs.slurm.bundle_size]
 name = "Split, Bundle size"
 description = "Number of micrographs/tilt-series to process sequentially in a Split job"
 type = "int"
 default = 1
-hidden = [ "map_post_process", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = [ "map_post_process", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.max_cpus]
@@ -13185,7 +13607,7 @@ name = "Split, Total threads"
 description = "Limit overall number of threads that can run simultaneously (0=follow slurm limits)"
 type = "int"
 default = 0
-hidden = [ "map_post_process", "stream_spr", "stream_tomo", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = [ "map_post_process", "stream_spr", "stream_tomo", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.max_memory]
@@ -13193,7 +13615,7 @@ name = "Split, Total memory (GB)"
 description = "Limit the total amount of memory that can be used simultaneously (0=follow slurm limits)"
 type = "int"
 default = 0
-hidden = [ "map_post_process", "stream_spr", "stream_tomo", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = [ "map_post_process", "stream_spr", "stream_tomo", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.gres]
@@ -13201,7 +13623,7 @@ name = "Split, Gres"
 description = "List of generic resource scheduling options (e.g., shrd=64,gpu:H100:1)"
 type = "str"
 default = ""
-hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.account]
@@ -13216,7 +13638,7 @@ name = "Split, Walltime (dd-hh:mm:ss)"
 description = "Max running time for Split job"
 type = "str"
 default = "1-00:00:00"
-hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.queue]
@@ -13238,14 +13660,14 @@ name = "Merge, Threads"
 description = "Number of threads used for Merge job"
 type = "int"
 default = 6
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
 
 [tabs.slurm.merge_memory_per_task]
 name = "Merge, Memory per thread (GB)"
 description = "Amount of memory per thread for Merge job"
 type = "int"
 default = 4
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.merge_memory]
@@ -13260,7 +13682,7 @@ name = "Merge, Gres"
 description = "List of generic resource scheduling options (e.g., lscratch:500,shrd=64)"
 type = "str"
 default = ""
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.merge_account]
@@ -13275,7 +13697,7 @@ name = "Merge, Walltime (dd-hh:mm:ss)"
 description = "Max running time for Merge job"
 type = "str"
 default = "1-00:00:00"
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.merge_queue]
@@ -13292,7 +13714,7 @@ description = "Run the Merge job before the Split job to resume failed runs"
 type = "bool"
 default = false
 advanced = true
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
 
 [tabs.slurm.merge_retries]
 name = "Merge, Number of retries"
@@ -13300,21 +13722,21 @@ description = "Number of times to retry launching failed Split jobs"
 type = "int"
 default = 1
 advanced = true
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess"]
 
 [tabs.slurm.daemon_tasks]
 name = "Pre-processing, Threads"
 description = "Number of CPUs used for pre-processing daemon job"
 type = "int"
 default = 1
-hidden = ["spr_import_raw", "spr_import_star", "spr_import", "spr_merge", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_import_star", "tomo_merge", "tomo_import", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "tomo_post_process", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["spr_import_raw", "spr_import_star", "spr_import", "spr_merge", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_import_star", "tomo_merge", "tomo_import", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "tomo_post_process", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 
 [tabs.slurm.daemon_memory_per_task]
 name = "Pre-processing, Memory per thread (GB)"
 description = "Amount of memory per thread for pre-processing daemon job"
 type = "int"
 default = 4
-hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.daemon_memory]
@@ -13329,7 +13751,7 @@ name = "Pre-processing, Gres"
 description = "List of generic resource scheduling options (e.g., lscratch:500,shrd=64,gpu:H100:1)"
 type = "str"
 default = ""
-hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.daemon_account]
@@ -13344,7 +13766,7 @@ name = "Pre-processing, Walltime (dd-hh:mm:ss)"
 description = "Max running time for Pre-processing job"
 type = "str"
 default = "5-00:00:00"
-hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.daemon_queue]
@@ -13360,14 +13782,14 @@ name = "2D classification, Threads"
 description = "Number of CPUs used for 2D classification job"
 type = "int"
 default = 1
-hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 
 [tabs.slurm.class2d_memory_per_task]
 name = "2D classification, Memory per thread (GB)"
 description = "Amount of memory per thread for 2D classification job"
 type = "int"
 default = 4
-hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.class2d_memory]
@@ -13382,7 +13804,7 @@ name = "2D classification, Gres"
 description = "List of generic resource scheduling options (e.g., lscratch:500,shrd=64)"
 type = "str"
 default = ""
-hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_coarse_refine", "tomo_reference_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_coarse_refine", "tomo_reference_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.class2d_account]
@@ -13397,7 +13819,7 @@ name = "2D classification, Walltime (dd-hh:mm:ss)"
 description = "Max running time for 2D classification job"
 type = "str"
 default = "5-00:00:00"
-hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
+hidden = ["spr_import_raw", "spr_merge", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "map_post_process", "tomo_import_raw", "tomo_merge", "tomo_import", "tomo_import_pure", "tomo_import_star", "tomo_pre_process", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean", "spr_tomo_map_mask", "tomo_mask", "spr_tomo_post_process", "tomo_pure_preprocess", "tomo_segment_close", "tomo_segment_open", "tomo_picking", "tomo_particles_train", "tomo_particles_eval", "tomo_par_close", "tomo_par_open", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_denoise_eval", "tomo_par_train", "tomo_par_eval", "tomo_drgn_vae", "tomo_drgn_analyze", "tomo_drgn_filter", "spr_denoise", "spr_denoise_train", "spr_denoise_eval", "spr_drgn", "tomo_sva_refine", "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess"]
 advanced = true
 
 [tabs.slurm.class2d_queue]
@@ -13413,28 +13835,28 @@ name = "Relion, Threads"
 description = "Total number of CPU cores to request for the Relion job. MPI ranks are derived from this, Nodes and Threads per rank"
 type = "int"
 default = 6
-visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d" ]
+visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d" ]
 
 [tabs.slurm.relion_nodes]
 name = "Relion, Nodes"
 description = "Number of cluster nodes for Relion MPI. Each node reserves Threads / Nodes cores"
 type = "int"
 default = 1
-visible = [ "spr_relion_refine", "tomo_relion_refine" ]
+visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d" ]
 
 [tabs.slurm.relion_j]
 name = "Relion, Threads per rank (J)"
 description = "Number of threads to run in parallel (only useful on multi-core machines)"
 type = "int"
 default = 2
-visible = [ "spr_relion_refine", "tomo_relion_refine", "tomo_initial_refine_relion" ]
+visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "tomo_initial_refine_relion" ]
 
 [tabs.slurm.relion_memory_per_task]
 name = "Relion, Memory per thread (GB)"
 description = "Amount of memory per thread to request for the Relion job"
 type = "int"
 default = 4
-visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d" ]
+visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d" ]
 advanced = true
 
 [tabs.slurm.relion_walltime]
@@ -13442,7 +13864,7 @@ name = "Relion, Walltime (dd-hh:mm:ss)"
 description = "Max running time for the Relion job"
 type = "str"
 default = "1-00:00:00"
-visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d" ]
+visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d" ]
 advanced = true
 
 [tabs.slurm.relion_gres]
@@ -13450,7 +13872,7 @@ name = "Relion, Gres"
 description = "List of generic resource scheduling options (e.g., shrd=64,gpu:H100:1)"
 type = "str"
 default = ""
-visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d" ]
+visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d" ]
 advanced = true
 
 [tabs.slurm.relion_account]
