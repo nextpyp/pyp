@@ -83,6 +83,30 @@ def _warp_device_list_arg(parameters):
     return _format_warp_gpu_ids(get_gpu_ids(parameters))
 
 
+def _warp_perdevice(parameters, task_key=None):
+    """Warp --perdevice from the Resources-tab thread count for this job.
+
+    Warp/M jobs use slurm_warp_tasks; split/preprocess jobs use slurm_tasks.
+    """
+    keys = []
+    if task_key:
+        keys.append(task_key)
+    keys.extend(("slurm_warp_tasks", "slurm_tasks"))
+    seen = set()
+    for key in keys:
+        if key in seen:
+            continue
+        seen.add(key)
+        value = parameters.get(key)
+        if value in (None, "", "none"):
+            continue
+        try:
+            return max(1, int(value))
+        except (TypeError, ValueError):
+            continue
+    return 1
+
+
 def _warp_devicelist_arg(parameters):
     """Format GPU IDs as a space-separated MCore --devicelist value."""
     configured = parameters.get("mcore_resources_devicelist")
@@ -315,7 +339,6 @@ WARP_PICK_SUFFIX = "native_clean"
 WARP_INPUT_PATTERN = "*_native_clean.star"
 WARP_INTERNAL_PARTICLES_STAR = Path("relion/matching.star")
 WARP_INTERNAL_TOMOGRAMS_STAR = Path("relion/matching_tomograms.star")
-WARP_EXPORT_PERDEVICE = 4
 
 
 def create_settings(parameters, tomo_dimensions=None):
@@ -448,6 +471,7 @@ def fs_motion_and_ctf(parameters):
     # Frame Series Motion and CTF Estimation
     command = f"{get_warptools_path()}WarpTools fs_motion_and_ctf --settings {WARP_FRAMESERIES_SETTINGS} --m_grid 1x1x3 --c_grid 2x2x1 --c_range_max 7 --c_defocus_max 8 --c_use_sum --out_averages --out_average_halves"
     command += f" --device_list {_warp_device_list_arg(parameters)}"
+    command += f" --perdevice {_warp_perdevice(parameters, 'slurm_tasks')}"
     local_run.stream_shell_command(command)
     
 def ts_import(parameters):
@@ -524,6 +548,7 @@ def ts_etomo_patches(parameters):
     
     command = f"{get_warptools_path()}WarpTools ts_etomo_patches --settings {WARP_EXPORT_SETTINGS} --angpix {binned_pixel_size} --patch_size {patch_size_in_A} --initial_axis {parameters.get('scope_tilt_axis')}"
     command += f" --device_list {_warp_device_list_arg(parameters)}"
+    command += f" --perdevice {_warp_perdevice(parameters, 'slurm_tasks')}"
     local_run.stream_shell_command(command)
     
 def ts_defocus_hand(parameters, mode="check"):
@@ -613,6 +638,7 @@ def ts_ctf(parameters):
     """
     command = f"{get_warptools_path()}WarpTools ts_ctf --settings {WARP_EXPORT_SETTINGS} --range_high {parameters.get('ctf_max_res')} --defocus_max {parameters.get('ctf_max_def')/10000}"
     command += f" --device_list {_warp_device_list_arg(parameters)}"
+    command += f" --perdevice {_warp_perdevice(parameters, 'slurm_tasks')}"
 
     local_run.stream_shell_command(command)
     
@@ -654,6 +680,7 @@ def ts_reconstruct(parameters):
     
     command = f"{get_warptools_path()}WarpTools ts_reconstruct --settings {WARP_EXPORT_SETTINGS} --angpix 10"
     command += f" --device_list {_warp_device_list_arg(parameters)}"
+    command += f" --perdevice {_warp_perdevice(parameters, 'slurm_tasks')}"
     local_run.stream_shell_command(command)
 
 # optional
@@ -730,6 +757,7 @@ def ts_template_match(parameters):
     
     command = f"{get_warptools_path()}WarpTools ts_template_match --settings {WARP_EXPORT_SETTINGS} --tomo_angpix 10 --subdivisions 3 --template_emdb 15854 --template_diameter 130 --symmetry O --whiten --check_hand 2"
     command += f" --device_list {_warp_device_list_arg(parameters)}"
+    command += f" --perdevice {_warp_perdevice(parameters, 'slurm_tasks')}"
     local_run.stream_shell_command(command)
 
 def threshold_picks(parameters):
@@ -1503,7 +1531,7 @@ def ts_export_particles(parameters):
     coords_angpix = _native_pick_coords_angpix(parameters)
     box = int(parameters.get("extract_box") or 64)
     diameter = _warp_export_diameter(parameters)
-    perdevice = WARP_EXPORT_PERDEVICE
+    perdevice = _warp_perdevice(parameters, "slurm_warp_tasks")
 
     os.makedirs("relion", exist_ok=True)
     diameter_int = int(round(float(diameter)))
@@ -1812,10 +1840,18 @@ def _native_tomo_dimensions(parameters, imagelist):
 
 
 _FRAME_MOVIE_SUFFIXES = (".tif", ".tiff", ".mrc", ".mrcs", ".eer")
+_MRC_MOVIE_SUFFIXES = (".mrc", ".mrcs")
+
+
+def _uses_single_file_tilt_series(parameters):
+    """True when each tilt-series is one stack instead of per-tilt movies."""
+    return bool(parameters.get("movie_no_frames"))
 
 
 def _movie_data_extension(parameters):
     """Return the raw movie suffix from data_path (.tif, .eer, …); default .tif."""
+    if _uses_single_file_tilt_series(parameters):
+        return ".mrc"
     data_path = parameters.get("data_path") or ""
     if not data_path:
         return ".tif"
@@ -1825,10 +1861,17 @@ def _movie_data_extension(parameters):
     return ".tif"
 
 
+def _extracted_tilt_movie_name(frame_name):
+    """MRC name used when a tilt is extracted from a single-file stack."""
+    return Path(frame_name).with_suffix(".mrc").name
+
+
 def _frame_names_for_tilts(metadata, micrograph, num_tilts, parameters=None):
     """Prefer native frame_list.txt names; otherwise synthesize per-tilt filenames."""
-    default_ext = _movie_data_extension(parameters or {})
-    if "frames" in metadata.data:
+    parameters = parameters or {}
+    default_ext = _movie_data_extension(parameters)
+    single_file = _uses_single_file_tilt_series(parameters)
+    if "frames" in metadata.data and not single_file:
         frames = metadata.data["frames"]
         if isinstance(frames, list) and len(frames) >= num_tilts:
             names = []
@@ -1871,27 +1914,111 @@ def _resolve_native_frame_path(parameters, frame_name):
     return None
 
 
+def _mrc_header_bytes(path, nbytes=212):
+    path = Path(path)
+    if not path.is_file():
+        return b""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(nbytes)
+    except OSError:
+        return b""
+
+
+def _is_mrc_image(path):
+    """True when a file looks like an MRC/CCP4 image (MAP tag or plausible header)."""
+    header = _mrc_header_bytes(path)
+    if len(header) < 12:
+        return False
+    if len(header) >= 212 and header[208:212] == b"MAP ":
+        return True
+    nx = int.from_bytes(header[:4], byteorder="little", signed=True)
+    return 1 <= nx <= 100_000
+
+
+def _mrc_section_count(path):
+    """Return NZ from an MRC header, or None if the file is not readable MRC."""
+    header = _mrc_header_bytes(path, 12)
+    if len(header) < 12 or not _is_mrc_image(path):
+        return None
+    return int.from_bytes(header[8:12], byteorder="little", signed=True)
+
+
 def _is_warp_frame_movie(path):
-    """True when a file is TIFF or EER (TIFF-container) data expected by Warp."""
+    """True when a file is TIFF, EER, or MRC data Warp can use as a tilt movie."""
     path = Path(path)
     if path.is_symlink():
         path = path.resolve()
     if not path.is_file():
         return False
+    suffix = path.suffix.lower()
+    if suffix in _MRC_MOVIE_SUFFIXES:
+        return _is_mrc_image(path)
     with open(path, "rb") as handle:
         magic = handle.read(4)
     # EER uses the TIFF container; both little- and big-endian magic are accepted.
     return magic[:2] in (b"II", b"MM")
 
 
-def _materialize_frame_movies(frame_names, output_dir, parameters):
-    """Stage tilt movies (TIFF/EER) for Warp/M as relative symlinks (prefer ../raw/)."""
+def _extract_tilts_as_single_frame_movies(stack_path, frame_names, output_dir, z_indexes=None):
+    """Write each tilt from a single-file stack as a one-frame MRC movie."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    stack_path = Path(stack_path)
+    if z_indexes is None:
+        z_indexes = list(range(len(frame_names)))
+    commands = []
+    movie_names = []
+
+    for z, name in zip(z_indexes, frame_names):
+        out_name = _extracted_tilt_movie_name(name)
+        movie_names.append(out_name)
+        out_file = output_dir / out_name
+        if out_file.is_file() and _is_warp_frame_movie(out_file):
+            continue
+        if out_file.exists() or out_file.is_symlink():
+            out_file.unlink()
+        commands.append(
+            f"{get_imod_path()}/bin/newstack -quiet -input '{stack_path}' "
+            f"-output '{out_file}' -mode 2 -secs {z}"
+        )
+
+    if commands:
+        logger.info(
+            "Extracting %d tilts from %s as single-frame movies",
+            len(commands),
+            stack_path,
+        )
+        mpi.submit_jobs_to_workers(commands)
+    return movie_names
+
+
+def _materialize_frame_movies(frame_names, output_dir, parameters, stack_path=None):
+    """Stage tilt movies for Warp/M as relative links, or extract them from a stack.
+
+    Per-tilt TIFF/EER movies are preferred. When the tilt-series is a single MRC
+    (no frames), each tilt is extracted as a one-frame movie.
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    stack_path = Path(stack_path) if stack_path else None
+    extract_from_stack = (
+        stack_path is not None
+        and stack_path.is_file()
+        and _uses_single_file_tilt_series(parameters)
+    )
+
+    if extract_from_stack:
+        movie_names = _extract_tilts_as_single_frame_movies(
+            stack_path, frame_names, output_dir
+        )
+        return [f"../warp_frameseries/{name}" for name in movie_names]
+
     rel_paths = []
     missing = []
+    missing_indexes = []
 
-    for name in frame_names:
+    for index, name in enumerate(frame_names):
         dst = output_dir / Path(name).name
         rel = f"../warp_frameseries/{dst.name}"
         rel_paths.append(rel)
@@ -1904,10 +2031,12 @@ def _materialize_frame_movies(frame_names, output_dir, parameters):
             link_target = _resolve_native_frame_path(parameters, name)
             if link_target is None:
                 missing.append(name)
+                missing_indexes.append(index)
                 continue
 
         if not _is_warp_frame_movie(link_target):
             missing.append(name)
+            missing_indexes.append(index)
             continue
 
         desired_rel = os.path.relpath(link_target, dst.parent)
@@ -1917,9 +2046,18 @@ def _materialize_frame_movies(frame_names, output_dir, parameters):
             dst.unlink()
         symlink_relative(str(link_target), str(dst))
 
+    if missing and stack_path is not None and stack_path.is_file():
+        extract_names = [frame_names[i] for i in missing_indexes]
+        movie_names = _extract_tilts_as_single_frame_movies(
+            stack_path, extract_names, output_dir, z_indexes=missing_indexes
+        )
+        for index, movie_name in zip(missing_indexes, movie_names):
+            rel_paths[index] = f"../warp_frameseries/{movie_name}"
+        return rel_paths
+
     if missing:
         raise FileNotFoundError(
-            "Missing native tilt movies (TIFF/EER) required by Warp/M: "
+            "Missing native tilt movies (TIFF/EER/MRC) required by Warp/M: "
             f"{missing[:5]}"
             + (f" ... and {len(missing) - 5} more" if len(missing) > 5 else "")
         )
@@ -1931,9 +2069,25 @@ def _frame_average_mrc_name(frame_name):
     return Path(frame_name).with_suffix(".mrc").name
 
 
+def _reuse_single_frame_movie_as_average(movie_path, average_path):
+    """Reuse an extracted one-frame MRC movie as the Warp frame average."""
+    movie_path = Path(movie_path)
+    average_path = Path(average_path)
+    if _mrc_section_count(movie_path) != 1:
+        return False
+    if average_path.exists() or average_path.is_symlink():
+        average_path.unlink()
+    try:
+        os.link(movie_path, average_path)
+    except OSError:
+        shutil.copy2(movie_path, average_path)
+    return True
+
+
 def _materialize_frame_averages(stack_path, frame_names, output_dir):
     """Write aligned tilt images as Warp frame averages expected by MCore."""
-    output_dir = Path(output_dir) / "average"
+    frames_dir = Path(output_dir)
+    output_dir = frames_dir / "average"
     output_dir.mkdir(parents=True, exist_ok=True)
     stack_path = Path(stack_path)
     commands = []
@@ -1941,6 +2095,9 @@ def _materialize_frame_averages(stack_path, frame_names, output_dir):
     for z, name in enumerate(frame_names):
         out_file = output_dir / _frame_average_mrc_name(name)
         if out_file.is_file():
+            continue
+        movie = frames_dir / _extracted_tilt_movie_name(name)
+        if _reuse_single_frame_movie_as_average(movie, out_file):
             continue
         commands.append(
             f"{get_imod_path()}/bin/newstack -quiet -input '{stack_path}' "
@@ -1984,7 +2141,7 @@ def _native_warp_assets_need_regeneration():
 
 
 def _native_warp_frames_invalid():
-    """Detect synthesized MRC slices saved with .tif extensions."""
+    """Detect missing movies or MRC slices saved with .tif extensions."""
     tomostar_dir = WARP_TOMOSTAR_DIR if WARP_TOMOSTAR_DIR.is_dir() else Path("tomostar")
     if not tomostar_dir.is_dir():
         return True
@@ -2313,8 +2470,14 @@ def generate_native_warp_assets_for_series(parameters, micrograph):
     frame_names = _frame_names_for_tilts(
         metadata, micrograph, num_slices, parameters=parameters
     )
+    if _uses_single_file_tilt_series(parameters):
+        logger.info(
+            "Single-file tilt-series %s: extracting %d tilts as one-frame movies/averages",
+            micrograph,
+            num_slices,
+        )
     tilt_paths = _materialize_frame_movies(
-        frame_names, WARP_FRAMESERIES_DIR, parameters
+        frame_names, WARP_FRAMESERIES_DIR, parameters, stack_path=stack_path
     )
     _materialize_frame_averages(stack_path, frame_names, WARP_FRAMESERIES_DIR)
 
