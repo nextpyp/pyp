@@ -56,6 +56,8 @@ IncludeCmd: no
     # Interactive shell prompt + ls colors (must be in bashrc, not %environment)
     echo "export PS1='\[\033[1;36m\]PYP\[\033[0m\] \[\033[1;32m\]\u@\h\[\033[0m\]:\[\033[1;34m\]\w\[\033[0m\]\\$ '" >> /etc/bash.bashrc
     echo "alias ls='ls -latrh --color=auto'" >> /etc/bash.bashrc
+    echo 'export IMOD_DIR=/opt/IMOD' >> /etc/bash.bashrc
+    echo 'export PATH=$PATH:$IMOD_DIR/bin' >> /etc/bash.bashrc
 	
 	# remove pyp's .git directory to save space
 	rm -rf /opt/pyp/.git
@@ -177,9 +179,18 @@ IncludeCmd: no
 		&& ${PIXI_HOME}/envs/${PIXI_ENV_NEXTPYP}/bin/python -m pip install -r /opt/pyp/requirements.txt
 
     # add pixi global environment bin to the path
-    PATH="$PIXI_HOME/bin":/usr/local/bin:/usr/bin:/bin
+    PATH="$PIXI_HOME/bin":$PATH
     export PATH
     echo "export PATH=$PATH" >> "$APPTAINER_ENVIRONMENT"
+
+    # %environment PATH is overwritten by the snapshot above; re-append IMOD
+    # at runtime (single quotes) so `imod` is on PATH in apptainer shell/exec.
+    echo 'export IMOD_DIR=/opt/IMOD' >> "$APPTAINER_ENVIRONMENT"
+    echo 'export PATH=$PATH:$IMOD_DIR/bin' >> "$APPTAINER_ENVIRONMENT"
+
+    # Debian /etc/profile resets PATH on login shells before profile.d runs
+    echo 'export IMOD_DIR=/opt/IMOD
+export PATH=$PATH:$IMOD_DIR/bin' > /etc/profile.d/imod.sh
 
 	# make fontconfig cache persistent to prevent the infamous warning: "Fontconfig error: No writable cache directories"
 	fc-cache -fv
