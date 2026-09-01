@@ -1,4 +1,4 @@
-"""Filter 3DAVG particle lists to classes chosen on SVA classification."""
+"""Filter 3DAVG particle lists to classes chosen on Class Selection or STA classification."""
 
 from __future__ import annotations
 
@@ -362,6 +362,10 @@ def run_tomo_class_select(parameters):
     """Write 3DAVG/{dataset}_original_volumes.txt (frealign is a symlink, as in 3DAVG)."""
     selected = read_selected_class_nums(parameters)
     if not selected:
+        if is_tomo_class_select(parameters):
+            raise Exception(
+                "No classes selected. Include at least one class on the Class Selection View tab, then run the block."
+            )
         raise Exception(
             "No classes selected. Include at least one class on the STA classification View tab."
         )

@@ -21,6 +21,7 @@ from pyp.system.slurm_mpi import (
     slurm_node_allocation,
     srun_mpi_launcher,
 )
+from pyp.system.utils import relion_wants_gpu
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,14 @@ RELION_SLURM_PREFIX = "slurm_relion_"
 
 def relion_refine_uses_random_halves(parameters):
     """Gold-standard FSC (auto-refine or explicit split) needs odd MPI >= 3."""
+    block = parameters.get("micromon_block") or ""
+    if block in (
+        "sp-relion-class3d",
+        "spr_relion_class3d",
+        "tomo-relion-class3d",
+        "tomo_relion_class3d",
+    ):
+        return False
     if parameters.get("relion_refine_general_split_random_halves"):
         return True
     if parameters.get("relion_refine_orientations_auto_refine"):
@@ -101,10 +110,7 @@ def relion_mpi_command(parameters, mpi_n, binary):
                 "the container from a pyp.def that configures Open MPI --with-pmi, "
                 "or set Nodes to 1."
             )
-        gpu = bool(
-            parameters.get("relion_refine_computation_gpu")
-            or parameters.get("relion_initial_compute_gpu")
-        )
+        gpu = relion_wants_gpu(parameters)
         return srun_mpi_launcher(
             parameters, mpi_n, binary, gpu=gpu, prefix=RELION_SLURM_PREFIX
         )

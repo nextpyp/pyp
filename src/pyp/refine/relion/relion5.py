@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import numpy as np
 from pathlib import Path
 import pickle
@@ -11,7 +12,7 @@ from pyp.system.logging import logger
 from pyp.system import local_run
 from pyp import analysis
 from pyp.analysis import plot
-from pyp.system.utils import get_imod_path
+from pyp.system.utils import get_gpu_ids, get_imod_path, relion_wants_gpu
 from pyp.refine.frealign import frealign
 from pyp.refine.relion.resources import (
     relion_mpi_command,
@@ -882,6 +883,7 @@ def classify(parameters):
     
     opts += " --dont_combine_weights_via_disc --pool 3"
     opts += f" --pad 2 --flatten_solvent --oversampling 1 --norm --scale"
+    opts += _relion_blush_options(parameters)
     
     if parameters.get('relion_classify_optimize_optimizer') == 'em':
         executable = relion_mpi_command(
@@ -1005,10 +1007,125 @@ SPA_INITIAL_REFINE_BLOCKS = (
     "spr_initial_refine_relion",
 )
 
+TOMO_INITIAL_REFINE_BLOCKS = (
+    "tomo-initial-refine-relion",
+    "tomo_initial_refine_relion",
+)
+
 SPA_REFINE_BLOCKS = (
     "sp-relion-refinement",
     "spr_relion_refine",
 )
+
+SPA_CLASS3D_BLOCKS = (
+    "sp-relion-class3d",
+    "spr_relion_class3d",
+)
+
+TOMO_CLASS3D_BLOCKS = (
+    "tomo-relion-class3d",
+    "tomo_relion_class3d",
+)
+
+TOMO_REFINE_BLOCKS = (
+    "tomo-relion-refinement",
+    "tomo_relion_refine",
+)
+
+# New Relion GUI keys → previous relion_refine_* keys (and the reverse).
+RELION_GUI_KEY_ALIASES = {
+    "relion_gui_io_ref": "relion_refine_init_ref",
+    "relion_gui_io_solvent_mask": "relion_refine_general_solvent_mask",
+    "relion_gui_io_firstiter_cc": "relion_refine_init_firstiter_cc",
+    "relion_gui_io_trust_ref_size": "relion_refine_expert_trust_ref_size",
+    "relion_gui_io_ini_high": "relion_refine_init_ini_high",
+    "relion_gui_ctf_ctf": "relion_refine_corrections_ctf",
+    "relion_gui_ctf_ctf_intact_first_peak": "relion_refine_corrections_ctf_intact_first_peak",
+    "relion_gui_optim_k": "relion_refine_general_k",
+    "relion_gui_optim_tau2_fudge": "relion_refine_general_tau2_fudge",
+    "relion_gui_optim_tau2_fudge_tomo": "relion_refine_general_tau2_fudge",
+    "relion_gui_optim_iter": "relion_refine_general_iter",
+    "relion_gui_optim_fast_subsets": "relion_refine_computation_fast_subsets",
+    "relion_gui_optim_zero_mask": "relion_refine_general_zero_mask",
+    "relion_gui_optim_strict_highres_exp": "relion_refine_expert_strict_highres_exp",
+    "relion_gui_optim_blush": "relion_refine_expert_blush",
+    "relion_gui_optim_solvent_correct_fsc": "relion_refine_expert_solvent_correct_fsc",
+    "relion_gui_optim_sigma_tilt": "relion_refine_orientations_sigma_tilt",
+    "relion_gui_sampling_sigma_tilt": "relion_refine_orientations_sigma_tilt",
+    "relion_gui_autosampling_sigma_tilt": "relion_refine_orientations_sigma_tilt",
+    "relion_gui_sampling_skip_align": "relion_refine_orientations_skip_align",
+    "relion_gui_sampling_healpix_order": "relion_refine_orientations_healpix_order",
+    "relion_gui_autosampling_healpix_order": "relion_refine_orientations_healpix_order",
+    "relion_gui_sampling_offset_range": "relion_refine_orientations_offset_range",
+    "relion_gui_autosampling_offset_range": "relion_refine_orientations_offset_range",
+    "relion_gui_sampling_offset_step": "relion_refine_orientations_offset_step",
+    "relion_gui_autosampling_offset_step": "relion_refine_orientations_offset_step",
+    "relion_gui_sampling_sigma_ang": "relion_refine_orientations_sigma_ang",
+    "relion_gui_sampling_allow_coarser_sampling": "relion_refine_expert_allow_coarser_sampling",
+    "relion_gui_sampling_relax_sym": "relion_refine_orientations_relax_sym",
+    "relion_gui_autosampling_relax_sym": "relion_refine_orientations_relax_sym",
+    "relion_gui_sampling_auto_local_healpix_order": "relion_refine_orientations_auto_local_healpix_order",
+    "relion_gui_sampling_auto_ignore_angles": "relion_refine_expert_auto_ignore_angles",
+    "relion_gui_sampling_auto_resol_angles": "relion_refine_expert_auto_resol_angles",
+    "relion_gui_autosampling_auto_local_healpix_order": "relion_refine_orientations_auto_local_healpix_order",
+    "relion_gui_autosampling_auto_ignore_angles": "relion_refine_expert_auto_ignore_angles",
+    "relion_gui_autosampling_auto_resol_angles": "relion_refine_expert_auto_resol_angles",
+    "relion_gui_compute_pool": "relion_refine_computation_pool",
+    "relion_gui_compute_no_parallel_disc_io": "relion_refine_computation_no_parallel_disc_io",
+    "relion_gui_compute_preread_images": "relion_refine_computation_preread_images",
+    "relion_gui_compute_scratch_dir": "relion_refine_computation_scratch_dir",
+    "relion_gui_compute_dont_combine_weights_via_disc": "relion_refine_computation_dont_combine_weights_via_disc",
+    "relion_gui_compute_gpu": "relion_refine_computation_gpu",
+    "relion_gui_compute_pad": "relion_refine_expert_pad",
+    "relion_gui_helix_helix": "relion_gui_io_helix",
+}
+
+
+def _param_has_value(value):
+    return value not in (None, "")
+
+
+def apply_relion_gui_aliases(parameters):
+    """Copy Relion GUI keys onto the legacy relion_refine_* keys and back."""
+    for new_key, old_key in RELION_GUI_KEY_ALIASES.items():
+        new_val = parameters.get(new_key)
+        old_val = parameters.get(old_key)
+        if _param_has_value(new_val) and not _param_has_value(old_val):
+            parameters[old_key] = new_val
+        elif _param_has_value(old_val) and not _param_has_value(new_val):
+            parameters[new_key] = old_val
+    if _param_has_value(parameters.get("relion_gui_io_sym")):
+        parameters["particle_sym"] = parameters["relion_gui_io_sym"]
+    # Refine/Class3D mask diameter can ride along as a leftover default (200).
+    # Do not let that overwrite particle_rad on Initial Model jobs.
+    if not is_relion_initial_block(parameters):
+        diameter = parameters.get("relion_gui_optim_particle_diameter")
+        if diameter not in (None, "", -1):
+            try:
+                parsed = float(diameter)
+                if parsed > 0:
+                    parameters["particle_rad"] = parsed / 2.0
+            except (TypeError, ValueError):
+                pass
+    return parameters
+
+
+def is_relion_class3d_block(parameters):
+    return (parameters.get("micromon_block") or "") in (
+        SPA_CLASS3D_BLOCKS + TOMO_CLASS3D_BLOCKS
+    )
+
+
+def is_relion_refine_block(parameters):
+    return (parameters.get("micromon_block") or "") in (
+        SPA_REFINE_BLOCKS + TOMO_REFINE_BLOCKS
+    )
+
+
+def is_relion_initial_block(parameters):
+    return (parameters.get("micromon_block") or "") in (
+        SPA_INITIAL_REFINE_BLOCKS + TOMO_INITIAL_REFINE_BLOCKS
+    )
 
 
 def is_spa_relion_initial(parameters):
@@ -1016,17 +1133,17 @@ def is_spa_relion_initial(parameters):
     block = parameters.get("micromon_block") or ""
     if block in SPA_INITIAL_REFINE_BLOCKS:
         return True
-    if block == "tomo-initial-refine-relion":
+    if block in TOMO_INITIAL_REFINE_BLOCKS:
         return False
     return parameters.get("data_mode") == "spr"
 
 
 def is_spa_relion_refine(parameters):
-    """True when Relion Refine3D should use SPA particles.star (not tomo optimisation set)."""
+    """True when Relion Refine3D / Class3D should use SPA particles.star (not tomo optimisation set)."""
     block = parameters.get("micromon_block") or ""
-    if block in SPA_REFINE_BLOCKS:
+    if block in SPA_REFINE_BLOCKS or block in SPA_CLASS3D_BLOCKS:
         return True
-    if block == "tomo-relion-refinement":
+    if block in TOMO_REFINE_BLOCKS or block in TOMO_CLASS3D_BLOCKS:
         return False
     return parameters.get("data_mode") == "spr" and not Path("matching_optimisation_set.star").exists()
 
@@ -1059,12 +1176,15 @@ def _lookup_param_in_ancestors(parameters, *keys):
 
 
 def _spa_initial_iter_count(parameters):
-    value = _lookup_param_in_ancestors(
-        parameters,
+    """--iter for Initial Model: form field, then legacy VDAM mini-batches, then Relion's 200."""
+    for key in (
+        "relion_initial_optimize_iter",
         "relion_initial_optimize_vdam_minibatches",
-        "relion_refine_general_iter",
-    )
-    return int(value) if _param_is_set(value) else 200
+    ):
+        value = parameters.get(key)
+        if _param_is_set(value):
+            return int(value)
+    return 200
 
 
 def _spa_initial_num_classes(parameters):
@@ -1077,14 +1197,15 @@ def _spa_initial_num_classes(parameters):
 
 
 def _spa_initial_particle_diameter(parameters):
-    """Mask diameter in Angstroms, matching Relion's 3D initial reference job."""
-    value = _lookup_param_in_ancestors(
-        parameters,
-        "relion_initial_optimize_particle_diameter",
-        "relion_classify_optimize_particle_diameter",
-    )
+    """Mask diameter in Angstroms from the Initial Model Optimisation tab."""
+    value = parameters.get("relion_initial_optimize_particle_diameter")
     if _param_is_set(value):
-        return float(value)
+        try:
+            parsed = float(value)
+            if parsed > 0:
+                return parsed
+        except (TypeError, ValueError):
+            pass
     if _param_is_set(parameters.get("particle_rad")):
         return 2 * float(parameters["particle_rad"])
     return 200.0
@@ -1100,11 +1221,10 @@ def _spa_initial_symmetry(parameters):
 
 
 def _ensure_spa_initial_particle_params(parameters):
-    """Fill particle_rad from the Relion mask diameter so map publishing works."""
+    """Keep particle_rad in sync with the Optimisation-tab mask diameter."""
     diameter = _spa_initial_particle_diameter(parameters)
     parameters["relion_initial_optimize_particle_diameter"] = diameter
-    if not _param_is_set(parameters.get("particle_rad")):
-        parameters["particle_rad"] = diameter / 2.0
+    parameters["particle_rad"] = diameter / 2.0
     return diameter
 
 
@@ -1267,8 +1387,80 @@ def _filter_star_by_class_numbers(src, dest, class_nums):
     return kept
 
 
+def _spa_relion_3d_data_rank(path):
+    name = Path(path).name
+    if name == "run_data.star":
+        return 10**9
+    match = re.search(r"run_it(\d+)_data\.star$", name)
+    return int(match.group(1)) if match else -1
+
+
+def _is_local_class3d_data_star(path):
+    path = Path(path).resolve()
+    cwd = Path.cwd().resolve()
+    for base in (cwd, cwd / "relion"):
+        try:
+            rel = path.relative_to(base)
+        except ValueError:
+            continue
+        parts = rel.parts
+        if len(parts) >= 2 and parts[0] == "Class3D" and parts[1] == "job001":
+            return True
+        if len(parts) >= 3 and parts[:3] == ("relion", "Class3D", "job001"):
+            return True
+    return False
+
+
+def _find_spa_relion_3d_particles_star(parameters):
+    """Latest Refine3D / Class3D particle STAR when Class3D follows a Relion 3D block."""
+    patterns_by_family = (
+        (
+            "Class3D",
+            (
+                "relion/Class3D/job001/run_it*_data.star",
+                "relion/Class3D/*/run_it*_data.star",
+                "Class3D/job001/run_it*_data.star",
+                "Class3D/*/run_it*_data.star",
+            ),
+        ),
+        (
+            "Refine3D",
+            (
+                "relion/Refine3D/job001/run_data.star",
+                "relion/Refine3D/*/run_data.star",
+                "relion/Refine3D/job001/run_it*_data.star",
+                "Refine3D/job001/run_data.star",
+                "Refine3D/job001/run_it*_data.star",
+            ),
+        ),
+    )
+    for _family, patterns in patterns_by_family:
+        found = []
+        for pattern in patterns:
+            found.extend(
+                Path(path) for path in sorted(glob.glob(pattern)) if _star_particle_count(path) > 0
+            )
+            ancestor_pattern = pattern if pattern.startswith("relion/") else f"relion/{pattern}"
+            found.extend(
+                Path(path)
+                for path in project_params.glob_in_data_ancestors(
+                    parameters.get("data_parent"), ancestor_pattern
+                )
+                if _star_particle_count(path) > 0
+            )
+        usable = [path for path in found if not _is_local_class3d_data_star(path)]
+        if usable:
+            return max(usable, key=_spa_relion_3d_data_rank)
+    return None
+
+
 def _materialize_spa_particles_star(parameters):
     """Return a non-empty particle STAR, building one from Class2D + selected classes if needed."""
+    if is_relion_class3d_block(parameters):
+        relion_3d = _find_spa_relion_3d_particles_star(parameters)
+        if relion_3d is not None:
+            logger.info("Class3D particles: %s", relion_3d)
+            return relion_3d
     root = _spa_relion_root()
     dest = root / "particles.star"
     if dest.is_file() and _star_particle_count(dest) > 0:
@@ -1936,6 +2128,179 @@ def _symlink_upstream_relion_subtree(parameters, relative_path):
     symlink_relative(str(Path(found).resolve()), str(local))
 
 
+
+_RELION_OPT_SET_FAMILIES = ("Class3D", "Refine3D", "InitialModel")
+_CLASS3D_IOS_NAME = "class3d_input_optimisation_set.star"
+_CLASS3D_PARTICLES_NAME = "class3d_input_particles.star"
+
+
+def _optimisation_set_iteration(path):
+    """Sort key: final run_optimisation_set.star ranks above run_itNNN."""
+    name = Path(path).name
+    if name == "run_optimisation_set.star":
+        return 10**9
+    match = re.search(r"run_it(\d+)_optimisation_set\.star$", name)
+    if match:
+        return int(match.group(1))
+    return -1
+
+
+def _latest_optimisation_set_in_family(root, family):
+    root = Path(root)
+    matches = list(root.glob(f"{family}/*/run_it*_optimisation_set.star"))
+    matches.extend(root.glob(f"{family}/*/run_optimisation_set.star"))
+    matches = [path for path in matches if path.is_file()]
+    if not matches:
+        return None
+    return max(matches, key=_optimisation_set_iteration)
+
+
+def _relion_dir_for_optimisation_set(opt_set):
+    """.../relion/Family/jobXXX/run_*_optimisation_set.star -> .../relion."""
+    return Path(opt_set).resolve().parent.parent.parent
+
+
+def _optimisation_set_has_particles(opt_set):
+    particles = _star_scalar(opt_set, ("_rlnTomoParticlesFile",))
+    if not particles:
+        return False
+    particles_path = Path(particles)
+    if not particles_path.is_absolute():
+        particles_path = _relion_dir_for_optimisation_set(opt_set) / particles
+    return particles_path.is_file()
+
+
+def _is_local_class3d_output(opt_set):
+    """True when opt_set lives in this job's Class3D/job001 output directory."""
+    opt_set = Path(opt_set).resolve()
+    for base in (Path.cwd().resolve(), (Path.cwd() / "relion").resolve()):
+        try:
+            rel = opt_set.relative_to(base)
+        except ValueError:
+            continue
+        parts = rel.parts
+        if len(parts) >= 2 and parts[0] == "Class3D" and parts[1] == "job001":
+            return True
+        if len(parts) >= 3 and parts[:3] == ("relion", "Class3D", "job001"):
+            return True
+    return False
+
+
+def _choose_class3d_optimisation_set(candidates):
+    by_family = {}
+    for path in candidates:
+        path = Path(path)
+        if not path.is_file() or _is_local_class3d_output(path):
+            continue
+        family = path.parent.parent.name
+        current = by_family.get(family)
+        if current is None or _optimisation_set_iteration(path) > _optimisation_set_iteration(current):
+            by_family[family] = path
+    for family in _RELION_OPT_SET_FAMILIES:
+        chosen = by_family.get(family)
+        if chosen is not None and _optimisation_set_has_particles(chosen):
+            return chosen
+    return None
+
+
+def _collect_class3d_optimisation_sets(parameters):
+    candidates = []
+    for root in (Path("."), Path("relion")):
+        if not root.exists():
+            continue
+        for family in _RELION_OPT_SET_FAMILIES:
+            found = _latest_optimisation_set_in_family(root, family)
+            if found is not None:
+                candidates.append(found)
+    for family in _RELION_OPT_SET_FAMILIES:
+        for pattern in (
+            f"relion/{family}/*/run_it*_optimisation_set.star",
+            f"relion/{family}/*/run_optimisation_set.star",
+        ):
+            candidates.extend(
+                project_params.glob_in_data_ancestors(parameters.get("data_parent"), pattern)
+            )
+    return candidates
+
+
+def _materialize_class3d_ios_sidecar(opt_set):
+    """Rewrite --ios so Class3D/job001 output does not hide parent Class3D particles."""
+    opt_set = Path(opt_set)
+    particles = _star_scalar(opt_set, ("_rlnTomoParticlesFile",))
+    if not particles:
+        raise FileNotFoundError(f"{opt_set} has no _rlnTomoParticlesFile")
+    relion_dir = _relion_dir_for_optimisation_set(opt_set)
+    src_particles = Path(particles)
+    if not src_particles.is_absolute():
+        src_particles = relion_dir / particles
+    dest_particles = Path(_CLASS3D_PARTICLES_NAME)
+    if dest_particles.exists() or dest_particles.is_symlink():
+        dest_particles.unlink()
+    symlink_relative(str(src_particles.resolve()), str(dest_particles))
+
+    dest_ios = Path(_CLASS3D_IOS_NAME)
+    rewritten = []
+    for line in opt_set.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True):
+        if line.lstrip().startswith("_rlnTomoParticlesFile"):
+            rewritten.append(f"_rlnTomoParticlesFile               {_CLASS3D_PARTICLES_NAME}\n")
+        else:
+            rewritten.append(line)
+    dest_ios.write_text("".join(rewritten), encoding="utf-8")
+    return _CLASS3D_IOS_NAME
+
+
+def _tomo_class3d_ios_arg(parameters):
+    """Return Relion --ios path relative to the relion/ working directory."""
+    chosen = _choose_class3d_optimisation_set(_collect_class3d_optimisation_sets(parameters))
+    if chosen is None:
+        if Path("matching_optimisation_set.star").is_file():
+            logger.info("Class3D particles: matching_optimisation_set.star (no upstream Relion poses)")
+            return "matching_optimisation_set.star"
+        raise FileNotFoundError(
+            "Cannot find a Relion optimisation set or matching_optimisation_set.star for Class3D"
+        )
+
+    cwd = Path.cwd().resolve()
+    try:
+        rel = chosen.resolve().relative_to(cwd)
+    except ValueError:
+        rel = None
+
+    if rel is not None and rel.parts[:2] != ("Class3D", "job001"):
+        logger.info("Class3D particles: %s", rel)
+        return str(rel)
+
+    ios = _materialize_class3d_ios_sidecar(chosen)
+    logger.info("Class3D particles: %s (from %s)", ios, chosen)
+    return ios
+
+
+def _relion_subtree_has_outputs(path):
+    path = Path(path)
+    if not path.exists():
+        return False
+    return bool(
+        list(path.glob("*/run_it*_optimisation_set.star"))
+        or list(path.glob("*/run_optimisation_set.star"))
+        or list(path.glob("*/run_data.star"))
+    )
+
+
+def _link_or_replace_empty_relion_subtree(parameters, relative_path):
+    """Symlink an upstream Relion job tree, replacing an empty local leftover dir."""
+    local = Path(relative_path)
+    if local.is_symlink():
+        return
+    if _relion_subtree_has_outputs(local):
+        return
+    if local.exists():
+        if local.is_dir():
+            shutil.rmtree(local)
+        else:
+            local.unlink()
+    _symlink_upstream_relion_subtree(parameters, relative_path)
+
+
 def _ensure_local_relion_job_dir(relative_path):
     """Ensure a relion job output directory is local, not a symlink to upstream."""
     local = Path(relative_path)
@@ -1966,7 +2331,7 @@ def _ensure_local_films(parameters):
 
 
 def _default_relion_refine_init_model(parameters):
-    init_ref = parameters.get("relion_refine_init_ref")
+    init_ref = parameters.get("relion_gui_io_ref") or parameters.get("relion_refine_init_ref")
     if init_ref not in (None, "", "auto", "none"):
         resolved = project_params.resolve_path(init_ref)
         if resolved and Path(resolved).exists():
@@ -1975,6 +2340,8 @@ def _default_relion_refine_init_model(parameters):
     for pattern in (
         "relion/Refine3D/job001/run_class001.mrc",
         "relion/Refine3D/*/run_class001.mrc",
+        "relion/Class3D/job001/run_it*_class001.mrc",
+        "relion/Class3D/*/run_it*_class001.mrc",
         "relion/InitialModel/job001/initial_model.mrc",
         "relion/InitialModel/job001/run_it*_class001.mrc",
     ):
@@ -1995,7 +2362,11 @@ def _default_relion_refine_init_model(parameters):
 
 def _default_auto_refine_initial_model(parameters):
     """Resolve the de novo initial model for Refine3D auto-refine."""
-    init_ref = parameters.get("relion_refine_init_ref") or parameters.get("refine_model")
+    init_ref = (
+        parameters.get("relion_gui_io_ref")
+        or parameters.get("relion_refine_init_ref")
+        or parameters.get("refine_model")
+    )
     if init_ref not in (None, "", "auto", "none"):
         resolved = project_params.resolve_path(init_ref)
         if resolved and Path(resolved).exists():
@@ -2031,6 +2402,8 @@ def prepare_spa_relion_refine_upstream(parameters):
     _link_relion_subfolder(parameters, "Extract")
     _link_relion_subfolder(parameters, "Select")
     _link_relion_subfolder(parameters, "InitialModel")
+    if is_relion_class3d_block(parameters):
+        _link_relion_subfolder(parameters, "Refine3D")
     particles = _materialize_spa_particles_star(parameters)
     if particles is None:
         raise Exception(
@@ -2044,10 +2417,15 @@ def prepare_spa_relion_refine_upstream(parameters):
             "Select 2D classes in Class Selection, or connect this block directly to 2D Classification."
         )
     logger.info("Using %s particles from %s", f"{count:,}", particles)
-    _ensure_local_relion_job_dir("relion/Refine3D/job001")
+    _link_relion_subfolder(parameters, "Class3D")
+    if is_relion_class3d_block(parameters):
+        _ensure_local_relion_job_dir("relion/Class3D/job001")
+    else:
+        _ensure_local_relion_job_dir("relion/Refine3D/job001")
     init_model = _default_auto_refine_initial_model(parameters)
     if init_model:
         parameters["relion_refine_init_ref"] = init_model
+        parameters["relion_gui_io_ref"] = parameters.get("relion_gui_io_ref") or init_model
         parameters["refine_model"] = init_model
     elif not _param_is_set(parameters.get("refine_model")):
         raise Exception(
@@ -2095,7 +2473,13 @@ def prepare_tomo_relion_refine_upstream(parameters):
 
     _symlink_upstream_relion_subtree(parameters, "relion/stacks")
     _symlink_upstream_relion_subtree(parameters, "relion/InitialModel")
-    _ensure_local_relion_job_dir("relion/Refine3D/job001")
+    if is_relion_class3d_block(parameters):
+        # Keep parent Refine3D poses readable. The shared Refine3D prepare path
+        # used to create an empty local Refine3D/job001 that hid them.
+        _link_or_replace_empty_relion_subtree(parameters, "relion/Refine3D")
+        _ensure_local_relion_job_dir("relion/Class3D/job001")
+    else:
+        _ensure_local_relion_job_dir("relion/Refine3D/job001")
     _link_upstream_warp_assets_for_relion_export(parameters, Path("relion"))
 
     init_model = _default_auto_refine_initial_model(parameters)
@@ -2147,11 +2531,19 @@ def prepare_relion_tomo_star(parameters):
     export_picking_relion_star(parameters, imagelist)
 
 
+def _relion_managed_gpu_ids(parameters):
+    """GPU ids from Slurm / CUDA_VISIBLE_DEVICES, not from the Relion form."""
+    gpu_ids = get_gpu_ids(parameters, base_zero=True, separator=":")
+    if gpu_ids in (None, ""):
+        return "0"
+    return str(gpu_ids)
+
+
 def _relion_gpu_options(parameters):
     """Return Relion --gpu CLI flags when GPU refinement is enabled."""
-    if not parameters.get("relion_refine_computation_gpu", False):
+    if not relion_wants_gpu(parameters):
         return ""
-    options = " --gpu"
+    options = f' --gpu "{_relion_managed_gpu_ids(parameters)}"'
     free_memory = parameters.get("relion_refine_computation_free_gpu_memory", 0)
     if free_memory and free_memory > 0:
         options += f" --free_gpu_memory {free_memory}"
@@ -2160,6 +2552,8 @@ def _relion_gpu_options(parameters):
 
 def _relion_refine_uses_random_halves(parameters):
     """Gold-standard FSC (auto-refine or explicit split) needs odd MPI >= 3."""
+    if is_relion_class3d_block(parameters):
+        return False
     if parameters.get("relion_refine_general_split_random_halves"):
         return True
     if parameters.get("relion_refine_orientations_auto_refine"):
@@ -2341,7 +2735,7 @@ def _empty_reconstruction_payload():
 
 
 def _initial_model_map_radius(parameters):
-    if is_spa_relion_initial(parameters):
+    if is_relion_initial_block(parameters) or is_spa_relion_initial(parameters):
         radius_a = _spa_initial_particle_diameter(parameters) / 2.0
     else:
         radius_a = float(parameters.get("particle_rad") or 0)
@@ -2734,6 +3128,8 @@ def backfill_relion_reconstruction_plots(job_dir, reconstruction_id, iteration, 
     relion_dir = job_dir / "relion"
     if job_kind == "refine3d":
         star_job_dir = relion_dir / "Refine3D" / "job001"
+    elif job_kind == "class3d":
+        star_job_dir = relion_dir / "Class3D" / "job001"
     elif job_kind == "helix":
         parameters = project_params.load_parameters(str(job_dir))
         previous_dir = os.getcwd()
@@ -2774,9 +3170,9 @@ def _metadata_from_refine_star(refine_star_file):
     return consolidated_plot_outputs, consolidated_metadata
 
 
-def _load_auto_refine_plots_and_fsc(iteration, class_num, name, half1_path, parameters):
-    """Build plots and metadata for one Refine3D auto-refine iteration."""
-    job_dir = Path("Refine3D/job001")
+def _load_auto_refine_plots_and_fsc(iteration, class_num, name, half1_path, parameters, job_dir="Refine3D/job001"):
+    """Build plots and metadata for one Refine3D / Class3D iteration."""
+    job_dir = Path(job_dir)
     refine_star_file = _resolve_relion_refinement_star(job_dir, iteration)
     block_params = project_params.load_parameters("..")
 
@@ -2805,8 +3201,9 @@ def _publish_auto_refine_map_assets(
     source_bld=None,
     resolution_tracker=None,
     log_state=None,
+    job_dir="Refine3D/job001",
 ):
-    """Publish one Refine3D class map to frealign/maps and the website."""
+    """Publish one Refine3D / Class3D class map to frealign/maps and the website."""
     dataset_name = Path.cwd().parent.stem
     name = f"{dataset_name}_r{class_num:02d}_{iteration:02d}"
     maps_dir = Path("../frealign/maps")
@@ -2832,7 +3229,7 @@ def _publish_auto_refine_map_assets(
         symlink_relative(str(source_bld), str(target_bld))
 
     plots, metadata, fscs = _load_auto_refine_plots_and_fsc(
-        iteration, class_num, name, map_file, parameters
+        iteration, class_num, name, map_file, parameters, job_dir=job_dir
     )
     plots = _attach_relion_resolution_history(plots, resolution_tracker)
     _write_relion_reconstruction_log(name, iteration, log_state)
@@ -2842,10 +3239,11 @@ def _publish_auto_refine_map_assets(
 
 
 def _publish_auto_refine_class_map(
-    iteration, class_num, parameters, radius, resolution_tracker=None, log_state=None
+    iteration, class_num, parameters, radius, resolution_tracker=None, log_state=None,
+    job_dir="Refine3D/job001",
 ):
     """Publish one Refine3D class map (half-map average) to frealign/maps and the website."""
-    job_dir = Path("Refine3D/job001")
+    job_dir = Path(job_dir)
     half1_path = job_dir / f"run_it{iteration:03d}_half1_class{class_num:03d}.mrc"
     half2_path = job_dir / f"run_it{iteration:03d}_half2_class{class_num:03d}.mrc"
     if not _mrc_volume_is_complete(half1_path) or not _mrc_volume_is_complete(half2_path):
@@ -2863,11 +3261,13 @@ def _publish_auto_refine_class_map(
         source_bld=source_bld,
         resolution_tracker=resolution_tracker,
         log_state=log_state,
+        job_dir=job_dir,
     )
 
 
 def _publish_auto_refine_full_class_map(
-    map_file, class_num, iteration, parameters, radius, resolution_tracker=None, log_state=None
+    map_file, class_num, iteration, parameters, radius, resolution_tracker=None, log_state=None,
+    job_dir="Refine3D/job001",
 ):
     """Publish one Refine3D class map from 3D classification (K>1, no half maps)."""
     source_bld = Path(str(map_file).replace(".mrc", "_angdist.bild"))
@@ -2880,16 +3280,18 @@ def _publish_auto_refine_full_class_map(
         source_bld=source_bld,
         resolution_tracker=resolution_tracker,
         log_state=log_state,
+        job_dir=job_dir,
     )
 
 
 def _publish_ready_auto_refine_iterations(
-    parameters, published_iterations, final=False, resolution_tracker=None, log_state=None
+    parameters, published_iterations, final=False, resolution_tracker=None, log_state=None,
+    job_dir="Refine3D/job001",
 ):
-    """Publish maps for each finished Refine3D iteration (half-maps or full class maps)."""
-    num_classes = int(parameters["relion_refine_general_k"])
+    """Publish maps for each finished Refine3D / Class3D iteration."""
+    num_classes = _relion_class_count(parameters)
     radius = _initial_model_map_radius(parameters)
-    job_dir = Path("Refine3D/job001")
+    job_dir = Path(job_dir)
 
     half_iterations = sorted(
         {
@@ -2960,6 +3362,7 @@ def _publish_ready_auto_refine_iterations(
                         radius,
                         resolution_tracker=resolution_tracker,
                         log_state=log_state,
+                        job_dir=job_dir,
                     )
                 else:
                     map_path = job_dir / f"run_it{iteration:03d}_class{class_num:03d}.mrc"
@@ -2973,6 +3376,7 @@ def _publish_ready_auto_refine_iterations(
                         radius,
                         resolution_tracker=resolution_tracker,
                         log_state=log_state,
+                        job_dir=job_dir,
                     )
         except Exception as exc:
             # Relion may still be writing the MRC; retry on a later log line.
@@ -2986,11 +3390,10 @@ def _publish_ready_auto_refine_iterations(
 
 
 def _spa_initial_gpu_options(parameters):
-    """Relion 3D initial reference GPU flags: --gpu \"ids\"."""
-    if parameters.get("relion_initial_compute_gpu"):
-        gpu_ids = parameters.get("relion_initial_compute_gpu_ids") or ""
-        return f' --gpu "{gpu_ids}"'
-    return _relion_gpu_options(parameters)
+    """Relion 3D initial reference GPU flags; ids come from PYP, not the form."""
+    if relion_wants_gpu(parameters):
+        return f' --gpu "{_relion_managed_gpu_ids(parameters)}"'
+    return ""
 
 
 def _spa_initial_thread_count(parameters):
@@ -3084,10 +3487,12 @@ def _initial_refine_relion_spa(parameters):
     if parameters.get("relion_initial_compute_preread_images"):
         command += " --preread_images"
     else:
-        scratch_dir = parameters.get("relion_initial_compute_scratch_dir") or ""
-        if scratch_dir:
-            command += f" --scratch_dir {scratch_dir}"
+        command += _relion_pyp_scratch_option(
+            parameters,
+            _relion_flag_enabled(parameters.get("relion_initial_compute_scratch_dir")),
+        )
     command += _spa_initial_gpu_options(parameters)
+    command += _relion_blush_options(parameters)
 
     logger.info("Initial model (de novo): %s", command)
 
@@ -3121,18 +3526,31 @@ def _initial_refine_relion_spa(parameters):
 
 
 def _initial_refine_relion_tomo(parameters):
-    """Tomography InitialModel using the existing Relion refine parameter tabs."""
-    iter_count = int(parameters["relion_refine_general_iter"])
-    particle_diameter = 2 * parameters["particle_rad"]
-    sym = parameters.get("particle_sym") or "C1"
+    """Tomography InitialModel from the Relion initial Optimisation / Compute tabs."""
+    _ensure_spa_initial_particle_params(parameters)
+    iter_count = _spa_initial_iter_count(parameters)
+    particle_diameter = _spa_initial_particle_diameter(parameters)
+    num_classes = _spa_initial_num_classes(parameters)
+    sym = _spa_initial_symmetry(parameters)
     threads = _relion_initial_model_threads(parameters)
+    tau2 = parameters.get("relion_initial_optimize_tau2_fudge")
+    if not _param_is_set(tau2):
+        tau2 = parameters.get("relion_refine_general_tau2_fudge", 4)
+    pool = parameters.get("relion_initial_compute_pool")
+    if not _param_is_set(pool):
+        pool = parameters.get("relion_refine_computation_pool", 3)
+    healpix = parameters.get("relion_refine_orientations_healpix_order", 2)
+    offset_range = parameters.get("relion_refine_orientations_offset_range", 5)
+    offset_step = parameters.get("relion_refine_orientations_offset_step", 1)
+    oversampling = parameters.get("relion_refine_orientations_oversampling", 1)
+    sigma_tilt = parameters.get("relion_initial_optimize_sigma_tilt", -1)
 
     initial_model = f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc"
     os.makedirs("InitialModel/job001", exist_ok=True)
 
     flatten_solvent = (
         " --flatten_solvent"
-        if parameters.get("relion_refine_general_flatten_solvent", True)
+        if parameters.get("relion_initial_optimize_flatten_solvent", True)
         else ""
     )
 
@@ -3142,29 +3560,33 @@ def _initial_refine_relion_tomo(parameters):
 
     command = (
         f"{get_relion_path()}/relion_refine"
-        f" --K {parameters['relion_refine_general_k']}"
+        f" --K {num_classes}"
         f" --iter {iter_count}"
-        f" --tau2_fudge {parameters['relion_refine_general_tau2_fudge']}"
+        f" --tau2_fudge {tau2}"
         f" --particle_diameter {particle_diameter}"
         f"{flatten_solvent}"
         f" --sym {sym}"
-        f" --sigma_tilt -1"
-        f" --ctf"
+        f" --sigma_tilt {sigma_tilt}"
         f" --j {threads}"
         f" --grad"
         f" --denovo_3dref"
-        f" --healpix_order {parameters['relion_refine_orientations_healpix_order']}"
-        f" --offset_range {parameters['relion_refine_orientations_offset_range']}"
-        f" --offset_step {parameters['relion_refine_orientations_offset_step']}"
-        f" --pool {parameters['relion_refine_computation_pool']}"
+        f" --healpix_order {healpix}"
+        f" --offset_range {offset_range}"
+        f" --offset_step {offset_step}"
+        f" --pool {pool}"
         f" --pad 1"
         f" --dont_combine_weights_via_disc"
-        f" --oversampling {parameters['relion_refine_orientations_oversampling']}"
+        f" --oversampling {oversampling}"
         f" --ios matching_optimisation_set.star"
         f" --o InitialModel/job001/run"
         f" --pipeline_control InitialModel/job001/"
         f"{_relion_gpu_options(parameters)}"
+        f"{_relion_blush_options(parameters)}"
     )
+    if parameters.get("relion_initial_ctf_ctf", True):
+        command += " --ctf"
+        if parameters.get("relion_initial_ctf_intact_first_peak"):
+            command += " --ctf_intact_first_peak"
     logger.info("Initial model (de novo): %s", command)
 
     published_iterations = set()
@@ -3199,17 +3621,254 @@ def _initial_refine_relion_tomo(parameters):
 def initial_refine_relion(parameters):
     """Run Relion de novo 3D reference generation (InitialModel only)."""
     _enable_cuda_cache_disable()
+    apply_relion_gui_aliases(parameters)
     inherit_upstream_tomo_relion_params(parameters)
     if is_spa_relion_initial(parameters):
         return _initial_refine_relion_spa(parameters)
     return _initial_refine_relion_tomo(parameters)
 
 
-def _expected_refine3d_outputs(parameters):
-    """Return expected Refine3D completion files for auto-refine or classification."""
-    job_dir = Path("Refine3D/job001")
-    num_classes = int(parameters["relion_refine_general_k"])
-    if num_classes > 1:
+def _relion_helix_range_sigma(value):
+    """Relion GUI range (deg) → --sigma_* (range/3), clamped to 0–90."""
+    try:
+        val = float(value)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, min(90.0, val)) / 3.0
+
+
+def _relion_helix_emits_angular_ranges(parameters):
+    """Relion only applies Helix rot/tilt/psi ranges during global alignment."""
+    if parameters.get("relion_gui_sampling_skip_align") or parameters.get(
+        "relion_refine_orientations_skip_align"
+    ):
+        return False
+    if parameters.get("relion_gui_sampling_local_searches"):
+        return False
+    return True
+
+
+def _relion_helix_options(parameters):
+    """Return Relion helical CLI flags matching the Relion 5.1 Helix tab."""
+    if not (
+        parameters.get("relion_gui_helix_helix")
+        or parameters.get("relion_gui_io_helix")
+    ):
+        return ""
+    options = " --helix"
+    inner = parameters.get("relion_gui_helix_helical_inner_diameter")
+    if inner not in (None, "", -1):
+        options += f" --helical_inner_diameter {inner}"
+    outer = parameters.get("relion_gui_helix_helical_outer_diameter")
+    if outer not in (None, ""):
+        options += f" --helical_outer_diameter {outer}"
+    asu = parameters.get("relion_gui_helix_helical_nr_asu")
+    if asu not in (None, "", 0):
+        options += f" --helical_nr_asu {asu}"
+    twist = parameters.get("relion_gui_helix_helical_twist_initial")
+    if twist not in (None, ""):
+        options += f" --helical_twist_initial {twist}"
+    rise = parameters.get("relion_gui_helix_helical_rise_initial")
+    if rise not in (None, ""):
+        options += f" --helical_rise_initial {rise}"
+    z_pct = parameters.get("relion_gui_helix_helical_z_percentage")
+    if z_pct not in (None, "", -1):
+        options += f" --helical_z_percentage {float(z_pct) / 100.0}"
+    if parameters.get("relion_gui_helix_do_local_search_helical_symmetry"):
+        options += " --helical_symmetry_search"
+        twist_min = parameters.get("relion_gui_helix_helical_twist_min")
+        if twist_min not in (None, ""):
+            options += f" --helical_twist_min {twist_min}"
+        twist_max = parameters.get("relion_gui_helix_helical_twist_max")
+        if twist_max not in (None, ""):
+            options += f" --helical_twist_max {twist_max}"
+        twist_step = parameters.get("relion_gui_helix_helical_twist_inistep")
+        if twist_step not in (None, "", 0, 0.0):
+            options += f" --helical_twist_inistep {twist_step}"
+        rise_min = parameters.get("relion_gui_helix_helical_rise_min")
+        if rise_min not in (None, ""):
+            options += f" --helical_rise_min {rise_min}"
+        rise_max = parameters.get("relion_gui_helix_helical_rise_max")
+        if rise_max not in (None, ""):
+            options += f" --helical_rise_max {rise_max}"
+        rise_step = parameters.get("relion_gui_helix_helical_rise_inistep")
+        if rise_step not in (None, "", 0, 0.0):
+            options += f" --helical_rise_inistep {rise_step}"
+    if parameters.get("relion_gui_helix_helical_keep_tilt_prior_fixed", True):
+        options += " --helical_keep_tilt_prior_fixed"
+    if _relion_helix_emits_angular_ranges(parameters):
+        for gui_key, flag in (
+            ("relion_gui_helix_range_tilt", "--sigma_tilt"),
+            ("relion_gui_helix_range_psi", "--sigma_psi"),
+            ("relion_gui_helix_range_rot", "--sigma_rot"),
+        ):
+            sigma = _relion_helix_range_sigma(parameters.get(gui_key))
+            if sigma is not None:
+                options += f" {flag} {sigma}"
+        distance = parameters.get("relion_gui_helix_helical_range_distance")
+        try:
+            distance = float(distance)
+        except (TypeError, ValueError):
+            distance = -1
+        if distance > 0:
+            options += f" --helical_sigma_distance {distance / 3.0}"
+            nstart = parameters.get("relion_gui_helix_helical_nstart")
+            if nstart not in (None, ""):
+                options += f" --helical_nstart {nstart}"
+    return options
+
+
+def _relion_blush_options(parameters):
+    if not (
+        parameters.get("relion_gui_optim_blush")
+        or parameters.get("relion_refine_expert_blush")
+        or parameters.get("relion_initial_optimize_blush")
+        or parameters.get("relion_classify_optimize_blush")
+    ):
+        return ""
+    options = " --blush"
+    version = (
+        parameters.get("relion_gui_optim_blush_version")
+        or parameters.get("relion_initial_optimize_blush_version")
+        or parameters.get("relion_classify_optimize_blush_version")
+        or ""
+    )
+    version = {
+        "v1_0": "v1.0",
+        "v1.0": "v1.0",
+        "amy_v1_0": "amy-v1.0",
+        "amy-v1.0": "amy-v1.0",
+    }.get(version, version)
+    if version:
+        options += f" --blush_model {version}"
+    if parameters.get("relion_refine_expert_blush_skip_spectral_trailing"):
+        options += " --blush_skip_spectral_trailing"
+    return options
+
+
+def _relion_additional_args(parameters):
+    extra = parameters.get("relion_gui_compute_additional_args") or ""
+    return f" {extra}" if extra.strip() else ""
+
+
+def _relion_pad_factor(parameters):
+    """Relion GUI 'Skip padding?' → --pad 1; otherwise --pad 2. Accepts legacy int."""
+    pad = parameters.get("relion_gui_compute_pad")
+    if pad is None:
+        pad = parameters.get("relion_refine_expert_pad")
+    if pad is True or pad in ("true", "True", "yes", "1"):
+        return 1
+    if pad is False or pad in ("false", "False", "no"):
+        return 2
+    try:
+        pad = int(pad)
+    except (TypeError, ValueError):
+        return 2
+    return 1 if pad == 1 else 2
+
+
+def _relion_no_parallel_disc_io(parameters):
+    """Relion GUI 'Use parallel disc I/O?' No → --no_parallel_disc_io."""
+    if "relion_gui_compute_parallel_disc_io" in parameters:
+        return parameters.get("relion_gui_compute_parallel_disc_io") is False
+    return bool(
+        parameters.get("relion_gui_compute_no_parallel_disc_io")
+        or parameters.get("relion_refine_computation_no_parallel_disc_io")
+    )
+
+
+def _relion_dont_combine_weights_via_disc(parameters):
+    """Relion GUI 'Combine iterations through disc?' No → --dont_combine_weights_via_disc."""
+    if parameters.get("relion_gui_compute_combine_thru_disc"):
+        return False
+    if parameters.get("relion_initial_compute_combine_thru_disc"):
+        return False
+    return True
+
+
+def _relion_prior_sigma_tilt(parameters):
+    """Tomography Sampling / Auto-sampling 'Prior width on tilt angle'."""
+    for key in (
+        "relion_gui_sampling_sigma_tilt",
+        "relion_gui_autosampling_sigma_tilt",
+        "relion_gui_optim_sigma_tilt",
+        "relion_refine_orientations_sigma_tilt",
+        "relion_initial_optimize_sigma_tilt",
+    ):
+        val = parameters.get(key)
+        if val in (None, "", -1):
+            continue
+        try:
+            if float(val) > 0:
+                return val
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+def _relion_flag_enabled(value):
+    if value in (True, 1, "1", "true", "True", "yes"):
+        return True
+    if isinstance(value, str) and value.strip() and value.strip().lower() not in (
+        "false", "0", "none", "no",
+    ):
+        # Older jobs stored a user path; treat any non-empty path as enabled.
+        return True
+    return False
+
+
+def _relion_pyp_scratch_option(parameters, enabled):
+    """Pass Relion --scratch_dir using PYP_SCRATCH, not a user-supplied path."""
+    if not enabled:
+        return ""
+    scratch = os.environ.get("PYP_SCRATCH") or ""
+    if not str(scratch).strip():
+        logger.warning("Copy particles to scratch is on, but PYP_SCRATCH is unset")
+        return ""
+    os.makedirs(scratch, exist_ok=True)
+    return f" --scratch_dir {scratch}"
+
+
+def _relion_class_count(parameters, default=1):
+    apply_relion_gui_aliases(parameters)
+    try:
+        return int(parameters.get("relion_refine_general_k") or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def _relion_particle_diameter(parameters):
+    apply_relion_gui_aliases(parameters)
+    diameter = parameters.get("relion_gui_optim_particle_diameter")
+    try:
+        diameter = float(diameter)
+    except (TypeError, ValueError):
+        diameter = -1
+    if diameter <= 0:
+        diameter = 2 * float(parameters["particle_rad"])
+    return diameter
+
+
+def _relion_symmetry(parameters):
+    apply_relion_gui_aliases(parameters)
+    return parameters.get("relion_gui_io_sym") or parameters.get("particle_sym") or "C1"
+
+
+def _relion_reference_map(parameters):
+    apply_relion_gui_aliases(parameters)
+    return (
+        parameters.get("refine_model")
+        or parameters.get("relion_gui_io_ref")
+        or parameters.get("relion_refine_init_ref")
+        or _default_auto_refine_initial_model(parameters)
+    )
+
+
+def _expected_refine3d_outputs(parameters, job_dir="Refine3D/job001"):
+    """Return expected Refine3D / Class3D completion files."""
+    job_dir = Path(job_dir)
+    num_classes = _relion_class_count(parameters)
+    if is_relion_class3d_block(parameters) or num_classes > 1:
         # 3D classification writes full class maps, not unfiltered half maps.
         class_maps = sorted(
             path
@@ -3236,21 +3895,113 @@ def _expected_refine3d_outputs(parameters):
         ] + [str(data_star)]
 
     return [
-        "Refine3D/job001/run_half1_class001_unfil.mrc",
-        "Refine3D/job001/run_half2_class001_unfil.mrc",
-        "Refine3D/job001/run_data.star",
+        str(job_dir / "run_half1_class001_unfil.mrc"),
+        str(job_dir / "run_half2_class001_unfil.mrc"),
+        str(job_dir / "run_data.star"),
     ]
+
+
+def _gui_auto_refine_options(parameters):
+    """Relion 5.1 GUI flags shared by SPA and tomo auto-refine (no --K, no --iter)."""
+    apply_relion_gui_aliases(parameters)
+    parameters["relion_refine_orientations_auto_refine"] = True
+    parameters["relion_refine_general_k"] = 1
+    parameters["relion_gui_optim_k"] = 1
+    parameters["relion_refine_general_split_random_halves"] = True
+
+    particle_diameter = _relion_particle_diameter(parameters)
+    ini_high = parameters.get("relion_refine_init_ini_high")
+    try:
+        ini_high = float(ini_high)
+    except (TypeError, ValueError):
+        ini_high = -1
+    if ini_high <= 0:
+        ini_high = 60
+    low_join = parameters.get("relion_refine_general_low_resol_join_halves")
+    try:
+        low_join = float(low_join)
+    except (TypeError, ValueError):
+        low_join = -1
+    if low_join <= 0:
+        low_join = 40
+    pad = _relion_pad_factor(parameters)
+    mpi_j = parameters.get("slurm_relion_j") or 4
+    if mpi_j <= 0:
+        mpi_j = 4
+
+    options = (
+        f" --auto_refine"
+        f" --split_random_halves"
+        f" --ini_high {ini_high}"
+        f" --particle_diameter {particle_diameter}"
+        f" --sym {_relion_symmetry(parameters)}"
+        f" --healpix_order {parameters.get('relion_refine_orientations_healpix_order', 2)}"
+        f" --auto_local_healpix_order {parameters.get('relion_refine_orientations_auto_local_healpix_order', 4)}"
+        f" --offset_range {parameters.get('relion_refine_orientations_offset_range', 5)}"
+        f" --offset_step {parameters.get('relion_refine_orientations_offset_step', 1)}"
+        f" --pool {parameters.get('relion_refine_computation_pool', 3)}"
+        f" --pad {pad}"
+        f" --low_resol_join_halves {low_join}"
+        f" --j {mpi_j}"
+    )
+    if parameters.get("relion_refine_corrections_ctf", True):
+        options += " --ctf"
+        if parameters.get("relion_refine_corrections_ctf_intact_first_peak"):
+            options += " --ctf_intact_first_peak"
+    if parameters.get("relion_refine_general_zero_mask", True):
+        options += " --zero_mask"
+    if parameters.get("relion_refine_general_flatten_solvent", True):
+        options += " --flatten_solvent"
+    if parameters.get("relion_refine_init_firstiter_cc"):
+        options += " --firstiter_cc"
+    if parameters.get("relion_refine_expert_trust_ref_size", True):
+        options += " --trust_ref_size"
+    if parameters.get("relion_refine_expert_solvent_correct_fsc"):
+        options += " --solvent_correct_fsc"
+    if _relion_dont_combine_weights_via_disc(parameters):
+        options += " --dont_combine_weights_via_disc"
+    if _relion_no_parallel_disc_io(parameters):
+        options += " --no_parallel_disc_io"
+    if parameters.get("relion_refine_computation_preread_images"):
+        options += " --preread_images"
+    elif _relion_flag_enabled(parameters.get("relion_gui_compute_scratch_dir")) or _relion_flag_enabled(
+        parameters.get("relion_refine_computation_scratch_dir")
+    ):
+        options += _relion_pyp_scratch_option(parameters, True)
+    mask = parameters.get("relion_refine_general_solvent_mask")
+    if mask:
+        options += f" --solvent_mask {project_params.resolve_path(mask)}"
+    relax = parameters.get("relion_refine_orientations_relax_sym") or ""
+    if relax:
+        options += f" --relax_sym {relax}"
+    if parameters.get("relion_refine_expert_auto_ignore_angles"):
+        options += " --auto_ignore_angles"
+    if parameters.get("relion_refine_expert_auto_resol_angles"):
+        options += " --auto_resol_angles"
+    sigma_tilt = _relion_prior_sigma_tilt(parameters)
+    if sigma_tilt is not None:
+        options += f" --sigma_tilt {sigma_tilt}"
+    if parameters.get("relion_refine_corrections_norm", True):
+        options += " --norm"
+    if parameters.get("relion_refine_corrections_scale", True):
+        options += " --scale"
+    oversampling = parameters.get("relion_refine_orientations_oversampling")
+    if oversampling not in (None, "", 1):
+        options += f" --oversampling {oversampling}"
+    options += _relion_gpu_options(parameters)
+    options += _relion_helix_options(parameters)
+    options += _relion_blush_options(parameters)
+    options += _relion_additional_args(parameters)
+    return options
 
 
 def auto_refine_relion(parameters):
     """Run Refine3D auto-refine for tomography (§5.3 outputs)."""
     _enable_cuda_cache_disable()
+    apply_relion_gui_aliases(parameters)
     inherit_upstream_tomo_relion_params(parameters)
-    particle_diameter = 2 * parameters["particle_rad"]
-    sym = parameters.get("particle_sym") or "C1"
-    mpi_j = parameters["slurm_relion_j"]
-    if mpi_j <= 0:
-        mpi_j = 4
+    parameters["relion_refine_general_k"] = 1
+    parameters["relion_gui_optim_k"] = 1
     mpi_n = _relion_refine_mpi_count(parameters)
 
     os.makedirs("Refine3D/job001", exist_ok=True)
@@ -3260,68 +4011,25 @@ def auto_refine_relion(parameters):
         logger.info("Refine3D outputs already exist; skipping auto-refine")
         return refine_outputs
 
-    initial_model = _default_auto_refine_initial_model(parameters)
-    if not initial_model or not Path(initial_model).exists():
+    initial_model = _relion_reference_map(parameters)
+    if not initial_model or not Path(project_params.resolve_path(initial_model)).exists():
         raise FileNotFoundError(
-            "Cannot find upstream InitialModel for Refine3D auto-refine "
-            "(run tomo_initial_refine_relion first or set relion_refine_init_ref)"
+            "Cannot find a reference map for Refine3D auto-refine "
+            "(set the I/O reference or run Relion 3D initial reference first)"
         )
+    initial_model = project_params.resolve_path(initial_model)
 
     refine_launcher = relion_mpi_command(
         parameters, mpi_n, f"{get_relion_path()}/relion_refine_mpi"
     )
 
-    ini_high = parameters["relion_refine_init_ini_high"]
-    if ini_high <= 0:
-        ini_high = 40
-    low_join = parameters["relion_refine_general_low_resol_join_halves"]
-    if low_join <= 0:
-        low_join = 40
-    flatten_solvent = (
-        " --flatten_solvent"
-        if parameters.get("relion_refine_general_flatten_solvent", True)
-        else ""
-    )
-    zero_mask = (
-        " --zero_mask"
-        if parameters.get("relion_refine_general_zero_mask", True)
-        else ""
-    )
-    norm_scale = ""
-    if parameters.get("relion_refine_corrections_norm", True):
-        norm_scale += " --norm"
-    if parameters.get("relion_refine_corrections_scale", True):
-        norm_scale += " --scale"
-
-    classify = f" --K {parameters['relion_refine_general_k']}" if parameters['relion_refine_general_k'] > 1 else f" --split_random_halves"
-
     command = (
         f"{refine_launcher}"
         f" --o Refine3D/job001/run"
-        f" --auto_refine"
-        f"{classify}"
         f" --ios matching_optimisation_set.star"
         f" --ref {initial_model}"
-        f" --trust_ref_size"
-        f" --ini_high {ini_high}"
-        f" --dont_combine_weights_via_disc"
-        f" --pool {parameters['relion_refine_computation_pool']}"
-        f" --pad 2"
-        f" --ctf"
-        f" --particle_diameter {particle_diameter}"
-        f"{flatten_solvent}"
-        f"{zero_mask}"
-        f" --oversampling {parameters['relion_refine_orientations_oversampling']}"
-        f" --healpix_order {parameters['relion_refine_orientations_healpix_order']}"
-        f" --auto_local_healpix_order {parameters['relion_refine_orientations_auto_local_healpix_order']}"
-        f" --offset_range 5"
-        f" --offset_step {parameters['relion_refine_orientations_offset_step']}"
-        f" --sym {sym}"
-        f" --low_resol_join_halves {low_join}"
-        f"{norm_scale}"
-        f" --j {mpi_j}"
+        f"{_gui_auto_refine_options(parameters)}"
         f" --pipeline_control Refine3D/job001/"
-        f"{_relion_gpu_options(parameters)}"
     )
     logger.info("Refine3D auto-refine: %s", command)
 
@@ -3356,300 +4064,277 @@ def auto_refine_relion(parameters):
     return refine_outputs
 
 
-def relion_refine(parameters):
-
+def class3d_relion(parameters):
+    """Run Relion Class3D (no --auto_refine, writes Class3D/job001)."""
     _enable_cuda_cache_disable()
-    # build refine command
-    options = ""
+    apply_relion_gui_aliases(parameters)
+    inherit_upstream_tomo_relion_params(parameters)
 
-    #====== General options =====
+    os.makedirs("Class3D/job001", exist_ok=True)
+    num_classes = _relion_class_count(parameters, default=1)
+    if num_classes < 1:
+        num_classes = 1
+    parameters["relion_refine_general_k"] = num_classes
+    parameters["relion_gui_optim_k"] = num_classes
+    iter_count = parameters.get("relion_refine_general_iter")
+    try:
+        iter_count = int(iter_count)
+    except (TypeError, ValueError):
+        iter_count = -1
+    if iter_count <= 0:
+        iter_count = 25
+    parameters["relion_refine_general_iter"] = iter_count
+    parameters["relion_gui_optim_iter"] = iter_count
+    # Classification never uses gold-standard halves or auto-refine.
+    parameters["relion_refine_orientations_auto_refine"] = False
+    parameters["relion_refine_general_split_random_halves"] = False
 
-    # === Scalars ===
-    if parameters['relion_refine_general_iter'] > 0:
-        options += f" --iter {parameters['relion_refine_general_iter']}"
-    if parameters['relion_refine_general_tau2_fudge'] > 0:
-        options += f" --tau2_fudge {parameters['relion_refine_general_tau2_fudge']}"
-    options += f" --K {parameters['relion_refine_general_k']}"
-    if parameters['relion_refine_general_lowpass'] > 0:
-        options += f" --lowpass {parameters['relion_refine_general_lowpass']}"
-    if parameters['relion_refine_general_low_resol_join_halves'] > 0:
-        options += f" --low_resol_join_halves {parameters['relion_refine_general_low_resol_join_halves']}"
+    is_tomo = (
+        parameters.get("data_mode") == "tomo"
+        or (parameters.get("micromon_block") or "").startswith("tomo")
+    )
+    tau2 = parameters.get("relion_gui_optim_tau2_fudge_tomo") if is_tomo else None
+    if tau2 in (None, ""):
+        tau2 = parameters.get("relion_gui_optim_tau2_fudge")
+    if tau2 in (None, ""):
+        tau2 = parameters.get("relion_refine_general_tau2_fudge")
+    try:
+        tau2 = float(tau2)
+    except (TypeError, ValueError):
+        tau2 = -1
+    if tau2 <= 0:
+        tau2 = 1.0 if is_tomo else 4.0
 
-    # === Strings ===
-    if parameters['relion_refine_general_tau2_fudge_scheme']:
-        options += f" --tau2_fudge_scheme {parameters['relion_refine_general_tau2_fudge_scheme']}"
+    particle_diameter = _relion_particle_diameter(parameters)
 
-    # === Booleans ===
-    if parameters.get('relion_refine_general_zero_mask',False):
-        options += " --zero_mask"
-    if parameters.get('relion_refine_general_flatten_solvent',False):
-        options += " --flatten_solvent"
-    if parameters.get('relion_refine_general_split_random_halves',False):
-        options += " --split_random_halves"
-    if parameters.get('relion_refine_general_center_classes',False):
-        options += " --center_classes"
+    ini_high = parameters.get("relion_refine_init_ini_high")
+    try:
+        ini_high = float(ini_high)
+    except (TypeError, ValueError):
+        ini_high = -1
+    if ini_high <= 0:
+        ini_high = 60
 
-    # Path parameters
-    if parameters.get('relion_refine_general_solvent_mask',False):
-        options += f" --solvent_mask {project_params.resolve_path(parameters['relion_refine_general_solvent_mask'])}"
-    if parameters.get('relion_refine_general_solvent_mask2',False):
-        options += f" --solvent_mask2 {project_params.resolve_path(parameters['relion_refine_general_solvent_mask2'])}"
-    if parameters.get('relion_refine_general_lowpass_mask',False):
-        options += f" --lowpass_mask {project_params.resolve_path(parameters['relion_refine_general_lowpass_mask'])}"
-    if parameters.get('relion_refine_general_tau',False):
-        options += f" --tau {project_params.resolve_path(parameters['relion_refine_general_tau'])}"
-    if parameters.get('relion_refine_general_local_symmetry',False):
-        options += f" --local_symmetry {project_params.resolve_path(parameters['relion_refine_general_local_symmetry'])}"
+    refine_model = _relion_reference_map(parameters)
+    if not refine_model or not Path(project_params.resolve_path(refine_model)).exists():
+        raise FileNotFoundError(
+            "Cannot find a reference map for Relion 3D classification "
+            "(set the I/O reference or run Relion 3D initial reference first)"
+        )
+    refine_model = project_params.resolve_path(refine_model)
+    particle_sym = _relion_symmetry(parameters)
+    mpi_j = parameters.get("slurm_relion_j") or 4
+    if mpi_j <= 0:
+        mpi_j = 4
+    mpi_n = _relion_refine_mpi_count(parameters)
+    refine_launcher = relion_mpi_command(
+        parameters, mpi_n, f"{get_relion_path()}/relion_refine_mpi"
+    )
 
-    #====== Initialisation =====
-
-    # === Scalars ===
-    options += f" --offset {parameters['relion_refine_init_offset']}"
-    if parameters['relion_refine_init_ini_high'] > 0:
-        options += f" --ini_high {parameters['relion_refine_init_ini_high']}"
-    
-    # === Booleans ===
-    if parameters.get('relion_refine_init_denovo_3dref',False):
-        options += " --denovo_3dref"
-    if parameters.get('relion_refine_init_firstiter_cc',False):
-        options += " --firstiter_cc"
-
-    #====== Orientations =====
-    
-    # === Scalars ===
-    options += f" --oversampling {parameters['relion_refine_orientations_oversampling']}"
-    options += f" --healpix_order {parameters['relion_refine_orientations_healpix_order']}"
-    if parameters['relion_refine_orientations_psi_step'] > 0:
-        options += f" --psi_step {parameters['relion_refine_orientations_psi_step']}"
-    if parameters['relion_refine_orientations_limit_tilt'] > 0:
-        options += f" --limit_tilt {parameters['relion_refine_orientations_limit_tilt']}"
-    options += f" --offset_range {parameters['relion_refine_orientations_offset_range']}"
-    options += f" --offset_step {parameters['relion_refine_orientations_offset_step']}"
-    if parameters['relion_refine_orientations_offset_range_x'] > 0:
-        options += f" --offset_range_x {parameters['relion_refine_orientations_offset_range_x']}"
-    options += f" --auto_local_healpix_order {parameters['relion_refine_orientations_auto_local_healpix_order']}"
-    if parameters['relion_refine_orientations_offset_range_y'] > 0:
-        options += f" --offset_range_y {parameters['relion_refine_orientations_offset_range_y']}"
-    if parameters['relion_refine_orientations_offset_range_z'] > 0:
-        options += f" --offset_range_z {parameters['relion_refine_orientations_offset_range_z']}"
-    if parameters['relion_refine_orientations_helical_offset_step'] > 0:
-        options += f" --helical_offset_step {parameters['relion_refine_orientations_helical_offset_step']}"
-    options += f" --perturb {parameters['relion_refine_orientations_perturb']}"
-    if parameters['relion_refine_orientations_sigma_ang'] > 0:
-        options += f" --sigma_ang {parameters['relion_refine_orientations_sigma_ang']}"
-    if parameters['relion_refine_orientations_sigma_rot'] > 0:
-        options += f" --sigma_rot {parameters['relion_refine_orientations_sigma_rot']}"
-    if parameters['relion_refine_orientations_sigma_tilt'] > 0:
-        options += f" --sigma_tilt {parameters['relion_refine_orientations_sigma_tilt']}"
-    if parameters['relion_refine_orientations_sigma_psi'] > 0:
-        options += f" --sigma_psi {parameters['relion_refine_orientations_sigma_psi']}"
-
-    # === Strings ===
-    if parameters['relion_refine_orientations_relax_sym']:
-        options += f" --relax_sym {parameters['relion_refine_orientations_relax_sym']}"
-
-    # === Booleans ===
-    if parameters.get('relion_refine_orientations_auto_refine',False):
-        options += " --auto_refine"
-    if parameters.get('relion_refine_orientations_auto_sampling',False):
-        options += " --auto_sampling"
-    if parameters.get('relion_refine_orientations_skip_align',False):
-        options += " --skip_align"
-    if parameters.get('relion_refine_orientations_skip_rotate',False):
-        options += " --skip_rotate"
-    if parameters.get('relion_refine_orientations_bimodal_psi',False):
-        options += " --bimodal_psi"
-
-    #====== Corrections =====
-
-    # === Booleans ===
-    if parameters.get('relion_refine_corrections_ctf',False):
+    options = (
+        f" --K {num_classes}"
+        f" --iter {iter_count}"
+        f" --tau2_fudge {tau2}"
+        f" --ini_high {ini_high}"
+        f" --particle_diameter {particle_diameter}"
+        f" --sym {particle_sym}"
+        f" --healpix_order {parameters.get('relion_refine_orientations_healpix_order', 2)}"
+        f" --offset_range {parameters.get('relion_refine_orientations_offset_range', 5)}"
+        f" --offset_step {parameters.get('relion_refine_orientations_offset_step', 1)}"
+        f" --pool {parameters.get('relion_refine_computation_pool', 3)}"
+        f" --pad {_relion_pad_factor(parameters)}"
+        f" --j {mpi_j}"
+    )
+    if parameters.get("relion_refine_corrections_ctf", True):
         options += " --ctf"
-    if parameters.get('relion_refine_corrections_pad_ctf',False):
-        options += " --pad_ctf"
-    if parameters.get('relion_refine_corrections_ctf_intact_first_peak',False):
-        options += " --ctf_intact_first_peak"
-    if parameters.get('relion_refine_corrections_ctf_uncorrected_ref',False):
-        options += " --ctf_uncorrected_ref"
-    if parameters.get('relion_refine_corrections_ctf_phase_flipped',False):
-        options += " --ctf_phase_flipped"
-    if parameters.get('relion_refine_corrections_only_flip_phases',False):
-        options += " --only_flip_phases"
-    if parameters.get('relion_refine_corrections_norm',False):
-        options += " --norm"
-    if parameters.get('relion_refine_corrections_scale',False):
-        options += " --scale"
-    if parameters.get('relion_refine_corrections_no_norm',False):
-        options += " --no_norm"
-    if parameters.get('relion_refine_corrections_no_scale',False):
-        options += " --no_scale"
-
-    #====== Stochastic Gradient Descent =====
-
-    # === Booleans ===
-    if parameters['relion_refine_stochastic_grad_desc_grad']:
-        options += " --grad"
-    if parameters['relion_refine_stochastic_grad_desc_no_init_blobs']:
-        options += " --no_init_blobs"
-    if parameters['relion_refine_stochastic_grad_desc_som']:
-        options += " --som"
-
-    # === Scalars ===
-    if parameters['relion_refine_stochastic_grad_desc_grad_em_iters'] > 0:
-        options += f" --grad_em_iters {parameters['relion_refine_stochastic_grad_desc_grad_em_iters']}"
-    if parameters['relion_refine_stochastic_grad_desc_grad_ini_subset'] > 0:
-        options += f" --grad_ini_subset {parameters['relion_refine_stochastic_grad_desc_grad_ini_subset']}"
-    if parameters['relion_refine_stochastic_grad_desc_grad_fin_subset'] > 0:
-        options += f" --grad_fin_subset {parameters['relion_refine_stochastic_grad_desc_grad_fin_subset']}"
-    options += f" --grad_write_iter {parameters['relion_refine_stochastic_grad_desc_grad_write_iter']}"
-    if parameters['relion_refine_stochastic_grad_desc_maxsig'] > 0:
-        options += f" --maxsig {parameters['relion_refine_stochastic_grad_desc_maxsig']}"
-    options += f" --som_ini_nodes {parameters['relion_refine_stochastic_grad_desc_som_ini_nodes']}"
-    options += f" --grad_ini_frac {parameters['relion_refine_stochastic_grad_desc_grad_ini_frac']}"
-    options += f" --grad_fin_frac {parameters['relion_refine_stochastic_grad_desc_grad_fin_frac']}"
-    options += f" --grad_min_resol {parameters['relion_refine_stochastic_grad_desc_grad_min_resol']}"
-    if parameters['relion_refine_stochastic_grad_desc_grad_ini_resol'] > 0:
-        options += f" --grad_ini_resol {parameters['relion_refine_stochastic_grad_desc_grad_ini_resol']}"
-    if parameters['relion_refine_stochastic_grad_desc_grad_fin_resol'] > 0:
-        options += f" --grad_fin_resol {parameters['relion_refine_stochastic_grad_desc_grad_fin_resol']}"
-    options += f" --mu {parameters['relion_refine_stochastic_grad_desc_mu']}"
-    if parameters['relion_refine_stochastic_grad_desc_grad_stepsize'] > 0:
-        options += f" --grad_stepsize {parameters['relion_refine_stochastic_grad_desc_grad_stepsize']}"
-    options += f" --som_connectivity {parameters['relion_refine_stochastic_grad_desc_som_connectivity']}"
-    options += f" --som_inactivity_threshold {parameters['relion_refine_stochastic_grad_desc_som_inactivity_threshold']}"
-    options += f" --som_neighbour_pull {parameters['relion_refine_stochastic_grad_desc_som_neighbour_pull']}"
-    options += f" --class_inactivity_threshold {parameters['relion_refine_stochastic_grad_desc_class_inactivity_threshold']}"
-
-    # === Strings ===
-    if parameters.get('relion_refine_stochastic_grad_desc_grad_stepsize_scheme',False):
-        options += f" --grad_stepsize_scheme {parameters['relion_refine_stochastic_grad_desc_grad_stepsize_scheme']}"
-
-    #====== Subtomogram averaging =====
-    
-    # === Booleans ===
-    if parameters.get('relion_refine_subtomogram_averaging_normalised_subtomo',False):
-        options += " --normalised_subtomo"
-    if parameters.get('relion_refine_subtomogram_averaging_skip_subtomo_multi',False):
-        options += " --skip_subtomo_multi"
-    if parameters.get('relion_refine_subtomogram_averaging_ctf3d_not_squared',False):
-        options += " --ctf3d_not_squared"
-
-    # === Scalars ===
-    options += f" --subtomo_multi_thr {parameters['relion_refine_subtomogram_averaging_subtomo_multi_thr']}"
-
-    #====== Computation =====
-    
-    # === Scalars ===
-    options += f" --pool {parameters['relion_refine_computation_pool']}"
-    if parameters['slurm_relion_j'] > 0:
-        options += f" --j {parameters['slurm_relion_j']}"
-    options += f" --keep_free_scratch {parameters['relion_refine_computation_keep_free_scratch']}"
-
-    # === Booleans ===
-    if parameters.get('relion_refine_computation_dont_combine_weights_via_disc',False):
-        options += " --dont_combine_weights_via_disc"
-    if parameters.get('relion_refine_computation_onthefly_shifts',False):
-        options += " --onthefly_shifts"
-    if parameters.get('relion_refine_computation_no_parallel_disc_io',False):
-        options += " --no_parallel_disc_io"
-    if parameters.get('relion_refine_computation_preread_images',False):
-        options += " --preread_images"
-    if parameters.get('relion_refine_computation_reuse_scratch',False):
-        options += " --reuse_scratch"
-    if parameters.get('relion_refine_computation_keep_scratch',False):
-        options += " --keep_scratch"
-    if parameters.get('relion_refine_computation_fast_subsets',False):
-        options += " --fast_subsets"
-    options += _relion_gpu_options(parameters)
-
-    # === String options ===
-    if parameters['relion_refine_computation_scratch_dir']:
-        options += f" --scratch_dir {parameters['relion_refine_computation_scratch_dir']}"
-
-    #====== Expert options =====
-
-    # === Integers ===
-    options += f" --pad {parameters['relion_refine_expert_pad']}"
-    options += f" --r_min_nn {parameters['relion_refine_expert_r_min_nn']}"
-    if parameters['relion_refine_expert_random_seed'] > 0:
-        options += f" --random_seed {parameters['relion_refine_expert_random_seed']}"
-    if parameters['relion_refine_expert_coarse_size'] > 0:
-        options += f" --coarse_size {parameters['relion_refine_expert_coarse_size']}"
-    options += f" --maskedge {parameters['relion_refine_expert_maskedge']}"
-    options += f" --incr_size {parameters['relion_refine_expert_incr_size']}"
-    options += f" --failsafe_threshold {parameters['relion_refine_expert_failsafe_threshold']}"
-    options += f" --auto_iter_max {parameters['relion_refine_expert_auto_iter_max']}"
-    if parameters['relion_refine_expert_nr_parts_sigma2noise'] > 0:
-        options += f" --nr_parts_sigma2noise {parameters['relion_refine_expert_nr_parts_sigma2noise']}"
-
-    # === Floats ===
-    if parameters['relion_refine_expert_ref_angpix'] > 0:
-        options += f" --ref_angpix {parameters['relion_refine_expert_ref_angpix']}"
-    options += f" --adaptive_fraction {parameters['relion_refine_expert_adaptive_fraction']}"
-    if parameters['relion_refine_expert_strict_highres_exp'] > 0:
-        options += f" --strict_highres_exp {parameters['relion_refine_expert_strict_highres_exp']}"
-    if parameters['relion_refine_expert_strict_lowres_exp'] > 0:
-        options += f" --strict_lowres_exp {parameters['relion_refine_expert_strict_lowres_exp']}"
-
-    # === Booleans ===
-    if parameters.get('relion_refine_expert_nn', False):
-        options += " --nn"
-    if parameters.get('relion_refine_expert_fix_sigma_noise', False):
-        options += " --fix_sigma_noise"
-    if parameters.get('relion_refine_expert_fix_sigma_offset', False):
-        options += " --fix_sigma_offset"
-    if parameters.get('relion_refine_expert_print_metadata_labels', False):
-        options += " --print_metadata_labels"
-    if parameters.get('relion_refine_expert_print_symmetry_ops', False):
-        options += " --print_symmetry_ops"
-    if parameters.get("relion_refine_expert_dont_check_norm", False):
-        options += " --dont_check_norm"
-    if parameters.get("relion_refine_expert_always_cc", False):
-        options += " --always_cc"
-    if parameters.get("relion_refine_expert_solvent_correct_fsc", False):
-        options += " --solvent_correct_fsc"
-    if parameters.get("relion_refine_expert_skip_maximize", False):
-        options += " --skip_maximize"
-    if parameters.get("relion_refine_expert_blush", False):
-        options += " --blush"
-        if parameters.get("relion_refine_expert_blush_skip_spectral_trailing", False):
-            options += " --blush_skip_spectral_trailing"
-    if parameters.get("relion_refine_expert_external_reconstruct", False):
-        options += " --external_reconstruct"
-    if parameters.get("relion_refine_expert_auto_ignore_angles", False):
-        options += " --auto_ignore_angles"
-    if parameters.get("relion_refine_expert_auto_resol_angles", False):
-        options += " --auto_resol_angles"
-    if parameters.get("relion_refine_expert_allow_coarser_sampling", False):
-        options += " --allow_coarser_sampling"
-    if parameters.get("relion_refine_expert_trust_ref_size", False):
+        if parameters.get("relion_refine_corrections_ctf_intact_first_peak"):
+            options += " --ctf_intact_first_peak"
+    if parameters.get("relion_refine_general_zero_mask", True):
+        options += " --zero_mask"
+    if parameters.get("relion_refine_init_firstiter_cc"):
+        options += " --firstiter_cc"
+    if parameters.get("relion_refine_expert_trust_ref_size", True):
         options += " --trust_ref_size"
-    if parameters.get("relion_refine_expert_dont_skip_gridding", False):
-        options += " --dont_skip_gridding"
+    if parameters.get("relion_refine_computation_fast_subsets"):
+        options += " --fast_subsets"
+    if parameters.get("relion_refine_orientations_skip_align"):
+        options += " --skip_align"
+    if parameters.get("relion_gui_sampling_local_searches"):
+        sigma_ang = _relion_helix_range_sigma(
+            parameters.get("relion_refine_orientations_sigma_ang")
+        )
+        if sigma_ang is not None and sigma_ang > 0:
+            options += f" --sigma_ang {sigma_ang}"
+    if parameters.get("relion_refine_expert_allow_coarser_sampling"):
+        options += " --allow_coarser_sampling"
+    relax = parameters.get("relion_refine_orientations_relax_sym") or ""
+    if relax:
+        options += f" --relax_sym {relax}"
+    mask = parameters.get("relion_refine_general_solvent_mask")
+    if mask:
+        options += f" --solvent_mask {project_params.resolve_path(mask)}"
+    highres = parameters.get("relion_refine_expert_strict_highres_exp")
+    try:
+        if highres is not None and float(highres) > 0:
+            options += f" --strict_highres_exp {highres}"
+    except (TypeError, ValueError):
+        pass
+    if _relion_dont_combine_weights_via_disc(parameters):
+        options += " --dont_combine_weights_via_disc"
+    if _relion_no_parallel_disc_io(parameters):
+        options += " --no_parallel_disc_io"
+    if parameters.get("relion_refine_computation_preread_images"):
+        options += " --preread_images"
+    elif _relion_flag_enabled(parameters.get("relion_gui_compute_scratch_dir")) or _relion_flag_enabled(
+        parameters.get("relion_refine_computation_scratch_dir")
+    ):
+        options += _relion_pyp_scratch_option(parameters, True)
+    sigma_tilt = _relion_prior_sigma_tilt(parameters)
+    if sigma_tilt is not None:
+        options += f" --sigma_tilt {sigma_tilt}"
+    options += _relion_gpu_options(parameters)
+    options += _relion_helix_options(parameters)
+    options += _relion_blush_options(parameters)
+    options += _relion_additional_args(parameters)
+
+    if is_spa_relion_refine(parameters):
+        particles_arg = _spa_particles_arg(parameters)
+        command = (
+            f"{refine_launcher}"
+            f" --o Class3D/job001/run --i {particles_arg} --ref {refine_model}"
+            f"{options} --pipeline_control Class3D/job001/"
+        )
+    else:
+        command = (
+            f"{refine_launcher}"
+            f" --o Class3D/job001/run --ios {_tomo_class3d_ios_arg(parameters)} --ref {refine_model}"
+            f"{options} --pipeline_control Class3D/job001/"
+        )
+    logger.info("Class3D: %s", command)
+
+    published_iterations = set()
+    resolution_tracker = _new_relion_resolution_tracker()
+    log_state = _new_relion_command_log_state()
+
+    def obs(line):
+        _publish_ready_auto_refine_iterations(
+            parameters,
+            published_iterations,
+            final=False,
+            resolution_tracker=resolution_tracker,
+            log_state=log_state,
+            job_dir="Class3D/job001",
+        )
+
+    _stream_relion_shell_command(command, obs, resolution_tracker, log_state)
+    _publish_ready_auto_refine_iterations(
+        parameters,
+        published_iterations,
+        final=True,
+        resolution_tracker=resolution_tracker,
+        log_state=log_state,
+        job_dir="Class3D/job001",
+    )
+    return _expected_refine3d_outputs(parameters, job_dir="Class3D/job001")
+
+
+def _relion_leftover_cli_options(parameters):
+    """Append CLI-only leftover flags when the user set them (Advanced toggle)."""
+    options = ""
+    if parameters.get("relion_refine_general_tau2_fudge_scheme"):
+        options += f" --tau2_fudge_scheme {parameters['relion_refine_general_tau2_fudge_scheme']}"
+    if parameters.get("relion_refine_general_center_classes"):
+        options += " --center_classes"
+    if parameters.get("relion_refine_general_solvent_mask2"):
+        options += f" --solvent_mask2 {project_params.resolve_path(parameters['relion_refine_general_solvent_mask2'])}"
+    if parameters.get("relion_refine_general_lowpass_mask"):
+        options += f" --lowpass_mask {project_params.resolve_path(parameters['relion_refine_general_lowpass_mask'])}"
+    lowpass = parameters.get("relion_refine_general_lowpass")
+    try:
+        if lowpass is not None and float(lowpass) > 0:
+            options += f" --lowpass {lowpass}"
+    except (TypeError, ValueError):
+        pass
+    if parameters.get("relion_refine_general_tau"):
+        options += f" --tau {project_params.resolve_path(parameters['relion_refine_general_tau'])}"
+    if parameters.get("relion_refine_general_local_symmetry"):
+        options += f" --local_symmetry {project_params.resolve_path(parameters['relion_refine_general_local_symmetry'])}"
+    if parameters.get("relion_refine_init_denovo_3dref"):
+        options += " --denovo_3dref"
+    if parameters.get("relion_refine_orientations_auto_sampling"):
+        options += " --auto_sampling"
+    if parameters.get("relion_refine_orientations_skip_rotate"):
+        options += " --skip_rotate"
+    if parameters.get("relion_refine_corrections_pad_ctf"):
+        options += " --pad_ctf"
+    if parameters.get("relion_refine_computation_onthefly_shifts"):
+        options += " --onthefly_shifts"
+    if parameters.get("relion_refine_stochastic_grad_desc_grad"):
+        options += " --grad"
+    if parameters.get("relion_refine_stochastic_grad_desc_som"):
+        options += " --som"
+    leftover_iter = parameters.get("relion_refine_general_iter")
+    try:
+        leftover_iter = int(leftover_iter)
+    except (TypeError, ValueError):
+        leftover_iter = -1
+    # Hidden Class3D default is 25; do not cap auto-refine with that.
+    if leftover_iter > 0 and leftover_iter != 25:
+        options += f" --iter {leftover_iter}"
+    leftover_t = parameters.get("relion_refine_general_tau2_fudge")
+    try:
+        leftover_t = float(leftover_t)
+    except (TypeError, ValueError):
+        leftover_t = -1
+    if leftover_t > 0 and leftover_t != 4.0:
+        options += f" --tau2_fudge {leftover_t}"
+    return options
+
+
+def relion_refine(parameters):
+    """Run Refine3D auto-refine using the Relion 5.1 GUI command (SPA or tomo)."""
+    _enable_cuda_cache_disable()
+    apply_relion_gui_aliases(parameters)
+    if is_relion_class3d_block(parameters):
+        return class3d_relion(parameters)
+    parameters["relion_refine_general_k"] = 1
+    parameters["relion_gui_optim_k"] = 1
+
+    os.makedirs("Refine3D/job001", exist_ok=True)
+    refine_outputs = _expected_refine3d_outputs(parameters)
+    if all(Path(path).exists() for path in refine_outputs):
+        logger.info("Refine3D outputs already exist; skipping auto-refine")
+        return refine_outputs
+
+    refine_model = _relion_reference_map(parameters)
+    if not refine_model or not Path(project_params.resolve_path(refine_model)).exists():
+        raise FileNotFoundError(
+            "Cannot find a reference map for Relion refinement "
+            "(set the I/O reference or run Relion 3D initial reference first)"
+        )
+    refine_model = project_params.resolve_path(refine_model)
 
     mpi_processes = _relion_refine_mpi_count(parameters)
     refine_launcher = relion_mpi_command(
         parameters, mpi_processes, f"{get_relion_path()}/relion_refine_mpi"
     )
+    options = _gui_auto_refine_options(parameters) + _relion_leftover_cli_options(parameters)
 
-    refine_model = parameters.get("refine_model") or parameters.get("relion_refine_init_ref")
-    particle_sym = parameters.get("particle_sym") or "C1"
-    particle_diameter = 2 * float(parameters["particle_rad"])
     if is_spa_relion_refine(parameters):
         particles_arg = _spa_particles_arg(parameters)
         command = (
             f"{refine_launcher}"
             f" --o Refine3D/job001/run --i {particles_arg} --ref {refine_model}"
-            f" --particle_diameter {particle_diameter} --sym {particle_sym} {options}"
-            f" --pipeline_control Refine3D/job001"
+            f"{options} --pipeline_control Refine3D/job001/"
         )
     else:
         command = (
             f"{refine_launcher}"
             f" --o Refine3D/job001/run --ios matching_optimisation_set.star --ref {refine_model}"
-            f" --particle_diameter {particle_diameter} --sym {particle_sym} {options}"
-            f" --pipeline_control Refine3D/job001"
+            f"{options} --pipeline_control Refine3D/job001/"
         )
+
+    logger.info("Refine3D auto-refine: %s", command)
 
     # define observer to intersect relion standard output
     published_iterations = set()

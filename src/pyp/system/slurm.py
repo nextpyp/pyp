@@ -15,7 +15,7 @@ from pyp.streampyp.web import Web
 from pyp.system import project_params
 from pyp.system.local_run import run_shell_command
 from pyp.system.singularity import run_pyp, run_ssh
-from pyp.system.utils import needs_gpu
+from pyp.system.utils import get_gpu_queue, needs_gpu, relion_wants_gpu
 
 from pyp.system.logging import logger
 
@@ -241,7 +241,28 @@ def create_relion_refine_swarm_file(parameters, swarm_file="relion_refine.swarm"
     f = open(swarm_file, "w")
     f.write("cd '{0}'; mkdir -p log; set -o pipefail; export relion_refine=relion_refine; {1} 2>&1 | tee log/relion_refine.log\n".format(
                     os.getcwd(),
-                    run_pyp(command="rln", script=True, cpus=parameters["slurm_relion_tasks"])
+                    run_pyp(
+                        command="rln",
+                        script=True,
+                        cpus=parameters["slurm_relion_tasks"],
+                        gpu=relion_wants_gpu(parameters),
+                    )
+                )
+    )
+    f.close()
+
+    return swarm_file
+
+def create_relion_class3d_swarm_file(parameters, swarm_file="relion_class3d.swarm"):
+    f = open(swarm_file, "w")
+    f.write("cd '{0}'; mkdir -p log; set -o pipefail; export relion_class3d=relion_class3d; {1} 2>&1 | tee log/relion_class3d.log\n".format(
+                    os.getcwd(),
+                    run_pyp(
+                        command="rln",
+                        script=True,
+                        cpus=parameters["slurm_relion_tasks"],
+                        gpu=relion_wants_gpu(parameters),
+                    )
                 )
     )
     f.close()
@@ -252,7 +273,12 @@ def create_relion_initial_refine_swarm_file(parameters, swarm_file="relion_initi
     f = open(swarm_file, "w")
     f.write("cd '{0}'; mkdir -p log; set -o pipefail; export relion_initial_refine=relion_initial_refine; {1} 2>&1 | tee log/relion_initial_refine.log\n".format(
                     os.getcwd(),
-                    run_pyp(command="rli", script=True, cpus=parameters["slurm_relion_tasks"])
+                    run_pyp(
+                        command="rli",
+                        script=True,
+                        cpus=parameters["slurm_relion_tasks"],
+                        gpu=relion_wants_gpu(parameters),
+                    )
                 )
     )
     f.close()
@@ -646,6 +672,12 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
         PYP parameters
     swarm_folder : Path
         Path to the swarm folder
+
+    Returns
+    -------
+    str
+        Slurm id of the split array (or merge if swarm was skipped), for
+        downstream dependencies such as Warp particle export.
     """
 
     current_directory = Path().cwd()
@@ -666,6 +698,7 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
     # submit jobs to batch system
     import glob
     scratch_folder = swarm_folder.parents[0] / 'frealign' / 'scratch'
+    swarm_id = ""
     if parameters["slurm_merge_only"] and os.path.exists(scratch_folder) and len(glob.glob(str(scratch_folder / '*.bz2'))) > 0 and parameters["class_num"] == 1:
         logger.warning(f"Found {len(glob.glob(str(scratch_folder / '*.bz2'))):,} refinement results from a previous run, attempting to resume!")
         id = ""
@@ -681,6 +714,7 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
                 threads=2,
                 memory=20
             ).strip()
+            swarm_id = id
         else:
             (id, procs) = submit_jobs(
                 ".",
@@ -697,8 +731,9 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
                 csp_no_stacks=parameters["csp_no_stacks"]
             )
 
+            swarm_id = id.strip()
             # just use the first array job as prerequisite
-            id = id.strip() + "_1"
+            id = swarm_id + "_1"
 
     if parameters["class_num"] > 1 and iteration > 2:
 
@@ -741,7 +776,7 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
     else:
         gpu = False
         
-    submit_jobs(
+    merge_id = submit_jobs(
         ".",
         run_pyp(command="pyp"),
         jobtype,
@@ -758,6 +793,13 @@ def launch_csp(micrograph_list: list, parameters: dict, swarm_folder: Path):
     )
 
     os.chdir(current_directory)
+    # Downstream jobs that consume per-series swarm outputs (Warp assets)
+    # must wait for the whole array, not merge's first-task dependency.
+    if swarm_id:
+        return swarm_id
+    if isinstance(merge_id, str):
+        return merge_id.strip()
+    return merge_id or ""
 
 def launch_sva_mra(micrograph_list: list, parameters: dict, swarm_folder: Path):
     """launch_sva Launch sva
@@ -873,12 +915,10 @@ def launch_relion_refine(parameters: dict):
         parameters, "relionrefine.swarm"
     )
 
+    use_gpu = relion_wants_gpu(parameters)
     jobtype = "relion_refine"
     if Web.exists:
-        if parameters.get('relion_refine_computation_gpu',False):
-            jobname = "Relion refine (gpu)"
-        else:
-            jobname = "Relion refine"
+        jobname = "Relion refine (gpu)" if use_gpu else "Relion refine"
     else:
         jobname = "relion_refine"
 
@@ -890,14 +930,48 @@ def launch_relion_refine(parameters: dict):
         swarm_file,
         jobtype,
         jobname,
-        queue=parameters.get("slurm_relion_queue", ""),
+        queue=get_gpu_queue(parameters) if use_gpu else parameters.get("slurm_relion_queue", ""),
         threads=allocation["cpus_per_task"],
         memory=allocation["mem_gb"],
-        gres=parameters["slurm_relion_gres"],
+        gres=parameters.get("slurm_relion_gres", ""),
         account=parameters.get("slurm_relion_account"),
         walltime=parameters["slurm_relion_walltime"],
         csp_no_stacks=parameters["csp_no_stacks"],
-        use_gpu=parameters.get('relion_refine_computation_gpu',False),
+        use_gpu=use_gpu,
+        nodes=allocation["nodes"],
+        ntasks=allocation["ntasks"],
+        ntasks_per_node=allocation["ntasks_per_node"]
+    )
+
+def launch_relion_class3d(parameters: dict):
+    """Launch Relion 3D classification (Class3D)."""
+
+    swarm_file = create_relion_class3d_swarm_file(
+        parameters, "relionclass3d.swarm"
+    )
+
+    use_gpu = relion_wants_gpu(parameters)
+    jobtype = "relion_class3d"
+    if Web.exists:
+        jobname = "Relion Class3D (gpu)" if use_gpu else "Relion Class3D"
+    else:
+        jobname = "relion_class3d"
+
+    allocation = relion_slurm_allocation(parameters)
+
+    id = submit_jobs(
+        ".",
+        swarm_file,
+        jobtype,
+        jobname,
+        queue=get_gpu_queue(parameters) if use_gpu else parameters.get("slurm_relion_queue", ""),
+        threads=allocation["cpus_per_task"],
+        memory=allocation["mem_gb"],
+        gres=parameters.get("slurm_relion_gres", ""),
+        account=parameters.get("slurm_relion_account"),
+        walltime=parameters["slurm_relion_walltime"],
+        csp_no_stacks=parameters["csp_no_stacks"],
+        use_gpu=use_gpu,
         nodes=allocation["nodes"],
         ntasks=allocation["ntasks"],
         ntasks_per_node=allocation["ntasks_per_node"]
@@ -910,12 +984,10 @@ def launch_relion_initial_refine(parameters: dict):
         parameters, "relioninitialrefine.swarm"
     )
 
+    use_gpu = relion_wants_gpu(parameters)
     jobtype = "relion_initial_refine"
     if Web.exists:
-        if parameters.get('relion_refine_computation_gpu', False):
-            jobname = "Relion initial refine (gpu)"
-        else:
-            jobname = "Relion initial refine"
+        jobname = "Relion initial refine (gpu)" if use_gpu else "Relion initial refine"
     else:
         jobname = "relion_initial_refine"
 
@@ -933,14 +1005,14 @@ def launch_relion_initial_refine(parameters: dict):
         swarm_file,
         jobtype,
         jobname,
-        queue=parameters.get("slurm_relion_queue", ""),
+        queue=get_gpu_queue(parameters) if use_gpu else parameters.get("slurm_relion_queue", ""),
         threads=allocation["cpus_per_task"],
         memory=allocation["mem_gb"],
-        gres=parameters["slurm_relion_gres"],
+        gres=parameters.get("slurm_relion_gres", ""),
         account=parameters.get("slurm_relion_account"),
         walltime=parameters["slurm_relion_walltime"],
         csp_no_stacks=parameters["csp_no_stacks"],
-        use_gpu=parameters.get('relion_refine_computation_gpu', False),
+        use_gpu=use_gpu,
         nodes=allocation["nodes"],
         ntasks=allocation["ntasks"],
         ntasks_per_node=allocation["ntasks_per_node"]
@@ -965,8 +1037,17 @@ def create_warp_export_particles_swarm_file(parameters, swarm_file="warp_export_
     return swarm_file
 
 
-def launch_warp_export_particles(parameters: dict):
-    """Launch Warp ts_export_particles on GPU."""
+def launch_warp_export_particles(parameters: dict, dependencies=""):
+    """Launch Warp ts_export_particles on GPU.
+
+    Parameters
+    ----------
+    parameters : dict
+        PYP parameters
+    dependencies : str
+        Optional Slurm job id (typically the CSP split array) that must
+        finish before export, so per-series Warp assets are already on disk.
+    """
 
     swarm_file = create_warp_export_particles_swarm_file(
         parameters, "warp_export_particles.swarm"
@@ -989,6 +1070,7 @@ def launch_warp_export_particles(parameters: dict):
         gres=parameters["slurm_warp_gres"],
         account=parameters.get("slurm_warp_account"),
         walltime=parameters["slurm_warp_walltime"],
+        dependencies=dependencies or "",
         csp_no_stacks=parameters.get("csp_no_stacks", False),
         use_gpu=True,
     )

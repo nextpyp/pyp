@@ -102,7 +102,7 @@ from pyp.system.singularity import (
     run_slurm,
     run_ssh,
 )
-from pyp.system.utils import get_imod_path, get_topaz_path, get_multirun_path, get_parameter_files_path, get_gpu_queue, parse_logger_level
+from pyp.system.utils import get_imod_path, get_topaz_path, get_multirun_path, get_parameter_files_path, get_gpu_queue, parse_logger_level, relion_wants_gpu
 from pyp.postprocess import warptools
 from pyp.utils import timer, symlink_relative, symlink_relative_pattern, cuda_info, symlink_force, ensure_real_directory
 from pyp.postprocess.warptools import warptools_noise2map
@@ -2225,7 +2225,7 @@ def split(parameters):
 
         elif relion_initial_spa:
 
-            use_gpu = bool(parameters.get("relion_initial_compute_gpu"))
+            use_gpu = relion_wants_gpu(parameters)
             slurm.submit_jobs(
                 ".",
                 run_pyp(command="rli", script=True),
@@ -3774,12 +3774,13 @@ def csp_split(parameters, iteration):
     os.makedirs("swarm", exist_ok=True)
     os.chdir("swarm")
 
-    slurm.launch_csp(micrograph_list=files,
+    job_id = slurm.launch_csp(micrograph_list=files,
                     parameters=parameters,
                     swarm_folder=Path().cwd(),
                     )
 
     os.chdir(workdir)
+    return job_id
 
 
 def csp_extract_frames(
@@ -4564,6 +4565,21 @@ def csp_swarm(filename, parameters, iteration, skip, debug):
     except:
         logger.error("Failed to clean up local scratch")
         pass
+
+    if warptools.should_generate_native_warp_assets_in_swarm(parameters):
+        os.chdir(current_path)
+        try:
+            item = warptools.generate_native_warp_assets_for_series(parameters, filename)
+            if item is None:
+                logger.warning(
+                    "Native Warp assets were not generated for %s; export job will retry",
+                    filename,
+                )
+        except Exception:
+            logger.exception(
+                "Failed to generate native Warp assets for %s; export job will retry",
+                filename,
+            )
 
 
 def csp_merge(parameters):
@@ -6431,6 +6447,30 @@ if __name__ == "__main__":
                     logger.error("nextPYP (relion_initial_refine) failed")
                     raise
 
+            elif "relion_class3d" in os.environ:
+
+                try:
+                    del os.environ["relion_class3d"]
+                    os.environ.pop("relion_refine", None)
+
+                    parameters = parse_arguments("relion_refine")
+
+                    if parameters != 0:
+
+                        if "particle_rad" not in parameters.keys() and not "import_mode" in parameters.keys() or parameters["extract_box"] == 0:
+                            logger.error("You need to pick particles before running 3D classification")
+                            raise
+
+                        from pyp.refine.relion import relion5
+                        os.chdir("relion")
+                        os.makedirs("Class3D/job001", exist_ok=True)
+                        relion5.class3d_relion(parameters)
+
+                    logger.info("nextPYP (relion_class3d) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_class3d) failed")
+                    raise
+
             elif "relion_refine" in os.environ:
                 
                 try:
@@ -6474,6 +6514,7 @@ if __name__ == "__main__":
                         if parameters.get("micromon_block") in (
                             "tomo-initial-refine-relion",
                             "tomo-relion-refinement",
+                            "tomo-relion-class3d",
                         ):
                             from pyp.refine.relion import relion5
 
@@ -6481,6 +6522,8 @@ if __name__ == "__main__":
                         elif parameters.get("micromon_block") in (
                             "sp-relion-refinement",
                             "spr_relion_refine",
+                            "sp-relion-class3d",
+                            "spr_relion_class3d",
                         ):
                             from pyp.refine.relion import relion5
 
@@ -6530,10 +6573,18 @@ if __name__ == "__main__":
                                 parameters["refine_model"] = os.path.join( os.getcwd(), "frealign", "maps", parameters["data_set"] + "_r01" + "_%02d.mrc" % ( parameters.get("refine_iter") - 1 ) )
                             assert os.path.exists(parameters["refine_model"]), f"Could not find reference file {parameters['refine_model']}!"
                             
-                            # resolve parameter file (*.txt from parent block)
-                            parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
-                            assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
-                            parameters["refine_parfile_tomo"] = parfile
+                            from pyp.refine.tomo_avg.class_select import (
+                                parent_is_sva_classify,
+                                run_tomo_class_select,
+                            )
+                            if parent_is_sva_classify(parameters):
+                                dest, _ = run_tomo_class_select(parameters)
+                                parameters["refine_parfile_tomo"] = str(Path(dest).resolve())
+                            else:
+                                # resolve parameter file (*.txt from parent block)
+                                parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
+                                assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
+                                parameters["refine_parfile_tomo"] = parfile
                         
                         # reference-based
                         elif parameters.get("micromon_block") == "tomo-reference-refinement":
@@ -6579,10 +6630,18 @@ if __name__ == "__main__":
                             assert parameters.get("csp_tomo_reference_model") and os.path.exists(project_params.resolve_path(parameters.get("csp_tomo_reference_model"))), f"Reference is missing!"
                             parameters["refine_model"] = parameters.get("csp_tomo_reference_model")
                             
-                            # resolve parameter file (*.txt from parent block)
-                            parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
-                            assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
-                            parameters["refine_parfile_tomo"] = parfile
+                            from pyp.refine.tomo_avg.class_select import (
+                                parent_is_sva_classify,
+                                run_tomo_class_select,
+                            )
+                            if parent_is_sva_classify(parameters):
+                                dest, _ = run_tomo_class_select(parameters)
+                                parameters["refine_parfile_tomo"] = str(Path(dest).resolve())
+                            else:
+                                # resolve parameter file (*.txt from parent block)
+                                parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
+                                assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
+                                parameters["refine_parfile_tomo"] = parfile
 
                         # reference-free
                         elif parameters.get("micromon_block") == "tomo-initial-reconstruct":
@@ -6753,9 +6812,13 @@ if __name__ == "__main__":
                             # also update .films file
                             symlink_force(micrograph_file,films_file)    
                             
-                        if parameters.get("micromon_block") == "tomo-relion-refinement":
+                        if parameters.get("micromon_block") in (
+                            "tomo-relion-refinement",
+                            "tomo-relion-class3d",
+                        ):
                             parameters["refine_model"] = project_params.resolve_path(
-                                parameters.get("relion_refine_init_ref")
+                                parameters.get("relion_gui_io_ref")
+                                or parameters.get("relion_refine_init_ref")
                             )
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
@@ -6857,6 +6920,7 @@ if __name__ == "__main__":
                             # Native CSP reconstruction still runs; skip relion/ stacks.
                             parameters["extract_stacks"] = False
 
+                        csp_job_id = ""
                         if parameters.get("micromon_block") == "tomo-initial-refine-relion":
                             from pyp.refine.relion import relion5
 
@@ -6869,7 +6933,8 @@ if __name__ == "__main__":
 
                             relion5.prepare_tomo_relion_refine_upstream(parameters)
                             parameters["refine_model"] = project_params.resolve_path(
-                                parameters.get("relion_refine_init_ref")
+                                parameters.get("relion_gui_io_ref")
+                                or parameters.get("relion_refine_init_ref")
                             )
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
@@ -6883,6 +6948,27 @@ if __name__ == "__main__":
                                 )
                             project_params.save_parameters(parameters)
                             slurm.launch_relion_refine(parameters)
+                        elif parameters.get("micromon_block") == "tomo-relion-class3d":
+                            from pyp.refine.relion import relion5
+
+                            relion5.prepare_tomo_relion_refine_upstream(parameters)
+                            os.makedirs("relion/Class3D/job001", exist_ok=True)
+                            parameters["refine_model"] = project_params.resolve_path(
+                                parameters.get("relion_gui_io_ref")
+                                or parameters.get("relion_refine_init_ref")
+                            )
+                            parameters["refine_parfile"] = "auto"
+                            parameters["extract_stacks"] = True
+                            parameters["reconstruct_export_enable"] = True
+                            parameters["refine_iter"] = 2
+                            if not relion5.relion_tomo_refinement_inputs_ready("relion"):
+                                raise Exception(
+                                    "Relion tomography classification inputs missing; need "
+                                    "relion/stacks/*.mrcs or relion/matching_optimisation_set.star "
+                                    "from upstream calculate reconstruction / Warp export"
+                                )
+                            project_params.save_parameters(parameters)
+                            slurm.launch_relion_class3d(parameters)
                         elif parameters.get("micromon_block") in (
                             "sp-relion-refinement",
                             "spr_relion_refine",
@@ -6892,13 +6978,30 @@ if __name__ == "__main__":
 
                             # prepare_spa_relion_refine_upstream already ran above
                             parameters["refine_model"] = project_params.resolve_path(
-                                parameters.get("relion_refine_init_ref")
+                                parameters.get("relion_gui_io_ref")
+                                or parameters.get("relion_refine_init_ref")
                                 or parameters.get("refine_model")
                             )
                             parameters["refine_parfile"] = "auto"
                             parameters["refine_iter"] = 2
                             project_params.save_parameters(parameters)
                             slurm.launch_relion_refine(parameters)
+                        elif parameters.get("micromon_block") in (
+                            "sp-relion-class3d",
+                            "spr_relion_class3d",
+                        ):
+                            from pyp.refine.relion import relion5
+
+                            parameters["refine_model"] = project_params.resolve_path(
+                                parameters.get("relion_gui_io_ref")
+                                or parameters.get("relion_refine_init_ref")
+                                or parameters.get("refine_model")
+                            )
+                            parameters["refine_parfile"] = "auto"
+                            parameters["refine_iter"] = 2
+                            os.makedirs("relion/Class3D/job001", exist_ok=True)
+                            project_params.save_parameters(parameters)
+                            slurm.launch_relion_class3d(parameters)
                         elif parameters.get("refine_model") is None:
                             raise Exception(
                                 "No reference provided. Cannot run refinement without an initial reference."
@@ -6939,7 +7042,7 @@ if __name__ == "__main__":
                                 if relion_tomo_inputs_ready and parameters.get("micromon_block") == "tomo-relion-refinement":
                                     slurm.launch_relion_refine(parameters)
                                 else:
-                                    csp_split(parameters, iteration)
+                                    csp_job_id = csp_split(parameters, iteration) or ""
                             else:
                                 logger.warning(
                                     "CSPT files already exist. Please delete if you want to re-create them."
@@ -6949,7 +7052,9 @@ if __name__ == "__main__":
 
                         if launch_warp_export:
                             project_params.save_parameters(parameters)
-                            slurm.launch_warp_export_particles(parameters)
+                            slurm.launch_warp_export_particles(
+                                parameters, dependencies=csp_job_id
+                            )
 
                         logger.info("nextPYP (csp) finished successfully")
                 except:
