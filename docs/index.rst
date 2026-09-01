@@ -11,8 +11,8 @@ End-to-end cryo-EM/ET image analysis
 
       Turn raw cryo-EM/ET data into high-resolution structures in a single application.
       Built by the `Bartesaghi Lab <http://cryoem.cs.duke.edu>`_, ``nextPYP`` combines
-      established tools with `methods developed in-house <https://cryoem.cs.duke.edu/research/methods/>`_
-      behind a block-based web interface that scales from a laptop to a cluster.
+      established tools with `in-house methods <https://cryoem.cs.duke.edu/research/methods/>`_
+      behind a block-based web interface that scales from a single server to a cluster.
 
    .. container:: nextpyp-hero-actions
 
@@ -53,7 +53,7 @@ Main features
 
    .. grid-item-card:: :fa:`cube` High resolution
 
-      Advanced 3D refinement and classification that reach state-of-the-art results.
+      Advanced 3D refinement and classification to get the most out of your data.
 
    .. grid-item-card:: :fa:`server` Scalability
 
@@ -98,7 +98,8 @@ Where to next
       :link: /tutorials/index
       :link-type: doc
 
-      Take a public dataset from raw data to a final structure, one step at a time.
+      Take a public dataset from raw data to a final structure using single-particle
+      cryo-EM or sub-tomogram averaging.
 
    .. grid-item-card:: :fa:`book-open` User guide
       :link: /guide/index
