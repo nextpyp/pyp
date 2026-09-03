@@ -6911,14 +6911,14 @@ if __name__ == "__main__":
                         # ensure backwards compatibility
                         parameters = sync_parameters(parameters=parameters)
 
+                        # Warp export only when the user asked to save particle stacks.
+                        # extract_particle_export can persist as "warp" after stacks is unchecked.
                         launch_warp_export = (
                             parameters.get("micromon_block")
                             in ("tomo-initial-reconstruct", "tomo-new-coarse-refinement")
+                            and parameters.get("extract_stacks")
                             and warptools.extract_particle_export_method(parameters) == "warp"
                         )
-                        if launch_warp_export:
-                            # Native CSP reconstruction still runs; skip relion/ stacks.
-                            parameters["extract_stacks"] = False
 
                         csp_job_id = ""
                         if parameters.get("micromon_block") == "tomo-initial-refine-relion":

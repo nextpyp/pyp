@@ -2385,6 +2385,7 @@ def should_generate_native_warp_assets_in_swarm(parameters):
         "tomo" in str(parameters.get("data_mode", "")).lower()
         and parameters.get("micromon_block")
         in ("tomo-initial-reconstruct", "tomo-new-coarse-refinement")
+        and parameters.get("extract_stacks")
         and extract_particle_export_method(parameters) == "warp"
     )
 
