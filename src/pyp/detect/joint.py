@@ -203,7 +203,7 @@ def get_compilation_flags(mode,args):
                 for the given mode, an empty string is returned.
     """
     compilation = ""
-    if 'detect_' + mode + '_compile' in args:
+    if args.get('detect_' + mode + '_compile'):
         compilation = f"--compile --compile_mode "
         if args['detect_' + mode + '_compile_mode'] == "0":
             compilation += "default "
