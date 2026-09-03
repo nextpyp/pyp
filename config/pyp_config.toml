@@ -2572,8 +2572,8 @@ default = 0.5
 hidden = ["stream_spr", "stream_tomo", "tomo_particles_eval"]
 
 [tabs.detect_nn3d.thresh]
-name = "Threshold for soft/hard positives"
-description = "Higher values give fewer particles, lower values give more particles"
+name = "Output threshold"
+description = "Minimum heatmap confidence required to retain a predicted particle"
 type = "float"
 default = 0.85
 hidden = ["stream_spr", "stream_tomo", "tomo_particles_train"]
