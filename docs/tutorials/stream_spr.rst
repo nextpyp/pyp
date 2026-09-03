@@ -16,7 +16,7 @@ This tutorial shows how to process micrographs on-the-fly during data collection
 
 * **2D Classification** — monitor particle quality while data arrives
 
-**File transfer** is the main track: use :bdg-success:`Start` / :bdg-danger:`Stop` there (and :bdg-danger:`Cancel` to stop all tracks). The other tracks expose :bdg-info:`Restart`, :bdg-warning:`Clear`, and :bdg-danger:`Stop`. Each track also has a **Logs** control.
+Use :fa:`play` **Start** / :fa:`ban` **Cancel** (which becomes **Canceling…**) on the session status bar to start the session or cancel all daemons. **File transfer** exposes :bdg-danger:`Stop` for that track only. The other tracks expose :bdg-info:`Restart`, :bdg-warning:`Clear`, and :bdg-danger:`Stop`. Each track also has a **Logs** control.
 
 A session page has three top-level tabs: **View**, **Parameters**, and **Data I/O**.
 
@@ -81,9 +81,9 @@ Step 2: Launch the session
 .. nextpyp:: Start data transfer and pre-processing
   :collapsible: open
 
-  * In the **Daemons** panel (right side), click :bdg-success:`Start` on the **File transfer** track. This also starts **Data pre-processing** and **2D Classification** unless you enabled ``Skip pre-processing (data transfer only)`` under **Session settings**
+  * On the session status bar, click :fa:`play` **Start**. This starts **File transfer** and also **Data pre-processing** and **2D Classification** unless you enabled ``Skip pre-processing (data transfer only)`` under **Session settings**
 
-  * Use :bdg-danger:`Stop` on an individual track, or :bdg-danger:`Cancel` on **File transfer** to stop all daemons
+  * Use :fa:`ban` **Cancel** on the status bar to cancel all daemons (the chip shows **Canceling…** until they finish). Use :bdg-danger:`Stop` on a **Daemons** track to stop that track only
 
   * Open the **Data I/O** tab to monitor **Storage**, **File Transfers**, **Transfer Speeds**, and **Exports**
 
