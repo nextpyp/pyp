@@ -2606,6 +2606,20 @@ type = "bool"
 default = false
 hidden = ["stream_spr", "stream_tomo"]
 
+[tabs.detect_nn3d.equal_tomogram_sampling]
+name = "Equal tomogram sampling"
+description = "Choose the second training patch from a uniformly sampled tomogram"
+type = "bool"
+default = false
+hidden = ["stream_spr", "stream_tomo", "tomo_particles_eval"]
+
+[tabs.detect_nn3d.random_secondary_prob]
+name = "Random second patch probability"
+description = "Probability of centering the second training patch at a random valid location"
+type = "float"
+default = 0.0
+hidden = ["stream_spr", "stream_tomo", "tomo_particles_eval"]
+
 [tabs.detect_nn3d.max_objects]
 name = "Max number of particles"
 description = "Expected number of particles per tomogram"

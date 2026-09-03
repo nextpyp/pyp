@@ -232,6 +232,9 @@ def tomotrain(args):
     project_folder = os.getcwd()
     train_folder = os.path.join( os.getcwd(), "train" )
     feature_flags = get_nn3d_feature_flags(args)
+    sampling_flags = "--equal_tomogram_sampling " if args.get("detect_nn3d_equal_tomogram_sampling") else ""
+    if args.get("detect_nn3d_random_secondary_prob"):
+        sampling_flags += f"--random_secondary_prob {args['detect_nn3d_random_secondary_prob']} "
 
     train_coords = os.path.join(train_folder, 'training_coordinates.txt')
     train_images = os.path.join(train_folder, 'training_images.txt')
@@ -489,7 +492,7 @@ def tomotrain(args):
                 except Exception as error:
                     logger.warning(f"Debug montage generation failed at epoch {epoch_number}: {error}")
 
-    command = f"{NN_INIT_COMMANDS_3D} python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/main.py semi --down_ratio {args['detect_nn3d_down_ratio']} {compress} {gpu} --num_epochs {args['detect_nn3d_num_epochs']} --bbox {args['detect_nn3d_bbox']} --translation_ratio {args['detect_nn3d_translation_ratio']} --contrastive --exp_id test_reprod --dataset semi --arch unet_4 {debug} --val_intervals {args['detect_nn3d_val_interval']} --val_debug_intervals {args['detect_nn3d_val_debug_interval']} --save_all --cr_weight {args['detect_nn3d_cr_weight']} --temp {args['detect_nn3d_temp']} --tau {args['detect_nn3d_tau']} --K {args['detect_nn3d_max_objects']} --lr {args['detect_nn3d_lr']} --patch_size {args['detect_nn3d_patch_size']} --patch_height {args['detect_nn3d_patch_height']} --loss_size_downscale {args['detect_nn3d_loss_size_downscale']} --loss_height_downscale {args['detect_nn3d_loss_height_downscale']} {feature_flags}{masking}{compilation}--train_img_txt '{train_images}' --train_coord_txt '{train_coords}' --val_img_txt '{validation_images}' --val_coord_txt '{validation_coords}' --test_img_txt '{validation_images}' --test_coord_txt '{validation_coords}' 2>&1 | tee {os.path.join(os.getcwd(), 'log', time_stamp + '_cet_pick_train.log')}"
+    command = f"{NN_INIT_COMMANDS_3D} python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/main.py semi --down_ratio {args['detect_nn3d_down_ratio']} {compress} {gpu} --num_epochs {args['detect_nn3d_num_epochs']} --bbox {args['detect_nn3d_bbox']} --translation_ratio {args['detect_nn3d_translation_ratio']} --contrastive --exp_id test_reprod --dataset semi --arch unet_4 {debug} --val_intervals {args['detect_nn3d_val_interval']} --val_debug_intervals {args['detect_nn3d_val_debug_interval']} --save_all --cr_weight {args['detect_nn3d_cr_weight']} --temp {args['detect_nn3d_temp']} --tau {args['detect_nn3d_tau']} --K {args['detect_nn3d_max_objects']} --lr {args['detect_nn3d_lr']} --patch_size {args['detect_nn3d_patch_size']} --patch_height {args['detect_nn3d_patch_height']} --loss_size_downscale {args['detect_nn3d_loss_size_downscale']} --loss_height_downscale {args['detect_nn3d_loss_height_downscale']} {sampling_flags}{feature_flags}{masking}{compilation}--train_img_txt '{train_images}' --train_coord_txt '{train_coords}' --val_img_txt '{validation_images}' --val_coord_txt '{validation_coords}' --test_img_txt '{validation_images}' --test_coord_txt '{validation_coords}' 2>&1 | tee {os.path.join(os.getcwd(), 'log', time_stamp + '_cet_pick_train.log')}"
     local_run.stream_shell_command(command, observer=obs)
 
     # display log if available
