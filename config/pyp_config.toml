@@ -158,7 +158,7 @@ forwarded_tabs = [ "particle", "extract", "csp", "reconstruct" ]
 [blocks.tomo_import_raw]
 name = "TOMO import"
 description = "Data Import for TOMO"
-tabs = [ "data", "gain", "scope", "slurm", "micromon" ]
+tabs = [ "data", "gain", "scope", "movie", "slurm", "micromon" ]
 
 [blocks.tomo_import]
 name = "TOMO import"
@@ -699,6 +699,7 @@ name = "No movie frames"
 description = "Select if your data does not have frames"
 type = "bool"
 default = false
+hidden = ["tomo_pure_preprocess", "tomo_pre_process", "tomo_warp_preprocess"]
 
 [tabs.movie.source]
 name = "Movie metadata"
@@ -706,7 +707,7 @@ description = "Method for extracting tilt angles, tilt axis and scan order infor
 type = "enum"
 enum = { mdoc="read from *.mdoc files", pattern="infer based on filenames" }
 default = "pattern"
-hidden = ["spr_pre_process", "spr_pure_preprocess", "spr_import_star", "spr_import", "stream_spr" ]
+hidden = ["spr_pre_process", "spr_pure_preprocess", "spr_import_star", "spr_import", "stream_spr", "tomo_pure_preprocess", "tomo_pre_process", "tomo_warp_preprocess" ]
 condition = { arg="no_frames", value="false" }
 
 [tabs.movie.pattern]
@@ -714,7 +715,7 @@ name = "Frame pattern"
 description = "Pattern to describe frame data (tilt-series name, acquisition order, and tilt-angle)"
 type = "str"
 default = "TILTSERIES_SCANORD_ANGLE.tif"
-hidden = ["spr_pre_process", "spr_pure_preprocess", "spr_import_star", "spr_import", "stream_spr" ]
+hidden = ["spr_pre_process", "spr_pure_preprocess", "spr_import_star", "spr_import", "stream_spr", "tomo_pure_preprocess", "tomo_pre_process", "tomo_warp_preprocess" ]
 condition = { arg="source", value="pattern" }
 
 [tabs.movie.force]
@@ -731,7 +732,7 @@ type = "enum"
 enum = { unblur="unblur", motioncor="motioncor3 (GPU required)", skip="no alignment" }
 default = "unblur"
 condition = { arg="no_frames", value="false" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.eer_reduce]
 name = "EER SR reduction factor"
@@ -739,7 +740,7 @@ description = "Amount of super-resolution information to retain (1=none, 2=2x, 4
 type = "int"
 default = 1
 condition = { arg="ali", value=[ "unblur", "motioncor", "skip" ] }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.eer_frames]
 name = "EER frames to average"
@@ -747,7 +748,7 @@ description = "Successive frames to average when reading EER files"
 type = "int"
 default = 1
 condition = { arg="ali", value=[ "unblur", "motioncor" ] }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.first]
 name = "First frame"
@@ -755,7 +756,7 @@ description = "Discard frames lower than this value (0=do not discard early fram
 type = "int"
 default = 0
 condition = { arg="ali", value=[ "unblur", "motioncor", "skip" ] }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.last]
 name = "Last frame"
@@ -763,7 +764,7 @@ description = "Discard frames higher than this value (-1=do not discard late fra
 type = "int"
 default = -1
 condition = { arg="ali", value=[ "unblur", "motioncor", "skip" ] }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.group]
 name = "Frame grouping"
@@ -771,7 +772,7 @@ description = "Number of frames to average together (1=no averaging). Use odd va
 type = "int"
 default = 1
 condition = { arg="ali", value=[ "unblur", "motioncor" ] }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.iters]
 name = "Iterations"
@@ -802,7 +803,7 @@ description = "Produce exposure-weighted frame averages"
 type = "bool"
 default = false
 condition = { arg="ali", value=[ "unblur", "motioncor" ] }
-hidden = ["spr_import_star","spr_import","tomo_import_star","tomo_import", "tomo_import_pure","stream_tomo"]
+hidden = ["spr_import_star","spr_import","tomo_import_star","tomo_import","tomo_import_raw","tomo_import_pure","stream_tomo"]
 
 [tabs.movie.magcorr]
 name = "Correct anisotropic magnification"
@@ -810,7 +811,7 @@ description = "Correct anisotropic magnification by stretching image along the m
 type = "bool"
 default = false
 condition = { arg="ali", value=[ "unblur", "motioncor" ] }
-hidden = ["spr_import_star","spr_import","tomo_import_star","tomo_import", "tomo_import_pure","stream_tomo"]
+hidden = ["spr_import_star","spr_import","tomo_import_star","tomo_import","tomo_import_raw","tomo_import_pure","stream_tomo"]
 
 [tabs.movie.force_integer]
 name = "Force integer shifts"
@@ -818,7 +819,7 @@ description = "Force integer shifts to preserve high-resolution information"
 type = "bool"
 default = false
 condition = { arg="ali", value=[ "unblur", "motioncor" ] }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.bin]
 name = "Binning"
@@ -834,7 +835,7 @@ description = "B-factor to use during frame alignment (use larger values for noi
 type = "float"
 condition = { arg="ali", value="unblur" }
 default = 1500
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_bin]
 name = "Image binning"
@@ -850,7 +851,7 @@ description = "Global B-factor to use during frame alignment (use larger values 
 type = "float"
 condition = { arg="ali", value="motioncor" }
 default = 500.0
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_bfactor_local]
 name = "Local B-factor"
@@ -858,7 +859,7 @@ description = "Local B-factor to use during frame alignment (use larger values f
 type = "float"
 condition = { arg="ali", value="motioncor" }
 default = 150.0
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_tol]
 name = "Shifts tolerance"
@@ -866,7 +867,7 @@ description = "Tolerance for shifts during iterative alignment"
 type = "float"
 default = 0.1
 condition = { arg="ali", value="motioncor" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_iter]
 name = "Maximum iterations"
@@ -874,7 +875,7 @@ description = "Maximum number of iterations during iterative alignment"
 type = "int"
 default = 7
 condition = { arg="ali", value="motioncor" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_phase_only]
 name = "Use phase only"
@@ -882,7 +883,7 @@ description = "Use phase only during cross-correlation"
 type = "bool"
 default = true
 condition = { arg="ali", value="motioncor" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_corr_interp]
 name = "Interpolation compensation"
@@ -890,7 +891,7 @@ description = "Use interpolation compensation during alignment"
 type = "bool"
 default = false
 condition = { arg="ali", value="motioncor" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_in_frame_motion]
 name = "In frame motion"
@@ -898,7 +899,7 @@ description = "Take into account motion-induced blurring of each frame"
 type = "bool"
 default = false
 condition = { arg="ali", value="motioncor" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_patch_x]
 name = "Number of patches in X axis"
@@ -906,7 +907,7 @@ description = "Number of patches in X axis used for frame alignment"
 type = "int"
 default = 1
 condition = { arg="ali", value="motioncor" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_patch_y]
 name = "Number of patches in Y axis"
@@ -914,7 +915,7 @@ description = "Number of patches in Y axis used for frame alignment"
 type = "int"
 default = 1
 condition = { arg="ali", value="motioncor" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_patch_overlap]
 name = "Overlap between patches"
@@ -922,7 +923,7 @@ description = "Percent overlap between adjacent patches"
 type = "int"
 default = 50
 condition = { arg="ali", value="motioncor" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_frameref]
 name = "Frame used for reference"
@@ -930,7 +931,7 @@ description = "The frame used for reference during alignment (1 means the first 
 type = "int"
 default = 0
 condition = { arg="ali", value="motioncor" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_sumrange_min]
 name = "Minimum dose"
@@ -938,7 +939,7 @@ description = "Frames between minimum and maximum dose in e-/A^2 are used for av
 type = "float"
 default = 3.0
 condition = { arg="ali", value="motioncor" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.motioncor_sumrange_max]
 name = "Maximum dose"
@@ -946,7 +947,7 @@ description = "Frames between minimum and maximum dose in e-/A^2 are used for av
 type = "float"
 default = 25.0
 condition = { arg="ali", value="motioncor" }
-hidden = ["spr_import_star","tomo_import_star"]
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
 [tabs.movie.save_averages]
 name = "Save frame averages"
@@ -954,6 +955,7 @@ description = "Save frame averages to project directory"
 type = "bool"
 default = false
 condition = { arg="no_frames", value="false" }
+hidden = ["tomo_import_raw"]
 
 [tabs.movie.depth]
 name = "Save frame averages in 16-bits"
@@ -961,6 +963,7 @@ description = "Files saved in this format will require 50 percent less storage"
 type = "bool"
 default = true
 condition = { arg="save_averages", value="true" }
+hidden = ["tomo_import_raw"]
 
 [tabs.movie.generate_halves]
 name = "Generate half-micrographs"
@@ -968,7 +971,7 @@ description = "Split even and odd frames and generate half-micrographs"
 type = "bool"
 default = false
 condition = { arg="save_averages", value="true" }
-hidden = ["tomo_import_star","tomo_import_pure","tomo_import","tomo_pre_process","tomo_pure_preprocess","tomo_session"]
+hidden = ["tomo_import_star","tomo_import_pure","tomo_import","tomo_import_raw","tomo_pre_process","tomo_pure_preprocess","tomo_session"]
 
 # Contrast transfer function parameters
 

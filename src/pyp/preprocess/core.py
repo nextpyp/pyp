@@ -25,6 +25,12 @@ from pyp.utils import glob_name, movie2regex, timer, cuda_info
 from pyp.streampyp.logging import TQDMLogger
 
 from pyp.system.logging import logger
+from pyp.utils.mdoc_frames import (
+    as_bool,
+    mdoc_prefixed_basename,
+    mdoc_series_name_from_path,
+    resolve_mdoc_frame_path,
+)
 
 def invert_contrast(name):
     command = "{0}/bin/newstack -quiet {1}.mrc {1}.mrc~ -multadd -1,0 && mv {1}.mrc~ {1}.mrc".format(
@@ -228,19 +234,39 @@ def read_tilt_series(
         if parameters["movie_source"] == "mdoc":
             tilts = frames_from_mdoc(mdocs, parameters)
             project_dir = Path(project_path) if project_path else Path(current_path)
+            # Prefer mdoc double-stem for one-per-series; fall back to tilt-series name
+            if len(mdocs) == 1:
+                series_name = mdoc_series_name_from_path(mdocs[0])
+            else:
+                series_name = name
+            search_dirs = [
+                project_raw_path,
+                project_dir / "raw",
+                data_path,
+            ]
             for tilt_image in tilts:
                 tilt_image_filename = tilt_image[0]
                 source = resolve_mdoc_frame_path(
                     tilt_image_filename,
-                    project_raw_path,
-                    project_dir / "raw",
+                    *search_dirs,
+                    series_name=series_name,
+                    parameters=parameters,
                 )
                 if source is not None:
-                    arguments.append((str(source), "."))
-                    tilt_image[0] = source.name
+                    # Copy as the mdoc SubFramePath basename. Later need_mrc_retrieval
+                    # re-parses the mdoc and opens those names (get_image_dimensions /
+                    # frame_list.txt); keeping the on-disk name as source.name left
+                    # only 1_ts11_000.tif while IMOD looked for ts11_000.tif.
+                    arguments.append((str(source), tilt_image_filename))
                 else:
                     raise Exception(
-                        f"{tilt_image_filename} indicated inside {name}.mdoc is not found in {project_raw_path} or {project_dir / 'raw'}"
+                        f"{tilt_image_filename} indicated inside {name}.mdoc is not found in "
+                        f"{project_raw_path} or {project_dir / 'raw'} or {data_path}"
+                        + (
+                            f" (also tried mdoc-prefixed names for series {series_name})"
+                            if as_bool(parameters.get("movie_mdoc_prefix"))
+                            else ""
+                        )
                     )
         else:
             options = [parameters["movie_pattern"]]
@@ -626,6 +652,19 @@ def read_tilt_series(
             assert len(mdocs) > 0, f"Do not detect any mdoc files, please put mdoc files with movie frames"
             # use mdoc file to get corresponding tilted images
             tilts = frames_from_mdoc(mdocs, parameters,first=False)
+            if len(mdocs) == 1:
+                series_name = mdoc_series_name_from_path(mdocs[0])
+            else:
+                series_name = name
+            for tilt_image in tilts:
+                resolved = resolve_mdoc_frame_path(
+                    tilt_image[0],
+                    Path("."),
+                    series_name=series_name,
+                    parameters=parameters,
+                )
+                if resolved is not None:
+                    tilt_image[0] = resolved.name
             file_format = Path(tilts[0][0]).suffix
 
             dims = get_image_dimensions(tilts[0][0])
@@ -891,26 +930,6 @@ def resize_initial_model(mparameters, initial_model, frealign_initial_model):
     elif not initial_model == frealign_initial_model:
         shutil.copy2(initial_model, frealign_initial_model)
 
-
-
-def resolve_mdoc_frame_path(frame_name, *directories):
-    """Locate a movie referenced by an mdoc SubFramePath.
-
-    Search each directory for the basename from the mdoc before giving up.
-    """
-    frame_name = Path(frame_name).name
-    seen = set()
-    for directory in directories:
-        if not directory:
-            continue
-        directory = Path(directory)
-        if directory in seen:
-            continue
-        seen.add(directory)
-        candidate = directory / frame_name
-        if candidate.is_file():
-            return candidate
-    return None
 
 
 def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
