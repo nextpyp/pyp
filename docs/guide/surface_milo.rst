@@ -38,6 +38,10 @@ Preparation
 
     - Click :bdg-primary:`Choose File Pattern` to add the path
 
+  * On the **Grouping** tab:
+
+    - Enable ``No movie frames`` (these are single-image tilts)
+
   * On the **Microscope parameters** tab:
 
     - Set ``Pixel size (A)`` to 1.329
@@ -59,9 +63,7 @@ Preparation
 
   * **First block (for segmentation):**
 
-    * Open the **Parameters** tab. On the **Frame alignment** tab:
-
-      - Enable ``No movie frames``
+    * Open the **Parameters** tab. (There is no **Frame alignment** tab because import enabled ``No movie frames``.)
 
     * On the  **CTF determination** tab:
 

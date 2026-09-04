@@ -81,7 +81,19 @@ Use this when movies or tilt-series live on a shared filesystem.
 
     - Add more paths if the dataset is split across directories (each path can have its own gain / mdoc)
 
-  * Fill **Microscope parameters** (and other tabs as needed). Import blocks also have a :fa:`cogs` **Resources** tab for SLURM settings on the import job itself
+  * For **Tomography** imports, open the **Grouping** tab (this is where movie-frame and tilt-series naming are configured; they are no longer set on pre-processing):
+
+    - If each tilt is already a single image (no movie frames), enable ``No movie frames``
+
+    - Otherwise leave ``No movie frames`` off and describe how files group into tilt-series:
+
+      - When Sources include mdoc paths, ``Movie metadata`` appears: choose ``infer based on filenames`` or ``read from *.mdoc files``
+
+      - With filename mode (default when there are no mdocs, or when you choose filenames), use **Annotate a filename** to mark tilt-series / order / angle segments, optionally set **Order and angles** when the pattern omits ``SCANORD`` or ``ANGLE``, then check **Totals** and **Preview**
+
+      - With mdoc mode, use **Combine with mdoc name** if movie filenames need the mdoc basename as a prefix, then check **Totals** and **Preview**
+
+  * Fill **Microscope parameters** (and other tabs as needed). When Sources list mdoc paths, a **From mdoc files** banner appears above the microscope fields with parsed values (or ``missing`` / ``conflict``); use per-field :bdg-primary:`Apply` to copy them into the form. Import blocks also have a :fa:`cogs` **Resources** tab for SLURM settings on the import job itself
 
   * Click :fa:`play` **Run**
 
@@ -90,6 +102,15 @@ Use this when movies or tilt-series live on a shared filesystem.
   * Duplicate file names across multi-source or recursive imports get unique suffixes automatically
   * Symlinks are treated as regular files during recursive search
   * The form requires at least one data path before :fa:`play` **Run** will succeed
+
+.. note::
+
+  **Pre-processing and Grouping.** Tomography :bdg-secondary:`Pre-processing`, :bdg-secondary:`Pre-processing (legacy)`, and :bdg-secondary:`Pre-processing (warp)` inherit movie-frame / grouping settings from the connected import block.
+
+  * If import has ``No movie frames`` enabled, the **Frame alignment** tab is omitted on pre-processing
+  * If the dataset has frames, **Frame alignment** shows alignment options only (for example ``Alignment method``); it no longer asks for ``No movie frames``, ``Movie metadata``, or ``Frame pattern``
+
+  Opening an older import that never stored grouping may offer to load ``No movie frames`` from a connected pre-processing block—save the import once to keep import as the source of truth.
 
 
 From nextPYP

@@ -81,6 +81,16 @@ Step 2: Import raw tilt-series
 
         - Click :bdg-primary:`Choose File Pattern` to add the path
 
+        - Click on the **Grouping** tab
+
+      .. md-tab-item:: Grouping
+
+        - Leave ``No movie frames`` unchecked (this dataset has movie frames)
+
+        - Under **Annotate a filename**, pick a sample file if needed. The default pattern ``TILTSERIES_SCANORD_ANGLE.tif`` matches names like ``TS_54_037_57.0.tif`` (tilt-series ``TS_54``, acquisition order ``37``, tilt angle ``57.0``)
+
+        - Check **Totals** / **Preview** if you want to confirm how files group into tilt-series
+
         - Click on the **Microscope parameters** tab
 
         .. figure:: ../images/tutorial_tomo_import_browser.webp
@@ -127,7 +137,7 @@ Step 3: Pre-processing
 
       .. md-tab-item:: Frame alignment
 
-        - Leave ``Frame pattern`` as the default value *TILTSERIES_SCANORD_ANGLE.tif*. ``nextPYP`` uses this to extract the metadata from the file names, for example, ``TS_54_037_57.0.tif`` would indicate that the tilt-series name is ``TS_54``, the exposure acquistion order is ``37``, and the corresponding tilt-angle is ``57.0`` degrees
+        - Grouping (whether there are movie frames, and how filenames map to tilt-series) was set on the import **Grouping** tab. Here choose an ``Alignment method`` if needed (defaults are fine for this tutorial)
 
         - Click on the **CTF determination** tab
 

@@ -64,9 +64,21 @@ Step 2: Import raw tilt-series
 
         - Set ``Gain reference`` on the path to ``gain_ref/20220406_175020_EER_GainReference.gain``
 
+        - Click on the **Grouping** tab
+
+      .. md-tab-item:: Grouping
+
+        - Leave ``No movie frames`` unchecked
+
+        - Set ``Movie metadata`` to ``infer based on filenames`` (or ``read from *.mdoc files`` if you prefer mdoc-driven grouping)
+
+        - In filename mode, set the pattern to *TILTSERIES_SCANORD_ANGLE_EER.eer* (Annotate / Pattern field), then check **Totals** / **Preview**
+
         - Click on the **Microscope parameters** tab
 
       .. md-tab-item:: Microscope parameters
+
+        - When mdoc paths are set, review the **From mdoc files** banner and :bdg-primary:`Apply` values as needed
 
         - Set ``Pixel size (A)`` to 1.9
 
@@ -94,9 +106,7 @@ Step 3: Pre-processing
 
       .. md-tab-item:: Frame alignment
 
-        - Set ``Frame pattern`` to *TILTSERIES_SCANORD_ANGLE_EER.eer*
-
-        - Set ``Alignment method`` to *motioncor3 (GPU needed)*
+        - Grouping was set on the import **Grouping** tab. Set ``Alignment method`` to *motioncor3 (GPU needed)*
 
         - Set ``EER frames to average`` to 10
 

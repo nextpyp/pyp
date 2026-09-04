@@ -20,6 +20,8 @@ v0.7.4
 
    - Support multiple source data paths (and corresponding gain references) when importing raw data.
 
+   - Tomography :bdg-primary:`Raw Data` import: **Grouping** tab for ``No movie frames``, filename annotation / tilt scheme, and optional mdoc-based movie metadata; **Microscope parameters** can apply values parsed from mdoc headers.
+
    - New Relion-based blocks for ab-initio reconstruction, 3D refinement, and 3D classification (SPA and STA), including multi-class (K>1) refinement and helical processing. Exposed parameters now match Relion's GUI, and GPU resources are used when appropriate.
 
    - New Warp/M refinement pipeline and MCore blocks for Relion/Warp/M workflows.

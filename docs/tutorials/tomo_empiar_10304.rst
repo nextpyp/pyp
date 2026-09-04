@@ -77,6 +77,12 @@ Step 2: Import raw tilt-series
 
         - If your download includes ``*.mdoc`` (or similar) metadata, set ``Location of mdoc files`` on the path as needed
 
+        - Click on the **Grouping** tab
+
+      .. md-tab-item:: Grouping
+
+        - Enable ``No movie frames`` (these are already single-image tilts)
+
         - Click on the **Microscope parameters** tab
 
       .. md-tab-item:: Microscope parameters
@@ -97,19 +103,13 @@ Step 3: Pre-processing
 
   * Click on ``Tilt-series`` (output of the :bdg-secondary:`Tomography (from Raw Data)` block) and select :bdg-primary:`Pre-processing`. The new block appears on the project page
 
-  * Open the **Parameters** tab. Go to the **Frame alignment** tab:
+  * Open the **Parameters** tab:
 
     .. md-tab-set::
 
-      .. md-tab-item:: Frame alignment
-
-        - Check ``No movie frames``
-
-        - Click on the **CTF determination** tab
-
       .. md-tab-item:: CTF determination
 
-        - Set ``Max resolution (A)`` to 5.0
+        - (There is no **Frame alignment** tab here because import enabled ``No movie frames``.) Set ``Max resolution (A)`` to 5.0
 
         - Click on the **Tilt-series alignment** tab
 
