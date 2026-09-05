@@ -888,6 +888,7 @@ def classify(parameters):
 
 def _class2d_classify_options(parameters):
     """Relion Class2D CLI flags (no executable, input, or output paths)."""
+    inherit_upstream_relion_gui_params(parameters)
     apply_relion_gui_aliases(parameters)
     opts = ""
     if parameters.get("relion_classify_ctf_ctf"):
@@ -928,7 +929,12 @@ def _class2d_classify_options(parameters):
             f" --iter {parameters.get('relion_classify_optimize_vdam_iterations')}"
         )
 
-    opts += f" --particle_diameter {parameters['relion_classify_optimize_particle_diameter']}"
+    diameter = parameters.get("relion_classify_optimize_particle_diameter")
+    if parameters.get("micromon_block"):
+        schema_diameter = relion_schema_value(parameters, "--particle_diameter")
+        if schema_diameter is not None:
+            diameter = schema_diameter
+    opts += f" --particle_diameter {diameter}"
     if parameters.get("relion_classify_optimize_zero_mask"):
         opts += " --zero_mask"
     if parameters.get("relion_classify_optimize_center_classes"):
@@ -1017,6 +1023,7 @@ def inherit_upstream_tomo_relion_params(parameters):
                     )
                 )
 
+    inherit_upstream_relion_gui_params(parameters)
     return parameters
 
 
@@ -1207,14 +1214,81 @@ def _param_has_value(value):
     return value not in (None, "")
 
 
+_PYP_CONFIG_CACHE = None
+
+
+def _relion_pyp_config():
+    import toml
+
+    global _PYP_CONFIG_CACHE
+    if _PYP_CONFIG_CACHE is not None:
+        return _PYP_CONFIG_CACHE
+    candidates = (
+        "/opt/pyp/config/pyp_config.toml",
+        str(Path(__file__).resolve().parents[4] / "config" / "pyp_config.toml"),
+    )
+    for path in candidates:
+        if os.path.exists(path):
+            _PYP_CONFIG_CACHE = toml.load(path)
+            return _PYP_CONFIG_CACHE
+    raise FileNotFoundError("pyp_config.toml not found in " + ", ".join(candidates))
+
+
+def _relion_alias_family(parameters):
+    block = parameters.get("micromon_block") or ""
+    if block in SPA_INITIAL_REFINE_BLOCKS + TOMO_INITIAL_REFINE_BLOCKS:
+        return "initial"
+    if block in (
+        "sp-class2d-refinement",
+        "spr_class_refine",
+        "sp-helix-inimodel2d",
+        "spr_helix_inimodel2d",
+    ):
+        return "class2d"
+    if block in (
+        SPA_REFINE_BLOCKS
+        + TOMO_REFINE_BLOCKS
+        + SPA_CLASS3D_BLOCKS
+        + TOMO_CLASS3D_BLOCKS
+    ):
+        return "refine"
+    if block in SPA_CTFREFINE_BLOCKS:
+        return "ctfrefine"
+    if block in SPA_POLISH_BLOCKS:
+        return "polish"
+    return None
+
+
+def _relion_aliases_for_family(family):
+    if family == "initial":
+        return {}
+    if family == "class2d":
+        return {
+            new: old
+            for new, old in RELION_GUI_KEY_ALIASES.items()
+            if "classify" in new or "classify" in old
+        }
+    if family == "refine":
+        return {
+            new: old
+            for new, old in RELION_GUI_KEY_ALIASES.items()
+            if "classify" not in new and "classify" not in old
+        }
+    if family in ("ctfrefine", "polish"):
+        return {}
+    return RELION_GUI_KEY_ALIASES
+
+
 def apply_relion_gui_aliases(parameters):
     """Copy Relion GUI keys onto the legacy relion_refine_* keys and back.
 
     Run the map twice so hops such as relion_gui_ref_* → relion_gui_io_* →
     relion_refine_* (and Class2D general → ctf/sampling/helix) propagate.
+    Same-job aliases only when micromon_block is known.
     """
+    aliases = _relion_aliases_for_family(_relion_alias_family(parameters))
     for _ in range(2):
-        for new_key, old_key in RELION_GUI_KEY_ALIASES.items():
+        for new_key, old_key in aliases.items():
             new_val = parameters.get(new_key)
             old_val = parameters.get(old_key)
             if _param_has_value(new_val) and not _param_has_value(old_val):
@@ -1235,6 +1309,198 @@ def apply_relion_gui_aliases(parameters):
                     parameters["particle_rad"] = parsed / 2.0
             except (TypeError, ValueError):
                 pass
+    return parameters
+
+
+def _relion_block_id(parameters):
+    from pyp.streampyp.params import resolve_pyp_block_id
+
+    block = parameters.get("micromon_block")
+    if not block:
+        return None
+    return resolve_pyp_block_id(block, _relion_pyp_config().get("blocks"))
+
+
+def _relion_owned_tabs(block_id):
+    from pyp.streampyp.params import ParamsConfig
+
+    return ParamsConfig(_relion_pyp_config()).block_owned_tabs(block_id)
+
+
+def _relion_schema_fields(block_id=None):
+    """Relion GUI fields on this block (or all Relion tabs if block_id is None)."""
+    specs = _relion_pyp_config()
+    if block_id:
+        owned = _relion_owned_tabs(block_id)
+        tabs = [tab for tab in (owned or []) if tab in (specs.get("tabs") or {})]
+    else:
+        tabs = [
+            tab
+            for tab in (specs.get("tabs") or {})
+            if not tab.startswith("_")
+        ]
+    fields = []
+    for tab in tabs:
+        tab_cfg = specs["tabs"].get(tab) or {}
+        for arg_id, arg in tab_cfg.items():
+            if arg_id.startswith("_") or not isinstance(arg, dict):
+                continue
+            flag = arg.get("relion_flag")
+            if not flag:
+                continue
+            fields.append(
+                {
+                    "tab": tab,
+                    "full_id": f"{tab}_{arg_id}",
+                    "flag": flag,
+                    "omit_if": arg.get("relion_omit_if"),
+                    "type": arg.get("type"),
+                    "default": arg.get("default"),
+                }
+            )
+    return fields
+
+
+def _relion_omit_value(field, value):
+    omit = field.get("omit_if")
+    if omit is None or value in (None, ""):
+        return False
+    try:
+        return float(value) == float(omit)
+    except (TypeError, ValueError):
+        return False
+
+
+def relion_schema_value(parameters, flag, block_id=None):
+    """Value for a Relion CLI flag from this block's tagged fields only."""
+    block_id = block_id or _relion_block_id(parameters)
+    for field in _relion_schema_fields(block_id):
+        if field["flag"] != flag:
+            continue
+        value = parameters.get(field["full_id"])
+        if not _param_has_value(value):
+            continue
+        if _relion_omit_value(field, value):
+            continue
+        return value
+    return None
+
+
+def relion_schema_default(parameters, flag, block_id=None):
+    block_id = block_id or _relion_block_id(parameters)
+    for field in _relion_schema_fields(block_id):
+        if field["flag"] == flag and field.get("default") is not None:
+            if _relion_omit_value(field, field["default"]):
+                continue
+            return field["default"]
+    return None
+
+
+def _relion_values_equal(left, right):
+    if left is right:
+        return True
+    try:
+        return float(left) == float(right)
+    except (TypeError, ValueError):
+        return left == right
+
+
+# Schema flags that extras resolve (GPU ids, blush model, paths, inverted compute).
+_SCHEMA_EXTRAS_SKIP = frozenset(
+    {
+        "--gpu",
+        "--blush",
+        "--ref",
+        "--solvent_mask",
+    }
+)
+
+
+def relion_flags_from_schema(parameters, block_id=None, skip_flags=None):
+    """Emit `--flag value` (or `--flag` for true bools) from this block's schema."""
+    block_id = block_id or _relion_block_id(parameters)
+    skip = set(skip_flags or ())
+    parts = []
+    seen = set()
+    for field in _relion_schema_fields(block_id):
+        flag = field["flag"]
+        if flag in seen or flag in skip:
+            continue
+        value = relion_schema_value(parameters, flag, block_id)
+        if value is None:
+            continue
+        seen.add(flag)
+        if field["type"] == "bool":
+            if value is True or str(value).lower() == "true":
+                parts.append(flag)
+            continue
+        if value == "" or value is False:
+            continue
+        parts.append(f"{flag} {value}")
+    return " ".join(parts)
+
+
+def _merge_relion_schema_flags(command, parameters, skip_flags=None):
+    """Append schema flags that are not already in the command string."""
+    existing = set(re.findall(r"(--[A-Za-z0-9_]+)", command or ""))
+    skip = set(skip_flags or ()) | existing | _SCHEMA_EXTRAS_SKIP
+    extra = relion_flags_from_schema(parameters, skip_flags=skip)
+    if extra:
+        return f"{command} {extra}" if command else extra
+    return command
+
+
+def inherit_upstream_relion_gui_params(parameters):
+    """Copy shared Relion flags from ancestor job files onto this block's keys."""
+    from pyp.streampyp.params import resolve_pyp_block_id
+
+    dest_id = _relion_block_id(parameters)
+    if not dest_id:
+        return parameters
+    dest_fields = _relion_schema_fields(dest_id)
+    if not dest_fields:
+        return parameters
+    specs = _relion_pyp_config()
+    for dest in dest_fields:
+        dest_key = dest["full_id"]
+        if _param_has_value(parameters.get(dest_key)):
+            continue
+        for root in project_params.iter_data_ancestor_roots(
+            parameters.get("data_parent") or ""
+        ):
+            if not root or not os.path.exists(root):
+                continue
+            parent_params = project_params.load_parameters(root)
+            if not parent_params or parent_params == 0:
+                parent_params = project_params.load_parameters(root, "pyp_params.toml")
+            if not parent_params or parent_params == 0:
+                continue
+            parent_id = resolve_pyp_block_id(
+                parent_params.get("micromon_block"), specs.get("blocks")
+            )
+            parent_tabs = _relion_owned_tabs(parent_id) if parent_id else None
+            inherited = None
+            for src in _relion_schema_fields(parent_id):
+                if src["flag"] != dest["flag"]:
+                    continue
+                if parent_tabs is not None and src["tab"] not in parent_tabs:
+                    continue
+                src_val = parent_params.get(src["full_id"])
+                if not _param_has_value(src_val):
+                    continue
+                if src.get("default") is not None and _relion_values_equal(
+                    src_val, src["default"]
+                ):
+                    continue
+                if dest.get("default") is not None and _relion_values_equal(
+                    src_val, dest["default"]
+                ):
+                    continue
+                inherited = src_val
+                break
+            if inherited is not None:
+                parameters[dest_key] = inherited
+                break
     return parameters
 
 
@@ -1333,26 +1599,33 @@ def _spa_initial_num_classes(parameters):
 
 
 def _spa_initial_particle_diameter(parameters):
-    """Mask diameter in Angstroms from the Initial Model Optimisation tab."""
-    value = parameters.get("relion_initial_optimize_particle_diameter")
-    if _param_is_set(value):
+    """Mask diameter in Angstroms from this block's tagged --particle_diameter field."""
+    value = relion_schema_value(parameters, "--particle_diameter")
+    if value is None:
+        value = parameters.get("relion_initial_optimize_particle_diameter")
+    if _param_has_value(value):
         try:
             parsed = float(value)
             if parsed > 0:
                 return parsed
         except (TypeError, ValueError):
             pass
-    if _param_is_set(parameters.get("particle_rad")):
+    if _param_has_value(parameters.get("particle_rad")) and parameters.get("particle_rad") not in (0, "0"):
         return 2 * float(parameters["particle_rad"])
+    default = relion_schema_default(parameters, "--particle_diameter")
+    if default is not None:
+        return float(default)
     return 200.0
 
 
 def _spa_initial_symmetry(parameters):
-    value = _lookup_param_in_ancestors(
-        parameters,
-        "relion_initial_optimize_sym",
-        "particle_sym",
-    )
+    value = relion_schema_value(parameters, "--sym")
+    if not _param_is_set(value):
+        value = _lookup_param_in_ancestors(
+            parameters,
+            "relion_initial_optimize_sym",
+            "particle_sym",
+        )
     return str(value).strip() if _param_is_set(value) else "C1"
 
 
@@ -2479,7 +2752,7 @@ def _relion_family_map_patterns(family, parameters=None):
     if family != "InitialModel":
         return list(_RELION_REF_MAP_PATTERNS.get(family) or ())
     try:
-        iter_count = int((parameters or {}).get("relion_refine_general_iter", 200))
+        iter_count = _spa_initial_iter_count(parameters or {})
     except (TypeError, ValueError):
         iter_count = 200
     return [
@@ -3029,10 +3302,7 @@ def _publish_ready_initial_model_iterations(
     parameters, published_iterations, final=False, resolution_tracker=None, log_state=None
 ):
     """Publish class maps for each finished de novo iteration."""
-    if is_spa_relion_initial(parameters):
-        num_classes = _spa_initial_num_classes(parameters)
-    else:
-        num_classes = int(parameters["relion_refine_general_k"])
+    num_classes = _spa_initial_num_classes(parameters)
     radius = _initial_model_map_radius(parameters)
     job_dir = Path("InitialModel/job001")
 
@@ -3083,11 +3353,16 @@ def _publish_ready_initial_model_iterations(
 
 
 def _relion_refine_angpix(parameters):
-    return (
-        float(parameters["scope_pixel"])
-        * float(parameters["data_bin"])
-        * float(parameters["extract_bin"])
-    )
+    pixel = float(parameters.get("scope_pixel") or 1)
+    data_bin = float(parameters.get("data_bin") or 1)
+    extract_bin = float(parameters.get("extract_bin") or 1)
+    if pixel <= 0:
+        pixel = 1
+    if data_bin <= 0:
+        data_bin = 1
+    if extract_bin <= 0:
+        extract_bin = 1
+    return pixel * data_bin * extract_bin
 
 
 def _average_relion_half_maps(half1_path, half2_path, output_path):
@@ -3620,23 +3895,100 @@ def _align_spa_initial_symmetry(parameters, iter_count):
     return str(output_map)
 
 
-def _initial_refine_relion_spa(parameters):
-    """SPA 3D initial reference: Relion InitialModel VDAM + optional align_symmetry."""
+def _initial_refine_relion_command(parameters, *, spa):
+    """relion_refine argv for Initial Model: schema flags plus hardcoded extras."""
     _ensure_spa_initial_particle_params(parameters)
     iter_count = _spa_initial_iter_count(parameters)
     num_classes = _spa_initial_num_classes(parameters)
     particle_diameter = _spa_initial_particle_diameter(parameters)
     sym = _spa_initial_symmetry(parameters)
     run_c1 = parameters.get("relion_initial_optimize_run_c1", True)
-    refine_sym = "C1" if run_c1 else sym
-    tau2 = parameters.get("relion_initial_optimize_tau2_fudge")
+    # SPA Relion GUI: VDAM in C1, then relion_align_symmetry. Tomo has no
+    # align_symmetry step, so --sym must be the form value on relion_refine.
+    refine_sym = "C1" if spa and run_c1 else sym
+    tau2 = relion_schema_value(parameters, "--tau2_fudge")
+    if not _param_is_set(tau2):
+        tau2 = parameters.get("relion_initial_optimize_tau2_fudge")
     if not _param_is_set(tau2):
         tau2 = parameters.get("relion_refine_general_tau2_fudge", 4)
-    pool = parameters.get("relion_initial_compute_pool")
+    pool = relion_schema_value(parameters, "--pool")
+    if not _param_is_set(pool):
+        pool = parameters.get("relion_initial_compute_pool")
     if not _param_is_set(pool):
         pool = parameters.get("relion_refine_computation_pool", 3)
-    threads = _spa_initial_thread_count(parameters)
+    threads = (
+        _spa_initial_thread_count(parameters)
+        if spa
+        else _relion_initial_model_threads(parameters)
+    )
 
+    command = (
+        f"{get_relion_path()}/relion_refine"
+        f" --o InitialModel/job001/run"
+        f" --grad --denovo_3dref"
+        f" --pipeline_control InitialModel/job001/"
+        f" --j {threads}"
+        f" --pad 1"
+        f" --sym {refine_sym}"
+        f" --particle_diameter {particle_diameter}"
+        f" --tau2_fudge {tau2}"
+        f" --K {num_classes}"
+        f" --iter {iter_count}"
+        f" --pool {pool}"
+    )
+    if spa:
+        command += (
+            f" --i {_spa_particles_arg(parameters)}"
+            f" --zero_mask"
+            f" --oversampling 1 --healpix_order 1 --offset_range 6 --offset_step 2 --auto_sampling"
+        )
+    else:
+        healpix = parameters.get("relion_refine_orientations_healpix_order", 2)
+        offset_range = parameters.get("relion_refine_orientations_offset_range", 5)
+        offset_step = parameters.get("relion_refine_orientations_offset_step", 1)
+        oversampling = parameters.get("relion_refine_orientations_oversampling", 1)
+        command += (
+            f" --ios matching_optimisation_set.star"
+            f" --healpix_order {healpix}"
+            f" --offset_range {offset_range}"
+            f" --offset_step {offset_step}"
+            f" --oversampling {oversampling}"
+            f" --dont_combine_weights_via_disc"
+        )
+    if parameters.get("relion_initial_ctf_ctf", True):
+        command += " --ctf"
+        if parameters.get("relion_initial_ctf_intact_first_peak"):
+            command += " --ctf_intact_first_peak"
+    if parameters.get("relion_initial_optimize_flatten_solvent", True):
+        command += " --flatten_solvent"
+    if spa:
+        if not parameters.get("relion_initial_compute_combine_thru_disc"):
+            command += " --dont_combine_weights_via_disc"
+        if parameters.get("relion_initial_compute_parallel_disc_io", True) is False:
+            command += " --no_parallel_disc_io"
+        if parameters.get("relion_initial_compute_preread_images"):
+            command += " --preread_images"
+        else:
+            command += _relion_pyp_scratch_option(
+                parameters,
+                _relion_flag_enabled(
+                    parameters.get("relion_initial_compute_scratch_dir")
+                ),
+            )
+        command += _spa_initial_gpu_options(parameters)
+    else:
+        command += _relion_gpu_options(parameters)
+    command += _relion_blush_options(parameters)
+    return _merge_relion_schema_flags(
+        command,
+        parameters,
+        skip_flags={"--sym", "--gpu", "--blush", "--ref", "--solvent_mask"},
+    )
+
+
+def _initial_refine_relion_spa(parameters):
+    """SPA 3D initial reference: Relion InitialModel VDAM + optional align_symmetry."""
+    iter_count = _spa_initial_iter_count(parameters)
     class_map = f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc"
     aligned_map = "InitialModel/job001/initial_model.mrc"
     os.makedirs("InitialModel/job001", exist_ok=True)
@@ -3644,42 +3996,7 @@ def _initial_refine_relion_spa(parameters):
         logger.info("Initial model already exists: %s", aligned_map)
         return aligned_map
 
-    command = (
-        f"{get_relion_path()}/relion_refine"
-        f" --o InitialModel/job001/run"
-        f" --iter {iter_count}"
-        f" --grad --denovo_3dref"
-        f" --i {_spa_particles_arg(parameters)}"
-        f" --K {num_classes}"
-        f" --sym {refine_sym}"
-        f" --particle_diameter {particle_diameter}"
-        f" --tau2_fudge {tau2}"
-        f" --zero_mask"
-        f" --oversampling 1 --healpix_order 1 --offset_range 6 --offset_step 2 --auto_sampling"
-        f" --pool {pool}"
-        f" --pad 1"
-        f" --j {threads}"
-        f" --pipeline_control InitialModel/job001/"
-    )
-    if parameters.get("relion_initial_ctf_ctf", True):
-        command += " --ctf"
-        if parameters.get("relion_initial_ctf_intact_first_peak"):
-            command += " --ctf_intact_first_peak"
-    if parameters.get("relion_initial_optimize_flatten_solvent", True):
-        command += " --flatten_solvent"
-    if not parameters.get("relion_initial_compute_combine_thru_disc"):
-        command += " --dont_combine_weights_via_disc"
-    if parameters.get("relion_initial_compute_parallel_disc_io", True) is False:
-        command += " --no_parallel_disc_io"
-    if parameters.get("relion_initial_compute_preread_images"):
-        command += " --preread_images"
-    else:
-        command += _relion_pyp_scratch_option(
-            parameters,
-            _relion_flag_enabled(parameters.get("relion_initial_compute_scratch_dir")),
-        )
-    command += _spa_initial_gpu_options(parameters)
-    command += _relion_blush_options(parameters)
+    command = _initial_refine_relion_command(parameters, spa=True)
 
     logger.info("Initial model (de novo): %s", command)
 
@@ -3714,66 +4031,15 @@ def _initial_refine_relion_spa(parameters):
 
 def _initial_refine_relion_tomo(parameters):
     """Tomography InitialModel from the Relion initial Optimisation / Compute tabs."""
-    _ensure_spa_initial_particle_params(parameters)
     iter_count = _spa_initial_iter_count(parameters)
-    particle_diameter = _spa_initial_particle_diameter(parameters)
-    num_classes = _spa_initial_num_classes(parameters)
-    sym = _spa_initial_symmetry(parameters)
-    threads = _relion_initial_model_threads(parameters)
-    tau2 = parameters.get("relion_initial_optimize_tau2_fudge")
-    if not _param_is_set(tau2):
-        tau2 = parameters.get("relion_refine_general_tau2_fudge", 4)
-    pool = parameters.get("relion_initial_compute_pool")
-    if not _param_is_set(pool):
-        pool = parameters.get("relion_refine_computation_pool", 3)
-    healpix = parameters.get("relion_refine_orientations_healpix_order", 2)
-    offset_range = parameters.get("relion_refine_orientations_offset_range", 5)
-    offset_step = parameters.get("relion_refine_orientations_offset_step", 1)
-    oversampling = parameters.get("relion_refine_orientations_oversampling", 1)
-    sigma_tilt = parameters.get("relion_initial_optimize_sigma_tilt", -1)
-
     initial_model = f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc"
     os.makedirs("InitialModel/job001", exist_ok=True)
-
-    flatten_solvent = (
-        " --flatten_solvent"
-        if parameters.get("relion_initial_optimize_flatten_solvent", True)
-        else ""
-    )
 
     if Path(initial_model).exists():
         logger.info("Initial model already exists: %s", initial_model)
         return initial_model
 
-    command = (
-        f"{get_relion_path()}/relion_refine"
-        f" --K {num_classes}"
-        f" --iter {iter_count}"
-        f" --tau2_fudge {tau2}"
-        f" --particle_diameter {particle_diameter}"
-        f"{flatten_solvent}"
-        f" --sym {sym}"
-        f" --sigma_tilt {sigma_tilt}"
-        f" --j {threads}"
-        f" --grad"
-        f" --denovo_3dref"
-        f" --healpix_order {healpix}"
-        f" --offset_range {offset_range}"
-        f" --offset_step {offset_step}"
-        f" --pool {pool}"
-        f" --pad 1"
-        f" --dont_combine_weights_via_disc"
-        f" --oversampling {oversampling}"
-        f" --ios matching_optimisation_set.star"
-        f" --o InitialModel/job001/run"
-        f" --pipeline_control InitialModel/job001/"
-        f"{_relion_gpu_options(parameters)}"
-        f"{_relion_blush_options(parameters)}"
-    )
-    if parameters.get("relion_initial_ctf_ctf", True):
-        command += " --ctf"
-        if parameters.get("relion_initial_ctf_intact_first_peak"):
-            command += " --ctf_intact_first_peak"
+    command = _initial_refine_relion_command(parameters, spa=False)
     logger.info("Initial model (de novo): %s", command)
 
     published_iterations = set()
@@ -4114,21 +4380,33 @@ def _relion_pyp_scratch_option(parameters, enabled):
 
 def _relion_class_count(parameters, default=1):
     apply_relion_gui_aliases(parameters)
+    value = (
+        parameters.get("relion_gui_optim_k")
+        or parameters.get("relion_refine_general_k")
+        or parameters.get("relion_initial_optimize_k")
+    )
     try:
-        return int(parameters.get("relion_refine_general_k") or default)
+        return int(value) if value not in (None, "") else default
     except (TypeError, ValueError):
         return default
 
 
 def _relion_particle_diameter(parameters):
     apply_relion_gui_aliases(parameters)
-    diameter = parameters.get("relion_gui_optim_particle_diameter")
+    value = relion_schema_value(parameters, "--particle_diameter")
+    if value is None:
+        value = parameters.get("relion_gui_optim_particle_diameter")
     try:
-        diameter = float(diameter)
+        diameter = float(value)
     except (TypeError, ValueError):
         diameter = -1
     if diameter <= 0:
-        diameter = 2 * float(parameters["particle_rad"])
+        rad = parameters.get("particle_rad")
+        if _param_has_value(rad) and rad not in (0, "0"):
+            diameter = 2 * float(rad)
+        else:
+            default = relion_schema_default(parameters, "--particle_diameter")
+            diameter = float(default) if default is not None else 200.0
     return diameter
 
 
@@ -4280,7 +4558,19 @@ def _gui_auto_refine_options(parameters):
     options += _relion_helix_options(parameters)
     options += _relion_blush_options(parameters)
     options += _relion_additional_args(parameters)
-    return options
+    return _merge_relion_schema_flags(
+        options,
+        parameters,
+        skip_flags={
+            "--gpu",
+            "--blush",
+            "--ref",
+            "--solvent_mask",
+            "--K",
+            "--iter",
+            "--tau2_fudge",
+        },
+    )
 
 
 def auto_refine_relion(parameters):
@@ -4484,6 +4774,11 @@ def class3d_relion(parameters):
     options += _relion_helix_options(parameters)
     options += _relion_blush_options(parameters)
     options += _relion_additional_args(parameters)
+    options = _merge_relion_schema_flags(
+        options,
+        parameters,
+        skip_flags={"--gpu", "--blush", "--ref", "--solvent_mask"},
+    )
 
     if is_spa_relion_refine(parameters):
         particles_arg = _spa_particles_arg(parameters)

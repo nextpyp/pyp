@@ -182,6 +182,84 @@ class ParamsConfig:
             return None
         return ParamsArg(self, tab_id, arg_id)
 
+    def blocks(self) -> Dict[str, Any]:
+        return self._config.get("blocks") or {}
+
+    def block_owned_tabs(self, block_id: Optional[str]) -> Optional[set]:
+        """Tabs this block owns (tabs + forwarded_tabs), or None if unknown."""
+        resolved = resolve_pyp_block_id(block_id, self.blocks())
+        if not resolved:
+            return None
+        block = self.blocks().get(resolved) or {}
+        owned = set(block.get("tabs") or [])
+        owned.update(block.get("forwarded_tabs") or [])
+        return owned
+
+
+# Relion GUI tabs that must not leak another job type's schema defaults.
+RELION_GUI_TABS = frozenset(
+    {
+        "relion_initial_ctf",
+        "relion_initial_optimize",
+        "relion_initial_compute",
+        "relion_gui_io",
+        "relion_gui_ref",
+        "relion_gui_ctf",
+        "relion_gui_optim",
+        "relion_gui_sampling",
+        "relion_gui_autosampling",
+        "relion_gui_helix",
+        "relion_gui_compute",
+        "relion_gui_ctfrefine_fit",
+        "relion_gui_polish_io",
+        "relion_gui_polish_train",
+        "relion_gui_polish_polish",
+        "relion_classify_ctf",
+        "relion_classify_sampling",
+        "relion_classify_helix",
+        "relion_classify_optimize",
+        "helix_inimodel2d",
+    }
+)
+
+# micromon_block (hyphen or underscore) → pyp_config block id
+_MICROMON_TO_PYP_BLOCK = {
+    "sp-initial-refine-relion": "spr_initial_refine_relion",
+    "spr_initial_refine_relion": "spr_initial_refine_relion",
+    "tomo-initial-refine-relion": "tomo_initial_refine_relion",
+    "tomo_initial_refine_relion": "tomo_initial_refine_relion",
+    "sp-relion-refinement": "spr_relion_refine",
+    "spr_relion_refine": "spr_relion_refine",
+    "tomo-relion-refinement": "tomo_relion_refine",
+    "tomo_relion_refine": "tomo_relion_refine",
+    "sp-relion-class3d": "spr_relion_class3d",
+    "spr_relion_class3d": "spr_relion_class3d",
+    "tomo-relion-class3d": "tomo_relion_class3d",
+    "tomo_relion_class3d": "tomo_relion_class3d",
+    "sp-class2d-refinement": "spr_class_refine",
+    "spr_class_refine": "spr_class_refine",
+    "sp-helix-inimodel2d": "spr_helix_inimodel2d",
+    "spr_helix_inimodel2d": "spr_helix_inimodel2d",
+    "sp-relion-ctfrefine": "spr_relion_ctfrefine",
+    "spr_relion_ctfrefine": "spr_relion_ctfrefine",
+    "sp-relion-polish": "spr_relion_polish",
+    "spr_relion_polish": "spr_relion_polish",
+}
+
+
+def resolve_pyp_block_id(block_id: Optional[str], blocks: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    if not block_id:
+        return None
+    mapped = _MICROMON_TO_PYP_BLOCK.get(block_id)
+    if mapped:
+        return mapped
+    if blocks is not None and block_id in blocks:
+        return block_id
+    underscored = block_id.replace("-", "_")
+    if blocks is not None and underscored in blocks:
+        return underscored
+    return _MICROMON_TO_PYP_BLOCK.get(underscored) or None
+
 
 def get_params_file_path(args: Optional[List[str]] = None) -> Optional[str]:
     """
@@ -261,10 +339,19 @@ def parse_params_from_str(config: ParamsConfig, content: str) -> Dict[str, Any]:
             params[full_id] = value
 
     # insert default values for missing params
+    owned_tabs = config.block_owned_tabs(params.get("micromon_block"))
     for arg in config.args():
 
         # if arg has a value already, skip it
         if arg.full_id() in params:
+            continue
+
+        # Do not inject another Relion job type's schema defaults into this job.
+        if (
+            owned_tabs is not None
+            and arg.tab_id in RELION_GUI_TABS
+            and arg.tab_id not in owned_tabs
+        ):
             continue
 
         while True:

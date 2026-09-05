@@ -1543,9 +1543,17 @@ def parse_from_groups(groups, my_parameters=0):
                         ):
                             required = False
 
-                    # default value
+                    # default value — keep a value already loaded from the
+                    # parameter file so argparse does not clobber it with the
+                    # schema default when the flag is absent from argv
                     default = None
-                    if "default" in groups[group][parameter].keys():
+                    full_id = group + "_" + parameter
+                    if (
+                        my_parameters != 0
+                        and full_id in my_parameters.keys()
+                    ):
+                        default = my_parameters[full_id]
+                    elif "default" in groups[group][parameter].keys():
                         default = groups[group][parameter]["default"]
 
                     if "bool" in partype:
