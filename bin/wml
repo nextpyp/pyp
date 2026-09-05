@@ -1,6 +1,1 @@
-#!/bin/bash
-# Wrapper to prepare Warp/M M-core inputs and submit the refinement job
-
-pyp=`dirname "$0"`/pyp
-
-warptools_mcore_launch=warptools_mcore_launch $pyp "$@"
+../src/pyp_wml.sh

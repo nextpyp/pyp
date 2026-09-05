@@ -1,6 +1,1 @@
-#!/bin/bash
-# Wrapper to run Relion tomography initial refinement (de novo + Refine3D)
-
-pyp=`dirname "$0"`/pyp
-
-relion_initial_refine=relion_initial_refine $pyp "$@"
+../src/pyp_rli.sh
