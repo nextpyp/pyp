@@ -6450,6 +6450,44 @@ if __name__ == "__main__":
                     logger.error("nextPYP (relion_initial_refine) failed")
                     raise
 
+            elif "relion_ctfrefine" in os.environ:
+
+                try:
+                    del os.environ["relion_ctfrefine"]
+                    os.environ.pop("relion_refine", None)
+
+                    parameters = parse_arguments("relion_refine")
+
+                    if parameters != 0:
+                        from pyp.refine.relion import relion5
+                        os.chdir("relion")
+                        os.makedirs("CtfRefine/job001", exist_ok=True)
+                        relion5.ctfrefine_relion(parameters)
+
+                    logger.info("nextPYP (relion_ctfrefine) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_ctfrefine) failed")
+                    raise
+
+            elif "relion_polish" in os.environ:
+
+                try:
+                    del os.environ["relion_polish"]
+                    os.environ.pop("relion_refine", None)
+
+                    parameters = parse_arguments("relion_refine")
+
+                    if parameters != 0:
+                        from pyp.refine.relion import relion5
+                        os.chdir("relion")
+                        os.makedirs("Polish/job001", exist_ok=True)
+                        relion5.polish_relion(parameters)
+
+                    logger.info("nextPYP (relion_polish) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_polish) failed")
+                    raise
+
             elif "relion_class3d" in os.environ:
 
                 try:
@@ -6531,6 +6569,15 @@ if __name__ == "__main__":
                             from pyp.refine.relion import relion5
 
                             parameters = relion5.prepare_spa_relion_refine_upstream(parameters)
+                        elif parameters.get("micromon_block") in (
+                            "sp-relion-ctfrefine",
+                            "spr_relion_ctfrefine",
+                            "sp-relion-polish",
+                            "spr_relion_polish",
+                        ):
+                            from pyp.refine.relion import relion5
+
+                            parameters = relion5.prepare_spa_relion_ctf_or_polish_upstream(parameters)
 
                         if "particle_rad" not in parameters.keys() and not "import_mode" in parameters.keys() or parameters.get("extract_box", 0) == 0:
                             logger.error("You need to pick particles before running refinement")
@@ -6990,6 +7037,20 @@ if __name__ == "__main__":
                             os.makedirs("relion/Class3D/job001", exist_ok=True)
                             project_params.save_parameters(parameters)
                             slurm.launch_relion_class3d(parameters)
+                        elif parameters.get("micromon_block") in (
+                            "sp-relion-ctfrefine",
+                            "spr_relion_ctfrefine",
+                        ):
+                            os.makedirs("relion/CtfRefine/job001", exist_ok=True)
+                            project_params.save_parameters(parameters)
+                            slurm.launch_relion_ctfrefine(parameters)
+                        elif parameters.get("micromon_block") in (
+                            "sp-relion-polish",
+                            "spr_relion_polish",
+                        ):
+                            os.makedirs("relion/Polish/job001", exist_ok=True)
+                            project_params.save_parameters(parameters)
+                            slurm.launch_relion_polish(parameters)
                         elif parameters.get("refine_model") is None:
                             raise Exception(
                                 "No reference provided. Cannot run refinement without an initial reference."

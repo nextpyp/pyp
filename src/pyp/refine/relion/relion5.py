@@ -1040,6 +1040,16 @@ SPA_CLASS3D_BLOCKS = (
     "spr_relion_class3d",
 )
 
+SPA_CTFREFINE_BLOCKS = (
+    "sp-relion-ctfrefine",
+    "spr_relion_ctfrefine",
+)
+
+SPA_POLISH_BLOCKS = (
+    "sp-relion-polish",
+    "spr_relion_polish",
+)
+
 TOMO_CLASS3D_BLOCKS = (
     "tomo-relion-class3d",
     "tomo_relion_class3d",
@@ -1232,6 +1242,14 @@ def is_relion_class3d_block(parameters):
     return (parameters.get("micromon_block") or "") in (
         SPA_CLASS3D_BLOCKS + TOMO_CLASS3D_BLOCKS
     )
+
+
+def is_relion_ctfrefine_block(parameters):
+    return (parameters.get("micromon_block") or "") in SPA_CTFREFINE_BLOCKS
+
+
+def is_relion_polish_block(parameters):
+    return (parameters.get("micromon_block") or "") in SPA_POLISH_BLOCKS
 
 
 def is_relion_refine_block(parameters):
@@ -2580,6 +2598,28 @@ def prepare_spa_relion_refine_upstream(parameters):
     return parameters
 
 
+def prepare_spa_relion_ctf_or_polish_upstream(parameters):
+    """Link Refine3D / CtfRefine / Polish / MotionCorr assets for SPA CtfRefine and Polish."""
+    inherit_upstream_tomo_relion_params(parameters)
+    _ensure_spa_refine_particle_params(parameters)
+    os.makedirs("relion", exist_ok=True)
+    for subfolder in (
+        "Refine3D",
+        "CtfRefine",
+        "Polish",
+        "PostProcess",
+        "MotionCorr",
+        "MaskCreate",
+        "Extract",
+    ):
+        _link_relion_subfolder(parameters, subfolder)
+    if is_relion_ctfrefine_block(parameters):
+        _ensure_local_relion_job_dir("relion/CtfRefine/job001")
+    if is_relion_polish_block(parameters):
+        _ensure_local_relion_job_dir("relion/Polish/job001")
+    return parameters
+
+
 def _ensure_spa_refine_particle_params(parameters):
     """Ensure particle_rad / extract_box for SPA Relion refine (from detect2d_rad when needed)."""
     if not _param_is_set(parameters.get("particle_rad")):
@@ -3894,7 +3934,12 @@ def _relion_blush_options(parameters):
 
 
 def _relion_additional_args(parameters):
-    extra = parameters.get("relion_gui_compute_additional_args") or ""
+    extra = (
+        parameters.get("relion_gui_ctfrefine_fit_additional_args")
+        or parameters.get("relion_gui_polish_polish_additional_args")
+        or parameters.get("relion_gui_compute_additional_args")
+        or ""
+    )
     return f" {extra}" if extra.strip() else ""
 
 
@@ -4603,6 +4648,392 @@ def relion_refine(parameters):
         resolution_tracker=resolution_tracker,
         log_state=log_state,
     )
+
+
+def _relion_cli_relpath(path):
+    """Return a Relion --i/--f path relative to cwd so user@host dirs are safe."""
+    path = Path(path).resolve()
+    cwd = Path.cwd().resolve()
+    try:
+        return str(path.relative_to(cwd))
+    except ValueError:
+        return str(path)
+
+
+def _is_local_relion_job_output(path, *job_dirs):
+    path = Path(path).resolve()
+    cwd = Path.cwd().resolve()
+    for job_dir in job_dirs:
+        for base in (cwd, cwd / "relion"):
+            candidate = (base / job_dir).resolve()
+            try:
+                path.relative_to(candidate)
+                return True
+            except ValueError:
+                continue
+    return False
+
+
+def _glob_relion_stars(parameters, patterns):
+    found = []
+    for pattern in patterns:
+        kwargs = {"recursive": True} if "**" in pattern else {}
+        found.extend(Path(path) for path in sorted(glob.glob(pattern, **kwargs)) if Path(path).is_file())
+        ancestor_pattern = pattern if pattern.startswith("relion/") else f"relion/{pattern}"
+        if "**" in ancestor_pattern:
+            continue
+        found.extend(
+            Path(path)
+            for path in project_params.glob_in_data_ancestors(
+                parameters.get("data_parent"), ancestor_pattern
+            )
+            if Path(path).is_file()
+        )
+    return found
+
+
+def _find_spa_ctf_or_polish_particles_star(parameters):
+    """Particles STAR from Refine3D, CtfRefine, or Polish (not the local job)."""
+    ranked = []
+    for path in _glob_relion_stars(
+        parameters,
+        (
+            "relion/Polish/*/shiny.star",
+            "Polish/*/shiny.star",
+            "relion/CtfRefine/*/particles_ctf_refine.star",
+            "CtfRefine/*/particles_ctf_refine.star",
+            "relion/Refine3D/*/run_data.star",
+            "Refine3D/*/run_data.star",
+            "relion/Refine3D/job001/run_it*_data.star",
+            "Refine3D/job001/run_it*_data.star",
+        ),
+    ):
+        if _is_local_relion_job_output(path, "CtfRefine/job001", "Polish/job001"):
+            continue
+        if _star_particle_count(path) <= 0:
+            continue
+        name = path.name
+        if name == "shiny.star":
+            rank = 3
+        elif name == "particles_ctf_refine.star":
+            rank = 2
+        elif name == "run_data.star":
+            rank = 1
+        else:
+            rank = 0
+        ranked.append((rank, path.stat().st_mtime, path))
+    if not ranked:
+        return None
+    ranked.sort()
+    return ranked[-1][2]
+
+
+def _find_spa_motioncorr_star(parameters):
+    for path in _glob_relion_stars(
+        parameters,
+        (
+            "relion/MotionCorr/*/corrected_micrographs.star",
+            "MotionCorr/*/corrected_micrographs.star",
+            "relion/**/corrected_micrographs.star",
+            "**/corrected_micrographs.star",
+        ),
+    ):
+        if path.is_file():
+            return path
+    motion = parameters.get("import_motion_star") or _lookup_param_in_ancestors(
+        parameters, "import_motion_star"
+    )
+    if motion and Path(project_params.resolve_path(motion)).is_file():
+        return Path(project_params.resolve_path(motion))
+    return None
+
+
+def _find_spa_postprocess_star(parameters):
+    for path in _glob_relion_stars(
+        parameters,
+        (
+            "relion/PostProcess/*/postprocess.star",
+            "PostProcess/*/postprocess.star",
+        ),
+    ):
+        if _is_local_relion_job_output(path, "PostProcess/job001"):
+            continue
+        if path.is_file():
+            return path
+    return None
+
+
+def _find_spa_refine3d_halfmaps(parameters):
+    halves = []
+    for path in _glob_relion_stars(
+        parameters,
+        (
+            "relion/Refine3D/*/run_half1_class001_unfil.mrc",
+            "Refine3D/*/run_half1_class001_unfil.mrc",
+        ),
+    ):
+        half2 = path.parent / path.name.replace("half1", "half2")
+        if half2.is_file():
+            halves.append(path)
+    if not halves:
+        return None, None
+    half1 = max(halves, key=lambda item: item.stat().st_mtime)
+    return half1, half1.parent / half1.name.replace("half1", "half2")
+
+
+def _find_spa_refine_mask(parameters):
+    mask = parameters.get("relion_gui_io_solvent_mask") or parameters.get(
+        "relion_refine_general_solvent_mask"
+    )
+    if mask:
+        resolved = Path(project_params.resolve_path(mask))
+        if resolved.is_file():
+            return resolved
+    for path in _glob_relion_stars(
+        parameters,
+        (
+            "relion/MaskCreate/*/mask.mrc",
+            "MaskCreate/*/mask.mrc",
+        ),
+    ):
+        if path.is_file():
+            return path
+    return None
+
+
+def _ensure_spa_postprocess_star(parameters):
+    existing = _find_spa_postprocess_star(parameters)
+    if existing is not None:
+        return existing
+    half1, _half2 = _find_spa_refine3d_halfmaps(parameters)
+    if half1 is None:
+        raise FileNotFoundError(
+            "Cannot find a PostProcess STAR or Refine3D half-maps. "
+            "Run Relion refinement (and optionally Post-processing) first."
+        )
+    job_dir = Path("PostProcess") / "job001"
+    job_dir.mkdir(parents=True, exist_ok=True)
+    rootname = half1.parent / "run"
+    command = (
+        f"{get_relion_path()}/relion_postprocess"
+        f" --i {_relion_cli_relpath(rootname)}"
+        f" --o {_relion_cli_relpath(job_dir / 'postprocess')}"
+        " --auto_bfac"
+    )
+    mask = _find_spa_refine_mask(parameters)
+    if mask is not None:
+        command += f" --mask {_relion_cli_relpath(mask)}"
+    pixel = parameters.get("scope_pixel")
+    if pixel not in (None, "", 0, "0"):
+        command += f" --angpix {pixel}"
+    logger.info("Generating PostProcess STAR: %s", command)
+    local_run.stream_shell_command(command)
+    post = job_dir / "postprocess.star"
+    if not post.is_file():
+        raise FileNotFoundError(f"relion_postprocess did not write {post}")
+    return post
+
+
+def _ctf_fit_mode_char(value):
+    token = str(value or "no").strip().lower().replace("-", "_").replace(" ", "_")
+    if token in ("per_particle", "perparticle", "p"):
+        return "p"
+    if token in ("per_micrograph", "permicrograph", "m"):
+        return "m"
+    return "f"
+
+
+def _spa_ctf_or_polish_particles_arg(parameters):
+    particles = _find_spa_ctf_or_polish_particles_star(parameters)
+    if particles is None:
+        raise Exception(
+            "Cannot find Refine3D run_data.star, CtfRefine particles_ctf_refine.star, "
+            "or Polish shiny.star from an upstream Relion block"
+        )
+    logger.info("Using particles from %s", particles)
+    return _relion_cli_relpath(particles)
+
+
+def ctfrefine_relion(parameters):
+    """Run Relion CtfRefine matching the Relion 5.1 GUI Fit tab."""
+    _enable_cuda_cache_disable()
+    os.makedirs("CtfRefine/job001", exist_ok=True)
+    particles = _spa_ctf_or_polish_particles_arg(parameters)
+    post = _ensure_spa_postprocess_star(parameters)
+    mpi_n = _relion_refine_mpi_count(parameters)
+    threads = parameters.get("slurm_relion_j") or 2
+    try:
+        threads = int(threads)
+    except (TypeError, ValueError):
+        threads = 2
+    if threads <= 0:
+        threads = 2
+    if mpi_n > 1:
+        launcher = relion_mpi_command(
+            parameters, mpi_n, f"{get_relion_path()}/relion_ctf_refine_mpi"
+        )
+    else:
+        launcher = f"{get_relion_path()}/relion_ctf_refine"
+    command = (
+        f"{launcher}"
+        f" --i {particles}"
+        f" --f {_relion_cli_relpath(post)}"
+        " --o CtfRefine/job001/"
+    )
+    aniso = parameters.get("relion_gui_ctfrefine_fit_aniso_mag")
+    minres = parameters.get("relion_gui_ctfrefine_fit_minres", 30)
+    if aniso:
+        command += f" --fit_aniso --kmin_mag {minres}"
+    else:
+        if parameters.get("relion_gui_ctfrefine_fit_ctf", True):
+            fit_mode = (
+                _ctf_fit_mode_char(parameters.get("relion_gui_ctfrefine_fit_phase"))
+                + _ctf_fit_mode_char(parameters.get("relion_gui_ctfrefine_fit_defocus"))
+                + _ctf_fit_mode_char(parameters.get("relion_gui_ctfrefine_fit_astig"))
+                + "f"
+                + _ctf_fit_mode_char(parameters.get("relion_gui_ctfrefine_fit_bfactor"))
+            )
+            if fit_mode == "fffff":
+                raise Exception(
+                    "You did not select any CTF parameter to fit. "
+                    "Either switch off CTF parameter fitting, or select one to fit."
+                )
+            command += f" --fit_defocus --kmin_defocus {minres} --fit_mode {fit_mode}"
+        if parameters.get("relion_gui_ctfrefine_fit_tilt"):
+            command += f" --fit_beamtilt --kmin_tilt {minres}"
+            if parameters.get("relion_gui_ctfrefine_fit_trefoil"):
+                command += " --odd_aberr_max_n 3"
+        if parameters.get("relion_gui_ctfrefine_fit_fourth_order"):
+            command += " --fit_aberr"
+        if (
+            not parameters.get("relion_gui_ctfrefine_fit_ctf", True)
+            and not parameters.get("relion_gui_ctfrefine_fit_tilt")
+            and not parameters.get("relion_gui_ctfrefine_fit_fourth_order")
+        ):
+            raise Exception("You haven't selected to fit anything.")
+    command += f" --j {threads}"
+    command += " --pipeline_control CtfRefine/job001/"
+    command += _relion_additional_args(parameters)
+    logger.info("CtfRefine: %s", command)
+    local_run.stream_shell_command(command)
+    out = Path("CtfRefine/job001/particles_ctf_refine.star")
+    if not out.is_file():
+        raise FileNotFoundError(f"CtfRefine output missing: {out}")
+    return out
+
+
+def polish_relion(parameters):
+    """Run Relion Bayesian polishing matching the Relion 5.1 GUI."""
+    _enable_cuda_cache_disable()
+    os.makedirs("Polish/job001", exist_ok=True)
+    do_train = bool(parameters.get("relion_gui_polish_train_param_optim"))
+    do_polish = bool(parameters.get("relion_gui_polish_polish_polish", True))
+    if do_train and do_polish:
+        raise Exception("Choose either parameter training or polishing, not both.")
+    if not do_train and not do_polish:
+        raise Exception("Nothing to do; choose either parameter training or polishing.")
+    particles = _spa_ctf_or_polish_particles_arg(parameters)
+    post = _ensure_spa_postprocess_star(parameters)
+    movies = _find_spa_motioncorr_star(parameters)
+    if movies is None:
+        raise FileNotFoundError(
+            "Cannot find MotionCorr corrected_micrographs.star. "
+            "Bayesian polishing needs movie metadata from Relion MotionCorr or a STAR import."
+        )
+    first_frame = parameters.get("relion_gui_polish_io_first_frame", 1)
+    last_frame = parameters.get("relion_gui_polish_io_last_frame", -1)
+    threads = parameters.get("slurm_relion_j") or 2
+    try:
+        threads = int(threads)
+    except (TypeError, ValueError):
+        threads = 2
+    if threads <= 0:
+        threads = 2
+    if do_train:
+        launcher = f"{get_relion_path()}/relion_motion_refine"
+    else:
+        mpi_n = _relion_refine_mpi_count(parameters)
+        if mpi_n > 1:
+            launcher = relion_mpi_command(
+                parameters, mpi_n, f"{get_relion_path()}/relion_motion_refine_mpi"
+            )
+        else:
+            launcher = f"{get_relion_path()}/relion_motion_refine"
+    command = (
+        f"{launcher}"
+        f" --i {particles}"
+        f" --f {_relion_cli_relpath(post)}"
+        f" --corr_mic {_relion_cli_relpath(movies)}"
+        f" --first_frame {first_frame}"
+        f" --last_frame {last_frame}"
+        " --o Polish/job001/"
+    )
+    if parameters.get("relion_gui_polish_io_float16", True):
+        command += " --float16"
+    if do_train:
+        eval_frac = parameters.get("relion_gui_polish_train_eval_frac", 0.5)
+        try:
+            eval_frac = float(eval_frac)
+        except (TypeError, ValueError):
+            eval_frac = 0.5
+        if eval_frac <= 0.1 or eval_frac > 0.9:
+            raise Exception("The fraction of Fourier pixels used for evaluation should be between 0.1 and 0.9.")
+        min_p = parameters.get("relion_gui_polish_train_optim_min_part", 10000)
+        command += f" --min_p {min_p} --eval_frac {eval_frac} --align_frac {1.0 - eval_frac}"
+        try:
+            sigma_acc = float(parameters.get("relion_gui_polish_polish_sigma_acc", 2))
+        except (TypeError, ValueError):
+            sigma_acc = 2
+        command += " --params2" if sigma_acc < 0 else " --params3"
+    else:
+        if parameters.get("relion_gui_polish_polish_own_params"):
+            command += (
+                f" --s_vel {parameters.get('relion_gui_polish_polish_sigma_vel', 0.2)}"
+                f" --s_div {parameters.get('relion_gui_polish_polish_sigma_div', 5000)}"
+                f" --s_acc {parameters.get('relion_gui_polish_polish_sigma_acc', 2)}"
+            )
+        else:
+            opt_params = parameters.get("relion_gui_polish_polish_opt_params") or ""
+            if not opt_params:
+                raise Exception(
+                    "Please specify an optimised parameter file OR choose "
+                    "'use your own parameters' and set the three sigma values."
+                )
+            command += f" --params_file {project_params.resolve_path(opt_params)}"
+        command += (
+            " --combine_frames"
+            f" --bfac_minfreq {parameters.get('relion_gui_polish_polish_minres', 20)}"
+            f" --bfac_maxfreq {parameters.get('relion_gui_polish_polish_maxres', -1)}"
+        )
+        window = parameters.get("relion_gui_polish_io_extract_size", -1)
+        scale = parameters.get("relion_gui_polish_io_rescale", -1)
+        try:
+            window = int(window)
+            scale = int(scale)
+        except (TypeError, ValueError):
+            window = scale = -1
+        if window * scale <= 0 and (window > 0 or scale > 0):
+            raise Exception(
+                "Please specify both the extraction box size and the downsampled size, or leave both the default (-1)"
+            )
+        if window > 0 and scale > 0:
+            if window % 2 != 0 or scale % 2 != 0:
+                raise Exception("The extraction and downsampled box sizes must be even numbers.")
+            if scale > window:
+                raise Exception("The downsampled box size cannot be larger than the extraction size.")
+            command += f" --window {window} --scale {scale}"
+    command += f" --j {threads}"
+    command += " --pipeline_control Polish/job001/"
+    command += _relion_additional_args(parameters)
+    logger.info("Bayesian polishing: %s", command)
+    local_run.stream_shell_command(command)
+    if do_train:
+        out = Path("Polish/job001/opt_params_all_groups.txt")
+    else:
+        out = Path("Polish/job001/shiny.star")
+    if not out.is_file():
+        raise FileNotFoundError(f"Polish output missing: {out}")
+    return out
 
 
 def relion_mask_create():

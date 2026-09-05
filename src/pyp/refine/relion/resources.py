@@ -37,6 +37,10 @@ def relion_refine_uses_random_halves(parameters):
         "spr_relion_class3d",
         "tomo-relion-class3d",
         "tomo_relion_class3d",
+        "sp-relion-ctfrefine",
+        "spr_relion_ctfrefine",
+        "sp-relion-polish",
+        "spr_relion_polish",
     ):
         return False
     if parameters.get("relion_refine_general_split_random_halves"):

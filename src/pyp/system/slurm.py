@@ -269,6 +269,40 @@ def create_relion_class3d_swarm_file(parameters, swarm_file="relion_class3d.swar
 
     return swarm_file
 
+def create_relion_ctfrefine_swarm_file(parameters, swarm_file="relion_ctfrefine.swarm"):
+    f = open(swarm_file, "w")
+    f.write("cd '{0}'; mkdir -p log; set -o pipefail; export relion_ctfrefine=relion_ctfrefine; {1} 2>&1 | tee log/relion_ctfrefine.log\n".format(
+                    os.getcwd(),
+                    run_pyp(
+                        command="rln",
+                        script=True,
+                        cpus=parameters["slurm_relion_tasks"],
+                        gpu=relion_wants_gpu(parameters),
+                    )
+                )
+    )
+    f.close()
+
+    return swarm_file
+
+
+def create_relion_polish_swarm_file(parameters, swarm_file="relion_polish.swarm"):
+    f = open(swarm_file, "w")
+    f.write("cd '{0}'; mkdir -p log; set -o pipefail; export relion_polish=relion_polish; {1} 2>&1 | tee log/relion_polish.log\n".format(
+                    os.getcwd(),
+                    run_pyp(
+                        command="rln",
+                        script=True,
+                        cpus=parameters["slurm_relion_tasks"],
+                        gpu=relion_wants_gpu(parameters),
+                    )
+                )
+    )
+    f.close()
+
+    return swarm_file
+
+
 def create_relion_initial_refine_swarm_file(parameters, swarm_file="relion_initial_refine.swarm"):
     f = open(swarm_file, "w")
     f.write("cd '{0}'; mkdir -p log; set -o pipefail; export relion_initial_refine=relion_initial_refine; {1} 2>&1 | tee log/relion_initial_refine.log\n".format(
@@ -976,6 +1010,74 @@ def launch_relion_class3d(parameters: dict):
         ntasks=allocation["ntasks"],
         ntasks_per_node=allocation["ntasks_per_node"]
     )
+
+def launch_relion_ctfrefine(parameters: dict):
+    """Launch Relion SPA CTF refinement."""
+
+    swarm_file = create_relion_ctfrefine_swarm_file(
+        parameters, "relionctfrefine.swarm"
+    )
+
+    jobtype = "relion_ctfrefine"
+    jobname = "Relion CTF refine" if Web.exists else "relion_ctfrefine"
+    allocation = relion_slurm_allocation(parameters)
+
+    id = submit_jobs(
+        ".",
+        swarm_file,
+        jobtype,
+        jobname,
+        queue=parameters.get("slurm_relion_queue", ""),
+        threads=allocation["cpus_per_task"],
+        memory=allocation["mem_gb"],
+        gres=parameters.get("slurm_relion_gres", ""),
+        account=parameters.get("slurm_relion_account"),
+        walltime=parameters["slurm_relion_walltime"],
+        csp_no_stacks=parameters["csp_no_stacks"],
+        use_gpu=False,
+        nodes=allocation["nodes"],
+        ntasks=allocation["ntasks"],
+        ntasks_per_node=allocation["ntasks_per_node"]
+    )
+
+
+def launch_relion_polish(parameters: dict):
+    """Launch Relion SPA Bayesian polishing."""
+
+    swarm_file = create_relion_polish_swarm_file(
+        parameters, "relionpolish.swarm"
+    )
+
+    do_train = bool(parameters.get("relion_gui_polish_train_param_optim"))
+    jobtype = "relion_polish"
+    jobname = "Relion polish (train)" if do_train and Web.exists else (
+        "Relion polish" if Web.exists else "relion_polish"
+    )
+    allocation = relion_slurm_allocation(parameters)
+    if do_train:
+        allocation["nodes"] = 1
+        allocation["ntasks"] = 1
+        allocation["ntasks_per_node"] = 1
+        allocation["mpi_ranks"] = 1
+
+    id = submit_jobs(
+        ".",
+        swarm_file,
+        jobtype,
+        jobname,
+        queue=parameters.get("slurm_relion_queue", ""),
+        threads=allocation["cpus_per_task"],
+        memory=allocation["mem_gb"],
+        gres=parameters.get("slurm_relion_gres", ""),
+        account=parameters.get("slurm_relion_account"),
+        walltime=parameters["slurm_relion_walltime"],
+        csp_no_stacks=parameters["csp_no_stacks"],
+        use_gpu=False,
+        nodes=allocation["nodes"],
+        ntasks=allocation["ntasks"],
+        ntasks_per_node=allocation["ntasks_per_node"]
+    )
+
 
 def launch_relion_initial_refine(parameters: dict):
     """Launch Relion tomography de novo initial model generation."""
