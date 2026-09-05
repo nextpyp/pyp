@@ -2179,14 +2179,14 @@ def split(parameters):
 
         elif relion_classify:
 
-            gpu = False
+            use_gpu = relion_wants_gpu(parameters)
             # submit merge job dependent on swarm jobs
             slurm.submit_jobs(
                 ".",
                 run_pyp(command="pyp", script=True),
                 jobtype="relion_classify",
-                jobname="Class2D (gpu)" if gpu else "Class2D",
-                queue=parameters.get("slurm_relion_queue", ""),
+                jobname="Class2D (gpu)" if use_gpu else "Class2D",
+                queue=get_gpu_queue(parameters) if use_gpu else parameters.get("slurm_relion_queue", ""),
                 scratch=0,
                 threads=parameters["slurm_relion_tasks"],
                 gres=parameters["slurm_relion_gres"],
@@ -2195,7 +2195,7 @@ def split(parameters):
                 walltime=parameters["slurm_relion_walltime"],
                 dependencies="",
                 csp_no_stacks=parameters["csp_no_stacks"],
-                use_gpu=gpu
+                use_gpu=use_gpu
             )
 
         elif relion_class_ranker:
@@ -6372,7 +6372,10 @@ if __name__ == "__main__":
                         ):
                             relion5.merge(imagelist)
                         relion5.classify(parameters)
-                        if parameters.get("relion_classify_general_helical_selection_by_dendrogram"):
+                        if (
+                            parameters.get("relion_classify_helix_helical_selection_by_dendrogram")
+                            or parameters.get("relion_classify_general_helical_selection_by_dendrogram")
+                        ):
                             relion5.filament_selection(parameters)
 
                     logger.info("nextPYP (relion_classify) finished successfully")
@@ -6816,10 +6819,9 @@ if __name__ == "__main__":
                             "tomo-relion-refinement",
                             "tomo-relion-class3d",
                         ):
-                            parameters["refine_model"] = project_params.resolve_path(
-                                parameters.get("relion_gui_io_ref")
-                                or parameters.get("relion_refine_init_ref")
-                            )
+                            from pyp.refine.relion import relion5
+
+                            parameters["refine_model"] = relion5._relion_reference_map(parameters)
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
                             parameters["reconstruct_export_enable"] = True
@@ -6932,10 +6934,7 @@ if __name__ == "__main__":
                             from pyp.refine.relion import relion5
 
                             relion5.prepare_tomo_relion_refine_upstream(parameters)
-                            parameters["refine_model"] = project_params.resolve_path(
-                                parameters.get("relion_gui_io_ref")
-                                or parameters.get("relion_refine_init_ref")
-                            )
+                            parameters["refine_model"] = relion5._relion_reference_map(parameters)
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
                             parameters["reconstruct_export_enable"] = True
@@ -6953,10 +6952,7 @@ if __name__ == "__main__":
 
                             relion5.prepare_tomo_relion_refine_upstream(parameters)
                             os.makedirs("relion/Class3D/job001", exist_ok=True)
-                            parameters["refine_model"] = project_params.resolve_path(
-                                parameters.get("relion_gui_io_ref")
-                                or parameters.get("relion_refine_init_ref")
-                            )
+                            parameters["refine_model"] = relion5._relion_reference_map(parameters)
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
                             parameters["reconstruct_export_enable"] = True
@@ -6977,11 +6973,7 @@ if __name__ == "__main__":
                             from pyp.refine.relion import relion5
 
                             # prepare_spa_relion_refine_upstream already ran above
-                            parameters["refine_model"] = project_params.resolve_path(
-                                parameters.get("relion_gui_io_ref")
-                                or parameters.get("relion_refine_init_ref")
-                                or parameters.get("refine_model")
-                            )
+                            parameters["refine_model"] = relion5._relion_reference_map(parameters)
                             parameters["refine_parfile"] = "auto"
                             parameters["refine_iter"] = 2
                             project_params.save_parameters(parameters)
@@ -6992,11 +6984,7 @@ if __name__ == "__main__":
                         ):
                             from pyp.refine.relion import relion5
 
-                            parameters["refine_model"] = project_params.resolve_path(
-                                parameters.get("relion_gui_io_ref")
-                                or parameters.get("relion_refine_init_ref")
-                                or parameters.get("refine_model")
-                            )
+                            parameters["refine_model"] = relion5._relion_reference_map(parameters)
                             parameters["refine_parfile"] = "auto"
                             parameters["refine_iter"] = 2
                             os.makedirs("relion/Class3D/job001", exist_ok=True)

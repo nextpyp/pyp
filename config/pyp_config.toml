@@ -59,7 +59,7 @@ forwarded_tabs = [ "data", "scope", "gain" ]
 [blocks.spr_class_refine]
 name = "SPA Coarse Refinement"
 description = "2D classification (relion)"
-tabs = [ "extract", "relion_classify_general", "relion_classify_optimize", "relion_classify_filament_selection", "slurm" ]
+tabs = [ "extract", "relion_classify_ctf", "relion_classify_optimize", "relion_classify_sampling", "relion_classify_helix", "relion_gui_compute", "slurm" ]
 
 
 [blocks.spr_class_select]
@@ -82,14 +82,14 @@ forwarded_tabs = [ "data", "scope", "particle", "extract" ]
 [blocks.spr_relion_refine]
 name = "Relion refinement"
 description = "3D refinement (Relion Refine3D)"
-tabs = [ "relion_gui_io", "relion_gui_ctf", "relion_gui_optim", "relion_gui_autosampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
+tabs = [ "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_autosampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope", "particle", "extract" ]
 
 
 [blocks.spr_relion_class3d]
 name = "Relion 3D classification"
 description = "3D classification (Relion Class3D)"
-tabs = [ "relion_gui_io", "relion_gui_ctf", "relion_gui_optim", "relion_gui_sampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
+tabs = [ "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_sampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope", "particle", "extract" ]
 
 [blocks.spr_coarse_refine]
@@ -301,14 +301,14 @@ tabs = [ "slurm" ]
 [blocks.tomo_relion_refine]
 name = "Relion Refinement"
 description = "3D refinement (relion)"
-tabs = [ "relion_gui_io", "relion_gui_ctf", "relion_gui_optim", "relion_gui_autosampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
+tabs = [ "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_autosampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope" ]
 
 
 [blocks.tomo_relion_class3d]
 name = "Relion 3D classification"
 description = "3D classification (Relion Class3D)"
-tabs = [ "relion_gui_io", "relion_gui_ctf", "relion_gui_optim", "relion_gui_sampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
+tabs = [ "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_sampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope" ]
 
 [blocks.tomo_initial_refine_relion]
@@ -1456,7 +1456,7 @@ hidden = [ "spr_pre_process", "spr_picking", "stream_spr", "spr_import" ]
 #                         --verb (1) : Verbosity
 
 [tabs.detect.relion_find_amyloid_psi_step]
-name = "Psi step (deg)"
+name = "Psi step (degrees)"
 description = "Angular sampling rate (in degrees)"
 type = "float"
 default = 5.0
@@ -1505,7 +1505,7 @@ default = 300
 condition = { arg="method", value="amyloid" }
 
 [tabs.detect.relion_find_amyloid_psi_jump_threshold]
-name = "Psi jump threshold (deg)"
+name = "Psi jump threshold (degrees)"
 description = "Maximum difference in PSI values between consecutive elements of a skeletonised branch (in degrees)"
 type = "int"
 default = 45
@@ -1702,7 +1702,7 @@ hidden = [ "spr_pre_process", "spr_picking", "stream_spr", "spr_import" ]
 #                         --verb (1) : Verbosity
 
 [tabs.detect2d.relion_find_amyloid_psi_step]
-name = "Psi step (deg)"
+name = "Psi step (degrees)"
 description = "Angular sampling rate (in degrees)"
 type = "float"
 default = 5.0
@@ -1751,7 +1751,7 @@ default = 300
 condition = { arg="method", value="amyloid" }
 
 [tabs.detect2d.relion_find_amyloid_psi_jump_threshold]
-name = "Psi jump threshold (deg)"
+name = "Psi jump threshold (degrees)"
 description = "Maximum difference in PSI values between consecutive elements of a skeletonised branch (in degrees)"
 type = "int"
 default = 45
@@ -11070,17 +11070,20 @@ default = 0
 #                          --ctf (false) : Perform CTF correction?
 #        --ctf_intact_first_peak (false) : Ignore CTFs until their first peak?
 
-[tabs.relion_classify_general]
-_name = "CTF/Sampling/Helix"
-_description = "General options"
+# Relion Class2D tabs (was relion_classify_general). Saved jobs keep
+# relion_classify_general_* keys via RELION_GUI_KEY_ALIASES.
 
-[tabs.relion_classify_general.ctf]
+[tabs.relion_classify_ctf]
+_name = "CTF"
+_description = "CTF correction matching the Relion 5.1 Class2D GUI"
+
+[tabs.relion_classify_ctf.ctf]
 name = "Do CTF-correction?"
 description = "Perform CTF correction?"
 type = "bool"
 default = true
 
-[tabs.relion_classify_general.intact_first_peak]
+[tabs.relion_classify_ctf.intact_first_peak]
 name = "Ignore CTFs until first peak?"
 description = "Ignore CTFs until their first peak?"
 type = "bool"
@@ -11094,34 +11097,38 @@ condition = { arg="ctf", value="true" }
 #                   --offset_step (2) : Sampling rate (before oversampling) for origin offsets (in pixels)
 #    --allow_coarser_sampling (false) : In 2D/3D classification, allow coarser angular and translational samplings if accuracies are bad (typically in earlier iterations.
 
-[tabs.relion_classify_general.skip_align]
+[tabs.relion_classify_sampling]
+_name = "Sampling"
+_description = "In-plane sampling matching the Relion 5.1 Class2D GUI"
+
+[tabs.relion_classify_sampling.skip_align]
 name = "Skip image alignment"
 description = "Skip orientational assignment (only classify)?"
 type = "bool"
 default = false
 
-[tabs.relion_classify_general.psi_step]
+[tabs.relion_classify_sampling.psi_step]
 name = "In-plane angular sampling"
 description = "Sampling rate (before oversampling) for the in-plane angle"
 type = "float"
 default = 6.0
 condition = { arg="skip_align", value="false" }
 
-[tabs.relion_classify_general.offset_range]
+[tabs.relion_classify_sampling.offset_range]
 name = "Offset search range (pixels)"
 description = "Search range for origin offsets (in pixels)"
 type = "int"
 default = 5
 condition = { arg="skip_align", value="false" }
 
-[tabs.relion_classify_general.offset_step]
+[tabs.relion_classify_sampling.offset_step]
 name = "Offset search step (pixels)"
 description = "Sampling rate (before oversampling) for origin offsets (in pixels)"
 type = "float"
 default = 1
 condition = { arg="skip_align", value="false" }
 
-[tabs.relion_classify_general.allow_coarser_sampling]
+[tabs.relion_classify_sampling.allow_coarser_sampling]
 name = "Allow coarser sampling?"
 description = "Allow coarser angular and translational samplings if accuracies are bad (typically in earlier iterations)"
 type = "bool"
@@ -11135,62 +11142,66 @@ condition = { arg="skip_align", value="false" }
 #     --ignore_helical_symmetry (false) : Ignore helical symmetry?
 #           --helical_rise_initial (0.) : Helical rise (in Angstroms)
 
-[tabs.relion_classify_general.helix]
+[tabs.relion_classify_helix]
+_name = "Helix"
+_description = "Helical segment options matching the Relion 5.1 Class2D GUI"
+
+[tabs.relion_classify_helix.helix]
 name = "Classify 2D helical segments?"
 description = "Perform 3D classification or refinement for helices?"
 type = "bool"
 default = false
 
-[tabs.relion_classify_general.helical_outer_diameter]
+[tabs.relion_classify_helix.helical_outer_diameter]
 name = "Tube diameter (A)"
 description = "Outer diameter of helical tubes in Angstroms (for masks of helical references and particles)"
 type = "float"
 default = 200.0
 condition = { arg="helix", value="true" }
 
-[tabs.relion_classify_general.bimodal_psi]
+[tabs.relion_classify_helix.bimodal_psi]
 name = "Do bimodal angular searches?"
 description = "Do bimodal searches of psi angle?"
 type = "bool"
 default = true
 condition = { arg="helix", value="true" }
 
-[tabs.relion_classify_general.search_range]
+[tabs.relion_classify_helix.search_range]
 name = "Angular search range - psi (degrees)"
 description = "Range for angular search"
 type = "int"
 default = 6
 condition = { arg="helix", value="true" }
 
-[tabs.relion_classify_general.ignore_helical_symmetry]
+[tabs.relion_classify_helix.ignore_helical_symmetry]
 name = "Restrict helical offset to rise"
 description = "Ignore helical symmetry?"
 type = "bool"
 default = false
 condition = { arg="helix", value="true" }
 
-[tabs.relion_classify_general.helical_rise_initial]
+[tabs.relion_classify_helix.helical_rise_initial]
 name = "Helical rise (A)"
 description = "Helical rise (in Angstroms)"
 type = "float"
 default = 10.0
 condition = { arg="ignore_helical_symmetry", value="true" }
 
-[tabs.relion_classify_general.helical_selection_by_dendrogram]
+[tabs.relion_classify_helix.helical_selection_by_dendrogram]
 name = "Select filaments by dendrogram?"
 description = "Select filaments by dendrogram?"
 type = "bool"
 default = false
 condition = { arg="helix", value="true" }
 
-[tabs.relion_classify_general.helical_selection_threshold]
+[tabs.relion_classify_helix.helical_selection_threshold]
 name = "Filament selection threshold"
 description = "Threshold for filament selection"
 type = "float"
 default = 0.85
 condition = { arg="helical_selection_by_dendrogram", value="true" }
 
-[tabs.relion_classify_general.helical_selection_classmin]
+[tabs.relion_classify_helix.helical_selection_classmin]
 name = "Minimum class size"
 description = "Minimum number of particles per class"
 type = "int"
@@ -11273,6 +11284,7 @@ name = "Use Blush regularisation?"
 description = "Perform the reconstruction with the Blush algorithm"
 type = "bool"
 default = false
+hidden = true
 
 [tabs.relion_classify_optimize.blush_version]
 name = "Blush model"
@@ -11281,6 +11293,7 @@ type = "enum"
 enum = { v1_0 = "v1.0", amy_v1_0 = "amy-v1.0" }
 default = "v1_0"
 condition = { arg="blush", value="true" }
+hidden = true
 
 
 # Class Selection (SPA Relion subset selection)
@@ -11458,18 +11471,6 @@ description = "Number of classes (K) for multi-reference ab initio refinement. E
 type = "int"
 default = 1
 
-[tabs.relion_initial_optimize.sym]
-name = "Symmetry"
-description = "Point-group symmetry (C1, C2, D2, O, I, ...). The initial model is typically generated in C1 and then aligned and symmetrized."
-type = "str"
-default = "C1"
-
-[tabs.relion_initial_optimize.run_c1]
-name = "Run in C1 and apply symmetry later?"
-description = "Run VDAM in C1 (usually converges better), then run relion_align_symmetry to detect axes and apply the symmetry above."
-type = "bool"
-default = true
-
 [tabs.relion_initial_optimize.particle_diameter]
 name = "Mask diameter (A)"
 description = "Soft circular mask diameter applied to the experimental images. Do not set this too small or signal will be masked away."
@@ -11482,12 +11483,24 @@ description = "Apply a spherical mask and enforce all values in the reference to
 type = "bool"
 default = true
 
+[tabs.relion_initial_optimize.sym]
+name = "Symmetry"
+description = "Point-group symmetry (C1, C2, D2, O, I, ...). The initial model is typically generated in C1 and then aligned and symmetrized."
+type = "str"
+default = "C1"
+
+[tabs.relion_initial_optimize.run_c1]
+name = "Run in C1 and apply symmetry later?"
+description = "Run VDAM in C1 (usually converges better), then run relion_align_symmetry to detect axes and apply the symmetry above."
+type = "bool"
+default = true
+
 [tabs.relion_initial_optimize.blush]
 name = "Use Blush regularisation?"
 description = "Perform the reconstruction with the Blush algorithm"
 type = "bool"
 default = false
-hidden = [ "spr_initial_refine_relion" ]
+hidden = true
 
 [tabs.relion_initial_optimize.blush_version]
 name = "Blush model"
@@ -11496,10 +11509,10 @@ type = "enum"
 enum = { v1_0 = "v1.0", amy_v1_0 = "amy-v1.0" }
 default = "v1_0"
 condition = { arg="blush", value="true" }
-hidden = [ "spr_initial_refine_relion" ]
+hidden = true
 
 [tabs.relion_initial_optimize.sigma_tilt]
-name = "Prior width on tilt angle (deg)"
+name = "Prior width on tilt angle (degrees)"
 description = "Stddev on the second Euler angle for local angular searches (tomography)"
 type = "float"
 default = -1
@@ -11566,25 +11579,29 @@ type = "path"
 path = { type="files" }
 input = { type="initialModel" }
 
-[tabs.relion_gui_io.firstiter_cc]
+[tabs.relion_gui_ref]
+_name = "Reference"
+_description = "Reference options matching the Relion 5.1 GUI"
+
+[tabs.relion_gui_ref.firstiter_cc]
 name = "Ref. map is on absolute greyscale?"
 description = "If No, Relion calculates cross-correlation in the first iteration (use this if references are not on the absolute intensity scale)"
 type = "bool"
 default = false
 
-[tabs.relion_gui_io.trust_ref_size]
+[tabs.relion_gui_ref.trust_ref_size]
 name = "Resize reference if needed?"
 description = "Trust the pixel and box size of the input reference. If No, Relion dies when these differ from the first optics group."
 type = "bool"
 default = true
 
-[tabs.relion_gui_io.ini_high]
+[tabs.relion_gui_ref.ini_high]
 name = "Initial low-pass filter (A)"
 description = "Resolution to which to limit refinement in the first iteration"
 type = "float"
 default = 60
 
-[tabs.relion_gui_io.sym]
+[tabs.relion_gui_ref.sym]
 name = "Symmetry"
 description = "Point-group symmetry (C1, C2, D2, O, I, ...)"
 type = "str"
@@ -11661,8 +11678,10 @@ default = true
 [tabs.relion_gui_optim.strict_highres_exp]
 name = "Limit resolution E-step to (A)"
 description = "High resolution limit to restrict probability calculations in the expectation step. -1 means no limit."
-type = "float"
+type = "int"
 default = -1
+min = -1
+max = 20
 hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
 
 [tabs.relion_gui_optim.solvent_correct_fsc]
@@ -11699,20 +11718,21 @@ hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
 
 [tabs.relion_gui_sampling.healpix_order]
 name = "Angular sampling interval"
-description = "Healpix order for the angular sampling (before oversampling) on the 3D sphere: hp2=15deg, hp3=7.5deg, etc"
-type = "int"
-default = 2
+description = "Angular sampling (before oversampling) on the 3D sphere. Relion maps these degrees onto healpix order (1.8° = order 4)."
+type = "enum"
+enum = { 0_1 = "0.1", 0_2 = "0.2", 0_5 = "0.5", 0_9 = "0.9", 1_8 = "1.8", 3_7 = "3.7", 7_5 = "7.5", "15" = "15", "30" = "30" }
+default = "1_8"
 condition = { arg="skip_align", value="false" }
 
 [tabs.relion_gui_sampling.offset_range]
-name = "Offset search range (pix)"
+name = "Offset search range (pixels)"
 description = "Search range for origin offsets"
 type = "int"
 default = 5
 condition = { arg="skip_align", value="false" }
 
 [tabs.relion_gui_sampling.offset_step]
-name = "Offset search step (pix)"
+name = "Initial offset step (pixels)"
 description = "Sampling rate (before oversampling) for origin offsets"
 type = "int"
 default = 1
@@ -11727,10 +11747,13 @@ hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
 condition = { arg="skip_align", value="false" }
 
 [tabs.relion_gui_sampling.sigma_ang]
-name = "Local angular search range (deg)"
+name = "Local angular search range (degrees)"
 description = "Local searches within +/- this many degrees of the previous orientation. Relion applies a Gaussian prior with stddev = range / 3."
 type = "float"
-default = 5
+default = 0
+min = 0
+max = 15
+step = 0.1
 condition = { arg="local_searches", value="true" }
 hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
 
@@ -11751,10 +11774,12 @@ hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
 condition = { arg="skip_align", value="false" }
 
 [tabs.relion_gui_sampling.sigma_tilt]
-name = "Prior width on tilt angle (deg)"
+name = "Prior width on tilt angle (degrees)"
 description = "Width of the prior on the tilt angle: searches are +/- 3 times this value. Used for tomography particles picked as filaments, on spheres, or on manifolds. Negative disables the prior."
-type = "float"
+type = "int"
 default = -1
+min = -1
+max = 30
 visible = [ "tomo_relion_class3d" ]
 condition = { arg="skip_align", value="false" }
 
@@ -11763,31 +11788,32 @@ _name = "Auto-sampling"
 _description = "Auto-sampling options matching the Relion 5.1 GUI"
 
 [tabs.relion_gui_autosampling.healpix_order]
-name = "Angular sampling interval"
+name = "Initial angular sampling (degrees)"
 description = "Healpix order for the first iteration(s) only. Auto-sampling increases the rate after that: hp2=15deg, hp3=7.5deg, etc"
 type = "int"
 default = 2
 visible = [ "spr_relion_refine", "tomo_relion_refine" ]
 
 [tabs.relion_gui_autosampling.offset_range]
-name = "Offset search range (pix)"
+name = "Initial offset range (pixels)"
 description = "Search range for origin offsets in the first iteration(s) only. Auto-sampling increases the rate after that."
 type = "int"
 default = 5
 visible = [ "spr_relion_refine", "tomo_relion_refine" ]
 
 [tabs.relion_gui_autosampling.offset_step]
-name = "Offset search step (pix)"
+name = "Offset search step (pixels)"
 description = "Sampling rate (before oversampling) for origin offsets in the first iteration(s) only"
 type = "int"
 default = 1
 visible = [ "spr_relion_refine", "tomo_relion_refine" ]
 
 [tabs.relion_gui_autosampling.auto_local_healpix_order]
-name = "Local searches from auto-sampling"
-description = "Minimum healpix order (before oversampling) from which auto-sampling will use local searches"
-type = "int"
-default = 4
+name = "Local searches from auto-sampling (degrees)"
+description = "Minimum angular sampling (before oversampling) from which auto-sampling will use local searches. Relion maps these degrees onto healpix order (1.8° = order 4)."
+type = "enum"
+enum = { 0_1 = "0.1", 0_2 = "0.2", 0_5 = "0.5", 0_9 = "0.9", 1_8 = "1.8", 3_7 = "3.7", 7_5 = "7.5", "15" = "15", "30" = "30" }
+default = "1_8"
 
 [tabs.relion_gui_autosampling.relax_sym]
 name = "Relax symmetry"
@@ -11810,7 +11836,7 @@ default = false
 hidden = true
 
 [tabs.relion_gui_autosampling.sigma_tilt]
-name = "Prior width on tilt angle (deg)"
+name = "Prior width on tilt angle (degrees)"
 description = "Width of the prior on the tilt angle: searches are +/- 3 times this value. Used for tomography particles picked as filaments, on spheres, or on manifolds. Negative disables the prior."
 type = "float"
 default = -1
@@ -11841,21 +11867,21 @@ default = -1
 condition = { arg="helix", value="true" }
 
 [tabs.relion_gui_helix.range_rot]
-name = "Angular search range - rot (deg)"
+name = "Angular search range - rot (degrees)"
 description = "Search +/- this many degrees around the previous rot. Negative means no rot prior. Relion uses sigma = range / 3. Ignored if Sampling skips alignment or uses local angular searches."
 type = "float"
 default = -1
 condition = { arg="helix", value="true" }
 
 [tabs.relion_gui_helix.range_tilt]
-name = "Angular search range - tilt (deg)"
+name = "Angular search range - tilt (degrees)"
 description = "Search +/- this many degrees around the tilt prior (typically 90°). A range of 15° means sigma = 5°. Ignored if Sampling skips alignment or uses local angular searches."
 type = "float"
 default = 15
 condition = { arg="helix", value="true" }
 
 [tabs.relion_gui_helix.range_psi]
-name = "Angular search range - psi (deg)"
+name = "Angular search range - psi (degrees)"
 description = "Search +/- this many degrees around the in-plane (psi) prior. A range of 15° means sigma = 5°. Ignored if Sampling skips alignment or uses local angular searches."
 type = "float"
 default = 10
@@ -11890,7 +11916,7 @@ default = 1
 condition = { arg="helix", value="true" }
 
 [tabs.relion_gui_helix.helical_twist_initial]
-name = "Initial helical twist (deg)"
+name = "Initial helical twist (degrees)"
 description = "Initial helical twist in degrees. Positive for a right-handed helix. Should lie within the twist search range if local searches are on."
 type = "float"
 default = 0
@@ -11918,21 +11944,21 @@ default = false
 condition = { arg="helix", value="true" }
 
 [tabs.relion_gui_helix.helical_twist_min]
-name = "Helical twist search (deg) - Min"
+name = "Helical twist search (degrees) - Min"
 description = "Minimum helical twist (degrees). Positive for a right-handed helix."
 type = "float"
 default = 0
 condition = { arg="do_local_search_helical_symmetry", value="true" }
 
 [tabs.relion_gui_helix.helical_twist_max]
-name = "Helical twist search (deg) - Max"
+name = "Helical twist search (degrees) - Max"
 description = "Maximum helical twist (degrees). Positive for a right-handed helix."
 type = "float"
 default = 0
 condition = { arg="do_local_search_helical_symmetry", value="true" }
 
 [tabs.relion_gui_helix.helical_twist_inistep]
-name = "Helical twist search (deg) - Step"
+name = "Helical twist search (degrees) - Step"
 description = "Initial twist search step. 0 lets Relion choose (typically <1°, 5–1000 samples)."
 type = "float"
 default = 0
@@ -11987,6 +12013,7 @@ name = "Skip padding?"
 description = "If Yes, use --pad 1 (no Fourier padding). If No, Relion pads references 2× before Fourier transforms."
 type = "bool"
 default = false
+hidden = [ "spr_class_refine" ]
 
 [tabs.relion_gui_compute.preread_images]
 name = "Pre-read all particles into RAM?"
@@ -13486,14 +13513,14 @@ default = 0.0
 copyToNewBlock = false
 
 [tabs.helix_inimodel2d.search_angle]
-name = "Search angle (deg)"
+name = "Search angle (degrees)"
 description = "How many degrees to search in-plane rotations"
 type = "float"
 default = 0.0
 copyToNewBlock = false
 
 [tabs.helix_inimodel2d.step_angle]
-name = "Angle step (deg)"
+name = "Angle step (degrees)"
 description = "The step size (in degrees) of the rotational searches"
 type = "float"
 default = 1.0

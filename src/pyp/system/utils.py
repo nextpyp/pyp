@@ -119,6 +119,8 @@ def get_gpu_file():
     return os.path.join(os.environ["PYP_SCRATCH"],"gpu_device.id")
 
 RELION_GPU_BLOCKS = (
+    "sp-class2d-refinement",
+    "spr_class_refine",
     "sp-relion-refinement",
     "spr_relion_refine",
     "tomo-relion-refinement",
