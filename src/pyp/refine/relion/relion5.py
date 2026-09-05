@@ -409,6 +409,7 @@ def find_amyloid(parameters,options):
     
     booleans = [
         "detect_carbon",
+        "gpu",
     ]
     
     strings = []
@@ -1067,10 +1068,16 @@ TOMO_REFINE_BLOCKS = (
     "tomo_relion_refine",
 )
 
+SPA_HELIX_INIMODEL2D_BLOCKS = (
+    "sp-helix-inimodel2d",
+    "spr_helix_inimodel2d",
+)
+
 _RELION_REF_FAMILY_BY_BLOCK = {
     **{block: "InitialModel" for block in SPA_INITIAL_REFINE_BLOCKS + TOMO_INITIAL_REFINE_BLOCKS},
     **{block: "Refine3D" for block in SPA_REFINE_BLOCKS + TOMO_REFINE_BLOCKS},
     **{block: "Class3D" for block in SPA_CLASS3D_BLOCKS + TOMO_CLASS3D_BLOCKS},
+    **{block: "HelixInimodel2d" for block in SPA_HELIX_INIMODEL2D_BLOCKS},
 }
 
 _RELION_REF_MAP_PATTERNS = {
@@ -1094,6 +1101,12 @@ _RELION_REF_MAP_PATTERNS = {
         "Class3D/job001/run_it*_class001.mrc",
         "Class3D/*/run_it*_class001.mrc",
     ),
+    "HelixInimodel2d": (
+        "relion/HelixInimodel2d/run_class001_rec3d.mrc",
+        "relion/HelixInimodel2d/run_class*_rec3d.mrc",
+        "HelixInimodel2d/run_class001_rec3d.mrc",
+        "HelixInimodel2d/run_class*_rec3d.mrc",
+    ),
 }
 
 
@@ -1103,6 +1116,8 @@ def _relion_ref_family_for_block(block):
 
 def _relion_ref_family_from_dirname(name):
     name = (name or "").lower()
+    if "helix-inimodel" in name or "helix_inimodel" in name:
+        return "HelixInimodel2d"
     if "initial-refine-relion" in name or "initial_refine_relion" in name:
         return "InitialModel"
     if "relion-class3d" in name or "relion_class3d" in name:
@@ -1241,9 +1256,7 @@ def _relion_alias_family(parameters):
     if block in (
         "sp-class2d-refinement",
         "spr_class_refine",
-        "sp-helix-inimodel2d",
-        "spr_helix_inimodel2d",
-    ):
+    ) + SPA_HELIX_INIMODEL2D_BLOCKS:
         return "class2d"
     if block in (
         SPA_REFINE_BLOCKS
@@ -1904,12 +1917,6 @@ def _materialize_spa_particles_star(parameters):
         return dest
 
     return _find_spa_particles_star(parameters)
-
-
-SPA_HELIX_INIMODEL2D_BLOCKS = (
-    "sp-helix-inimodel2d",
-    "spr_helix_inimodel2d",
-)
 
 
 def is_spa_helix_inimodel2d(parameters):
@@ -2797,7 +2804,7 @@ def _find_relion_family_map(parameters, family):
 def _discover_relion_reference_map(parameters):
     """Resolve an upstream Relion map from the nearest 3D ancestor block type."""
     family = _upstream_relion_ref_family(parameters)
-    families = (family,) if family else ("Refine3D", "Class3D", "InitialModel")
+    families = (family,) if family else ("Refine3D", "Class3D", "InitialModel", "HelixInimodel2d")
     for fam in families:
         found = _find_relion_family_map(parameters, fam)
         if found:
@@ -2837,6 +2844,7 @@ def prepare_spa_relion_refine_upstream(parameters):
     _link_relion_subfolder(parameters, "Extract")
     _link_relion_subfolder(parameters, "Select")
     _link_relion_subfolder(parameters, "InitialModel")
+    _link_relion_subfolder(parameters, "HelixInimodel2d")
     if is_relion_class3d_block(parameters):
         _link_relion_subfolder(parameters, "Refine3D")
     particles = _materialize_spa_particles_star(parameters)
@@ -2866,7 +2874,8 @@ def prepare_spa_relion_refine_upstream(parameters):
     elif _is_unresolved_relion_reference(parameters.get("refine_model")):
         raise Exception(
             "No Relion initial model found upstream "
-            "(run Relion 3D initial reference first or set relion_refine_init_ref)"
+            "(run Relion 3D initial reference or Relion helical reconstruction first, "
+            "or set relion_refine_init_ref)"
         )
     return parameters
 
@@ -2884,6 +2893,7 @@ def prepare_spa_relion_ctf_or_polish_upstream(parameters):
         "MotionCorr",
         "MaskCreate",
         "Extract",
+        "Micrographs",
     ):
         _link_relion_subfolder(parameters, subfolder)
     if is_relion_ctfrefine_block(parameters):
@@ -4946,11 +4956,21 @@ def relion_refine(parameters):
 
 
 def _relion_cli_relpath(path):
-    """Return a Relion --i/--f path relative to cwd so user@host dirs are safe."""
-    path = Path(path).resolve()
-    cwd = Path.cwd().resolve()
+    """Return a Relion --i/--f path relative to cwd so user@host dirs are safe.
+
+    Keep already-relative paths as-is. Resolving first can follow a symlink
+    into ``users/name@host/...``, and Relion treats ``@`` as stack indexing.
+    """
+    path = Path(path)
+    if not path.is_absolute():
+        return str(path)
+    cwd = Path.cwd()
     try:
         return str(path.relative_to(cwd))
+    except ValueError:
+        pass
+    try:
+        return str(path.resolve().relative_to(cwd.resolve()))
     except ValueError:
         return str(path)
 
@@ -5043,6 +5063,554 @@ def _find_spa_motioncorr_star(parameters):
     return None
 
 
+_SPA_MOVIE_EXTS = (".tif", ".tiff", ".mrc", ".mrcs", ".eer")
+
+
+def _iter_spa_block_roots(parameters):
+    """Current job (and its parent if cwd is relion/), then data_parent ancestors."""
+    seen = set()
+    cwd = Path.cwd()
+    candidates = [cwd]
+    if cwd.name == "relion":
+        candidates.append(cwd.parent)
+    for root in candidates:
+        key = str(root)
+        if key not in seen:
+            seen.add(key)
+            yield root
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+        path = Path(root)
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        yield path
+
+
+def _relion_safe_external_path(path):
+    """Prefer a real path Relion can open (no ``user@host`` segments)."""
+    path = Path(path)
+    candidates = []
+    if path.is_symlink():
+        try:
+            raw = Path(os.readlink(str(path)))
+        except OSError:
+            raw = None
+        if raw is not None:
+            if not raw.is_absolute():
+                raw = path.parent / raw
+            candidates.append(Path(os.path.normpath(str(raw))))
+    try:
+        candidates.append(path.resolve())
+    except OSError:
+        pass
+    candidates.append(path)
+    existing = [item for item in candidates if item.exists()]
+    for item in existing + candidates:
+        if "@" not in str(item):
+            return item
+    return existing[0] if existing else path
+
+
+def _load_spa_pkl(path):
+    path = Path(path)
+    try:
+        import pandas as pd
+
+        return pd.read_pickle(path)
+    except Exception:
+        with open(path, "rb") as handle:
+            return pickle.load(handle)
+
+
+def _meta_table_value(table, key):
+    if table is None:
+        return None
+    try:
+        if hasattr(table, "columns") and key in getattr(table, "columns", []):
+            value = table.iloc[0][key]
+        elif hasattr(table, "index") and key in table.index:
+            value = table.loc[key]
+            if hasattr(value, "iloc"):
+                value = value.iloc[0]
+        else:
+            value = table[key]
+            if hasattr(value, "iloc"):
+                value = value.iloc[0]
+        if value is None or (isinstance(value, float) and np.isnan(value)):
+            return None
+        return value
+    except Exception:
+        return None
+
+
+def _drift_xy_from_meta(meta):
+    drift = None if meta is None else meta.get("drift")
+    if drift is None:
+        return None
+    if hasattr(drift, "columns") and "dx" in drift.columns and "dy" in drift.columns:
+        return np.asarray(drift[["dx", "dy"]], dtype=float)
+    arr = np.asarray(drift)
+    if arr.ndim == 2 and arr.shape[1] >= 6:
+        return arr[:, 4:6].astype(float)
+    if arr.ndim == 2 and arr.shape[1] == 2:
+        return arr.astype(float)
+    return None
+
+
+def _image_xy_from_meta(meta):
+    if meta is None:
+        return None, None
+    image = meta.get("image")
+    x = _meta_table_value(image, "x")
+    y = _meta_table_value(image, "y")
+    if x is None or y is None:
+        ctf = meta.get("ctf")
+        x = _meta_table_value(ctf, "x")
+        y = _meta_table_value(ctf, "y")
+    if x is None or y is None:
+        return None, None
+    return int(float(x)), int(float(y))
+
+
+def _find_spa_named_file(parameters, subdir, name, exts):
+    for root in _iter_spa_block_roots(parameters):
+        folder = Path(root) / subdir
+        for ext in exts:
+            candidate = folder / f"{name}{ext}"
+            if candidate.exists() or candidate.is_symlink():
+                return candidate
+    return None
+
+
+def _spa_film_names(parameters, particles_star=None):
+    names = []
+    seen = set()
+
+    def add(name):
+        name = Path(str(name)).stem
+        if name and name not in seen:
+            seen.add(name)
+            names.append(name)
+
+    if particles_star and Path(particles_star).is_file():
+        for name in _star_micrograph_basenames(particles_star):
+            add(name)
+        if names:
+            return names
+    data_set = parameters.get("data_set") or ""
+    film_candidates = []
+    if data_set:
+        film_candidates.extend(
+            (
+                Path(f"{data_set}.films"),
+                Path("..") / f"{data_set}.films",
+            )
+        )
+    film_candidates.extend(
+        Path(path)
+        for path in project_params.glob_in_data_ancestors(
+            parameters.get("data_parent"), "*.films"
+        )
+    )
+    for films in film_candidates:
+        if not films.is_file():
+            continue
+        for line in films.read_text(encoding="utf-8", errors="replace").splitlines():
+            add(line.strip())
+        if names:
+            return names
+    for root in _iter_spa_block_roots(parameters):
+        pkl_dir = Path(root) / "pkl"
+        if not pkl_dir.is_dir():
+            continue
+        for pkl in sorted(pkl_dir.glob("*.pkl")):
+            add(pkl.stem)
+        if names:
+            break
+    return names
+
+
+def _star_micrograph_basenames(star_path):
+    return _star_column_basenames(star_path, "_rlnMicrographName")
+
+
+def _star_column_basenames(star_path, label):
+    names = []
+    seen = set()
+    in_table = False
+    in_loop = False
+    headers_done = False
+    col = None
+    header_count = 0
+    with open(star_path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            trimmed = line.strip()
+            if trimmed.startswith("data_"):
+                name = trimmed[5:]
+                in_table = name in ("particles", "images", "micrographs") or name.endswith(
+                    "_particles"
+                )
+                in_loop = False
+                headers_done = False
+                col = None
+                header_count = 0
+            elif trimmed == "loop_":
+                in_loop = True
+                headers_done = False
+                col = None
+                header_count = 0
+            elif in_table and in_loop and trimmed.startswith("_"):
+                token = trimmed.split()[0]
+                if token == label:
+                    col = header_count
+                header_count += 1
+                headers_done = True
+            elif in_table and in_loop and headers_done and trimmed and not trimmed.startswith("#"):
+                if col is None:
+                    continue
+                fields = trimmed.split()
+                if col >= len(fields):
+                    continue
+                stem = Path(fields[col]).stem
+                if stem and stem not in seen:
+                    seen.add(stem)
+                    names.append(stem)
+    return names
+
+
+def _star_micrograph_name_for(star_path, name):
+    if not star_path or not Path(star_path).is_file():
+        return f"Micrographs/{name}.mrc"
+    in_table = False
+    in_loop = False
+    headers_done = False
+    col = None
+    header_count = 0
+    with open(star_path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            trimmed = line.strip()
+            if trimmed.startswith("data_"):
+                table = trimmed[5:]
+                in_table = table in ("particles", "images", "micrographs") or table.endswith(
+                    "_particles"
+                )
+                in_loop = False
+                headers_done = False
+                col = None
+                header_count = 0
+            elif trimmed == "loop_":
+                in_loop = True
+                headers_done = False
+                col = None
+                header_count = 0
+            elif in_table and in_loop and trimmed.startswith("_"):
+                token = trimmed.split()[0]
+                if token == "_rlnMicrographName":
+                    col = header_count
+                header_count += 1
+                headers_done = True
+            elif in_table and in_loop and headers_done and trimmed and not trimmed.startswith("#"):
+                if col is None:
+                    continue
+                fields = trimmed.split()
+                if col >= len(fields):
+                    continue
+                value = fields[col]
+                if Path(value).stem == name:
+                    return value
+    return f"Micrographs/{name}.mrc"
+
+
+def _spa_motion_optics(parameters, meta=None):
+    pixel = _lookup_param_in_ancestors(parameters, "scope_pixel")
+    voltage = _lookup_param_in_ancestors(parameters, "scope_voltage")
+    cs = _lookup_param_in_ancestors(parameters, "scope_cs")
+    ac = _lookup_param_in_ancestors(parameters, "scope_wgh", "scope_ac")
+    if meta is not None:
+        ctf = meta.get("ctf")
+        if not _param_is_set(pixel):
+            pixel = _meta_table_value(ctf, "pixel_size")
+        if not _param_is_set(voltage):
+            voltage = _meta_table_value(ctf, "voltage")
+    try:
+        pixel = float(pixel)
+    except (TypeError, ValueError):
+        pixel = 1.0
+    try:
+        voltage = float(voltage)
+    except (TypeError, ValueError):
+        voltage = 300.0
+    try:
+        cs = float(cs)
+    except (TypeError, ValueError):
+        cs = 2.7
+    try:
+        ac = float(ac)
+    except (TypeError, ValueError):
+        ac = 0.1
+    return pixel, voltage, cs, ac
+
+
+def _spa_dose_per_frame(parameters, nframes):
+    """Per-frame dose from this job only; skip ancestor schema defaults."""
+    for key in ("movie_dose", "scope_dose"):
+        if key in parameters and _param_is_set(parameters.get(key)):
+            try:
+                return float(parameters[key])
+            except (TypeError, ValueError):
+                pass
+    if "scope_dose_rate" in parameters and _param_is_set(parameters.get("scope_dose_rate")):
+        try:
+            return float(parameters["scope_dose_rate"]) / float(nframes)
+        except (TypeError, ValueError, ZeroDivisionError):
+            pass
+    return None
+
+
+def _stage_relion_gain(parameters, dest_dir, meta=None):
+    gain = None
+    if meta is not None:
+        gain = meta.get("gain_reference")
+    if not gain:
+        gain = parameters.get("gain_reference") or _lookup_param_in_ancestors(
+            parameters, "gain_reference"
+        )
+    if not gain:
+        return None
+    src = Path(project_params.resolve_path(gain))
+    if not src.exists():
+        return None
+    flipv = bool(parameters.get("gain_flipv") or _lookup_param_in_ancestors(parameters, "gain_flipv"))
+    fliph = bool(parameters.get("gain_fliph") or _lookup_param_in_ancestors(parameters, "gain_fliph"))
+    rotation = parameters.get("gain_rotation") or _lookup_param_in_ancestors(
+        parameters, "gain_rotation"
+    )
+    try:
+        rotation = int(rotation or 0)
+    except (TypeError, ValueError):
+        rotation = 0
+    dest = Path(dest_dir) / "gain.mrc"
+    if flipv or fliph or abs(rotation) > 0:
+        try:
+            array = mrc.read(str(src))
+            if fliph:
+                array = np.fliplr(array)
+            if flipv:
+                array = np.flipud(array)
+            if abs(rotation) > 0:
+                array = np.rot90(array, rotation)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            mrc.write(array, str(dest))
+            return Path("MotionCorr") / "job001" / "gain.mrc"
+        except Exception as exc:
+            logger.warning("Could not stage flipped Relion gain from %s: %s", src, exc)
+    return _relion_safe_external_path(src)
+
+
+def _write_spa_motion_metadata_star(
+    path,
+    movie,
+    shifts,
+    size_x,
+    size_y,
+    parameters,
+    meta=None,
+    gain=None,
+):
+    nframes = int(shifts.shape[0])
+    pixel, voltage, _, _ = _spa_motion_optics(parameters, meta)
+    dose = _spa_dose_per_frame(parameters, nframes)
+    movie_path = _relion_safe_external_path(movie)
+    lines = [
+        "# version 30001",
+        "",
+        "data_general",
+        "",
+        f"_rlnImageSizeX                                {int(size_x)}",
+        f"_rlnImageSizeY                                {int(size_y)}",
+        f"_rlnImageSizeZ                                {nframes}",
+        f"_rlnMicrographMovieName                      {movie_path}",
+    ]
+    if gain is not None:
+        lines.append(f"_rlnMicrographGainName                       {gain}")
+    lines.extend(
+        [
+            "_rlnMicrographBinning                         1.000000",
+            f"_rlnMicrographOriginalPixelSize               {float(pixel):.6f}",
+        ]
+    )
+    if dose is not None:
+        lines.append(f"_rlnMicrographDoseRate                        {float(dose):.6f}")
+    lines.extend(
+        [
+            "_rlnMicrographPreExposure                     0.000000",
+            f"_rlnVoltage                                  {float(voltage):.6f}",
+            "_rlnMicrographStartFrame                           1",
+            "_rlnMotionModelVersion                             0",
+            "",
+            "data_global_shift",
+            "",
+            "loop_",
+            "_rlnMicrographFrameNumber #1",
+            "_rlnMicrographShiftX #2",
+            "_rlnMicrographShiftY #3",
+        ]
+    )
+    for frame, (shift_x, shift_y) in enumerate(shifts, start=1):
+        lines.append(f"{frame:12d}  {float(shift_x):12.6f}  {float(shift_y):12.6f}")
+    lines.extend(["", "data_hot_pixels", "", "loop_", "_rlnCoordinateX #1", "_rlnCoordinateY #2", ""])
+    lines.extend(
+        [
+            "data_local_shift",
+            "",
+            "loop_",
+            "_rlnMicrographFrameNumber #1",
+            "_rlnCoordinateX #2",
+            "_rlnCoordinateY #3",
+            "_rlnMicrographShiftX #4",
+            "_rlnMicrographShiftY #5",
+            "",
+        ]
+    )
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _write_spa_corrected_micrographs_star(path, rows, parameters, meta=None):
+    pixel, voltage, cs, ac = _spa_motion_optics(parameters, meta)
+    lines = [
+        "# version 30001",
+        "",
+        "data_optics",
+        "",
+        "loop_",
+        "_rlnOpticsGroupName #1",
+        "_rlnOpticsGroup #2",
+        "_rlnMicrographOriginalPixelSize #3",
+        "_rlnVoltage #4",
+        "_rlnSphericalAberration #5",
+        "_rlnAmplitudeContrast #6",
+        "_rlnMicrographPixelSize #7",
+        (
+            f"opticsGroup1            1     {pixel:.6f}   {voltage:.6f}     "
+            f"{cs:.6f}     {ac:.6f}     {pixel:.6f}"
+        ),
+        "",
+        "data_micrographs",
+        "",
+        "loop_",
+        "_rlnMicrographName #1",
+        "_rlnMicrographMetadata #2",
+        "_rlnOpticsGroup #3",
+    ]
+    for mic_name, metadata in rows:
+        lines.append(f"{mic_name} {metadata} 1")
+    lines.append("")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _export_spa_motioncorr_from_pyp(parameters, particles_star=None):
+    """Build Relion MotionCorr STARs from nextPYP preprocess drift pickles."""
+    names = _spa_film_names(parameters, particles_star=particles_star)
+    if not names:
+        return None
+    job_dir = _spa_relion_root() / "MotionCorr" / "job001"
+    mic_dir = job_dir / "Micrographs"
+    mic_dir.mkdir(parents=True, exist_ok=True)
+    gain = None
+    rows = []
+    missing = []
+    first_meta = None
+    for name in names:
+        pkl = _find_spa_named_file(parameters, "pkl", name, (".pkl",))
+        movie = _find_spa_named_file(parameters, "raw", name, _SPA_MOVIE_EXTS)
+        if pkl is None or movie is None:
+            missing.append(name)
+            continue
+        meta = _load_spa_pkl(pkl)
+        if first_meta is None:
+            first_meta = meta
+        shifts = _drift_xy_from_meta(meta)
+        size_x, size_y = _image_xy_from_meta(meta)
+        if shifts is None or size_x is None:
+            missing.append(name)
+            continue
+        if gain is None:
+            gain = _stage_relion_gain(parameters, job_dir, meta)
+        metadata = mic_dir / f"{name}.star"
+        _write_spa_motion_metadata_star(
+            metadata,
+            movie,
+            shifts,
+            size_x,
+            size_y,
+            parameters,
+            meta=meta,
+            gain=gain,
+        )
+        average = _find_spa_named_file(parameters, "mrc", name, (".mrc",))
+        if average is not None:
+            dest_avg = mic_dir / f"{name}.mrc"
+            if not dest_avg.exists() and not dest_avg.is_symlink():
+                symlink_relative(str(average), str(dest_avg))
+        mic_name = _star_micrograph_name_for(particles_star, name)
+        rows.append((mic_name, str(Path("MotionCorr") / "job001" / "Micrographs" / f"{name}.star")))
+    if not rows:
+        return None
+    if missing:
+        logger.warning(
+            "Skipping %s micrograph(s) without nextPYP movie drift: %s",
+            len(missing),
+            ", ".join(missing[:8]) + ("..." if len(missing) > 8 else ""),
+        )
+    star = _write_spa_corrected_micrographs_star(
+        job_dir / "corrected_micrographs.star",
+        rows,
+        parameters,
+        meta=first_meta,
+    )
+    logger.info("Wrote Relion MotionCorr STAR from nextPYP drift: %s", star)
+    return star
+
+
+def _ensure_spa_motioncorr_star(parameters, particles_star=None):
+    existing = _find_spa_motioncorr_star(parameters)
+    if existing is not None:
+        return existing
+    exported = _export_spa_motioncorr_from_pyp(parameters, particles_star=particles_star)
+    if exported is not None:
+        return exported
+    raise FileNotFoundError(
+        "Cannot find MotionCorr corrected_micrographs.star. "
+        "Bayesian polishing needs movie metadata from Relion MotionCorr, "
+        "a STAR import, or nextPYP preprocess drift (pkl + raw movies)."
+    )
+
+
+def _spa_postprocess_star_usable(path):
+    """True when CTF refine / Polish can read half maps and a mask from the STAR.
+
+    Relion's ReferenceMap::load requires ``_rlnUnfilteredMapHalf1``,
+    ``_rlnUnfilteredMapHalf2``, and ``_rlnMaskName``. Postprocess only writes
+    the mask field when ``--mask`` was given.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return (
+        "_rlnUnfilteredMapHalf1" in text
+        and "_rlnUnfilteredMapHalf2" in text
+        and "_rlnMaskName" in text
+    )
+
+
 def _find_spa_postprocess_star(parameters):
     for path in _glob_relion_stars(
         parameters,
@@ -5053,27 +5621,60 @@ def _find_spa_postprocess_star(parameters):
     ):
         if _is_local_relion_job_output(path, "PostProcess/job001"):
             continue
-        if path.is_file():
+        if path.is_file() and _spa_postprocess_star_usable(path):
             return path
     return None
 
 
+def _paired_half2(half1):
+    half2 = half1.parent / half1.name.replace("half1", "half2")
+    return half2 if half2.is_file() else None
+
+
+def _latest_paired_half1(paths):
+    paired = [path for path in paths if _paired_half2(path) is not None]
+    if not paired:
+        return None
+    return max(paired, key=lambda item: item.stat().st_mtime)
+
+
 def _find_spa_refine3d_halfmaps(parameters):
-    halves = []
-    for path in _glob_relion_stars(
-        parameters,
-        (
-            "relion/Refine3D/*/run_half1_class001_unfil.mrc",
-            "Refine3D/*/run_half1_class001_unfil.mrc",
-        ),
-    ):
-        half2 = path.parent / path.name.replace("half1", "half2")
-        if half2.is_file():
-            halves.append(path)
-    if not halves:
+    unfil = _latest_paired_half1(
+        _glob_relion_stars(
+            parameters,
+            (
+                "relion/Refine3D/*/run_half1_class001_unfil.mrc",
+                "Refine3D/*/run_half1_class001_unfil.mrc",
+            ),
+        )
+    )
+    if unfil is not None:
+        return unfil, _paired_half2(unfil)
+    iteration = _latest_paired_half1(
+        _glob_relion_stars(
+            parameters,
+            (
+                "relion/Refine3D/*/run_it*_half1_class001.mrc",
+                "Refine3D/*/run_it*_half1_class001.mrc",
+            ),
+        )
+    )
+    if iteration is None:
         return None, None
-    half1 = max(halves, key=lambda item: item.stat().st_mtime)
-    return half1, half1.parent / half1.name.replace("half1", "half2")
+    return iteration, _paired_half2(iteration)
+
+
+def _stage_spa_postprocess_halfmaps(half1, half2, dest_dir):
+    """Link half-maps into dest_dir with Relion-standard names (half1 in the filename)."""
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    local1 = dest_dir / "run_half1_class001_unfil.mrc"
+    local2 = dest_dir / "run_half2_class001_unfil.mrc"
+    for src, dest in ((Path(half1), local1), (Path(half2), local2)):
+        if dest.exists() or dest.is_symlink():
+            dest.unlink()
+        symlink_relative(str(src.resolve()), str(dest))
+    return local1, local2
 
 
 def _find_spa_refine_mask(parameters):
@@ -5096,28 +5697,66 @@ def _find_spa_refine_mask(parameters):
     return None
 
 
+def _default_mask_radius_px(parameters, box):
+    rad = parameters.get("particle_rad")
+    pixel = parameters.get("scope_pixel")
+    try:
+        if rad not in (None, "", 0, "0") and pixel not in (None, "", 0, "0"):
+            radius = float(rad) / float(pixel)
+            if radius > 1:
+                return min(radius, box / 2.0 - 1.0)
+    except (TypeError, ValueError):
+        pass
+    return max(box / 2.0 - 2.0, 1.0)
+
+
+def _write_default_relion_mask(reference_map, dest, parameters):
+    """Soft spherical mask matching the half-map box (for Relion ``--mask``)."""
+    header = mrc.readHeaderFromFile(str(Path(reference_map).resolve()))
+    nx, ny, nz = int(header["nx"]), int(header["ny"]), int(header["nz"])
+    box = min(nx, ny, nz)
+    radius = _default_mask_radius_px(parameters, box)
+    soft = min(6.0, max(radius / 4.0, 1.0))
+    zz, yy, xx = np.ogrid[:nz, :ny, :nx]
+    cz, cy, cx = (nz - 1) / 2.0, (ny - 1) / 2.0, (nx - 1) / 2.0
+    dist = np.sqrt((zz - cz) ** 2 + (yy - cy) ** 2 + (xx - cx) ** 2)
+    volume = np.clip((radius - dist) / soft, 0.0, 1.0).astype(np.float32)
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    mrc.write(volume, str(dest), header=header)
+    logger.info("Wrote default Relion solvent mask %s (radius %.1f px)", dest, radius)
+    return dest
+
+
+def _ensure_spa_refine_mask(parameters, reference_map, dest_dir):
+    mask = _find_spa_refine_mask(parameters)
+    if mask is not None:
+        return mask
+    return _write_default_relion_mask(reference_map, Path(dest_dir) / "mask.mrc", parameters)
+
+
 def _ensure_spa_postprocess_star(parameters):
     existing = _find_spa_postprocess_star(parameters)
     if existing is not None:
         return existing
-    half1, _half2 = _find_spa_refine3d_halfmaps(parameters)
-    if half1 is None:
+    half1, half2 = _find_spa_refine3d_halfmaps(parameters)
+    if half1 is None or half2 is None:
         raise FileNotFoundError(
             "Cannot find a PostProcess STAR or Refine3D half-maps. "
             "Run Relion refinement (and optionally Post-processing) first."
         )
     job_dir = Path("PostProcess") / "job001"
     job_dir.mkdir(parents=True, exist_ok=True)
-    rootname = half1.parent / "run"
+    half1, half2 = _stage_spa_postprocess_halfmaps(half1, half2, job_dir)
+    mask = _ensure_spa_refine_mask(parameters, half1, job_dir)
     command = (
         f"{get_relion_path()}/relion_postprocess"
-        f" --i {_relion_cli_relpath(rootname)}"
+        f" --i {_relion_cli_relpath(half1)}"
+        f" --i2 {_relion_cli_relpath(half2)}"
+        f" --mask {_relion_cli_relpath(mask)}"
         f" --o {_relion_cli_relpath(job_dir / 'postprocess')}"
         " --auto_bfac"
     )
-    mask = _find_spa_refine_mask(parameters)
-    if mask is not None:
-        command += f" --mask {_relion_cli_relpath(mask)}"
     pixel = parameters.get("scope_pixel")
     if pixel not in (None, "", 0, "0"):
         command += f" --angpix {pixel}"
@@ -5147,6 +5786,83 @@ def _spa_ctf_or_polish_particles_arg(parameters):
         )
     logger.info("Using particles from %s", particles)
     return _relion_cli_relpath(particles)
+
+
+
+def _write_relion_logfile_thumbnail(pdf):
+    """Rasterize the first page of a Relion logfile.pdf for the website thumbnail.
+
+    Do not use ImageMagick ``convert`` on the PDF: the container policy.xml
+    blocks the PDF coder (IsCoderAuthorized). Ghostscript is installed in the
+    pyp image and can write the first page directly.
+    """
+    pdf = Path(pdf)
+    if not pdf.is_file():
+        return
+    png = pdf.with_suffix(".png")
+    webp = pdf.with_suffix(".webp")
+    prefix = pdf.with_suffix("")
+    commands = [
+        (
+            "gs -dSAFER -dBATCH -dNOPAUSE -dFirstPage=1 -dLastPage=1 "
+            f"-sDEVICE=png16m -r72 -sOutputFile='{png}' '{pdf}'"
+        ),
+        f"pdftoppm -png -f 1 -l 1 -singlefile -r 72 '{pdf}' '{prefix}'",
+    ]
+    for command in commands:
+        if png.is_file():
+            break
+        local_run.run_shell_command(command)
+    if png.is_file():
+        img2webp(str(png), str(webp))
+    else:
+        logger.warning("Could not rasterize Relion logfile for thumbnail: %s", pdf)
+
+
+def _rasterize_relion_eps(eps):
+    """Write PNG/WebP next to a Relion EPS plot so the website can display it."""
+    eps = Path(eps)
+    if not eps.is_file():
+        return None
+    png = eps.with_suffix(".png")
+    webp = eps.with_suffix(".webp")
+    if png.is_file() and png.stat().st_mtime >= eps.stat().st_mtime:
+        if not webp.is_file():
+            try:
+                img2webp(str(png), str(webp))
+            except Exception as exc:
+                logger.warning("Could not write WebP for %s: %s", png, exc)
+        return png
+    source = eps
+    text = eps.read_text(encoding="utf-8", errors="replace")
+    if re.search(r"(?i)-nan|\bnan\b", text):
+        source = eps.with_suffix(".sanitized.eps")
+        source.write_text(re.sub(r"(?i)-nan|\bnan\b", "0", text), encoding="utf-8")
+    local_run.run_shell_command(
+        "gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r120 -dEPSCrop "
+        f"-sOutputFile='{png}' '{source}'"
+    )
+    if png.is_file():
+        try:
+            img2webp(str(png), str(webp))
+        except Exception as exc:
+            logger.warning("Could not write WebP for %s: %s", png, exc)
+        return png
+    logger.warning("Could not rasterize Relion plot %s", eps)
+    return None
+
+
+def _publish_spa_polish_plots():
+    """Convert Polish EPS figures so the block view can show them without logfile.pdf."""
+    job = Path("Polish") / "job001"
+    if not job.is_dir():
+        return
+    for eps in (job / "bfactors.eps", job / "scalefactors.eps"):
+        _rasterize_relion_eps(eps)
+    tracks = job / "Micrographs"
+    if tracks.is_dir():
+        for eps in sorted(tracks.glob("*_tracks.eps")):
+            _rasterize_relion_eps(eps)
 
 
 def ctfrefine_relion(parameters):
@@ -5214,6 +5930,7 @@ def ctfrefine_relion(parameters):
     out = Path("CtfRefine/job001/particles_ctf_refine.star")
     if not out.is_file():
         raise FileNotFoundError(f"CtfRefine output missing: {out}")
+    _write_relion_logfile_thumbnail(Path("CtfRefine/job001/logfile.pdf"))
     return out
 
 
@@ -5229,12 +5946,7 @@ def polish_relion(parameters):
         raise Exception("Nothing to do; choose either parameter training or polishing.")
     particles = _spa_ctf_or_polish_particles_arg(parameters)
     post = _ensure_spa_postprocess_star(parameters)
-    movies = _find_spa_motioncorr_star(parameters)
-    if movies is None:
-        raise FileNotFoundError(
-            "Cannot find MotionCorr corrected_micrographs.star. "
-            "Bayesian polishing needs movie metadata from Relion MotionCorr or a STAR import."
-        )
+    movies = _ensure_spa_motioncorr_star(parameters, particles_star=particles)
     first_frame = parameters.get("relion_gui_polish_io_first_frame", 1)
     last_frame = parameters.get("relion_gui_polish_io_last_frame", -1)
     threads = parameters.get("slurm_relion_j") or 2
@@ -5281,20 +5993,19 @@ def polish_relion(parameters):
             sigma_acc = 2
         command += " --params2" if sigma_acc < 0 else " --params3"
     else:
-        if parameters.get("relion_gui_polish_polish_own_params"):
+        opt_params = parameters.get("relion_gui_polish_polish_opt_params") or ""
+        if opt_params:
+            command += f" --params_file {project_params.resolve_path(opt_params)}"
+        else:
+            if not parameters.get("relion_gui_polish_polish_own_params"):
+                logger.info(
+                    "No trained polish parameter file; using Relion default sigma values"
+                )
             command += (
                 f" --s_vel {parameters.get('relion_gui_polish_polish_sigma_vel', 0.2)}"
                 f" --s_div {parameters.get('relion_gui_polish_polish_sigma_div', 5000)}"
                 f" --s_acc {parameters.get('relion_gui_polish_polish_sigma_acc', 2)}"
             )
-        else:
-            opt_params = parameters.get("relion_gui_polish_polish_opt_params") or ""
-            if not opt_params:
-                raise Exception(
-                    "Please specify an optimised parameter file OR choose "
-                    "'use your own parameters' and set the three sigma values."
-                )
-            command += f" --params_file {project_params.resolve_path(opt_params)}"
         command += (
             " --combine_frames"
             f" --bfac_minfreq {parameters.get('relion_gui_polish_polish_minres', 20)}"
@@ -5328,6 +6039,7 @@ def polish_relion(parameters):
         out = Path("Polish/job001/shiny.star")
     if not out.is_file():
         raise FileNotFoundError(f"Polish output missing: {out}")
+    _publish_spa_polish_plots()
     return out
 
 

@@ -145,6 +145,19 @@ def relion_wants_gpu(parameters):
     )
 
 
+
+def _spr_amyloid_wants_gpu(parameters):
+    """True when SPA amyloid picking requested Relion GPU acceleration."""
+    method = parameters.get("detect_method") or parameters.get("detect2d_method") or ""
+    return (
+        "amyloid" in str(method).lower()
+        and bool(
+            parameters.get("detect_relion_find_amyloid_gpu")
+            or parameters.get("detect2d_relion_find_amyloid_gpu")
+        )
+    )
+
+
 def needs_gpu(parameters):
     # enable Nvidia GPU?
     
@@ -213,6 +226,7 @@ def needs_gpu(parameters):
     gpu_for_picking = ( block == "tomo-particles-train" and parameters["detect_nn3d_use_gpu_train"]
                        or block == "tomo-particles-eval" and parameters["detect_nn3d_use_gpu_eval"]
                        or parameters["data_mode"] == "spr" and "train" in parameters["detect_method"]
+                       or parameters["data_mode"] == "spr" and _spr_amyloid_wants_gpu(parameters)
                        or parameters["data_mode"] == "tomo" and "train" in parameters["tomo_vir_method"] 
                        or parameters["data_mode"] == "tomo" and "train" in parameters["tomo_spk_method"] and parameters["tomo_vir_method"] == "none"
                        or parameters["data_mode"] == "tomo" and "pytom" in parameters["tomo_pick_method"] and parameters["tomo_vir_method"] == "none"
