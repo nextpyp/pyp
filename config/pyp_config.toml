@@ -11875,9 +11875,10 @@ _description = "Auto-sampling options matching the Relion 5.1 GUI"
 
 [tabs.relion_gui_autosampling.healpix_order]
 name = "Initial angular sampling (degrees)"
-description = "Healpix order for the first iteration(s) only. Auto-sampling increases the rate after that: hp2=15deg, hp3=7.5deg, etc"
-type = "int"
-default = 2
+description = "Angular sampling (before oversampling) for the first iteration(s) only. Auto-sampling increases the rate after that. Relion maps these degrees onto healpix order (7.5° = order 2)."
+type = "enum"
+enum = { 0_1 = "0.1", 0_2 = "0.2", 0_5 = "0.5", 0_9 = "0.9", 1_8 = "1.8", 3_7 = "3.7", 7_5 = "7.5", "15" = "15", "30" = "30" }
+default = "7_5"
 visible = [ "spr_relion_refine", "tomo_relion_refine" ]
 
 [tabs.relion_gui_autosampling.offset_range]

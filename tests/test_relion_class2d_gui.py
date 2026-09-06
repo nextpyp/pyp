@@ -147,6 +147,8 @@ def test_reference_tab_aliases_from_io_keys():
 def test_sampling_healpix_order_accepts_degrees_and_saved_orders():
     assert relion5._relion_sampling_healpix_order({"relion_gui_sampling_healpix_order": "1_8"}, default=4) == 4
     assert relion5._relion_sampling_healpix_order({"relion_gui_sampling_healpix_order": "7.5"}, default=4) == 2
+    assert relion5._relion_sampling_healpix_order({"relion_gui_autosampling_healpix_order": "7_5"}, default=4) == 2
+    assert relion5._relion_sampling_healpix_order({"relion_gui_autosampling_healpix_order": "0_1"}, default=4) == 8
     assert relion5._relion_sampling_healpix_order({"relion_refine_orientations_healpix_order": 2}, default=4) == 2
     assert relion5._relion_sampling_healpix_order({}, default=4) == 4
 

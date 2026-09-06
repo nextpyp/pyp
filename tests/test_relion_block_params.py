@@ -204,3 +204,11 @@ def test_relion_block_tabs_unchanged():
         "tomo_initial_refine_relion"
     ]
     assert tabs["relion_classify_optimize"]["blush"]["hidden"] is True
+    initial_sampling = tabs["relion_gui_autosampling"]["healpix_order"]
+    interval = tabs["relion_gui_sampling"]["healpix_order"]
+    assert initial_sampling["type"] == "enum"
+    assert initial_sampling["enum"] == interval["enum"]
+    assert initial_sampling["default"] == "7_5"
+    assert list(initial_sampling["enum"].values()) == [
+        "0.1", "0.2", "0.5", "0.9", "1.8", "3.7", "7.5", "15", "30"
+    ]
