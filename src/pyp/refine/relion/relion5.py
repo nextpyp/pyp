@@ -475,8 +475,9 @@ _rlnCtfAstigmatism #6
 _rlnDefocusAngle #7
 {name}.mrc            1 {df1} {df2}   {dast}    {angast}
 """
-    if not os.path.exists(f"{name}.mrc"):
-        os.symlink(f"{name}.avg", f"{name}.mrc")
+    # make sure the average is present
+    assert os.path.exists(f"{name}.avg"), f"{name}.avg does not exist"
+    shutil.copy(f"{name}.avg", f"{name}.mrc")
     
     # set correct pixel size in mrc header because relion uses this value
     command = """
