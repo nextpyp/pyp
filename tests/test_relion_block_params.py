@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import sys
 
 import toml
@@ -203,6 +204,16 @@ def test_relion_block_tabs_unchanged():
     assert tabs["relion_initial_optimize"]["sigma_tilt"]["visible"] == [
         "tomo_initial_refine_relion"
     ]
+    assert tabs["slurm"]["relion_j"]["visible"] == [
+        "spr_relion_refine",
+        "tomo_relion_refine",
+        "spr_relion_class3d",
+        "tomo_relion_class3d",
+        "spr_relion_ctfrefine",
+        "spr_relion_polish",
+    ]
+    assert "spr_initial_refine_relion" not in tabs["slurm"]["relion_j"]["visible"]
+    assert "tomo_initial_refine_relion" not in tabs["slurm"]["relion_j"]["visible"]
     assert tabs["relion_classify_optimize"]["blush"]["hidden"] is True
     initial_sampling = tabs["relion_gui_autosampling"]["healpix_order"]
     interval = tabs["relion_gui_sampling"]["healpix_order"]
@@ -212,3 +223,106 @@ def test_relion_block_tabs_unchanged():
     assert list(initial_sampling["enum"].values()) == [
         "0.1", "0.2", "0.5", "0.9", "1.8", "3.7", "7.5", "15", "30"
     ]
+
+
+def _cli_flags(command):
+    return set(re.findall(r"(--[A-Za-z0-9_]+)", command or ""))
+
+
+def _refine_params(helix=False, local_search=False, **overrides):
+    config = ParamsConfig.from_file(_pyp_config_path())
+    lines = [
+        'micromon_block = "spr_relion_refine"',
+        f"relion_gui_helix_helix = {'true' if helix else 'false'}",
+        f"relion_gui_helix_do_local_search_helical_symmetry = {'true' if local_search else 'false'}",
+    ]
+    params = parse_params_from_str(config, "\n".join(lines) + "\n")
+    params.update(overrides)
+    return params
+
+
+def test_refine_schema_omits_helical_flags_when_helix_off():
+    params = _refine_params(helix=False)
+    schema = relion5.relion_flags_from_schema(params)
+    flags = _cli_flags(schema)
+    assert "--helix" not in flags
+    assert not any(flag.startswith("--helical_") for flag in flags)
+
+
+def test_refine_cli_omits_helical_flags_when_helix_off():
+    params = _refine_params(helix=False)
+    options = relion5._gui_auto_refine_options(params)
+    flags = _cli_flags(options)
+    assert "--helix" not in flags
+    assert not any(flag.startswith("--helical_") for flag in flags)
+
+
+def test_refine_cli_emits_helical_flags_when_helix_on():
+    params = _refine_params(helix=True)
+    options = relion5._gui_auto_refine_options(params)
+    flags = _cli_flags(options)
+    assert "--helix" in flags
+    assert "--helical_nr_asu" in flags
+    assert "--helical_twist_initial" in flags
+    assert "--helical_rise_initial" in flags
+    assert "--helical_z_percentage" in flags
+    assert "--helical_keep_tilt_prior_fixed" in flags
+    assert "--helical_symmetry_search" not in flags
+    assert "--helical_twist_min" not in flags
+    assert "--helical_rise_min" not in flags
+
+
+def test_refine_cli_emits_symmetry_search_only_when_local_search_on():
+    params = _refine_params(helix=True, local_search=True)
+    options = relion5._gui_auto_refine_options(params)
+    flags = _cli_flags(options)
+    assert "--helix" in flags
+    assert "--helical_symmetry_search" in flags
+    assert "--helical_twist_min" in flags
+    assert "--helical_rise_min" in flags
+
+
+
+def test_refine_does_not_request_gpu_from_parent_initial_model():
+    from pyp.system.utils import relion_wants_gpu
+
+    assert relion_wants_gpu({
+        "micromon_block": "spr_relion_refine",
+        "relion_gui_compute_gpu": False,
+        "relion_initial_compute_gpu": True,
+    }) is False
+    assert relion_wants_gpu({
+        "micromon_block": "tomo_relion_refine",
+        "relion_gui_compute_gpu": False,
+        "relion_refine_computation_gpu": True,
+        "relion_initial_compute_gpu": True,
+    }) is False
+    assert relion_wants_gpu({
+        "micromon_block": "spr_relion_refine",
+        "relion_gui_compute_gpu": True,
+    }) is True
+    assert relion_wants_gpu({
+        "micromon_block": "spr_initial_refine_relion",
+        "relion_initial_compute_gpu": True,
+        "relion_gui_compute_gpu": False,
+    }) is True
+    assert relion_wants_gpu({
+        "micromon_block": "spr_initial_refine_relion",
+        "relion_initial_compute_gpu": False,
+    }) is False
+
+
+def test_inherit_skips_gpu_flag(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    (parent / ".pyp_config.toml").write_text(
+        'micromon_block = "spr_initial_refine_relion"\n'
+        "relion_initial_compute_gpu = true\n"
+    )
+    monkeypatch.setattr(
+        "pyp.system.project_params.iter_data_ancestor_roots",
+        lambda *a, **k: [str(parent)],
+    )
+    child = {"micromon_block": "spr_relion_refine"}
+    relion5.inherit_upstream_relion_gui_params(child)
+    assert "relion_gui_compute_gpu" not in child

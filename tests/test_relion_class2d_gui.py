@@ -51,6 +51,15 @@ def test_class2d_compute_overrides():
     assert "--scratch_dir" not in opts
 
 
+def test_relion_gpu_ids_are_comma_separated(monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,5,7")
+    monkeypatch.delenv("SLURM_STEP_GPUS", raising=False)
+    assert relion5._relion_managed_gpu_ids({}) == "0,1,2"
+    opts = relion5._relion_gpu_options({"relion_gui_compute_gpu": True})
+    assert '--gpu "0,1,2"' in opts
+    assert ":" not in opts
+
+
 def test_class2d_compute_scratch_when_not_preread(monkeypatch, tmp_path):
     monkeypatch.setenv("PYP_SCRATCH", str(tmp_path))
     opts = relion5._relion_compute_cli_options(

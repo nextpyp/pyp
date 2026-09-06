@@ -135,14 +135,32 @@ RELION_GPU_BLOCKS = (
     "tomo_initial_refine_relion",
 )
 
+RELION_INITIAL_GPU_BLOCKS = (
+    "sp-initial-refine-relion",
+    "spr_initial_refine_relion",
+    "tomo-initial-refine-relion",
+    "tomo_initial_refine_relion",
+)
+
+
+def _relion_bool(value):
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
 
 def relion_wants_gpu(parameters):
-    """True when a Relion Compute-tab GPU checkbox is enabled."""
-    return bool(
-        parameters.get("relion_gui_compute_gpu")
-        or parameters.get("relion_refine_computation_gpu")
-        or parameters.get("relion_initial_compute_gpu")
-    )
+    """True when this block's Relion Compute-tab GPU checkbox is enabled.
+
+    Parent Initial Model can leave ``relion_initial_compute_gpu`` in the launch
+    values. That must not request a GPU for Refine3D / Class3D / Class2D.
+    """
+    block = parameters.get("micromon_block") or ""
+    if block in RELION_INITIAL_GPU_BLOCKS:
+        return _relion_bool(parameters.get("relion_initial_compute_gpu"))
+    if "relion_gui_compute_gpu" in parameters:
+        return _relion_bool(parameters.get("relion_gui_compute_gpu"))
+    return _relion_bool(parameters.get("relion_refine_computation_gpu"))
 
 
 

@@ -1365,11 +1365,13 @@ def _relion_schema_fields(block_id=None):
             fields.append(
                 {
                     "tab": tab,
+                    "arg_id": arg_id,
                     "full_id": f"{tab}_{arg_id}",
                     "flag": flag,
                     "omit_if": arg.get("relion_omit_if"),
                     "type": arg.get("type"),
                     "default": arg.get("default"),
+                    "arg_cfg": arg,
                 }
             )
     return fields
@@ -1385,11 +1387,73 @@ def _relion_omit_value(field, value):
         return False
 
 
+def _relion_condition_norm(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return ""
+    return str(value).strip().lower()
+
+
+def _relion_arg_config(tab, arg_id):
+    tab_cfg = (_relion_pyp_config().get("tabs") or {}).get(tab) or {}
+    arg = tab_cfg.get(arg_id)
+    return arg if isinstance(arg, dict) else None
+
+
+def _relion_param_for_full_id(parameters, full_id):
+    if full_id in parameters:
+        return parameters[full_id]
+    old = RELION_GUI_KEY_ALIASES.get(full_id)
+    if old is not None and old in parameters:
+        return parameters[old]
+    for new_key, old_key in RELION_GUI_KEY_ALIASES.items():
+        if old_key == full_id and new_key in parameters:
+            return parameters[new_key]
+    return None
+
+
+def _relion_condition_met(parameters, tab, arg_cfg, _seen=None):
+    """True when this field's condition (and ancestor conditions) are satisfied."""
+    if not arg_cfg:
+        return True
+    cond = arg_cfg.get("condition")
+    if not cond:
+        return True
+    parent_tab = cond.get("tab") or tab
+    parent_arg_id = cond.get("arg")
+    if not parent_arg_id:
+        return True
+    parent_id = f"{parent_tab}_{parent_arg_id}"
+    parent_value = _relion_param_for_full_id(parameters, parent_id)
+    if parent_value is None:
+        parent_cfg = _relion_arg_config(parent_tab, parent_arg_id)
+        if parent_cfg is not None:
+            parent_value = parent_cfg.get("default")
+    expected = cond.get("value")
+    if not isinstance(expected, (list, tuple)):
+        expected = [expected]
+    if _relion_condition_norm(parent_value) not in {
+        _relion_condition_norm(value) for value in expected
+    }:
+        return False
+    parent_cfg = _relion_arg_config(parent_tab, parent_arg_id)
+    if not parent_cfg or not parent_cfg.get("condition"):
+        return True
+    seen = set() if _seen is None else _seen
+    if parent_id in seen:
+        return True
+    seen.add(parent_id)
+    return _relion_condition_met(parameters, parent_tab, parent_cfg, seen)
+
+
 def relion_schema_value(parameters, flag, block_id=None):
     """Value for a Relion CLI flag from this block's tagged fields only."""
     block_id = block_id or _relion_block_id(parameters)
     for field in _relion_schema_fields(block_id):
         if field["flag"] != flag:
+            continue
+        if not _relion_condition_met(parameters, field["tab"], field.get("arg_cfg")):
             continue
         value = parameters.get(field["full_id"])
         if not _param_has_value(value):
@@ -1431,7 +1495,11 @@ _SCHEMA_EXTRAS_SKIP = frozenset(
 
 
 def relion_flags_from_schema(parameters, block_id=None, skip_flags=None):
-    """Emit `--flag value` (or `--flag` for true bools) from this block's schema."""
+    """Emit `--flag value` (or `--flag` for true bools) from this block's schema.
+
+    Fields whose ``condition`` is not met (for example Helix-tab rows when
+    helical reconstruction is off) are omitted even if PYP filled their defaults.
+    """
     block_id = block_id or _relion_block_id(parameters)
     skip = set(skip_flags or ())
     parts = []
@@ -1477,6 +1545,9 @@ def inherit_upstream_relion_gui_params(parameters):
     specs = _relion_pyp_config()
     for dest in dest_fields:
         dest_key = dest["full_id"]
+        # GPU is a per-block resource choice, not a scientific parameter.
+        if dest.get("flag") == "--gpu":
+            continue
         if _param_has_value(parameters.get(dest_key)):
             continue
         for root in project_params.iter_data_ancestor_roots(
@@ -3003,8 +3074,13 @@ def prepare_relion_tomo_star(parameters):
 
 
 def _relion_managed_gpu_ids(parameters):
-    """GPU ids from Slurm / CUDA_VISIBLE_DEVICES, not from the Relion form."""
-    gpu_ids = get_gpu_ids(parameters, base_zero=True, separator=":")
+    """GPU ids from Slurm / CUDA_VISIBLE_DEVICES, not from the Relion form.
+
+    Relion treats colons as an MPI-rank map and commas as devices available
+    to each process. Always pass a comma list so every rank (or the single
+    VDAM process) can use all allocated cards.
+    """
+    gpu_ids = get_gpu_ids(parameters, base_zero=True, separator=",")
     if gpu_ids in (None, ""):
         return "0"
     return str(gpu_ids)
@@ -4620,7 +4696,6 @@ def auto_refine_relion(parameters):
         f"{_gui_auto_refine_options(parameters)}"
         f" --pipeline_control Refine3D/job001/"
     )
-    logger.info("Refine3D auto-refine: %s", command)
 
     published_iterations = set()
     resolution_tracker = _new_relion_resolution_tracker()
@@ -4927,8 +5002,6 @@ def relion_refine(parameters):
             f" --o Refine3D/job001/run --ios matching_optimisation_set.star --ref {refine_model}"
             f"{options} --pipeline_control Refine3D/job001/"
         )
-
-    logger.info("Refine3D auto-refine: %s", command)
 
     # define observer to intersect relion standard output
     published_iterations = set()

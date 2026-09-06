@@ -11618,6 +11618,7 @@ description = "Use available GPUs for some calculations. Device ids are assigned
 type = "bool"
 relion_flag = "--gpu"
 default = false
+copyToNewBlock = false
 
 # Relion 5.1 GUI tabs shared by Refine3D / Class3D (and leftovers stay on relion_refine_*)
 
@@ -12160,6 +12161,7 @@ description = "Use available GPUs for some calculations. Device ids are assigned
 type = "bool"
 relion_flag = "--gpu"
 default = false
+copyToNewBlock = false
 
 [tabs.relion_gui_compute.additional_args]
 name = "Additional arguments"
@@ -14249,7 +14251,7 @@ name = "Relion, Threads per rank (J)"
 description = "Number of threads to run in parallel (only useful on multi-core machines)"
 type = "int"
 default = 2
-visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "tomo_initial_refine_relion" ]
+visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish" ]
 
 [tabs.slurm.relion_memory_per_task]
 name = "Relion, Memory per thread (GB)"

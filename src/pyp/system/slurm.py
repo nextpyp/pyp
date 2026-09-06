@@ -635,7 +635,7 @@ def submit_jobs(
         )
 
     if id != "standalone":
-        assert id is not None, "Error submitting job"
+        assert id is not None, f"Error submitting job {jobname} requesting {threads} threads, {memory} memory, {walltime} walltime, {nodes} nodes"
         logger.info(f"Submitting {procs:,} job(s) ({id.strip()})")
 
     return id if jobtype != "cspswarm" and "classmerge" not in jobtype else (id, procs)
