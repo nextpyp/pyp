@@ -11628,11 +11628,12 @@ _description = "Input/output options matching the Relion 5.1 GUI"
 
 [tabs.relion_gui_io.ref]
 name = "Reference map"
-description = "Reference map used for refinement or classification. Compulsory for 3D jobs."
+description = "Reference map used for refinement or classification. Use auto to take the last iteration from an upstream Relion 3D initial reference (or Refine3D / Class3D) job."
 type = "path"
 relion_flag = "--ref"
 path = { type="files" }
 input = { type="initialModel" }
+default = "auto"
 
 [tabs.relion_gui_io.solvent_mask]
 name = "Reference mask (optional)"

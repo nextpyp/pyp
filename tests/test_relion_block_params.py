@@ -282,6 +282,16 @@ def test_refine_cli_emits_symmetry_search_only_when_local_search_on():
     assert "--helical_rise_min" in flags
 
 
+def test_refine_cli_omits_fast_subsets_even_when_set():
+    params = _refine_params(
+        relion_gui_optim_fast_subsets=True,
+        relion_refine_computation_fast_subsets=True,
+    )
+    options = relion5._gui_auto_refine_options(params)
+    flags = _cli_flags(options)
+    assert "--auto_refine" in flags
+    assert "--fast_subsets" not in flags
+
 
 def test_refine_does_not_request_gpu_from_parent_initial_model():
     from pyp.system.utils import relion_wants_gpu

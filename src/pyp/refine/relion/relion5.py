@@ -2827,6 +2827,14 @@ def _explicit_relion_reference(parameters, *keys):
     return None
 
 
+def _is_tomo_relion_context(parameters):
+    parameters = parameters or {}
+    block = str(parameters.get("micromon_block") or "")
+    if block.startswith("tomo") or "tomo_" in block:
+        return True
+    return parameters.get("data_mode") == "tomo"
+
+
 def _relion_family_map_patterns(family, parameters=None):
     if family != "InitialModel":
         return list(_RELION_REF_MAP_PATTERNS.get(family) or ())
@@ -2834,19 +2842,37 @@ def _relion_family_map_patterns(family, parameters=None):
         iter_count = _spa_initial_iter_count(parameters or {})
     except (TypeError, ValueError):
         iter_count = 200
-    return [
-        "relion/InitialModel/job001/initial_model.mrc",
-        f"relion/InitialModel/job001/run_it{iter_count:03d}_class001.mrc",
+    last_iter = [
         "relion/InitialModel/job001/run_it*_class001.mrc",
-        "InitialModel/job001/initial_model.mrc",
-        f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc",
+        f"relion/InitialModel/job001/run_it{iter_count:03d}_class001.mrc",
+        "relion/InitialReference/job001/run_it*_class001.mrc",
         "InitialModel/job001/run_it*_class001.mrc",
+        f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc",
+        "InitialReference/job001/run_it*_class001.mrc",
     ]
+    aligned = [
+        "relion/InitialModel/job001/initial_model.mrc",
+        "InitialModel/job001/initial_model.mrc",
+    ]
+    # Tomography initial reference has no align_symmetry step, so the last
+    # run_itXXX_class001.mrc is the reference. SPA still prefers initial_model.mrc.
+    if _is_tomo_relion_context(parameters):
+        return last_iter + aligned
+    return aligned + last_iter
+
+
+def _relion_iteration_sort_key(path):
+    match = re.search(r"run_it(\d+)", Path(path).name)
+    if match:
+        return (1, int(match.group(1)), str(path))
+    return (0, 0, str(path))
 
 
 def _glob_latest(pattern):
-    matches = sorted(glob.glob(pattern))
-    return matches[-1] if matches else None
+    matches = glob.glob(pattern)
+    if not matches:
+        return None
+    return sorted(matches, key=_relion_iteration_sort_key)[-1]
 
 
 def _find_relion_family_map(parameters, family):
@@ -2884,27 +2910,41 @@ def _discover_relion_reference_map(parameters):
     return None
 
 
+def _is_frealign_published_map(value):
+    """True for nextPYP frealign/maps/*_rNN_*.mrc publish paths."""
+    if _is_unresolved_relion_reference(value):
+        return False
+    path = str(value).replace("\\", "/")
+    name = Path(path).name
+    return "/frealign/maps/" in path and "_r" in name and name.endswith(".mrc")
+
+
+def _canonicalize_relion_reference_path(value):
+    """Follow frealign/maps publish symlinks back to the Relion job folder."""
+    resolved = project_params.resolve_path(value)
+    if not resolved:
+        return resolved
+    path = Path(resolved)
+    try:
+        real = path.resolve()
+    except OSError:
+        return str(path)
+    text = str(real)
+    if any(
+        folder in text
+        for folder in ("/InitialModel/", "/InitialReference/", "/Refine3D/", "/Class3D/")
+    ):
+        return text
+    return str(path)
+
+
 def _default_relion_refine_init_model(parameters):
-    init_ref = _explicit_relion_reference(
-        parameters, "relion_gui_io_ref", "relion_refine_init_ref"
-    )
-    if not _is_unresolved_relion_reference(init_ref):
-        resolved = project_params.resolve_path(init_ref)
-        if resolved and Path(resolved).exists():
-            return resolved
-    return _discover_relion_reference_map(parameters)
+    return _relion_reference_map(parameters)
 
 
 def _default_auto_refine_initial_model(parameters):
     """Resolve the de novo initial model for Refine3D auto-refine."""
-    init_ref = _explicit_relion_reference(
-        parameters, "relion_gui_io_ref", "relion_refine_init_ref", "refine_model"
-    )
-    if not _is_unresolved_relion_reference(init_ref):
-        resolved = project_params.resolve_path(init_ref)
-        if resolved and Path(resolved).exists():
-            return resolved
-    return _discover_relion_reference_map(parameters)
+    return _relion_reference_map(parameters)
 
 
 def prepare_spa_relion_refine_upstream(parameters):
@@ -4509,12 +4549,23 @@ def _relion_symmetry(parameters):
 
 def _relion_reference_map(parameters):
     apply_relion_gui_aliases(parameters)
+    # The Relion I/O "Reference map" field is the user-facing control. When it
+    # is auto/empty, always discover the last upstream Relion iteration rather
+    # than using refine_model (often a frealign/maps publish path).
+    if _is_unresolved_relion_reference(parameters.get("relion_gui_io_ref")):
+        discovered = _discover_relion_reference_map(parameters)
+        if discovered:
+            return discovered
     explicit = _explicit_relion_reference(
-        parameters, "refine_model", "relion_gui_io_ref", "relion_refine_init_ref"
+        parameters, "relion_gui_io_ref", "relion_refine_init_ref", "refine_model"
     )
     if not _is_unresolved_relion_reference(explicit):
-        return project_params.resolve_path(explicit)
-    return _default_auto_refine_initial_model(parameters)
+        if _is_frealign_published_map(explicit) and _is_tomo_relion_context(parameters):
+            discovered = _discover_relion_reference_map(parameters)
+            if discovered:
+                return discovered
+        return _canonicalize_relion_reference_path(explicit)
+    return _discover_relion_reference_map(parameters)
 
 
 def _expected_refine3d_outputs(parameters, job_dir="Refine3D/job001"):
@@ -4656,6 +4707,7 @@ def _gui_auto_refine_options(parameters):
             "--K",
             "--iter",
             "--tau2_fudge",
+            "--fast_subsets",
         },
     )
 

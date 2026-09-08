@@ -47,7 +47,7 @@ def test_reference_map_uses_explicit_path(tmp_path, monkeypatch):
 
     resolved = relion5._relion_reference_map(
         {
-            "relion_gui_io_ref": "auto",
+            "relion_gui_io_ref": str(explicit),
             "refine_model": str(explicit),
             "relion_refine_general_iter": 200,
         }
@@ -55,9 +55,61 @@ def test_reference_map_uses_explicit_path(tmp_path, monkeypatch):
     assert resolved == str(explicit)
 
 
+def test_tomo_auto_ref_uses_last_initial_model_iteration(tmp_path, monkeypatch):
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    parent, _ = _write_parent(
+        tmp_path,
+        "tomo-initial-refine-relion-abc",
+        "tomo-initial-refine-relion",
+        "relion/InitialModel/job001/run_it010_class001.mrc",
+    )
+    last = _write_map(parent / "relion/InitialModel/job001/run_it100_class001.mrc")
+    _write_map(parent / "relion/InitialModel/job001/run_it050_class001.mrc")
+    _write_map(parent / "relion/InitialModel/job001/initial_model.mrc")
+    frealign = _write_map(
+        parent / "frealign/maps/tomo-initial-refine-relion-abc_r01_100.mrc"
+    )
+
+    resolved = relion5._relion_reference_map(
+        {
+            "micromon_block": "tomo-relion-refinement",
+            "data_mode": "tomo",
+            "relion_gui_io_ref": "auto",
+            "refine_model": str(frealign),
+            "data_parent": str(parent),
+        }
+    )
+    assert Path(resolved).resolve() == last.resolve()
+
+
+def test_tomo_auto_ref_uses_initial_reference_folder(tmp_path, monkeypatch):
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    parent, last = _write_parent(
+        tmp_path,
+        "tomo-initial-refine-relion-abc",
+        "tomo-initial-refine-relion",
+        "relion/InitialReference/job001/run_it100_class001.mrc",
+    )
+    _write_map(parent / "relion/InitialReference/job001/run_it010_class001.mrc")
+
+    resolved = relion5._relion_reference_map(
+        {
+            "micromon_block": "tomo-relion-refinement",
+            "data_mode": "tomo",
+            "relion_gui_io_ref": "auto",
+            "data_parent": str(parent),
+        }
+    )
+    assert Path(resolved).resolve() == last.resolve()
+
+
 def test_reference_map_prefers_upstream_refine3d(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path / "child")
     (tmp_path / "child").mkdir()
+    monkeypatch.chdir(tmp_path / "child")
     _write_map(tmp_path / "child/relion/InitialModel/job001/initial_model.mrc")
     parent, refine_map = _write_parent(
         tmp_path,
