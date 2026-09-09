@@ -1218,7 +1218,8 @@ RELION_GUI_KEY_ALIASES = {
     "relion_gui_compute_pool": "relion_refine_computation_pool",
     "relion_gui_compute_no_parallel_disc_io": "relion_refine_computation_no_parallel_disc_io",
     "relion_gui_compute_preread_images": "relion_refine_computation_preread_images",
-    "relion_gui_compute_scratch_dir": "relion_refine_computation_scratch_dir",
+    # scratch_dir is a bool checkbox on the GUI tab and a legacy string path on
+    # relion_refine_computation; do not alias those types onto each other.
     "relion_gui_compute_dont_combine_weights_via_disc": "relion_refine_computation_dont_combine_weights_via_disc",
     "relion_gui_compute_gpu": "relion_refine_computation_gpu",
     "relion_gui_compute_pad": "relion_refine_expert_pad",
@@ -1309,6 +1310,10 @@ def apply_relion_gui_aliases(parameters):
                 parameters[old_key] = new_val
             elif _param_has_value(old_val) and not _param_has_value(new_val):
                 parameters[new_key] = old_val
+    # A previous alias copied the checkbox bool onto the legacy path field.
+    # The website expects a string there (write_parameters → getString).
+    if isinstance(parameters.get("relion_refine_computation_scratch_dir"), bool):
+        parameters["relion_refine_computation_scratch_dir"] = ""
     sym = parameters.get("relion_gui_ref_sym") or parameters.get("relion_gui_io_sym")
     if _param_has_value(sym):
         parameters["particle_sym"] = sym
@@ -4348,14 +4353,7 @@ def _relion_compute_cli_options(parameters):
         options += " --dont_combine_weights_via_disc"
     if _relion_no_parallel_disc_io(parameters):
         options += " --no_parallel_disc_io"
-    if parameters.get("relion_gui_compute_preread_images") or parameters.get(
-        "relion_refine_computation_preread_images"
-    ):
-        options += " --preread_images"
-    elif _relion_flag_enabled(parameters.get("relion_gui_compute_scratch_dir")) or _relion_flag_enabled(
-        parameters.get("relion_refine_computation_scratch_dir")
-    ):
-        options += _relion_pyp_scratch_option(parameters, True)
+    options += _relion_preread_or_scratch_options(parameters)
     options += _relion_gpu_options(parameters)
     options += _relion_additional_args(parameters)
     return options
@@ -4491,6 +4489,31 @@ def _relion_flag_enabled(value):
         # Older jobs stored a user path; treat any non-empty path as enabled.
         return True
     return False
+
+
+def _relion_copy_to_scratch_enabled(parameters):
+    """Copy stacks to PYP_SCRATCH only when this block's Compute-tab checkbox is on.
+
+    A non-empty legacy path string from older jobs also counts as enabled.
+    Boolean leftovers on that string field (from a bad GUI alias) do not.
+    """
+    if _relion_flag_enabled(parameters.get("relion_gui_compute_scratch_dir")):
+        return True
+    legacy = parameters.get("relion_refine_computation_scratch_dir")
+    if isinstance(legacy, bool):
+        return False
+    return _relion_flag_enabled(legacy)
+
+
+def _relion_preread_or_scratch_options(parameters):
+    """Preread into RAM, else --scratch_dir $PYP_SCRATCH when the checkbox is on."""
+    if parameters.get("relion_gui_compute_preread_images") or parameters.get(
+        "relion_refine_computation_preread_images"
+    ):
+        return " --preread_images"
+    return _relion_pyp_scratch_option(
+        parameters, _relion_copy_to_scratch_enabled(parameters)
+    )
 
 
 def _relion_pyp_scratch_option(parameters, enabled):
@@ -4666,12 +4689,7 @@ def _gui_auto_refine_options(parameters):
         options += " --dont_combine_weights_via_disc"
     if _relion_no_parallel_disc_io(parameters):
         options += " --no_parallel_disc_io"
-    if parameters.get("relion_refine_computation_preread_images"):
-        options += " --preread_images"
-    elif _relion_flag_enabled(parameters.get("relion_gui_compute_scratch_dir")) or _relion_flag_enabled(
-        parameters.get("relion_refine_computation_scratch_dir")
-    ):
-        options += _relion_pyp_scratch_option(parameters, True)
+    options += _relion_preread_or_scratch_options(parameters)
     mask = parameters.get("relion_refine_general_solvent_mask")
     if mask:
         options += f" --solvent_mask {project_params.resolve_path(mask)}"
@@ -4899,12 +4917,7 @@ def class3d_relion(parameters):
         options += " --dont_combine_weights_via_disc"
     if _relion_no_parallel_disc_io(parameters):
         options += " --no_parallel_disc_io"
-    if parameters.get("relion_refine_computation_preread_images"):
-        options += " --preread_images"
-    elif _relion_flag_enabled(parameters.get("relion_gui_compute_scratch_dir")) or _relion_flag_enabled(
-        parameters.get("relion_refine_computation_scratch_dir")
-    ):
-        options += _relion_pyp_scratch_option(parameters, True)
+    options += _relion_preread_or_scratch_options(parameters)
     sigma_tilt = _relion_prior_sigma_tilt(parameters)
     if sigma_tilt is not None:
         options += f" --sigma_tilt {sigma_tilt}"

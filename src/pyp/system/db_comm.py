@@ -47,15 +47,25 @@ def parameters_type_check(parameters):
         if not t.startswith("_"):
             for p in specifications["tabs"][t].keys():
                 if not p.startswith("_"):
+                    key = f"{t}_{p}"
+                    if key not in parameters:
+                        continue
                     ptype = specifications["tabs"][t][p]["type"]
-                    if ptype in {'int','float','str'} and parameters.get(f"{t}_{p}") and type(parameters[f"{t}_{p}"]) != eval(ptype):
-                        logger.trace(f"Converting parameter {t}_{p} with value {parameters[f'{t}_{p}']} from {type(parameters[f'{t}_{p}'])} to {ptype}")
+                    value = parameters[key]
+                    # The website parses str args with getString; a leftover checkbox
+                    # bool on a path field raises "X is not a string".
+                    if ptype == "str" and isinstance(value, bool):
+                        logger.trace(f"Clearing boolean value on string parameter {key}")
+                        parameters[key] = ""
+                        continue
+                    if ptype in {'int','float','str'} and value and type(value) != eval(ptype):
+                        logger.trace(f"Converting parameter {key} with value {value} from {type(value)} to {ptype}")
                         if ptype == "int":
-                            parameters[f"{t}_{p}"] = int(parameters[f"{t}_{p}"])
+                            parameters[key] = int(value)
                         elif ptype == "float":
-                            parameters[f"{t}_{p}"] = float(parameters[f"{t}_{p}"])
+                            parameters[key] = float(value)
                         elif ptype == "str":
-                            parameters[f"{t}_{p}"] = str(parameters[f"{t}_{p}"])
+                            parameters[key] = str(value)
     return parameters
 
 def save_parameters_to_website(parameters):

@@ -72,6 +72,53 @@ def test_class2d_compute_scratch_when_not_preread(monkeypatch, tmp_path):
     assert "--preread_images" not in opts
 
 
+def test_scratch_checkbox_off_does_not_use_pyp_scratch(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYP_SCRATCH", str(tmp_path))
+    opts = relion5._relion_compute_cli_options(
+        {
+            "micromon_block": "tomo-relion-class3d",
+            "relion_gui_compute_preread_images": False,
+            "relion_gui_compute_scratch_dir": False,
+        }
+    )
+    assert "--scratch_dir" not in opts
+
+
+def test_scratch_checkbox_uses_pyp_scratch_not_legacy_path(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYP_SCRATCH", str(tmp_path))
+    opts = relion5._relion_compute_cli_options(
+        {
+            "micromon_block": "tomo-relion-class3d",
+            "relion_gui_compute_scratch_dir": True,
+            "relion_refine_computation_scratch_dir": "/not/used",
+        }
+    )
+    assert f"--scratch_dir {tmp_path}" in opts
+    assert "/not/used" not in opts
+
+
+def test_scratch_checkbox_does_not_alias_onto_legacy_path():
+    params = {
+        "micromon_block": "tomo-relion-class3d",
+        "relion_gui_compute_scratch_dir": False,
+        "relion_refine_computation_scratch_dir": "",
+    }
+    relion5.apply_relion_gui_aliases(params)
+    assert params["relion_gui_compute_scratch_dir"] is False
+    assert params["relion_refine_computation_scratch_dir"] == ""
+
+
+def test_scratch_alias_clears_boolean_leftover_on_legacy_path():
+    params = {
+        "micromon_block": "tomo-relion-class3d",
+        "relion_gui_compute_scratch_dir": False,
+        "relion_refine_computation_scratch_dir": False,
+    }
+    relion5.apply_relion_gui_aliases(params)
+    assert params["relion_refine_computation_scratch_dir"] == ""
+    assert relion5._relion_copy_to_scratch_enabled(params) is False
+
+
 def test_class2d_old_general_keys_still_emit_flags():
     opts = relion5._class2d_classify_options(
         _class2d_base(
