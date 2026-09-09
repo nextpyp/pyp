@@ -2095,7 +2095,7 @@ def _helix_input_star_relative_to_relion(averages):
 
 
 def _helix_angpix(parameters):
-    """Pixel size for --angpix: explicit helix_inimodel2d_angpix if set, else scope_pixel."""
+    """Pixel size for --angpix: explicit helix_inimodel2d_angpix if set, else extraction pixel size."""
     angpix = _helix_param(parameters, "angpix")
     try:
         angpix = float(angpix) if angpix is not None else -1.0
@@ -2108,7 +2108,21 @@ def _helix_angpix(parameters):
         pixel = _lookup_param_in_ancestors(parameters, "scope_pixel")
     if pixel in (None, "", 0, "0"):
         raise Exception("Pixel size is required: set scope_pixel or helix_inimodel2d_angpix")
-    return float(pixel)
+    data_bin = parameters.get("data_bin") or _lookup_param_in_ancestors(parameters, "data_bin") or 1
+    extract_bin = parameters.get("extract_bin") or _lookup_param_in_ancestors(parameters, "extract_bin") or 1
+    try:
+        data_bin = float(data_bin)
+    except (TypeError, ValueError):
+        data_bin = 1.0
+    try:
+        extract_bin = float(extract_bin)
+    except (TypeError, ValueError):
+        extract_bin = 1.0
+    if data_bin <= 0:
+        data_bin = 1.0
+    if extract_bin <= 0:
+        extract_bin = 1.0
+    return float(pixel) * data_bin * extract_bin
 
 
 def _helix_loop_column_values(path, label):
