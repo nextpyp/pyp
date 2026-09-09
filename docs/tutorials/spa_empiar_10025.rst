@@ -349,6 +349,8 @@ Step 7: Particle refinement
 
         - Set ``Last iteration`` to 6
 
+        - Uncheck ``Skip refinement``
+
         - Set ``Search mode`` to local
 
   * Click :fa:`play` **Run** to launch the job
