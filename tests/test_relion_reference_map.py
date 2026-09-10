@@ -185,6 +185,30 @@ def test_reference_map_empty_falls_through_to_refine3d(tmp_path, monkeypatch):
     assert resolved == str(model)
 
 
+def test_tomo_frealign_ref_ignores_it000_class3d(tmp_path, monkeypatch):
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    parent, frealign = _write_parent(
+        tmp_path,
+        "tomo-new-coarse-refinement-abc",
+        "tomo-new-coarse-refinement",
+        "frealign/maps/tomo-new-coarse-refinement-abc_r01_02.mrc",
+    )
+    _write_map(parent / "relion/Class3D/job002/run_it000_class001.mrc")
+
+    resolved = relion5._relion_reference_map(
+        {
+            "micromon_block": "tomo-relion-class3d",
+            "data_mode": "tomo",
+            "relion_gui_io_ref": str(frealign),
+            "refine_model": str(frealign),
+            "data_parent": str(parent),
+        }
+    )
+    assert Path(resolved).resolve() == frealign.resolve()
+
+
 def test_reference_map_prefers_upstream_helix_inimodel2d(tmp_path, monkeypatch):
     child = tmp_path / "child"
     child.mkdir()

@@ -111,6 +111,33 @@ def test_tomo_ios_falls_back_to_matching_set(tmp_path, monkeypatch):
     assert ios == "matching_optimisation_set.star"
 
 
+def test_tomo_ios_skips_it000_class3d_and_uses_matching(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    opt = _write_opt_set(
+        tmp_path / "Class3D/job002/run_it000_optimisation_set.star",
+        "Class3D/job002/run_it000_data.star",
+    )
+    _write_particles(tmp_path / "Class3D/job002/run_it000_data.star")
+    Path(tmp_path / "matching_optimisation_set.star").write_text("data_\n", encoding="utf-8")
+    ios = relion5._tomo_class3d_ios_arg({"data_parent": str(tmp_path / "missing-parent")})
+    assert ios == "matching_optimisation_set.star"
+    assert relion5._choose_class3d_optimisation_set([opt]) is None
+
+
+def test_choose_skips_it000_but_keeps_completed_class3d(tmp_path):
+    it000 = _write_opt_set(
+        tmp_path / "Class3D/job002/run_it000_optimisation_set.star",
+        "Class3D/job002/run_it000_data.star",
+    )
+    _write_particles(tmp_path / "Class3D/job002/run_it000_data.star")
+    completed = _write_opt_set(
+        tmp_path / "Class3D/job003/run_it025_optimisation_set.star",
+        "Class3D/job003/run_it025_data.star",
+    )
+    _write_particles(tmp_path / "Class3D/job003/run_it025_data.star")
+    assert relion5._choose_class3d_optimisation_set([it000, completed]) == completed
+
+
 def test_relion_ctf_scalefactor_is_cos_tilt():
     import math
     from pyp.inout.metadata.pyp_metadata import _relion_ctf_scalefactor

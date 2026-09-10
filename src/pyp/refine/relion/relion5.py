@@ -2648,6 +2648,12 @@ def _optimisation_set_iteration(path):
     return -1
 
 
+def _is_relion_iteration_zero(path):
+    """True for Relion it000 init files (not a completed iteration)."""
+    match = re.search(r"run_it(\d+)", Path(path).name)
+    return match is not None and int(match.group(1)) == 0
+
+
 def _latest_optimisation_set_in_family(root, family):
     root = Path(root)
     matches = list(root.glob(f"{family}/*/run_it*_optimisation_set.star"))
@@ -2694,6 +2700,9 @@ def _choose_class3d_optimisation_set(candidates):
     for path in candidates:
         path = Path(path)
         if not path.is_file() or _is_local_class3d_output(path):
+            continue
+        # it000 is Relion's pre-iteration dump, not upstream poses.
+        if _is_relion_iteration_zero(path):
             continue
         family = path.parent.parent.name
         current = by_family.get(family)
@@ -2884,7 +2893,7 @@ def _relion_iteration_sort_key(path):
 
 
 def _glob_latest(pattern):
-    matches = glob.glob(pattern)
+    matches = [path for path in glob.glob(pattern) if not _is_relion_iteration_zero(path)]
     if not matches:
         return None
     return sorted(matches, key=_relion_iteration_sort_key)[-1]
