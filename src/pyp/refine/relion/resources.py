@@ -21,7 +21,6 @@ from pyp.system.slurm_mpi import (
     slurm_node_allocation,
     srun_mpi_launcher,
 )
-from pyp.system.utils import relion_wants_gpu
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +50,55 @@ def relion_refine_uses_random_halves(parameters):
         return int(parameters.get("relion_refine_general_k") or 1) <= 1
     except (TypeError, ValueError):
         return True
+
+
+def class2d_uses_em(parameters):
+    """True when Class2D is using expectation-maximization rather than VDAM."""
+    return parameters.get("relion_classify_optimize_optimizer") == "em"
+
+
+def class2d_relion_parameters(parameters):
+    """Parameters the Class2D Relion calls should read.
+
+    VDAM cannot use multi-node MPI, so a stored Nodes value is dropped before
+    any launcher or allocation looks at it.
+    """
+    if class2d_uses_em(parameters):
+        return parameters
+    ignored = dict(parameters)
+    ignored["slurm_relion_nodes"] = 1
+    return ignored
+
+
+def class2d_relion_allocation(parameters):
+    """SLURM shape for a Class2D Relion job.
+
+    EM can spread MPI ranks over ``slurm_relion_nodes``. VDAM cannot run under
+    MPI, so a stored Nodes value is ignored and the job stays on one node.
+    """
+    return relion_slurm_allocation(class2d_relion_parameters(parameters))
+
+
+def class2d_refine_mpi_ranks(parameters):
+    """MPI ranks for Class2D EM. One rank per allocated core, matching the
+    historical ``-n slurm_relion_tasks`` count when Nodes is 1.
+    """
+    return class2d_relion_allocation(parameters)["total_cpus"]
+
+
+def class2d_refine_launcher(parameters, relion_path):
+    """Executable prefix for Class2D refinement.
+
+    EM uses MPI sized to the node allocation. VDAM runs the non-MPI binary and
+    does not read ``slurm_relion_nodes``.
+    """
+    if class2d_uses_em(parameters):
+        return relion_mpi_command(
+            class2d_relion_parameters(parameters),
+            class2d_refine_mpi_ranks(parameters),
+            f"{relion_path}/relion_refine_mpi",
+        )
+    return f"{relion_path}/relion_refine"
 
 
 def relion_slurm_allocation(parameters):
@@ -114,6 +162,7 @@ def relion_mpi_command(parameters, mpi_n, binary):
                 "the container from a pyp.def that configures Open MPI --with-pmi, "
                 "or set Nodes to 1."
             )
+        from pyp.system.utils import relion_wants_gpu
         gpu = relion_wants_gpu(parameters)
         return srun_mpi_launcher(
             parameters, mpi_n, binary, gpu=gpu, prefix=RELION_SLURM_PREFIX

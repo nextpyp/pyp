@@ -15,6 +15,9 @@ from pyp.analysis import plot
 from pyp.system.utils import get_gpu_ids, get_imod_path, relion_wants_gpu
 from pyp.refine.frealign import frealign
 from pyp.refine.relion.resources import (
+    class2d_refine_launcher,
+    class2d_refine_mpi_ranks,
+    class2d_relion_parameters,
     relion_mpi_command,
     relion_slurm_allocation,
 )
@@ -676,8 +679,8 @@ def extract(parameters):
             helical_options += f" --helical_rise {parameters['extract_relion_helical_rise']}"
 
     preprocess = relion_mpi_command(
-        parameters,
-        parameters["slurm_relion_tasks"],
+        class2d_relion_parameters(parameters),
+        class2d_refine_mpi_ranks(parameters),
         f"{get_relion_path()}/relion_preprocess_mpi",
     )
 
@@ -839,14 +842,7 @@ def classify(parameters):
 
     opts = _class2d_classify_options(parameters)
     
-    if parameters.get('relion_classify_optimize_optimizer') == 'em':
-        executable = relion_mpi_command(
-            parameters,
-            parameters["slurm_relion_tasks"],
-            f"{get_relion_path()}/relion_refine_mpi",
-        )
-    else:
-        executable = f"{get_relion_path()}/relion_refine"
+    executable = class2d_refine_launcher(parameters, get_relion_path())
 
     os.makedirs("Class2D", exist_ok=True)
     

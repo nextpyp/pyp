@@ -120,3 +120,42 @@ def test_multi_node_without_container_pmi2_fails_loudly(monkeypatch):
 
     with pytest.raises(RuntimeError, match="PMI2"):
         resources.relion_mpi_command(_parameters(), 3, "/bin/true")
+
+
+def _class2d_parameters(**overrides):
+    parameters = {
+        "slurm_relion_tasks": 6,
+        "slurm_relion_nodes": 4,
+        "slurm_relion_memory_per_task": 4,
+        "slurm_relion_j": 2,
+        "relion_classify_optimize_optimizer": "em",
+    }
+    parameters.update(overrides)
+    return parameters
+
+
+def test_class2d_em_honors_relion_nodes():
+    allocation = resources.class2d_relion_allocation(_class2d_parameters())
+    assert allocation["nodes"] == 4
+    assert allocation["cpus_per_task"] == 1
+    assert resources.class2d_refine_mpi_ranks(_class2d_parameters()) == 4
+
+
+def test_class2d_em_single_node_keeps_thread_count_as_ranks():
+    parameters = _class2d_parameters(slurm_relion_nodes=1)
+    allocation = resources.class2d_relion_allocation(parameters)
+    assert allocation["nodes"] == 1
+    assert allocation["cpus_per_task"] == 6
+    assert resources.class2d_refine_mpi_ranks(parameters) == 6
+
+
+def test_class2d_vdam_ignores_relion_nodes():
+    parameters = _class2d_parameters(relion_classify_optimize_optimizer="vdam")
+    allocation = resources.class2d_relion_allocation(parameters)
+    assert allocation["nodes"] == 1
+    assert allocation["ntasks"] == 1
+    assert allocation["cpus_per_task"] == 6
+    launcher = resources.class2d_refine_launcher(parameters, "/opt/relion/bin")
+    assert launcher == "/opt/relion/bin/relion_refine"
+    assert "mpirun" not in launcher
+    assert "srun" not in launcher

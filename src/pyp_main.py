@@ -2179,8 +2179,11 @@ def split(parameters):
 
         elif relion_classify:
 
+            from pyp.refine.relion.resources import class2d_relion_allocation
+
             use_gpu = relion_wants_gpu(parameters)
-            # submit merge job dependent on swarm jobs
+            # VDAM ignores Relion Nodes and stays on one node; EM honors them.
+            allocation = class2d_relion_allocation(parameters)
             slurm.submit_jobs(
                 ".",
                 run_pyp(command="pyp", script=True),
@@ -2188,14 +2191,17 @@ def split(parameters):
                 jobname="Class2D (gpu)" if use_gpu else "Class2D",
                 queue=get_gpu_queue(parameters) if use_gpu else parameters.get("slurm_relion_queue", ""),
                 scratch=0,
-                threads=parameters["slurm_relion_tasks"],
+                threads=allocation["cpus_per_task"],
                 gres=parameters["slurm_relion_gres"],
                 account=parameters.get("slurm_relion_account"),
-                memory=parameters["slurm_relion_tasks"]*parameters["slurm_relion_memory_per_task"],
+                memory=allocation["mem_gb"],
                 walltime=parameters["slurm_relion_walltime"],
                 dependencies="",
                 csp_no_stacks=parameters["csp_no_stacks"],
-                use_gpu=use_gpu
+                use_gpu=use_gpu,
+                nodes=allocation["nodes"],
+                ntasks=allocation["ntasks"],
+                ntasks_per_node=allocation["ntasks_per_node"],
             )
 
         elif relion_class_ranker:
