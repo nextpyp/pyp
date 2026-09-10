@@ -823,6 +823,16 @@ def _relion5_centered_coords_angst(
     )
 
 
+def _relion5_origin_angst_from_cistem(dx, dy, dz):
+    """Relion OriginAngst from cistem2_alignment2Relion translations.
+
+    cistem2 returns -Particle.shift. Relion OriginAngst is the opposite
+    sign (the mapping Relion recovered vs artiax). CenteredCoordinate
+    stays the unbaked 3D position.
+    """
+    return (-float(dx), -float(dy), -float(dz))
+
+
 class GlobalMetadata:
     """
     Merge all the metadata and convert to different format
@@ -1600,13 +1610,10 @@ _rlnOriginZAngst #3
                             # normX, normY, normZ = particle_data[NOMRX_COL - EXTEND_START : NORMZ_COL - EXTEND_START + 1]
                             rot, tilt, psi, dx, dy, dz = cistem2_alignment2Relion(ppsi, ptheta, pphi, pshiftx, pshifty, pshiftz)
 
-                            # Native 2D stacks are already shifted by CSP. Writing those
-                            # residuals as OriginAngst makes Relion shift them again.
-                            # Fold them into centred coordinates for CTF only, origins 0.
-                            relion_x -= dx / pixel_size
-                            relion_y -= dy / pixel_size
-                            relion_z -= dz / pixel_size
-                            dx = dy = dz = 0.0
+                            # CenteredCoordinate is the unbaked 3D position (CTF geometry).
+                            # cistem2 returns -Particle.shift; Relion OriginAngst is the
+                            # opposite sign (image residual). Native 2D stacks are integer
+                            # crops, so writing OriginAngst here is not a double-shift.
                             relion_x, relion_y, relion_z = _relion5_centered_coords_angst(
                                 relion_x,
                                 relion_y,
@@ -1616,6 +1623,7 @@ _rlnOriginZAngst #3
                                 full_thickness,
                                 pixel_size,
                             )
+                            dx, dy, dz = _relion5_origin_angst_from_cistem(dx, dy, dz)
                             
                             # keep track of visible projection indexes
                             tomo_visible_frames = np.zeros(num_tilts,dtype='int')
