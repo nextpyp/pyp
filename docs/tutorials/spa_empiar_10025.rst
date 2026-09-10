@@ -453,7 +453,7 @@ Step 11: Movie frame refinement
 
         - Select the ``Initial model`` by clicking on the icon :fa:`search` and selecting the file `sp-coarse-refinement-*_r01_08.mrc`
 
-        - Select the ``Input parameter file`` by clicking on the icon :fa:`search` and selecting the file `sp-coarse-refinement-*_r01_08.par.bz2`
+        - Select the ``Input parameter file`` by clicking on the icon :fa:`search` and selecting the file `sp-coarse-refinement-*_r01_08.bz2`
 
         - Set ``Max resolution (A)`` to 3
 
