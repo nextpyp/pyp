@@ -2763,9 +2763,10 @@ def _materialize_class3d_ios_sidecar(opt_set):
 
 def _tomo_class3d_ios_arg(parameters):
     """Return Relion --ios path relative to the relion/ working directory."""
+    matching = Path("matching_optimisation_set.star")
     chosen = _choose_class3d_optimisation_set(_collect_class3d_optimisation_sets(parameters))
     if chosen is None:
-        if Path("matching_optimisation_set.star").is_file():
+        if matching.is_file():
             logger.info("Class3D particles: matching_optimisation_set.star (no upstream Relion poses)")
             return "matching_optimisation_set.star"
         raise FileNotFoundError(
