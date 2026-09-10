@@ -767,6 +767,46 @@ def getTomoRefinement(tomo_name, matrix, tilt_angles, spike_counter, counter):
     return "\t".join(components)
 
 
+def _relion_ctf_scalefactor(tilt_angle_deg):
+    """Ice-thickness CTF amplitude scale: Relion reconstruct tomograms writes cos(tilt)."""
+    return math.cos(math.radians(float(tilt_angle_deg)))
+
+
+def _relion5_particle_image_size(ptl_global, tomo_rec=None):
+    """2D particle box size for Relion optics, not leftover tomo_ext_size."""
+    try:
+        box = int(ptl_global["box_size"].values[0] or 0)
+    except (KeyError, IndexError, TypeError, ValueError):
+        box = 0
+    if box > 0:
+        return box
+    if tomo_rec is not None:
+        try:
+            return int(tomo_rec["tomo_ext_size"].values[0] or 0)
+        except (KeyError, IndexError, TypeError, ValueError):
+            return 0
+    return 0
+
+
+def _relion5_compact_2d_stack(visible_images):
+    """Relion 5 2D particle stacks store only visible frames.
+
+    Relion extract writes compact stacks via getVisibleSlices. relion_refine
+    then loops img_id in 0..n_visible-1 and calls getImage(img_id) on the MRC.
+    Padding missing tilts with zeros makes those leading slices empty, so the
+    initial sigma2_noise estimate for that optics group is all-negative.
+    """
+    stack = np.asarray(visible_images)
+    if stack.ndim == 2:
+        stack = stack[np.newaxis, ...]
+    if stack.ndim != 3:
+        raise ValueError(
+            f"Relion 5 2D stack must be (n, y, x) or (y, x), got shape {stack.shape}"
+        )
+    return stack
+
+
+
 class GlobalMetadata:
     """
     Merge all the metadata and convert to different format
@@ -1393,7 +1433,6 @@ _rlnOriginZAngst #3
                         df1 = data["ctf"].values[tilt][1]
                         df2 = data["ctf"].values[tilt][2]
                         astang = data["ctf"].values[tilt][3]
-                        ctf_scale = 1.0
                         scanord = data["order"].values[tilt][0]
                         exposure = scanord * dose_rate
 
@@ -1421,6 +1460,7 @@ _rlnOriginZAngst #3
                             body += f"[{matrix[r,0]:.8f},{matrix[r,1]:.8f},{matrix[r,2]:.8f},{matrix[r,3]:.8f}] "
 
 
+                        ctf_scale = _relion_ctf_scalefactor(tilt_angle)
                         micrograph_tilt = list(map(str, [df1, df2, astang, ctf_scale, exposure]))
                         body += "\t".join(micrograph_tilt) + "\n"
                     micrograph_counter = micrograph_counter + 1
@@ -1445,6 +1485,7 @@ _rlnOriginZAngst #3
 
             # fill out optics section
             optics_group = 1
+            image_size = _relion5_particle_image_size(self.ptl_global, self.tomo_rec)
             for micrograph in self.data.keys():
                 film_index = imagelist.index(micrograph)
                 data = self.data[micrograph]
@@ -1461,7 +1502,7 @@ _rlnOriginZAngst #3
 
                 # coordinates = data["box"].values
                 if micrograph in self.extended[1].keys():                                    
-                    micrograph = list(map(str, [f"{optics_group}",  f"opticsGroup{optics_group}", f"{self.scope_data['CS'].values[0]}", f"{self.scope_data['voltage'].values[0]}", f"{self.micrograph_global['image_pixel_size'].values[0]}", 2, f"{self.ptl_global['ptl_bin'].values[0]}", f"{self.ptl_global['ptl_bin'].values[0]*self.micrograph_global['image_pixel_size'].values[0]}", f"{self.tomo_rec['tomo_ext_size'].values[0]}", f"{self.scope_data['AC'].values[0]}"]))
+                    micrograph = list(map(str, [f"{optics_group}",  f"opticsGroup{optics_group}", f"{self.scope_data['CS'].values[0]}", f"{self.scope_data['voltage'].values[0]}", f"{self.micrograph_global['image_pixel_size'].values[0]}", 2, f"{self.ptl_global['ptl_bin'].values[0]}", f"{self.ptl_global['ptl_bin'].values[0]*self.micrograph_global['image_pixel_size'].values[0]}", f"{image_size}", f"{self.scope_data['AC'].values[0]}"]))
                     header += "\t".join(micrograph) + "\n"
                 optics_group += 1
 
@@ -1577,16 +1618,12 @@ _rlnOriginZAngst #3
                                     # create image stack for current particle
                                     stack = os.path.join(output_path,'relion','stacks', micrograph+"_stack.mrcs")
                                     command = f"{get_imod_path()}/bin/newstack -quiet -fromone -secs {particle_counter}-{particle_counter+len(tomo_visible_frames_indexes)-1} {stack} {os.path.join(os.environ['PYP_SCRATCH'],image_name)}"
-                                    run_shell_command(command)
+                                    run_shell_command(command,log_level=logging.TRACE)
 
-                                    # create new empty particle stack with all tilts since relion needs this
-                                    from pyp.inout.image.core import get_image_dimensions
-                                    size_x, size_y, _ = get_image_dimensions(stack)
-                                    relion_stack = np.zeros((num_tilts, size_x, size_y))
-                                    
-                                    # fill in available data and save as final stack
+                                    # Relion 5 2D stacks are compact (visible frames only), not a
+                                    # full tilt series padded with zeros.
                                     actual_images = mrc.read(os.path.join(os.environ['PYP_SCRATCH'],image_name))
-                                    relion_stack[tomo_visible_frames_indexes,:,:] = actual_images
+                                    relion_stack = _relion5_compact_2d_stack(actual_images)
                                     mrc.write(-1*relion_stack,os.path.join(output_path,'relion','stacks',image_name))
                                     os.remove(os.path.join(os.environ['PYP_SCRATCH'],image_name))
                                     
@@ -1968,7 +2005,6 @@ _rlnRandomSubset #14
                         df1 = data["ctf"].values[tilt][1]
                         df2 = data["ctf"].values[tilt][2]
                         astang = data["ctf"].values[tilt][3]
-                        ctf_scale = 1.0 
                         scanord = data["order"].values[tilt][0]
                         exposure = scanord * dose_rate
 
@@ -1983,6 +2019,7 @@ _rlnRandomSubset #14
                             body += f"[{matrix[r,0]:.10f},{matrix[r,1]:.10f},{matrix[r,2]:.10f},{matrix[r,3]:.10f}] "
 
 
+                        ctf_scale = _relion_ctf_scalefactor(tilt_angle)
                         micrograph_tilt = list(map(str, [df1, df2, astang, ctf_scale, exposure]))
                         body += "\t".join(micrograph_tilt) + "\n"
 

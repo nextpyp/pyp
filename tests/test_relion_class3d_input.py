@@ -111,6 +111,44 @@ def test_tomo_ios_falls_back_to_matching_set(tmp_path, monkeypatch):
     assert ios == "matching_optimisation_set.star"
 
 
+def test_relion_ctf_scalefactor_is_cos_tilt():
+    import math
+    from pyp.inout.metadata.pyp_metadata import _relion_ctf_scalefactor
+
+    assert _relion_ctf_scalefactor(0) == 1.0
+    assert abs(_relion_ctf_scalefactor(60) - 0.5) < 1e-12
+    assert abs(_relion_ctf_scalefactor(-60) - 0.5) < 1e-12
+    assert abs(_relion_ctf_scalefactor(45) - math.cos(math.radians(45))) < 1e-12
+
+
+def test_relion5_particle_image_size_prefers_extract_box():
+    from pyp.inout.metadata.pyp_metadata import _relion5_particle_image_size
+
+    class _Col:
+        def __init__(self, value):
+            self.values = [value]
+
+    class _DF(dict):
+        def __getitem__(self, key):
+            return _Col(dict.__getitem__(self, key))
+
+    assert _relion5_particle_image_size(_DF(box_size=64), _DF(tomo_ext_size=128)) == 64
+    assert _relion5_particle_image_size(_DF(box_size=0), _DF(tomo_ext_size=128)) == 128
+
+
+def test_relion5_compact_2d_stack_keeps_visible_frames_only():
+    import numpy as np
+    from pyp.inout.metadata.pyp_metadata import _relion5_compact_2d_stack
+
+    visible = np.arange(3 * 4 * 4, dtype=np.float32).reshape(3, 4, 4)
+    compact = _relion5_compact_2d_stack(visible)
+    assert compact.shape == (3, 4, 4)
+    np.testing.assert_array_equal(compact, visible)
+
+    single = np.ones((4, 4), dtype=np.float32)
+    assert _relion5_compact_2d_stack(single).shape == (1, 4, 4)
+
+
 def test_sidecar_rewrites_class3d_particles(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     parent = tmp_path / "parent" / "relion"
