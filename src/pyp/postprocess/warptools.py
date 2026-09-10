@@ -910,13 +910,18 @@ def _warp_export_diameter(parameters):
 def _warp_export_output_angpix(parameters):
     """Export pixel size (Å) for Warp ts_export_particles.
 
-    Matches the Warp/M tutorial convention: ~2 × diameter / box (e.g. 130 Å / 64 px → 4 Å/px).
+    Same convention as native extraction: scope_pixel * data_bin * extract_bin.
     """
-    box = parameters.get("extract_box")
-    diameter = _warp_export_diameter(parameters)
-    if not box:
-        raise ValueError("Box size (extract_box) is required for Warp particle export")
-    return 2 * float(diameter) / float(box)
+    pixel = float(parameters.get("scope_pixel") or 0)
+    if pixel <= 0:
+        raise ValueError("scope_pixel is required for Warp particle export")
+    data_bin = float(parameters.get("data_bin") or 1)
+    extract_bin = float(parameters.get("extract_bin") or 1)
+    if data_bin <= 0:
+        data_bin = 1
+    if extract_bin <= 0:
+        extract_bin = 1
+    return pixel * data_bin * extract_bin
 
 
 def _replace_export_path(src, dst):
@@ -1552,11 +1557,12 @@ def ts_export_particles(parameters):
         f" --perdevice {int(perdevice)}"
     )
     logger.info(
-        "Warp ts_export_particles: box=%s output_angpix=%.6g coords_angpix=%.6g diameter=%s",
+        "Warp ts_export_particles: box=%s output_angpix=%.6g coords_angpix=%.6g diameter=%s extract_bin=%s",
         box,
         output_angpix,
         coords_angpix,
         diameter_int,
+        parameters.get("extract_bin"),
     )
     logger.info("Warp ts_export_particles: %s", command)
     _proc, output = _run_warptools_command(command)

@@ -94,3 +94,30 @@ def test_warp_perdevice_uses_job_resource_threads():
         == 8
     )
     assert warptools._warp_perdevice({"slurm_warp_tasks": 0}) == 1
+
+
+def test_warp_export_output_angpix_uses_extract_bin():
+    parameters = {
+        "scope_pixel": 1.05,
+        "data_bin": 1,
+        "extract_bin": 2,
+        "extract_box": 64,
+        "particle_rad": 65,
+    }
+    assert warptools._warp_export_output_angpix(parameters) == 2.1
+
+
+def test_warp_export_output_angpix_ignores_diameter_and_box():
+    parameters = {
+        "scope_pixel": 1.0,
+        "extract_bin": 2,
+        "extract_box": 64,
+        "particle_rad": 65,
+    }
+    # Old heuristic was 2 * diameter / box = 4.0625
+    assert warptools._warp_export_output_angpix(parameters) == 2.0
+
+
+def test_warp_export_output_angpix_defaults_missing_binning_to_one():
+    parameters = {"scope_pixel": 1.2, "extract_bin": 0, "data_bin": 0}
+    assert warptools._warp_export_output_angpix(parameters) == 1.2
