@@ -806,6 +806,22 @@ def _relion5_compact_2d_stack(visible_images):
     return stack
 
 
+def _relion5_centered_coords_angst(
+    relion_x, relion_y, relion_z, size_x, size_y, size_z, pixel_size
+):
+    """Å from tomogram centre for Relion 5 particles.star.
+
+    Relion 5 reads rlnCenteredCoordinateAngst as
+    coord_px = centred_A / tiltSeriesPixelSize + (size/2).
+    Relion-4 rlnCoordinateX is unbinned tomogram pixels matching rlnTomoSizeX.
+    """
+    pixel_size = float(pixel_size)
+    return (
+        (float(relion_x) - float(size_x) / 2.0) * pixel_size,
+        (float(relion_y) - float(size_y) / 2.0) * pixel_size,
+        (float(relion_z) - float(size_z) / 2.0) * pixel_size,
+    )
+
 
 class GlobalMetadata:
     """
@@ -1328,9 +1344,9 @@ data_particles
 loop_
 _rlnTomoName #1
 _rlnTomoParticleId #2
-_rlnCoordinateX #3
-_rlnCoordinateY #4
-_rlnCoordinateZ #5
+_rlnCenteredCoordinateXAngst #3
+_rlnCenteredCoordinateYAngst #4
+_rlnCenteredCoordinateZAngst #5
 _rlnOriginXAngst #6
 _rlnOriginYAngst #7
 _rlnOriginZAngst #8
@@ -1584,16 +1600,22 @@ _rlnOriginZAngst #3
                             # normX, normY, normZ = particle_data[NOMRX_COL - EXTEND_START : NORMZ_COL - EXTEND_START + 1]
                             rot, tilt, psi, dx, dy, dz = cistem2_alignment2Relion(ppsi, ptheta, pphi, pshiftx, pshifty, pshiftz)
 
-                            # relion will reset translation to zero during importing particles
-                            # so we add the translation to coordinates
+                            # Native 2D stacks are already shifted by CSP. Writing those
+                            # residuals as OriginAngst makes Relion shift them again.
+                            # Fold them into centred coordinates for CTF only, origins 0.
                             relion_x -= dx / pixel_size
                             relion_y -= dy / pixel_size
                             relion_z -= dz / pixel_size
                             dx = dy = dz = 0.0
-                            
-                            relion_x /= self.ptl_global['ptl_bin'].values[0]
-                            relion_y /= self.ptl_global['ptl_bin'].values[0]
-                            relion_z /= self.ptl_global['ptl_bin'].values[0]
+                            relion_x, relion_y, relion_z = _relion5_centered_coords_angst(
+                                relion_x,
+                                relion_y,
+                                relion_z,
+                                full_tomo_x,
+                                full_tomo_y,
+                                full_thickness,
+                                pixel_size,
+                            )
                             
                             # keep track of visible projection indexes
                             tomo_visible_frames = np.zeros(num_tilts,dtype='int')
