@@ -205,11 +205,23 @@ def check_parameter_consistency(parameters):
         )
 
 
+# toml.dump writes Path values as "PosixPath('/abs/path')". argparse type=Path can
+# then wrap that string into a Path whose name is the literal repr.
+_PATHLIB_REPR = re.compile(
+    r"^(?:PosixPath|WindowsPath|PurePosixPath|PureWindowsPath|PurePath|Path)\((['\"])(.*)\1\)$",
+    re.DOTALL,
+)
+
+
 def resolve_path(parameter):
-    if isinstance(parameter, PosixPath) or not parameter or not "PosixPath" in parameter:
+    """Return a filesystem path string, unwrapping pathlib reprs if needed."""
+    if not parameter:
         return str(parameter)
-    else:
-        return str(eval(parameter))
+    text = str(parameter)
+    match = _PATHLIB_REPR.fullmatch(text)
+    if match:
+        return match.group(2)
+    return text
 
 
 def resolve_path_list(parameter):
