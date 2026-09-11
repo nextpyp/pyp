@@ -67,6 +67,14 @@ if numarray is not None:
         write(a2, filename, header)
 
 
+TIFF_MAGICS = (b"II*\x00", b"MM\x00*")
+
+
+def looks_like_tiff(headerbytes):
+    """True when the first bytes are a classic TIFF little- or big-endian magic."""
+    return headerbytes[:4] in TIFF_MAGICS
+
+
 ## mapping of MRC mode to numpy type
 mrc2numpy = {
     0: numpy.uint8,
@@ -313,6 +321,11 @@ def parseHeader(headerbytes):
     """
 Parse the 1024 byte MRC header into a header dictionary.
 	"""
+    if looks_like_tiff(headerbytes):
+        raise ValueError(
+            "File is TIFF, not MRC. Convert with IMOD newstack before calling mrc.read()."
+        )
+
     ## header is comprised of int32, float32, and text labels.
     itype = numpy.dtype("int32")
     ftype = numpy.dtype("float32")
@@ -353,7 +366,12 @@ Parse the 1024 byte MRC header into a header dictionary.
     ## been determined independent from the byte order designation in the
     ## header, which may be invalid.  This allows the data to be read
     ## properly.  Also figure out the numpy shape of the data from dimensions.
-    dtype = numpy.dtype(mrc2numpy[newheader["mode"]])
+    mode = newheader["mode"]
+    if mode not in mrc2numpy:
+        raise ValueError(
+            f"Unrecognized MRC mode {mode}. Convert non-MRC images with IMOD newstack before calling mrc.read()."
+        )
+    dtype = numpy.dtype(mrc2numpy[mode])
     if swapped:
         dtype = dtype.newbyteorder()
     newheader["dtype"] = dtype

@@ -936,6 +936,40 @@ def get_image_mode(name):
     return int(output)
 
 
+MRC_LIKE_EXTENSIONS = {".mrc", ".mrcs", ".ccp4", ".map"}
+
+
+def is_mrc_like(path):
+    """True when the path is an MRC-family file that ``mrc.read`` can parse."""
+    return Path(path).suffix.lower() in MRC_LIKE_EXTENSIONS
+
+
+def convert_to_mrc(src, dest, mode=2):
+    """Write ``dest`` as a mode-``mode`` MRC using IMOD newstack."""
+    command = "{0}/bin/newstack -quiet -mode {1} '{2}' '{3}'".format(
+        get_imod_path(), mode, src, dest
+    )
+    run_shell_command(command)
+
+
+def stage_single_frame_average(src, dest):
+    """Make ``dest`` an MRC average of a single-frame image.
+
+    IMOD can read TIFF and other raw formats; ``mrc.read`` cannot. Non-MRC
+    inputs and 4-bit MRC (mode 12) are converted with newstack. Other MRC
+    files are linked.
+    """
+    if (not is_mrc_like(src)) or get_image_mode(src) == 12:
+        logger.info("Converting single-frame image %s to MRC %s", src, dest)
+        convert_to_mrc(src, dest, mode=2)
+    elif os.path.abspath(src) != os.path.abspath(dest):
+        logger.info("Linking raw image %s to %s", src, dest)
+        if os.path.lexists(dest):
+            os.remove(dest)
+        os.symlink(src, dest)
+    return dest
+
+
 def readMoviefileandsave(filename, parameters, binning, gain_reference_file=None):
     # extract info from .xml file
     extension = Path(filename).suffix
