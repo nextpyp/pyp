@@ -10,8 +10,13 @@ def sanitize_path(path):
 
 # The percentage tqdm writes in front of the bar, eg the 40 of ` 40%|####      | 40/100 [...]`.
 # Matched up to the bar's own pipe, so a description that happens to mention a percentage is not
-# mistaken for the reading.
+# mistaken for the reading. Unicode fills (`▏`, `█`) and a postfix after `]` are still a bar.
 progress_percent = re.compile(r"(\d+)%\|")
+
+
+def is_progress_bar(msg):
+    """Whether this write is a tqdm bar, ascii or unicode, with or without a postfix."""
+    return progress_percent.search(msg) is not None
 
 # How often one bar may report to the website, at most. Progress is the highest-frequency thing pyp
 # sends and a job array multiplies it by the number of elements, so it is sampled rather than

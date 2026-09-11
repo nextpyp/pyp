@@ -13,6 +13,7 @@ from pyp.system.singularity import get_mpirun_command, run_pyp
 from pyp.utils import timer
 
 from pyp.system.logging import logger
+from pyp.streampyp.logging import TQDMLogger, is_progress_bar
 
 
 def _get_shell_log_caller_frame():
@@ -48,6 +49,7 @@ _SHELL_BENIGN_STDERR = (
     "Format: lossy",
     "p_observed",
     "it/s",
+    "batch/s",
     "sleeping and retrying",
     "TIFFReadDirectory: Warning",
     "Found device",
@@ -61,7 +63,7 @@ def _is_shell_noise(line):
 
 
 def _shell_stderr_level(line):
-    if any(pattern in line for pattern in _SHELL_BENIGN_STDERR):
+    if is_progress_bar(line) or any(pattern in line for pattern in _SHELL_BENIGN_STDERR):
         return logging.INFO
     return logging.WARNING
 
@@ -225,8 +227,12 @@ def stream_shell_command(command, log=None, observer=lambda line: True, report_f
     # logging it at INFO is what left the website inferring severity from the text.
     if log is None:
         emit = lambda level, line: _log_shell_message(level, line)
+        # Same sampling path pyp's own bars use. Subprocess tqdm (IsoNet, etc.) writes to
+        # stderr many times a second; logging each write as WARNING is what flooded the website.
+        tqdm_out = TQDMLogger()
     else:
         emit = lambda level, line: log(line)
+        tqdm_out = None
 
     # start the shell subprocess
     proc = subprocess.Popen(
@@ -257,6 +263,10 @@ def stream_shell_command(command, log=None, observer=lambda line: True, report_f
         if _skip_shell_line(line):
             return True
         line = line.rstrip("\n")
+        if tqdm_out is not None and is_progress_bar(line):
+            tqdm_out.write(line + "\n")
+            tqdm_out.flush()
+            return observer(line) is not False
         emit(level_of(line), line)
         return observer(line) is not False
 

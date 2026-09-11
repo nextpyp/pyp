@@ -167,3 +167,26 @@ def test_keeps_benign_stderr_at_ordinary_level(caplog):
     assert proc.returncode == 0
     assert messages(caplog, logging.WARNING) == []
     assert messages(caplog, logging.INFO) == ["libtiff.so.5: no version information available"]
+
+
+def test_tqdm_stderr_is_not_a_warning(caplog):
+    """
+    IsoNet2 (and tqdm in general) writes bars to stderr. Those are progress, not warnings, even
+    when the unit is `batch/s` rather than `it/s` and the fill is unicode.
+    """
+
+    from pyp.system.local_run import _shell_stderr_level
+
+    ascii_bar = "Epoch 1:  10%|#         | 10/100 [00:01<00:09, 10.00it/s]"
+    isonet_bar = (
+        "Epoch 20:   2%|\u258f         | 6/374 [00:01<01:53,  3.25 batch/s, "
+        "Loss: 1.61203, Learning rate: 3.0000e-04]"
+    )
+    assert _shell_stderr_level(ascii_bar) == logging.INFO
+    assert _shell_stderr_level(isonet_bar) == logging.INFO
+
+    with caplog.at_level(logging.INFO):
+        proc = stream_shell_command("printf '%s\\n' '{}' >&2".format(isonet_bar))
+
+    assert proc.returncode == 0
+    assert messages(caplog, logging.WARNING) == []
