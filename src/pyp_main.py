@@ -50,7 +50,7 @@ from pyp.ctf import utils as ctf_utils
 from pyp.detect import joint, topaz, cryocare, isonet_tools, MemBrain, Tardis
 from pyp.detect import tomo as detect_tomo
 from pyp.inout.image import mergeImagicFiles, mergeRelionFiles, mrc, img2webp, decompress
-from pyp.inout.image.core import get_gain_reference, get_image_dimensions, get_image_mode, generate_aligned_tiltseries, get_tilt_axis_angle, cistem_mask_create
+from pyp.inout.image.core import get_gain_reference, get_image_dimensions, get_image_mode, generate_aligned_tiltseries, get_tilt_axis_angle, cistem_mask_create, stage_single_frame_average
 from pyp.inout.metadata import (
     compileDatabase,
     csp_extract_coordinates,
@@ -2676,15 +2676,9 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
                 # check raw image is movie or not
                 frame_num = get_image_dimensions(raw_name)[-1]
                 if frame_num == 1:
-                    # convert frame average to 32-bits
-                    if get_image_mode(raw_name) == 12:
-                        command = "{0}/bin/newstack -quiet -mode 2 '{1}' '{2}'".format(
-                            get_imod_path(), name + extension, name + ".avg"
-                        )
-                        local_run.run_shell_command(command)
-                    else:
-                        logger.info("Linking raw image %s to %s" % (name + extension, os.getcwd() + "/" + name + ".avg"))
-                        os.symlink(name + extension, name + ".avg")
+                    # TIFF and other non-MRC singles must be converted; mrc.read cannot parse them.
+                    # Mode 12 (4-bit MRC) is promoted to float32. Other MRC files are linked.
+                    stage_single_frame_average(name + extension, name + ".avg")
                     # assuming gain corrected for single frame image
                     aligned_average = mrc.read(name + ".avg")
                     # saving a xf file with 0 shifts for x, y

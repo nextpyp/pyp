@@ -2935,15 +2935,6 @@ def _discover_relion_reference_map(parameters):
     return None
 
 
-def _is_frealign_published_map(value):
-    """True for nextPYP frealign/maps/*_rNN_*.mrc publish paths."""
-    if _is_unresolved_relion_reference(value):
-        return False
-    path = str(value).replace("\\", "/")
-    name = Path(path).name
-    return "/frealign/maps/" in path and "_r" in name and name.endswith(".mrc")
-
-
 def _canonicalize_relion_reference_path(value):
     """Follow frealign/maps publish symlinks back to the Relion job folder."""
     resolved = project_params.resolve_path(value)
@@ -4592,9 +4583,9 @@ def _relion_symmetry(parameters):
 
 def _relion_reference_map(parameters):
     apply_relion_gui_aliases(parameters)
-    # The Relion I/O "Reference map" field is the user-facing control. When it
-    # is auto/empty, always discover the last upstream Relion iteration rather
-    # than using refine_model (often a frealign/maps publish path).
+    # The Relion I/O "Reference map" field is the user-facing control. Honor a
+    # concrete path as --ref, including nextPYP frealign/maps publish paths.
+    # Only discover an upstream Relion map when the field is auto/empty.
     if _is_unresolved_relion_reference(parameters.get("relion_gui_io_ref")):
         discovered = _discover_relion_reference_map(parameters)
         if discovered:
@@ -4603,10 +4594,6 @@ def _relion_reference_map(parameters):
         parameters, "relion_gui_io_ref", "relion_refine_init_ref", "refine_model"
     )
     if not _is_unresolved_relion_reference(explicit):
-        if _is_frealign_published_map(explicit) and _is_tomo_relion_context(parameters):
-            discovered = _discover_relion_reference_map(parameters)
-            if discovered:
-                return discovered
         return _canonicalize_relion_reference_path(explicit)
     return _discover_relion_reference_map(parameters)
 
