@@ -3461,6 +3461,7 @@ type = "enum"
 enum = { native = "native (CSP extract)", warp = "Warp (ts_export_particles)" }
 default = "native"
 condition = { arg="stacks", value="true" }
+advanced = true
 hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_session", "stream_spa", "spr_map_clean" ]
 
 [tabs.extract.using_frames]
