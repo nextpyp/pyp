@@ -591,7 +591,7 @@ def extract_particles_mpi(
 
             # gain correction
             gain_reference, gain_reference_file = get_gain_reference(
-                parameters, dims[0], dims[1], micrograph=Path(movie).stem,
+                parameters, dims[0], dims[1], micrograph=Path(input[0]).stem,
             )
 
             if gain_reference_file is not None:
