@@ -1,12 +1,24 @@
 import errno
 import glob
 import os
+import re
 from itertools import chain
 from pathlib import Path
 from typing import Union
 
 cat = "".join
 flatten = chain.from_iterable
+
+# Filenames interpolated into /bin/sh commands. Quotes, parens, spaces, and
+# similar characters terminate naive single-quoting and produce
+# `Syntax error: ")" unexpected`.
+_UNSAFE_FILENAME_CHARACTERS = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def sanitize_filename_component(name):
+    """Keep only characters that are safe in a filename and in /bin/sh."""
+    cleaned = _UNSAFE_FILENAME_CHARACTERS.sub("", str(name))
+    return cleaned or "unnamed"
 
 
 def glob_name(prefix, pattern="*"):

@@ -9,6 +9,7 @@ from .core import (
     makedirs_list,
     movie2regex,
     ensure_real_directory,
+    sanitize_filename_component,
     symlink_force,
     symlink_relative,
     symlink_relative_pattern,

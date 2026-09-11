@@ -3,6 +3,7 @@ import logging
 import math
 import multiprocessing
 import os
+import shlex
 import shutil
 import subprocess
 from statistics import median
@@ -38,11 +39,13 @@ def mrc2png(mrcfile, pngfile):
     writepng(data, pngfile)
 
 def img2svgz(pngfile, svgzfile, options=""):
-    command = f"{os.environ['IMAGICDIR']}/convert '{pngfile}' {options} '{svgzfile}'"
+    convert = shlex.quote(f"{os.environ['IMAGICDIR']}/convert")
+    command = f"{convert} {shlex.quote(str(pngfile))} {options} {shlex.quote(str(svgzfile))}"
     run_shell_command(command, log_level=logging.TRACE)
 
 def img2webp(pngfile, webpfile, options=""):
-    command = f"{os.environ['IMAGICDIR']}/convert '{pngfile}' {options} -quality 100 -define webp:lossless=true '{webpfile}'"
+    convert = shlex.quote(f"{os.environ['IMAGICDIR']}/convert")
+    command = f"{convert} {shlex.quote(str(pngfile))} {options} -quality 100 -define webp:lossless=true {shlex.quote(str(webpfile))}"
     run_shell_command(command, log_level=logging.TRACE)
 
 def mrc2webp(mrcfile, webpfile):

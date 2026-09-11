@@ -1,5 +1,6 @@
 import os
 import logging
+import shlex
 from collections.abc import Callable
 from joblib import Parallel, delayed
 import contextlib
@@ -100,11 +101,12 @@ def submit_jobs_to_workers(commands, log_level=logging.INFO):
         log_levels = [logging.NOTSET] * len(commands)
         log_levels[0] = log_level
 
+        cd_prefix = f"cd {shlex.quote(current_directory)} && "
         if log_level == logging.NOTSET:
-            parallel(delayed(run_shell_command)(f"cd '{current_directory}' && "+p1,p2) for p1, p2 in zip(commands,log_levels))
+            parallel(delayed(run_shell_command)(cd_prefix+p1,p2) for p1, p2 in zip(commands,log_levels))
         else:
             with tqdm_joblib(tqdm(desc="Progress", total=len(commands), miniters=1, file=TQDMLogger())) as progress_bar:
-                parallel(delayed(run_shell_command)(f"cd '{current_directory}' && "+p1,p2) for p1, p2 in zip(commands,log_levels))
+                parallel(delayed(run_shell_command)(cd_prefix+p1,p2) for p1, p2 in zip(commands,log_levels))
 
         logger.log(log_level,f"{len(commands):,} command(s) finished", stacklevel=2)
 

@@ -26,7 +26,7 @@ from pyp.refine.frealign import frealign
 from pyp.streampyp.logging import TQDMLogger
 from pyp.system import mpi, project_params
 from pyp.system.utils import get_frealign_paths
-from pyp.utils import timer
+from pyp.utils import sanitize_filename_component, timer
 
 from pyp.system.logging import logger
 
@@ -261,7 +261,7 @@ def generate_unique_name(parameters: dict) -> str:
     return (
         datetime.datetime.fromtimestamp(time.time()).strftime("%Y%m%d_%H%M%S")
         + "_"
-        + parameters["data_set"]
+        + sanitize_filename_component(parameters["data_set"])
     )
 
 
