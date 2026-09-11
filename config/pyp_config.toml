@@ -14243,10 +14243,13 @@ visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "to
 
 [tabs.slurm.relion_nodes]
 name = "Relion, Nodes"
-description = "Number of cluster nodes for Relion MPI. Each node reserves Threads / Nodes cores"
+description = "Number of cluster nodes for Relion MPI. Each node reserves Threads / Nodes cores. On 2D classification this is used only with the EM algorithm."
 type = "int"
 default = 1
-visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish" ]
+copyToNewBlock = false
+visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_class_refine" ]
+# Class2D shows this only for EM. Blocks without the optimizer arg skip the condition.
+condition = { tab="relion_classify_optimize", arg="optimizer", value="em" }
 
 [tabs.slurm.relion_j]
 name = "Relion, Threads per rank (J)"
