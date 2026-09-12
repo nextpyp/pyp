@@ -1453,10 +1453,18 @@ def miloeval(args):
 
         rec_files = glob.glob(str(Path(output_file).parent / '*_rec3d.npy'))
 
-        # we can't parallelize here because the generate_3d_plots is in turn multithreaded 
+        mpi_args = []
         for rec_file in rec_files:
             name = Path(rec_file).stem.replace('_rec3d','')
-            generate_3d_plots(rec_file, train_folder, args, project_dir, name_to_coordinates[name] )
+            mpi_args.append((rec_file, train_folder, args, project_dir, name_to_coordinates[name]))
+
+        from pyp.detect import tomo_subvolume_extract_is_required
+        if tomo_subvolume_extract_is_required(args):
+            # we can't parallelize here because the generate_3d_plots is in turn multithreaded 
+            for args in mpi_args:
+                generate_3d_plots(*args)
+        else:
+            mpi.submit_function_to_workers(generate_3d_plots, mpi_args)
 
         return name_to_coordinates
 
