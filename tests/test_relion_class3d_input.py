@@ -185,23 +185,16 @@ def test_relion5_centered_coords_angst_uses_unbinned_pixels():
     assert (cx, cy, cz) == ((2044 - 2040) * 2.1, 0.0, 0.0)
 
 
-def test_relion5_cistem_residuals_are_baked_not_written_as_origins():
-    from pyp.inout.metadata.pyp_metadata import _relion5_centered_coords_angst
-
-    pixel_size = 2.1
-    dx, dy, dz = -22.05, 7.10, -20.91
-    cx, cy, cz = _relion5_centered_coords_angst(
-        2040 - dx / pixel_size,
-        2880 - dy / pixel_size,
-        1536 - dz / pixel_size,
-        4080,
-        5760,
-        3072,
-        pixel_size,
+def test_relion5_cistem_residuals_are_written_as_origins_not_baked():
+    from pyp.inout.metadata.pyp_metadata import (
+        _relion5_centered_coords_angst,
+        _relion5_origin_angst_from_cistem,
     )
-    assert abs(cx + dx) < 1e-9
-    assert abs(cy + dy) < 1e-9
-    assert abs(cz + dz) < 1e-9
+
+    cx, cy, cz = _relion5_centered_coords_angst(2040, 2880, 1536, 4080, 5760, 3072, 2.1)
+    assert (cx, cy, cz) == (0.0, 0.0, 0.0)
+    dx, dy, dz = -22.05, 7.10, -20.91
+    assert _relion5_origin_angst_from_cistem(dx, dy, dz) == (22.05, -7.10, 20.91)
 
 
 def test_sidecar_rewrites_class3d_particles(tmp_path, monkeypatch):

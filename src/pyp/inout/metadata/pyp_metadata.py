@@ -833,6 +833,46 @@ def _relion5_origin_angst_from_cistem(dx, dy, dz):
     return (-float(dx), -float(dy), -float(dz))
 
 
+def _tilt_from_extended(series_tilts, scanord):
+    """Refined Tilt for one stack slice, or None if the parfile has no record.
+
+    Extended tilt blocks are keyed by TIND, the acquisition order, which on a
+    dose-symmetric series is not the slice index in the aligned stack. Only that
+    key is accepted: refinement drops the highest-dose tilts, and falling back to
+    the slice index would find whichever tilt happens to have been acquired in
+    that position and silently return a completely different angle. Callers are
+    expected to keep the tilt-series metadata when there is no record.
+    """
+    if not series_tilts:
+        return None
+
+    keys = [scanord]
+    try:
+        as_int = int(scanord)
+    except (TypeError, ValueError):
+        as_int = None
+    if as_int is not None and as_int != scanord:
+        keys.append(as_int)
+
+    for key in keys:
+        regions = series_tilts.get(key)
+        if regions:
+            return regions[0] if 0 in regions else next(iter(regions.values()))
+
+    # The extended file may store TIND as a float.
+    try:
+        wanted = float(scanord)
+    except (TypeError, ValueError):
+        return None
+    for stored, regions in series_tilts.items():
+        try:
+            if float(stored) == wanted and regions:
+                return regions[0] if 0 in regions else next(iter(regions.values()))
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
 class GlobalMetadata:
     """
     Merge all the metadata and convert to different format
@@ -1464,14 +1504,13 @@ _rlnOriginZAngst #3
 
                         # add csp tilt parameters to xf
                         dx_tilt = dy_tilt = 0.0
-                        condition = np.where(
-                                        (self.refinement["IMAGE_IS_ACTIVE"].to_numpy() == micrograph) & \
-                                        (self.refinement["TIND"].to_numpy() == scanord)
-                                    )
-                        if condition[0].size != 0:
-                            # tilt_data = self.extended.values[condition, :][0, 0, :]
-                            tilt_obj = self.extended[0][micrograph][tilt][0]
-
+                        series_tilts = (
+                            self.extended[0].get(micrograph, {})
+                            if self.extended
+                            else {}
+                        )
+                        tilt_obj = _tilt_from_extended(series_tilts, scanord)
+                        if tilt_obj is not None:
                             dx_tilt = tilt_obj.shift_x
                             dy_tilt = tilt_obj.shift_y
 
@@ -1632,9 +1671,16 @@ _rlnOriginZAngst #3
                             current_particle_index = self.refinement["PIND"].to_numpy() == particle_index
                             condition = np.where( np.logical_and(current_film_index, current_particle_index) )
 
-                            # set available projection indexes to 1
-                            # tomo_visible_frames[ self.refinement["TIND"].to_numpy()[condition[0]].astype('int') ] = 1
-                            non_zero_indexes = self.refinement["TIND"].to_numpy()[condition[0]].astype('int')
+                            # Set available projection indexes to 1, in the frame
+                            # order of the aligned tilt-series (IMIND) rather than
+                            # the acquisition order (TIND). The tilt rows of
+                            # tomograms.star are written in stack order and the 2D
+                            # stack crops frame IMIND, so a TIND mask would make
+                            # Relion pair each image with the wrong tilt: on a
+                            # dose-symmetric series the two orders differ, and the
+                            # nysbc tilt series were offset by four slices, i.e.
+                            # about 12 degrees on every image.
+                            non_zero_indexes = self.refinement["IMIND"].to_numpy()[condition[0]].astype('int')
                             tomo_visible_frames[ non_zero_indexes ] = 1
                             tomo_visible_frames_indexes = np.where( tomo_visible_frames != 0 )[0]
                             tomo_visible_frames_string = f"[{','.join(tomo_visible_frames.astype('str').tolist())}]"
