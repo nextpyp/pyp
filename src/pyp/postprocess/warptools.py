@@ -378,18 +378,26 @@ WARP_TOMO_MIRROR_ELEMENTS = {
 # Set a non-zero triple to steer Warp's crops by a fixed amount instead.
 WARP_PICK_CROP_OFFSET_OUTPUT_PX = (0.0, 0.0, 0.0)
 
-# Sign of the pick-quantization term folded into the injected origins, or 0.0 to
-# leave it out.
+# Sign of the term that folds the crop-to-pose gap into the injected origins, or
+# 0.0 to leave it out.
 #
-# Warp centres each crop on the integer tomogram voxel it was handed, while the
-# parfile's position is refined to a fraction of one, so ``rlnCoordinate`` and the
-# pose disagree by up to half a pick voxel. Measured over the 7,485 nysbc TS_01
-# particles the difference is 0.436 +- 0.285 voxels per axis, and 0.285 is 1/sqrt(12),
-# the spread of rounding to a whole voxel. At bin 8 that is 5.4 A of scatter, which
-# caps the reconstruction near 15 A; at the 4x binning of 10304 it is twice as coarse
-# again but the comparison never reached far enough to show it. Relion subtracts the
-# origin from the coordinate, hence the negative sign: on nysbc this sign takes the
-# correlation with the nextpyp map from 0.930 to 0.961 while +1.0 drops it to 0.877.
+# The pose in the parfile is relative to the refined position, while the crop sits
+# on the pick Warp was steered to and ``rlnCoordinate`` reports that pick, so the
+# origin has to carry the difference. Part of it is rounding, since Warp crops on
+# whole tomogram voxels: over the 7,485 nysbc TS_01 particles the gap is
+# 0.436 +- 0.285 voxels per axis, and 0.285 is 1/sqrt(12), the spread of rounding to
+# a whole voxel. But the larger part appears when the parfile comes from a
+# classification or averaging parent, whose refined positions have genuinely moved
+# away from the picks.
+#
+# Relion subtracts the origin from the coordinate, hence the negative sign, and
+# both datasets agree: +1.0 costs 0.961 -> 0.877 on nysbc and 0.992 -> 0.952 on
+# 10304. Dropping the term altogether is what separates the two. Where positions
+# moved it is essential (nysbc falls to 0.835 with every shell past 0.12 collapsing
+# to zero), and where they barely moved it is a small liability (10304 improves from
+# 0.9923 to 0.9943, its 0.38 shell from 0.385 to 0.514). So the term is needed in
+# general but still carries a systematic error of its own, which is the open lead on
+# the resolution nextpyp and Relion do not yet share.
 WARP_POSE_PICK_RESIDUAL_SIGN = -1.0
 
 # There is no matching term along z, and none is needed. A z error moves a
