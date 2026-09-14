@@ -4,11 +4,86 @@ from pyp.utils import timer
 from pyp.system.utils import get_imod_path
 
 import logging
+import typing as t
 import numpy as np
+import numpy.typing as npt
 import scipy
 from skimage.morphology import remove_small_objects,ball
 
 from pyp.system.logging import logger
+
+
+class _KDTreeExclusion:
+    """Efficiently query the exact ball(r) dilation at candidate centers without scanning it.
+
+    Attributes:
+        shape: The shape of the original segmentation.
+        radius: The radius of the dilation.
+        tree: A cKDTree of the segmentation coordinates.
+        _mask: Cached full boolean mask for to_mask() to avoid recomputation.
+    """
+
+    def __init__(self, segmentation: npt.NDArray[bool], radius: float):
+        """Initialize the KD-tree exclusion with a segmentation and dilation radius.
+
+        Args:
+            segmentation: A boolean array where True indicates contamination.
+            radius: The radius of the dilation to exclude around contamination voxels.
+        Raises:
+            ValueError: If the radius is negative.
+        """
+        self.shape = segmentation.shape
+        self.radius = radius
+        if radius < 0:
+            raise ValueError('Contamination dilation radius must be nonnegative')
+        coordinates = np.column_stack(segmentation.nonzero())  # [H, D, W] -> [K, 3].
+        self.tree = None
+        if len(coordinates):
+            # NOTE: cKDTree is faster than KDTree and supports multiple workers in old scipy 
+            # versions.
+            self.tree = scipy.spatial.cKDTree(coordinates)
+        self._mask = None  # Cache the full boolean mask for to_mask() to avoid recomputation.
+
+    def query(self, points: npt.NDArray[float], contract_times: float) -> npt.NDArray[bool]:
+        """Query whether each point is within the contamination dilation.
+
+        Args:
+            points: An array of shape (N, 3) representing the candidate points to query.
+            contract_times: The factor by which the original coordinates were contracted.
+        Returns:
+            A boolean array of shape (N,) where True indicates the point is within the contamination
+            dilation.
+        """
+        # Match the original int(coordinate / contract_times) indexing.
+        indices = (np.asarray(points).reshape(-1, 3) / contract_times).astype(np.intp)
+        if self.tree is None or not len(indices):
+            return np.zeros(len(indices), dtype=bool)
+        distances, _ = self.tree.query(indices, k=1, eps=0, p=2, workers=1)
+        return distances <= self.radius
+
+    def to_mask(self) -> npt.NDArray[bool]:
+        """Materialize the same boolean mask for the return value and previews.
+
+        Stamp the sphere around contamination voxels, rather than inspecting every sphere neighbor
+        at every output voxel. This preserves border_value=0 and uses the same discrete ball as the
+        original dilation.
+        """
+        if self._mask is None:
+            self._mask = np.zeros(self.shape, dtype=bool)
+            if self.tree is not None:
+                coordinates = self.tree.data.astype(np.intp)
+                offsets = np.column_stack(ball(self.radius).nonzero()) - self.radius
+                shape = np.asarray(self.shape)
+
+                # NOTE: Bound temporary coordinate arrays (65536) when contamination is dense.
+                for start in range(0, len(coordinates), 65536):
+                    batch = coordinates[start:start + 65536]
+                    for offset in offsets:
+                        shifted = batch + offset
+                        inside = ((shifted >= 0) & (shifted < shape)).all(axis=1)
+                        self._mask[tuple(shifted[inside].T)] = True
+        return self._mask
+
 
 def extract(image,boxes,boxsize):
     particles = np.zeros((len(boxes), boxsize, boxsize, boxsize))
@@ -56,7 +131,17 @@ class Picker():
     @timer.Timer(
         "getcont", text="\tTotal time elapsed (picker getcont): {}", logger=logger.info
     )
-    def getcont(self,contract_times=1,gaussian=True,sigma=15,stdtimes=3.5,min_size=125,dilation=100,show=False):
+    def getcont(
+        self,
+        contract_times: int = 1,
+        gaussian: bool = True,
+        sigma: float = 15,
+        stdtimes: float = 3.5,
+        min_size: int = 125,
+        dilation: int = 100,
+        show: bool = False,
+        use_kdtree: bool = False,
+    ) -> t.Union[npt.NDArray[bool], _KDTreeExclusion]:
         G = self.rec.reshape(int(self.rec.shape[0]/contract_times),contract_times,int(self.rec.shape[1]/contract_times),contract_times,int(self.rec.shape[2]/contract_times),contract_times).mean(1).mean(2).mean(3)
         if gaussian:
             Gf = scipy.ndimage.gaussian_filter(G, sigma=sigma)
@@ -71,9 +156,15 @@ class Picker():
         clean = remove_small_objects(cmask, min_size=min_size)
         segmentation = scipy.ndimage.morphology.binary_closing(clean, ball(2))
         contamination_dilation = int(dilation/contract_times / self.pixelsize/ self.auto_binning)
-        area = scipy.ndimage.morphology.binary_dilation(segmentation, ball(contamination_dilation))
+        if use_kdtree:
+            area = _KDTreeExclusion(segmentation, contamination_dilation)
+        else:
+            area = scipy.ndimage.morphology.binary_dilation(segmentation, ball(contamination_dilation))
         if show:
-            mrc.write(area, "area.mrc")
+            if use_kdtree:
+                mrc.write(area.to_mask(), 'area.mrc')
+            else:
+                mrc.write(area, 'area.mrc')
             run_shell_command(get_imod_path()+"/bin/imod -xyz -Y area.mrc")
 
         return area
@@ -81,15 +172,31 @@ class Picker():
     @timer.Timer(
         "detect", text="\tTotal time elapsed (picker detect): {}", logger=logger.info
     )
-    def detect(self,area,contract_times=1,radius_times=4,inhibit=False,detection_width=128,show=False):
+    def detect(
+        self,
+        area: t.Union[npt.NDArray[bool], _KDTreeExclusion],
+        contract_times: int = 1,
+        radius_times: int = 4,
+        inhibit: bool = False,
+        detection_width: int = 128,
+        show: bool = False,
+    ):
         points=self.minima_extract(radius_times=radius_times,inhibit=inhibit)
+
+        contaminated = None
+        if isinstance(area, _KDTreeExclusion):
+            contaminated = area.query(points, contract_times)
+
         boxes = []
         for i in range(len(points)):
             x = points[i][0]
             y = points[i][1]
             z = points[i][2]
 
-            clean = not area[int(x/contract_times),int(y/contract_times),int(z/contract_times)]
+            if contaminated is None:
+                clean = not area[int(x/contract_times),int(y/contract_times),int(z/contract_times)]
+            else:
+                clean = not contaminated[i]
             inside = (
                 x- self.tilesize / 2 >= 0
                 and x < self.rec.shape[0] - self.tilesize/2 + 1
@@ -275,10 +382,38 @@ class Picker():
 )
 
 
-def pick(name,radius=100,pixelsize=2.1,auto_binning = 12,contract_times=1,gaussian=False,sigma=15,stdtimes_cont=3.5,min_size=125,dilation=100,radius_times=4,inhibit=False,detection_width=128,stdtimes_filt=1,remove_edge=False,show=False):
-
+def pick(
+    name,
+    radius=100,
+    pixelsize=2.1,
+    auto_binning=12,
+    contract_times=1,
+    gaussian=False,
+    sigma=15,
+    stdtimes_cont=3.5,
+    min_size=125,
+    dilation=100,
+    radius_times=4,
+    inhibit=False,
+    detection_width=128,
+    stdtimes_filt=1,
+    remove_edge=False,
+    show=False,
+    use_kdtree=False,
+):
+    if use_kdtree:
+        logger.info('Using KD-tree contamination exclusion to accelerate detection.')
     p=Picker(name,radius=radius,pixelsize=pixelsize,auto_binning = auto_binning,show=show)
-    area=p.getcont(contract_times=contract_times,gaussian=gaussian,sigma=sigma,stdtimes=stdtimes_cont,min_size=min_size,dilation=dilation,show=show)
+    area=p.getcont(
+        contract_times=contract_times,
+        gaussian=gaussian,
+        sigma=sigma,
+        stdtimes=stdtimes_cont,
+        min_size=min_size,
+        dilation=dilation,
+        show=show,
+        use_kdtree=use_kdtree,
+    )
 
     boxes,raw_particles=p.detect(area,contract_times=contract_times,radius_times=radius_times,inhibit=False,detection_width=detection_width,show=show)
     particles_metrics,stdthreshold=p.prefilt(raw_particles,stdtimes=stdtimes_filt)
@@ -286,4 +421,7 @@ def pick(name,radius=100,pixelsize=2.1,auto_binning = 12,contract_times=1,gaussi
         boxes,raw_particles=p.detect(area,contract_times=contract_times,radius_times=radius_times,inhibit=True,detection_width=detection_width,show=show)
         particles_metrics,_=p.prefilt(raw_particles,stdtimes=stdtimes_filt)
     p.filt(boxes,particles_metrics,stdthreshold,remove_edge,show)
+
+    if use_kdtree:
+        return area.to_mask()
     return area
