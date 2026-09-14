@@ -921,9 +921,11 @@ def resize_initial_model(mparameters, initial_model, frealign_initial_model):
         else:
             source = initial_model
 
-        logger.info(f"Rescaling reference {frealign_initial_model} {1/scaling:.2f}x to {model_pixel_size/scaling:.2f} A/pix")
-        command = "{0}/bin/matchvol -size {1},{1},{1} -3dxform {3},0,0,0,0,{3},0,0,0,0,{3},0 '{4}' {2}; rm -f {2}~".format(
-            get_imod_path(), int(mparameters["extract_box"]), frealign_initial_model, scaling, source,
+        logger.info(f"Rescaling reference {frealign_initial_model} {1/scaling:.2f}x to {actual_pixel:.2f} A/pix")
+        # IMPORTANT: matchvol does not change the pixel size in the header, so we need to use
+        # alterheader to set it to the correct value.
+        command = "{0}/bin/matchvol -size {1},{1},{1} -3dxform {3},0,0,0,0,{3},0,0,0,0,{3},0 '{4}' '{2}' && printf 'DEL\\n{5},{5},{5}\\nDONE\\n' | {0}/bin/alterheader '{2}' && rm -f '{2}~'".format(
+            get_imod_path(), int(mparameters["extract_box"]), frealign_initial_model, scaling, source, actual_pixel,
         )
         local_run.run_shell_command(command)
 
