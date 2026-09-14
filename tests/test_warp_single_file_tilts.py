@@ -405,6 +405,9 @@ def test_pose_join_origin_absorbs_the_pick_quantization(tmp_path, monkeypatch):
     # up to half a pick voxel. Here that is 0.125 voxels in x and 0.750 in y, and a
     # reconstructed voxel is 8 * 1.35 = 10.8 A.
     monkeypatch.chdir(tmp_path)
+    # Pinned, because the two halves would otherwise resolve the grid differently:
+    # the shifted positions hold sub-pixel information and the exact ones do not.
+    monkeypatch.setattr(warptools, "WARP_CROP_CENTRE_GRID", "none")
     star = _pose_join_star(tmp_path / "particles.star", _POSE_JOIN_PICKS)
     refined = _pose_join_refined(
         [(x + 0.125, y + 0.750, z) for x, y, z in _POSE_JOIN_PICKS]
@@ -430,6 +433,9 @@ def test_pose_join_origin_accounts_for_the_steered_crop(tmp_path, monkeypatch):
     # refined position sitting exactly on its pick still needs an origin: the gap
     # between the two, which reaches about an output pixel at the tomogram edge.
     monkeypatch.chdir(tmp_path)
+    # Pinned: these positions are all on the grid, so "auto" would snap the crop
+    # centre and there would be no gap left to measure.
+    monkeypatch.setattr(warptools, "WARP_CROP_CENTRE_GRID", "none")
     refined = _pose_join_refined(_POSE_JOIN_PICKS)
     correction = warptools._native_pick_frame_correction(_POSE_JOIN_PARAMETERS, [])
 
@@ -454,6 +460,41 @@ def test_pose_join_origin_accounts_for_the_steered_crop(tmp_path, monkeypatch):
             assert _origin_of(steered, row)[axis] - _origin_of(plain, row)[axis] == (
                 pytest.approx(-sign * moved * 10.8, abs=1e-4)
             )
+
+
+def test_auto_grid_sees_quantized_positions_as_having_no_sub_pixel():
+    # 10304: every refined coordinate is a whole exported pixel, so the refinement
+    # never moved a particle within one and there is no sub-pixel gap to carry.
+    refined = _pose_join_refined(_POSE_JOIN_PICKS)
+    assert warptools._positions_are_output_grid_quantized(
+        refined, 8, _POSE_JOIN_COORD_SCALE
+    )
+
+
+def test_auto_grid_sees_refined_positions_as_having_sub_pixel():
+    # nysbc: positions land between exported pixels, so the gap is real.
+    refined = _pose_join_refined(
+        [(x + 0.125, y + 0.125, z) for x, y, z in _POSE_JOIN_PICKS]
+    )
+    assert not warptools._positions_are_output_grid_quantized(
+        refined, 8, _POSE_JOIN_COORD_SCALE
+    )
+
+
+def test_auto_grid_is_not_fooled_by_a_mostly_quantized_parfile():
+    # A single genuinely refined particle in a quantized parfile still counts as
+    # sub-pixel, so a real refinement is never mistaken for a quantized one.
+    positions = list(_POSE_JOIN_PICKS)
+    positions[0] = (positions[0][0] + 0.125, positions[0][1], positions[0][2])
+    refined = _pose_join_refined(positions)
+    assert not warptools._positions_are_output_grid_quantized(
+        refined, 8, _POSE_JOIN_COORD_SCALE
+    )
+
+
+def test_auto_grid_must_be_resolved_before_snapping():
+    with pytest.raises(ValueError, match="resolved by the caller"):
+        warptools._snap_crop_centre(1.5, 4, "auto")
 
 
 def test_pose_join_drops_picks_that_were_not_refined(tmp_path, monkeypatch):

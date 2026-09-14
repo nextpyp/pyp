@@ -417,22 +417,67 @@ WARP_POSE_PICK_RESIDUAL_SIGN = -1.0
 #
 # "none" takes the steered pick unrounded, "output" snaps it to a whole exported
 # pixel and "pick" to a whole voxel of the reconstruction the picks live in.
-WARP_CROP_CENTRE_GRID = "none"
+#
+# "auto" reads the choice off the parfile, which is what makes this general. A
+# refinement that never moved a particle within an exported pixel has no sub-pixel
+# position to carry, and measuring the crop against an unrounded pick then invents a
+# displacement that is not there: on 10304 every one of 35,250 refined coordinates
+# is exactly on a whole exported pixel, and the invented term costs 2.14 A rms and
+# takes the 0.38 shell from 0.514 down to 0.385. Where the refinement did move
+# particles the term is real and essential, and dropping it collapses the map
+# (nysbc, whose coordinates are only half on the grid, falls to 0.835).
+WARP_CROP_CENTRE_GRID = "auto"
+
+# Fraction of refined coordinates that must sit on the exported-pixel grid before
+# "auto" concludes the parfile holds no sub-pixel positions. Not a tuned number:
+# the two behaviours seen so far are all of them (10304) and about half (nysbc), so
+# anything between those separates the cases. Kept strict so a genuinely refined
+# dataset is never mistaken for a quantized one.
+WARP_CROP_GRID_AUTO_FRACTION = 0.99
 
 
-def _snap_crop_centre(value, output_px_per_pick_voxel):
-    """Put a crop centre in pick voxels onto ``WARP_CROP_CENTRE_GRID``."""
-    if WARP_CROP_CENTRE_GRID == "none":
+def _positions_are_output_grid_quantized(refined, binning, output_px_per_pick_voxel):
+    """Whether refined positions only ever land on whole exported pixels.
+
+    Decides the "auto" crop-centre grid. Only x and y matter, since those are the
+    axes whose residual reaches the origins.
+    """
+    if not output_px_per_pick_voxel:
+        return False
+
+    total = 0
+    on_grid = 0
+    for particles in refined.values():
+        for particle in particles.values():
+            for position in (particle.x_position_3d, particle.y_position_3d):
+                steps = position / binning * output_px_per_pick_voxel
+                total += 1
+                if abs(steps - round(steps)) <= 1e-6:
+                    on_grid += 1
+    if not total:
+        return False
+    return on_grid / total >= WARP_CROP_GRID_AUTO_FRACTION
+
+
+def _snap_crop_centre(value, output_px_per_pick_voxel, grid):
+    """Put a crop centre in pick voxels onto the given grid.
+
+    "auto" has to be resolved against the parfile first, which only the caller can
+    do, so it is rejected here rather than guessed at.
+    """
+    if grid == "auto":
+        raise ValueError("the 'auto' crop-centre grid must be resolved by the caller")
+    if grid == "none":
         return value
-    if WARP_CROP_CENTRE_GRID == "pick":
+    if grid == "pick":
         return round(value)
-    if WARP_CROP_CENTRE_GRID == "output":
+    if grid == "output":
         if not output_px_per_pick_voxel:
             return value
         return round(value * output_px_per_pick_voxel) / output_px_per_pick_voxel
     raise ValueError(
-        f"WARP_CROP_CENTRE_GRID is {WARP_CROP_CENTRE_GRID!r}, expected one of "
-        "'none', 'output', 'pick'"
+        f"crop-centre grid is {grid!r}, expected one of 'auto', 'none', 'output', "
+        "'pick'"
     )
 
 
@@ -1330,6 +1375,21 @@ def _apply_native_poses_to_particles_star(star_path, refined, parameters):
         parameters, _read_native_imagelist(parameters)
     )
 
+    crop_grid = WARP_CROP_CENTRE_GRID
+    if crop_grid == "auto":
+        if _positions_are_output_grid_quantized(refined, binning, coord_scale):
+            crop_grid = "output"
+            logger.info(
+                "Refined positions are all on whole exported pixels, so the crops are "
+                "taken to sit there and no sub-pixel gap is invented"
+            )
+        else:
+            crop_grid = "none"
+            logger.info(
+                "Refined positions carry sub-pixel detail, so the crops are taken "
+                "where the picks were steered and the gap is written to the origins"
+            )
+
     counts = {"updated": 0, "series": set()}
 
     def transform(block, columns, tokens):
@@ -1365,7 +1425,7 @@ def _apply_native_poses_to_particles_star(star_path, refined, parameters):
             )
             centre, scale, offset = pick_frame[index]
             steered = centre + (value - centre) * scale + offset
-            return _snap_crop_centre(steered, coord_scale)
+            return _snap_crop_centre(steered, coord_scale, crop_grid)
 
         if WARP_POSE_PICK_RESIDUAL_SIGN:
             positions = (particle.x_position_3d, particle.y_position_3d)
