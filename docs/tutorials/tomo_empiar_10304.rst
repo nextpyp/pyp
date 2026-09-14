@@ -491,7 +491,7 @@ Step 12: 3D classification
 
       .. md-tab-item:: Classification
 
-        - Select the location of the ``Initial parameter file (*.bz2)`` by clicking on the icon :fa:`search` and selecting the file `tomo-new-coarse-refinement-*_r01_02.bz2`
+        - Select the location of the ``Initial parameter file (*.bz2)`` by clicking on the icon :fa:`search` and selecting the file `tomo-new-coarse-refinement-*_r01_12.bz2`
 
         - Set ``Last iteration`` to 20
 
