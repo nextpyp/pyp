@@ -63,7 +63,7 @@ def test_convert_eer_returns_averaged_frame_count(monkeypatch):
     ],
 )
 def test_generate_half_micrographs_uses_only_valid_frame_indices(
-    tmp_path, monkeypatch, frame_count, expected_sections
+    tmp_path, monkeypatch, frame_count, expected_sections,
 ):
     monkeypatch.chdir(tmp_path)
     Path('movie.xf').write_text(
@@ -99,13 +99,20 @@ def test_generate_half_micrographs_uses_only_valid_frame_indices(
     ]
 
 
+@pytest.mark.parametrize(
+    ('frame_count', 'expected_sections'),
+    [
+        (4, ['0,2', '1,3']),
+        (5, ['0,2,4', '1,3']),
+    ],
+)
 def test_reconstruct_tomo_halves_uses_only_valid_frame_indices(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, frame_count, expected_sections,
 ):
     monkeypatch.chdir(tmp_path)
     Path('frame_list.txt').write_text('movie.mrc')
     Path('movie.xf').write_text(
-        ''.join(f'alignment-{index}\n' for index in range(5))
+        ''.join(f'alignment-{index}\n' for index in range(frame_count))
     )
     for suffix in ('xf', 'tlt', 'order'):
         Path(f'series.{suffix}').touch()
@@ -113,7 +120,7 @@ def test_reconstruct_tomo_halves_uses_only_valid_frame_indices(
     monkeypatch.setattr(
         core,
         'retrieve_and_prepare_frames',
-        lambda *args: (['movie.mrc'], 5),
+        lambda *args: (['movie.mrc'], frame_count),
     )
     monkeypatch.setattr(core, 'get_imod_path', lambda: '/imod')
     commands = []
@@ -136,4 +143,4 @@ def test_reconstruct_tomo_halves_uses_only_valid_frame_indices(
     assert [
         command.split(' -secs ', 1)[1].split(' ', 1)[0]
         for command in commands
-    ] == ['0,2,4', '1,3']
+    ] == expected_sections
