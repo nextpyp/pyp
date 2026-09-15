@@ -746,21 +746,21 @@ def convert_eer_and_tif_to_mrc_and_gain_correct(frame_name, parameters):
     # get dimensions
     dims = get_image_dimensions(raw_image)
     if eer:
-        z_slices = int(valid_averages) - 1
+        frame_count = int(valid_averages)
     else:
-        z_slices = dims[2] - 1
+        frame_count = dims[2]
 
-    return raw_image, z_slices
+    return raw_image, frame_count
 
 def generate_half_micrographs( frame_name, parameters):
 
-    raw_image, z_slices = convert_eer_and_tif_to_mrc_and_gain_correct(frame_name, parameters)
+    raw_image, frame_count = convert_eer_and_tif_to_mrc_and_gain_correct(frame_name, parameters)
 
     # create half stacks
     with open(Path(raw_image).stem+'.xf') as frame_alignments_file:
         frame_alignments = frame_alignments_file.read().split('\n')
     for half in [1, 2]:
-        subset = np.arange(half-1, z_slices + 1, 2)
+        subset = np.arange(half-1, frame_count, 2)
         if not os.path.exists(f"{Path(raw_image).stem}_half{half}.mrc"):
             command = f"{get_imod_path()}/bin/newstack -quiet -input {raw_image} -secs {','.join(map(str, subset))} -output {Path(raw_image).stem}_half{half}.mrc"
             run_shell_command(command)
@@ -799,8 +799,8 @@ def retrieve_and_prepare_frames( frame_list, parameters, project_path):
     mpi.submit_function_to_workers(convert_eer_and_tif_to_mrc_and_gain_correct, arguments)
 
     raw_image = [Path(f).stem + ".mrc" for f in frame_list if Path(f).suffix.lower() in [".eer", ".tif", ".mrc"]]
-    z_slices = get_image_dimensions(raw_image[0])[2]
-    return raw_image, z_slices
+    frame_count = get_image_dimensions(raw_image[0])[2]
+    return raw_image, frame_count
 
 def reconstruct_tomo_halves_from_frames( name, parameters, project_path):
     """
@@ -815,7 +815,7 @@ def reconstruct_tomo_halves_from_frames( name, parameters, project_path):
     # retrieve, pre-process, and split the raw frames into even/odd stacks, if needed
     if not os.path.exists(Path(frame_list[0]).stem + "_half1.avg"):
         
-        raw_image, z_slices = retrieve_and_prepare_frames( frame_list, parameters, project_path)
+        raw_image, frame_count = retrieve_and_prepare_frames( frame_list, parameters, project_path)
     
         # create half stacks
         arguments = []
@@ -823,7 +823,7 @@ def reconstruct_tomo_halves_from_frames( name, parameters, project_path):
             with open(Path(f).stem+'.xf') as frame_alignments_file:
                 frame_alignments = frame_alignments_file.read().split('\n')
             for half in [1, 2]:
-                subset = np.arange(half-1, z_slices + 1, 2)
+                subset = np.arange(half-1, frame_count, 2)
                 if not os.path.exists(f"{Path(f).stem}_half{half}.mrc"):
                     command = f"{get_imod_path()}/bin/newstack -quiet -input {f} -secs {','.join(map(str, subset))} -output {Path(f).stem}_half{half}.mrc"
                     arguments.append(command)
