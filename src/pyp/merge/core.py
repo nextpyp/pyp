@@ -1,6 +1,7 @@
 import logging
 import math
 import os
+import shlex
 import shutil
 
 from pathlib import Path
@@ -711,9 +712,9 @@ def convert_eer_and_tif_to_mrc_and_gain_correct(frame_name, parameters):
         parameters["movie_eer_frames"] = adjust_eer_frames(full_frame, parameters)
         valid_averages = np.floor(full_frame / parameters['movie_eer_frames'])
         eer = True
-        command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} {f} {f.replace('.eer','.mrc')}; rm -f {f}"
-        run_shell_command(command)
         raw_image = Path(frame_name).stem + '.mrc'
+        command = f"{get_imod_path()}/bin/clip flipx -es {parameters['movie_eer_reduce']-1} -ez {parameters['movie_eer_frames']} {shlex.quote(frame_name)} {shlex.quote(raw_image)}; rm -f {shlex.quote(frame_name)}"
+        run_shell_command(command)
     # convert tif movies to mrc files
     elif ".tif" in frame_name.lower():
         com = "{0}/bin/newstack -quiet -mode 2 {1} {2}; rm -f {1}".format(
