@@ -1479,7 +1479,8 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
                     detection_width = parameters["tomo_spk_detection_width_3d"],
                     stdtimes_filt = parameters["tomo_spk_stdtimes_filt_3d"],
                     remove_edge = parameters["tomo_spk_remove_edge_3d"],
-                    show = False
+                    show = False,
+                    use_kdtree = parameters["tomo_spk_dilation_3d_kdtree"]
                     )
 
         # read and convert output to unbinned coordinates

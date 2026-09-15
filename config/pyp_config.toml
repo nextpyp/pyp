@@ -5624,6 +5624,13 @@ type = "float"
 condition = { arg="method", value="auto" }
 default = 100
 
+[tabs.tomo_spk.dilation_3d_kdtree]
+name = "KDTree-based contamination mask dilation"
+description = "Select to accelerate dilation when using large structuring elements"
+type = "bool"
+condition = { arg="method", value="auto" }
+default = true
+
 [tabs.tomo_spk.radiustimes_3d]
 name = "Minimum distance between particles"
 description = "Discard particles that are closer than this threshold (in multiple of the particle radius)"
@@ -5739,6 +5746,13 @@ description = "Dilate contamination mask to avoid picking too close to contamina
 type = "float"
 condition = { arg="method", value="auto" }
 default = 100
+
+[tabs.tomo_pick.dilation_3d_kdtree]
+name = "KDTree-based contamination mask dilation"
+description = "Select to accelerate dilation when using large structuring elements"
+type = "bool"
+condition = { arg="method", value="auto" }
+default = true
 
 [tabs.tomo_pick.radiustimes_3d]
 name = "Minimum distance between particles"
