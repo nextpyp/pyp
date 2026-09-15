@@ -33,8 +33,12 @@ Use Python 3.13 for development. Before opening a merge request, run the
 correctness-focused Flake8 checks locally and resolve any new findings::
 
     python -m pip install flake8==7.1.2
-    python -m flake8 .                         # check the entire repository
-    python -m flake8 path/to/modified_file.py  # or check only modified files
+    python -m flake8 .
+    python -m flake8 --config .flake8_strict path/to/modified_file.py
 
-The Flake8 CI job is currently allowed to fail while existing findings are
-being addressed, but new code should not add further lint issues.
+The default ``.flake8`` configuration temporarily limits repository-wide
+linting to critical correctness checks. Contributors are strongly encouraged to
+run the ``.flake8_strict`` configuration on every modified Python file. These
+stricter checks improve readability and reduce maintenance effort. The Flake8
+CI job is currently allowed to fail while existing findings are being addressed,
+but new code should not introduce further lint issues.
