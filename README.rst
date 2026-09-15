@@ -25,3 +25,16 @@ Documentation
 =============
 
 The `documentation <https://nextpyp.app/files/pyp/latest/docs/index.html>`_ contains installation instructions and tutorials for Single-Particle and Tomography.
+
+Development
+===========
+
+Use Python 3.13 for development. Before opening a merge request, run the
+correctness-focused Flake8 checks locally and resolve any new findings::
+
+    python -m pip install flake8==7.1.2
+    python -m flake8 .                         # check the entire repository
+    python -m flake8 path/to/modified_file.py  # or check only modified files
+
+The Flake8 CI job is currently allowed to fail while existing findings are
+being addressed, but new code should not add further lint issues.
