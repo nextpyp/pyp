@@ -1,5 +1,18 @@
 image: python:3.11
 
+flake8:
+  image: python:3.13  # To match the apptainer's python version.
+  before_script:
+    - python -m pip install --disable-pip-version-check flake8==7.1.2
+  script:
+    - python -m flake8 .
+  allow_failure: true
+  rules:
+    - changes:
+        - "**/*.py"
+        - .flake8
+        - .gitlab-ci.yml
+
 # container:
 #   tags:
 #     - singularity
