@@ -3190,7 +3190,7 @@ name = "Class labels"
 description = "Comma separated list of labels to filter the given patch coordinates with"
 type = "str"
 condition = { arg="use_iterative", value="true" }
-hidden = [ "tomo_milo_eval" ]
+hidden = [ "tomo_milo_eval", "tomo_milo_train" ]
 
 [tabs.detect_milo.exclude_labels]
 name = "Exclude labels"
@@ -3198,7 +3198,7 @@ description = "Exclude the given labels rather than including them"
 type = "bool"
 default = false
 condition = { arg="use_iterative", value="true" }
-hidden = [ "tomo_milo_eval" ]
+hidden = [ "tomo_milo_eval", "tomo_milo_train" ]
 
 [tabs.detect_milo.save_patches]
 name = "Save patches"
