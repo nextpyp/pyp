@@ -2082,7 +2082,10 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
 
         if not os.path.exists(f"{name}_prompts.npy"):
             prompts_tiltseries = glob.glob('*_prompts.npy')
-            assert len(prompts_tiltseries) > 0, f"No prompts found!"
+            if not prompts_tiltseries:
+                raise FileNotFoundError(
+                    f"No Fulltilt prompt files (*_prompts.npy) found for {name}."
+                )
             prompts_tiltseries_name = prompts_tiltseries[0].split('_prompts.npy')[0]
             prompt_tiltseries = mrc.read(
                 os.path.join(project_path, "mrc", f"{prompts_tiltseries_name}_bin.ali")
@@ -2147,8 +2150,12 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         local_run.stream_shell_command(command)
         
         # read output coordinates
-        assert os.path.exists(f"{name}_coordinates.npy"), "Fulltilt produced no output?"
-        coordinates = np.load(f"{name}_coordinates.npy")
+        output_coordinates_file = f"{name}_coordinates.npy"
+        if not os.path.exists(output_coordinates_file):
+            raise RuntimeError(
+                f"Fulltilt did not produce the expected coordinate file: {output_coordinates_file}"
+            )
+        coordinates = np.load(output_coordinates_file)
         coordinates = np.hstack( ( coordinates.copy(), diameter / 2.0 * np.ones((coordinates.shape[0],1)) ) )
         coordinates *= binning
 
