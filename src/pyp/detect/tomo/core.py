@@ -6,6 +6,7 @@ import os
 import shutil
 import pickle
 import mrcfile
+import shlex
 import trimesh
 
 import numpy as np
@@ -2104,7 +2105,9 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         fulltilt_path = f"{os.environ['PYP_DIR']}/external/fulltilt/.pixi/envs/default"
         
         diameter = int(2 * parameters['tomo_pick_rad'] / parameters['scope_pixel'] / parameters['tomo_rec_binning'] / parameters['data_bin'])
-        x, y, z = get_image_dimensions(f"{name}.rec")
+
+        # IMPORTANT: Preserve unbinned image x/y for the downstream extraction boundary checks.
+        fulltilt_nx, fulltilt_ny, fulltilt_nz = get_image_dimensions(f"{name}.rec")
  
         # use user-provided weights, if available
         checkpoint_path = "weights/fulltilt.pth"
@@ -2120,10 +2123,27 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
             if not os.path.exists(config_file):
                 raise Exception(f"Model configuration not found: {config_file}")
 
-        command = f"export PATH={fulltilt_path}/bin:$PATH; export PYTHONPATH={os.environ['PYP_DIR']}/external/fulltilt:$PYTHONPATH; python "
-        command = command + f"{os.environ['PYP_DIR']}/src/pyp/detect/tomo/atfulltilt.py --name {name} --dimensions {x},{y},{z} --diameter {diameter} --num_queries {parameters['detect_fulltilt_num_queries']} --nms_threshold {parameters['detect_fulltilt_nms_threshold']} --confidence_score_threshold {parameters['detect_fulltilt_confidence_score_threshold']} --checkpoint_path '{checkpoint_path}' --config_file '{config_file}'"
+        pyp_dir = os.environ["PYP_DIR"]
+        fulltilt_args = [
+            "python",
+            f"{pyp_dir}/src/pyp/detect/tomo/atfulltilt.py",
+            "--name", name,
+            "--dimensions", f"{fulltilt_nx},{fulltilt_ny},{fulltilt_nz}",
+            "--diameter", str(diameter),
+            "--num_queries", str(parameters["detect_fulltilt_num_queries"]),
+            "--nms_threshold", str(parameters["detect_fulltilt_nms_threshold"]),
+            "--confidence_score_threshold",
+            str(parameters["detect_fulltilt_confidence_score_threshold"]),
+            "--checkpoint_path", checkpoint_path,
+            "--config_file", config_file,
+        ]
         if not parameters.get("detect_fulltilt_use_gpu"):
-            command += " --device cpu"
+            fulltilt_args.extend(["--device", "cpu"])
+        environment_setup = (
+            f"export PATH={fulltilt_path}/bin:$PATH; "
+            f"export PYTHONPATH={pyp_dir}/external/fulltilt:$PYTHONPATH; "
+        )
+        command = environment_setup + shlex.join(fulltilt_args)
         local_run.stream_shell_command(command)
         
         # read output coordinates
