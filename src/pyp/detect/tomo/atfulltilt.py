@@ -94,7 +94,7 @@ def run_fulltilt(
         print('Getting prototypes...')
         prototypes_dict = inference.pipeline_get_prototypes(
             model=model,
-            tomogram_whd=tomogram_whd,
+            tomogram_whd=tomogram_whd,  # TODO: Pass the prompt tomogram's (W, H, D).
             tiltseries=prompt_tiltseries,
             thetas=prompt_tilt_angles,
             prompts_xyz=prompts_xyz,
@@ -107,7 +107,7 @@ def run_fulltilt(
         centers, diameters, labels, scores = inference.pipeline_inference_with_prototypes(
             model=model,
             processor_3d=processor_3d,
-            tomogram_whd=tomogram_whd,  # reuse; set a different one if applicable
+            tomogram_whd=tomogram_whd,
             tiltseries=tiltseries,
             thetas=tilt_angles,
             prototypes_dict=prototypes_dict,
