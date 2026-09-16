@@ -2760,11 +2760,14 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
 
     elif do_picking:
         # === particle picking phase ===
-        # Re-pick only when forced or when no existing coordinates are present.
-        # sp-picking must still enter this branch (do_picking) so existing .box
-        # files can be converted to .boxx without re-running the picker.
+        # sp-picking: only re-pick when detect_force is set (param change / explicit
+        # force). Missing boxes alone must not trigger a re-run of this block.
+        # Other blocks: also pick when no coordinates exist yet (first-time run).
+        should_pick = parameters["detect_force"] or (
+            not is_picking and detect.is_required(parameters, name)
+        )
         if (
-            (parameters["detect_force"] or detect.is_required(parameters, name))
+            should_pick
             and parameters["detect_method"] != "pyp-train"
             and parameters["detect_method"] != "none"
         ):
