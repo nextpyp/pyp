@@ -1,0 +1,35 @@
+[flake8]
+# Target to use when E501 (line length) is enabled in the future. Set 100 for modern coding style.
+max-line-length = 100
+
+# Only these correctness-related rule families are enabled. Rules not selected
+# here are ignored until the existing lint backlog is reduced.
+select =
+    # Syntax and runtime parsing errors (for example E999).
+    E9,
+    # Invalid assertions, literal identity comparisons, and similar mistakes.
+    F63,
+    # Invalid control flow, such as break/return outside a valid block.
+    F7,
+    # Undefined names and variables referenced before assignment.
+    F82,
+    # Invalid str.format() format strings.
+    F521,
+    # Unused arguments passed to str.format().
+    F523,
+    # Mixed automatic and manual str.format() numbering.
+    F525
+
+# Currently deferred by the select allowlist:
+# - E1-E8: indentation, whitespace, imports, line length, and style issues.
+# - W*: whitespace warnings such as trailing or blank-line whitespace.
+# - Other F*: unused imports/variables, redundant f-strings, and similar issues.
+
+# Generated, vendored, build, and documentation-output paths are not linted.
+exclude =
+    .git,
+    .venv,
+    build,
+    dist,
+    external,
+    docs/_build
