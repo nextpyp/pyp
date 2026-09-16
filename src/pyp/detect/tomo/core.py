@@ -2039,12 +2039,14 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
     # fulltilt
     elif parameters["micromon_block"] == "tomo-fulltilt-eval":
 
+        pyp_dir = os.environ["PYP_DIR"]
+
         # retireve weights
-        symlink_force(f"{os.environ['PYP_DIR']}/external/fulltilt/weights", "weights")
+        symlink_force(f"{pyp_dir}/external/fulltilt/weights", "weights")
 
         # retrieve configuration file
         os.makedirs("configs", exist_ok=True)
-        shutil.copy2(f"{os.environ['PYP_DIR']}/external/fulltilt/configs/cfg_cryo.py", "configs")
+        shutil.copy2(f"{pyp_dir}/external/fulltilt/configs/cfg_cryo.py", "configs")
         """
         modelname = 'fulltilt'
         backbone = 'swin_T_224_1k'
@@ -2066,7 +2068,6 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         num_select = 900
         max_prompt_len = 256
         """
-        pyp_dir = os.environ["PYP_DIR"]
 
         # save tilt-series as npy, dropping excluded tilts so angles and channels match
         tiltseries = mrc.read(f"{name}_bin.ali")
