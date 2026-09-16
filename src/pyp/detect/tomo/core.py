@@ -2084,7 +2084,7 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
             shutil.copy2(prompt_file, os.getcwd())
 
         if not os.path.exists(f"{name}_prompts.npy"):
-            prompts_tiltseries = glob.glob('*_prompts.npy')
+            prompts_tiltseries = sorted(glob.glob('*_prompts.npy'))  # IMPORTANT: deterministic
             if not prompts_tiltseries:
                 raise FileNotFoundError(
                     f"No Fulltilt prompt files (*_prompts.npy) found for {name}."
