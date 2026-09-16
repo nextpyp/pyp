@@ -80,6 +80,10 @@ def run_fulltilt(
         )
     # cross-instance
     else:
+        # Source tomogram dimensions are independent of the target dimensions.
+        prompt_nx, prompt_ny, prompt_nz = np.load('prompts_dimensions.npy')
+        prompt_tomogram_whd = (prompt_nx, prompt_nz, prompt_ny)
+
         # load tilt-series where prompt was defined
         prompt_tiltseries = np.load('prompts_tiltseries.npy')
         ts_min, ts_max = prompt_tiltseries.min(), prompt_tiltseries.max()
@@ -94,7 +98,7 @@ def run_fulltilt(
         print('Getting prototypes...')
         prototypes_dict = inference.pipeline_get_prototypes(
             model=model,
-            tomogram_whd=tomogram_whd,  # TODO: Pass the prompt tomogram's (W, H, D).
+            tomogram_whd=prompt_tomogram_whd,
             tiltseries=prompt_tiltseries,
             thetas=prompt_tilt_angles,
             prompts_xyz=prompts_xyz,

@@ -2093,6 +2093,11 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
             prompt_tiltseries = mrc.read(
                 os.path.join(project_path, "mrc", f"{prompts_tiltseries_name}_bin.ali")
             )
+            prompt_dimensions = get_image_dimensions(
+                os.path.join(project_path, "mrc", f"{prompts_tiltseries_name}.rec")
+            )
+            # Preserve MRC header order (nx, ny, nz); ny is tomogram depth.
+            np.save("prompts_dimensions.npy", prompt_dimensions)
             prompt_angles, prompt_excludes = _load_tilt_angles_and_excludes_for_series(
                 prompts_tiltseries_name, project_path
             )
