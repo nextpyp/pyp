@@ -1910,6 +1910,19 @@ def parse_arguments(mode):
 
     return parser.parse_args()
 
+def transfer_detect2d_to_detect(parameters):
+    """Copy SPA picking UI params (detect2d_*) onto runtime detect_* keys.
+
+    Does not copy detect2d_force onto detect_force so a force flag set by
+    parameter_force_check is not cleared by the UI default (false).
+    """
+    new_parameters = parameters.copy()
+    for key, value in parameters.items():
+        if key.startswith("detect2d_") and key != "detect2d_force":
+            new_parameters[key.replace("detect2d_", "detect_", 1)] = value
+    return new_parameters
+
+
 def get_mask_from_projects() -> str:
     """get_mask_from_projects Get the latest mask from existing projects
 
@@ -2090,9 +2103,16 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
                     new_parameters["ctf_force"] = True
                     clean_ctf_files(project_dir)
 
-                if ( "detect_" in k 
+                if (
+                    k.startswith("detect2d_")
+                    or (
+                        k.startswith("detect_")
+                        and not k.startswith(
+                            ("detect_nn", "detect_milo", "detect_fulltilt", "detect_topaz")
+                        )
+                    )
                     or "tomo_spk_" in k
-                    or "tomo_pick_" in k and not "tomo_pick_vir_" in k
+                    or ("tomo_pick_" in k and "tomo_pick_vir_" not in k)
                 ):
                     # assume we are re-picking particles
                     logger.info(

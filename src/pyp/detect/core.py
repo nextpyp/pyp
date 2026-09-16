@@ -122,10 +122,14 @@ def pick_particles(
     # radius = np.array(radiuses.split(","), dtype=float).max()
     radius = radiuses
 
-    if True or not os.path.isfile("{}.box".format(name)):
+    # Callers decide whether to invoke pick_particles. Once here, pick when
+    # forced or when no .box exists yet (legacy / first-time preprocess).
+    if mparameters.get("detect_force") or not os.path.isfile("{}.box".format(name)):
 
         if os.path.exists("{}.boxx".format(name)):
             os.remove("{}.boxx".format(name))
+        if mparameters.get("detect_force") and os.path.exists("{}.box".format(name)):
+            os.remove("{}.box".format(name))
 
         logger.info(
             "Pick particles using strategy: {}".format(mparameters["detect_method"])

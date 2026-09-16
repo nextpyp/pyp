@@ -2760,11 +2760,14 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
 
     elif do_picking:
         # === particle picking phase ===
-        # pick and extract particles
-        # TODO: split pick and extract particles
-        # then change to if detect.is_required(parameters) and not detect.is_done(name):
-
-        if ( is_picking or parameters["detect_force"] or detect.is_required(parameters,name) ) and parameters["detect_method"] != "pyp-train" and parameters["detect_method"] != "none":
+        # Re-pick only when forced or when no existing coordinates are present.
+        # sp-picking must still enter this branch (do_picking) so existing .box
+        # files can be converted to .boxx without re-running the picker.
+        if (
+            (parameters["detect_force"] or detect.is_required(parameters, name))
+            and parameters["detect_method"] != "pyp-train"
+            and parameters["detect_method"] != "none"
+        ):
             detect_args = [(name, aligned_average, parameters, actual_pixel)]
             mpiF.append(detect.pick_particles)
             mpiARG.append(detect_args)
@@ -5716,6 +5719,12 @@ def sync_parameters(parameters):
     # read specification file to figure out default parameters
     import toml
     specifications = toml.load("/opt/pyp/config/pyp_config.toml")
+
+    # SPA picking UI uses detect2d_*; runtime expects detect_*. Remap before
+    # parameter_force_check so defaults like detect_method="none" do not look
+    # like a user change relative to a previous detect2d_method value.
+    if parameters.get("micromon_block") == "sp-picking":
+        parameters = project_params.transfer_detect2d_to_detect(parameters)
 
     # copy tomo_pick_vir to tomo_vir and tomo_spk_vir
     if parameters["micromon_block"] != "tomo-preprocessing" and parameters["micromon_block"] != "" and parameters["micromon_block"] != "tomo-pure-preprocessing" and parameters.get('data_mode') != "spr":
@@ -8734,13 +8743,8 @@ EOF
                             parameters["tomo_pick_method"] = "pyp-eval"
                             parameters["tomo_spk_rad"] = parameters["tomo_pick_rad"] = parameters["detect_fulltilt_rad"]
 
-                        # transfer picking parameters
-                        if parameters.get("micromon_block") == "sp-picking":
-                            parameters_copy = parameters.copy()
-                            for key in parameters_copy.keys():
-                                if key.startswith("detect2d_"):
-                                    new_key = key.replace("detect2d_","detect_")
-                                    parameters[new_key] = parameters_copy.get(key)
+                        # detect2d_* -> detect_* is applied in sync_parameters
+                        # (before parameter_force_check) for sp-picking blocks
                         # save configuration
                         project_params.save_parameters(parameters)
 
