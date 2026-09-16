@@ -14,6 +14,7 @@ def load_fulltilt_angles(path_stem):
     fulltilt_tlt = f"{path_stem}_fulltilt.tlt"
     if os.path.exists(fulltilt_tlt):
         return np.loadtxt(fulltilt_tlt, dtype=float, ndmin=1).tolist()
+    print(f"Fulltilt angle file {fulltilt_tlt} not found; falling back to {path_stem}.tlt.")
     return np.loadtxt(f"{path_stem}.tlt", dtype=float, ndmin=1).tolist()
 
 
