@@ -569,8 +569,8 @@ class TestTOMO:
         ]
 
         # check extracted sub-volumes
-        new_subvolumes = glob.glob(str(self.new_dir/f"sva/{TILTSERIES}_spk????.rec"))
-        old_subvolumes = glob.glob(str(self.old_dir/f"sva/{TILTSERIES}_spk????.rec"))
+        new_subvolumes = glob.glob(str(self.new_dir/f"sva/{TILTSERIES}_spk[0-9]*.rec"))
+        old_subvolumes = glob.glob(str(self.old_dir/f"sva/{TILTSERIES}_spk[0-9]*.rec"))
 
         assert( len(new_subvolumes) == len(old_subvolumes) )
 

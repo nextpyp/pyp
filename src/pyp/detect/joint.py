@@ -18,7 +18,7 @@ from pyp.system.db_comm import save_tiltseries_to_website
 from pyp.system.utils import get_gpu_ids
 from pyp.system.logging import logger
 
-from pyp.utils.core import glob_name, symlink_relative
+from pyp.utils.core import glob_name, glob_spike_files, symlink_relative
 from skimage.color import rgb2hsv, hsv2rgb
 
 milopyp_path = '/opt/pixi/milopyp/.pixi/envs/default'
@@ -1144,7 +1144,7 @@ def generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates ):
 
             # save results to sva/ folder in project directory
             shutil.copy2( name + "_vir0000.txt", os.path.join(project_dir, "sva",name+"_vir0000.txt"))
-            [shutil.copy2(f, os.path.join(project_dir, "sva", f)) for f in glob_name(name, "_spk????.rec")]
+            [shutil.copy2(f, os.path.join(project_dir, "sva", f)) for f in glob_spike_files(name)]
 
 
         tilt_metadata = pd.read_pickle(pkl_file)

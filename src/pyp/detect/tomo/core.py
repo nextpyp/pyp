@@ -22,7 +22,7 @@ from pyp.inout.image import mrc, img2webp
 from pyp.inout.image.core import get_image_dimensions
 from pyp.inout.metadata import pyp_metadata
 from pyp.inout.utils import pyp_edit_box_files as imod
-from pyp.utils import timer, symlink_force
+from pyp.utils import timer, symlink_force, spike_index_from_name, SPIKE_PROJ_MRC_GLOB
 from pyp.streampyp.web import Web
 from pyp.system import local_run, mpi, project_params
 from pyp.system.logging import get_verbose_level
@@ -2705,10 +2705,15 @@ EOF
                 mpi.submit_function_to_workers(spk_extract_and_process, arguments)
 
                 # merge all projections into one stack
-                proj_stack = []
                 from pathlib import Path
                 extraction_size = parameters.get('tomo_ext_size')
-                proj_stack = [ str(f) for f in sorted(list(Path(os.getcwd()).rglob("*_spk????_proj.mrc"))) if get_image_dimensions(str(f))[0:2] == [extraction_size,extraction_size] ]
+                proj_stack = [
+                    str(f)
+                    for f in Path(os.getcwd()).rglob("*" + SPIKE_PROJ_MRC_GLOB)
+                    if spike_index_from_name(f) is not None
+                    and get_image_dimensions(str(f))[0:2] == [extraction_size, extraction_size]
+                ]
+                proj_stack.sort(key=spike_index_from_name)
                 if len(proj_stack) > 0:
                     mrc.merge_fast(proj_stack, "%s_stack.mrc" % (name), remove=True)
             else:

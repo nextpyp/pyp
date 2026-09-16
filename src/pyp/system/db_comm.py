@@ -13,7 +13,7 @@ from pyp.streampyp.web import Web
 from pyp.system import project_params
 from pyp.system.local_run import run_shell_command
 from pyp.system.utils import get_imod_path
-from pyp.utils import flatten, symlink_relative
+from pyp.utils import flatten, symlink_relative, SPIKE_PROJ_GLOB, SPIKE_REC_GLOB, VIRION_SPIKE_MRC_GLOB
 from pyp.inout.metadata import pyp_metadata
 
 from pyp.system.logging import logger
@@ -564,7 +564,7 @@ def save_tomo_results(name, parameters, current_path):
 
     files[
         "sva"
-    ] = [ '_region_*.rec', '_spk????.rec', '_vir????_spk????.mrc', '_vir????.txt', '_vir????_cut.txt', '_spk????.proj' ]
+    ] = [ '_region_*.rec', SPIKE_REC_GLOB, VIRION_SPIKE_MRC_GLOB, '_vir????.txt', '_vir????_cut.txt', SPIKE_PROJ_GLOB ]
 
     files["pkl"] = [ '.pkl' ]
     if parameters.get("tomo_ali_export"):
@@ -599,7 +599,7 @@ def save_tomo_results_lean(name, parameters, current_path):
     if not Web.exists or len(parameters.get("micromon_block")) > 0:
         files[
             "sva"
-        ] = [ '_region_*.rec', '_spk????.rec', '_vir????_spk????.mrc', '_vir????.txt', '_vir????_cut.txt', '_spk????.proj', '_vir0000.rec' ]
+        ] = [ '_region_*.rec', SPIKE_REC_GLOB, VIRION_SPIKE_MRC_GLOB, '_vir????.txt', '_vir????_cut.txt', SPIKE_PROJ_GLOB, '_vir0000.rec' ]
         
         files["mrc"] += [ '_vir????_binned_nad.mrc', '_vir????_ccc_0.vtp', '_vir????_binned_nad_seg.mrc' ]
 

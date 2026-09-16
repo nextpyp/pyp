@@ -27,7 +27,7 @@ from pyp.inout.utils import pyp_edit_box_files as imod
 from pyp.system import local_run, project_params, mpi
 from pyp.system.utils import get_imod_path
 from pyp.utils import movie2regex
-from pyp.utils import glob_name, timer, symlink_relative
+from pyp.utils import glob_name, glob_spike_files, timer, symlink_relative
 from pyp.analysis.geometry import get_vir_binning_boxsize, spk2Relion, cistem2_alignment2Relion
 
 from pyp.system.logging import logger
@@ -3396,7 +3396,7 @@ def _merge_rec_subtomograms_to_stack(micrograph, extraction_size):
     from pyp.inout.image.core import get_image_dimensions
 
     local_stack = f"{micrograph}_stack.mrc"
-    rec_files = sorted(glob_name(micrograph, "_spk*.rec"))
+    rec_files = glob_spike_files(micrograph)
     if not rec_files:
         return None
 

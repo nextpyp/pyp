@@ -32,6 +32,26 @@ def glob_name(prefix, pattern="*"):
     return glob.glob(glob.escape(str(prefix)) + pattern)
 
 
+# %04d names keep a 4-digit minimum, then grow: _spk9999, _spk10000, ...
+_SPIKE_INDEX_RE = re.compile(r"_spk(\d+)")
+SPIKE_REC_GLOB = "_spk[0-9]*.rec"
+SPIKE_PROJ_GLOB = "_spk[0-9]*.proj"
+SPIKE_PROJ_MRC_GLOB = "_spk[0-9]*_proj.mrc"
+VIRION_SPIKE_MRC_GLOB = "_vir????_spk[0-9]*.mrc"
+
+
+def spike_index_from_name(path):
+    """Return the integer encoded after ``_spk`` in a filename, or None."""
+    match = _SPIKE_INDEX_RE.search(os.path.basename(str(path)))
+    return int(match.group(1)) if match else None
+
+
+def glob_spike_files(prefix, pattern=SPIKE_REC_GLOB):
+    """List spike files for ``prefix``, sorted by numeric index rather than name."""
+    files = [f for f in glob_name(prefix, pattern) if spike_index_from_name(f) is not None]
+    return sorted(files, key=spike_index_from_name)
+
+
 def has_files(basename, trailers, suffix=False):
     if suffix:
         return all(os.path.exists(f"{basename}{sufx}") for sufx in trailers)
