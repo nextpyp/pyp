@@ -1530,19 +1530,19 @@ type = "bool"
 default = false
 condition = { arg="method", value="amyloid" }
 
-[tabs.detect.relion_find_amyloid_gpu]
-name = "Use GPU"
-description = "Use GPU acceleration when available"
-type = "bool"
-default = false
-condition = { arg="method", value="amyloid" }
-
 [tabs.detect.relion_find_amyloid_carbon_threshold]
 name = "Carbon threshold"
 description = "Threshold for carbon detection"
 type = "float"
 default = 0.9
 condition = { arg="relion_find_amyloid_detect_carbon", value="true" }
+
+[tabs.detect.relion_find_amyloid_gpu]
+name = "Use GPU"
+description = "Use GPU acceleration when available"
+type = "bool"
+default = false
+condition = { arg="method", value="amyloid" }
 
 [tabs.detect.relion_find_amyloid_signal_minres]
 name = "Signal min resolution (A)"
@@ -1783,19 +1783,19 @@ type = "bool"
 default = false
 condition = { arg="method", value="amyloid" }
 
-[tabs.detect2d.relion_find_amyloid_gpu]
-name = "Use GPU"
-description = "Use GPU acceleration when available"
-type = "bool"
-default = false
-condition = { arg="method", value="amyloid" }
-
 [tabs.detect2d.relion_find_amyloid_carbon_threshold]
 name = "Carbon threshold"
 description = "Threshold for carbon detection"
 type = "float"
 default = 0.9
 condition = { arg="relion_find_amyloid_detect_carbon", value="true" }
+
+[tabs.detect2d.relion_find_amyloid_gpu]
+name = "Use GPU"
+description = "Use GPU acceleration when available"
+type = "bool"
+default = false
+condition = { arg="method", value="amyloid" }
 
 [tabs.detect2d.relion_find_amyloid_signal_minres]
 name = "Signal min resolution (A)"
