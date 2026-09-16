@@ -2117,14 +2117,14 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         if parameters.get("detect_fulltilt_ref"):
             checkpoint_path = project_params.resolve_path(parameters["detect_fulltilt_ref"])
             if not os.path.exists(checkpoint_path):
-                raise Exception(f"Trained model not found: {checkpoint_path}")
+                raise FileNotFoundError(f"Trained model not found: {checkpoint_path}")
 
         # use user-provided model configuration, if available
         config_file = "configs/cfg_cryo.py"
         if parameters.get("detect_fulltilt_config"):
             config_file = project_params.resolve_path(parameters["detect_fulltilt_config"])
             if not os.path.exists(config_file):
-                raise Exception(f"Model configuration not found: {config_file}")
+                raise FileNotFoundError(f"Model configuration not found: {config_file}")
 
         pyp_dir = os.environ["PYP_DIR"]
         fulltilt_args = [
