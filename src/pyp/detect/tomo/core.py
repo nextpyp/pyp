@@ -2036,12 +2036,12 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         except:
             pass
 
-    # fulltilt      
+    # fulltilt
     elif parameters["micromon_block"] == "tomo-fulltilt-eval":
 
         # retireve weights
-        symlink_force(f"{os.environ['PYP_DIR']}/external/fulltilt/weights","weights")
-        
+        symlink_force(f"{os.environ['PYP_DIR']}/external/fulltilt/weights", "weights")
+
         # retrieve configuration file
         os.makedirs("configs", exist_ok=True)
         shutil.copy2(f"{os.environ['PYP_DIR']}/external/fulltilt/configs/cfg_cryo.py", "configs")
@@ -2066,6 +2066,7 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         num_select = 900
         max_prompt_len = 256
         """
+        pyp_dir = os.environ["PYP_DIR"]
 
         # save tilt-series as npy, dropping excluded tilts so angles and channels match
         tiltseries = mrc.read(f"{name}_bin.ali")
@@ -2078,7 +2079,8 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         np.savetxt(f"{name}_fulltilt.tlt", fulltilt_angles, fmt="%.2f")
 
         # copy prompts to working directory
-        [shutil.copy2(file,os.getcwd()) for file in glob.glob(os.path.join(project_path,'train','*_prompts.npy'))]
+        for prompt_file in glob.glob(os.path.join(project_path, "train", "*_prompts.npy")):
+            shutil.copy2(prompt_file, os.getcwd())
 
         if not os.path.exists(f"{name}_prompts.npy"):
             prompts_tiltseries = glob.glob('*_prompts.npy')
@@ -2101,17 +2103,23 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
             )
             np.save("prompts_tiltseries.npy", prompt_tiltseries)
             np.savetxt("prompts_fulltilt.tlt", prompt_angles, fmt="%.2f")
-            os.rename(prompts_tiltseries_name+'_prompts.npy','prompts.npy')
+            os.rename(prompts_tiltseries_name + '_prompts.npy', 'prompts.npy')
         else:
-            shutil.copy2(f"{name}_prompts.npy",'prompts.npy')
+            shutil.copy2(f"{name}_prompts.npy", 'prompts.npy')
 
-        fulltilt_path = f"{os.environ['PYP_DIR']}/external/fulltilt/.pixi/envs/default"
-        
-        diameter = int(2 * parameters['tomo_pick_rad'] / parameters['scope_pixel'] / parameters['tomo_rec_binning'] / parameters['data_bin'])
+        fulltilt_path = f"{pyp_dir}/external/fulltilt/.pixi/envs/default"
+
+        # Particle diameter in binned tomogram pixels.
+        diameter = int(
+            2 * parameters["tomo_pick_rad"]
+            / parameters["scope_pixel"]
+            / parameters["tomo_rec_binning"]
+            / parameters["data_bin"]
+        )
 
         # IMPORTANT: Preserve unbinned image x/y for the downstream extraction boundary checks.
         fulltilt_nx, fulltilt_ny, fulltilt_nz = get_image_dimensions(f"{name}.rec")
- 
+
         # use user-provided weights, if available
         checkpoint_path = "weights/fulltilt.pth"
         if parameters.get("detect_fulltilt_ref"):
@@ -2126,7 +2134,6 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
             if not os.path.exists(config_file):
                 raise FileNotFoundError(f"Model configuration not found: {config_file}")
 
-        pyp_dir = os.environ["PYP_DIR"]
         fulltilt_args = [
             "python",
             f"{pyp_dir}/src/pyp/detect/tomo/atfulltilt.py",
@@ -2148,15 +2155,16 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         )
         command = environment_setup + shlex.join(fulltilt_args)
         local_run.stream_shell_command(command)
-        
+
         # read output coordinates
         output_coordinates_file = f"{name}_coordinates.npy"
         if not os.path.exists(output_coordinates_file):
             raise RuntimeError(
                 f"Fulltilt did not produce the expected coordinate file: {output_coordinates_file}"
             )
-        coordinates = np.load(output_coordinates_file)
-        coordinates = np.hstack( ( coordinates.copy(), diameter / 2.0 * np.ones((coordinates.shape[0],1)) ) )
+        coordinates = np.load(output_coordinates_file)  # [N, 3]
+        radii = np.full((coordinates.shape[0], 1), diameter / 2.0)  # [N, 1]
+        coordinates = np.hstack((coordinates, radii))  # [N, 4]
         coordinates *= binning
 
     # 4. manual
