@@ -366,6 +366,7 @@ def relion_postprocess(args):
     logger.info(results)
 
     star_file = "postprocess.star"
+    first_half = args["sharpen_first_half"]  # TODO: guess from L296; is it true?
 
     # plot results
     post = open(star_file).read().split("data_")
