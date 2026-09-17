@@ -1,16 +1,11 @@
 import os
-import sys
-
-import numpy as np
-
+import warnings
 from optparse import OptionParser
 from pathlib import Path
-import warnings
 
 warnings.filterwarnings('ignore')
 
 import numpy as np  # noqa
-
 from fulltilt.util import inference  # noqa
 
 
@@ -19,10 +14,24 @@ def load_fulltilt_angles(path_stem):
     fulltilt_tlt = f"{path_stem}_fulltilt.tlt"
     if os.path.exists(fulltilt_tlt):
         return np.loadtxt(fulltilt_tlt, dtype=float, ndmin=1).tolist()
+    print(f"Fulltilt angle file {fulltilt_tlt} not found; falling back to {path_stem}.tlt.")
     return np.loadtxt(f"{path_stem}.tlt", dtype=float, ndmin=1).tolist()
 
 
-def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_label, diameters, num_queries, nms_threshold, confidence_score_threshold, device, checkpoint_path, config_file ):
+def run_fulltilt(
+    dimensions,
+    tiltseries_file,
+    tilt_angles,
+    prompts_xyz,
+    prompts_label,
+    diameters,
+    num_queries,
+    nms_threshold,
+    confidence_score_threshold,
+    device,
+    checkpoint_path,
+    config_file,
+):
 
     # ---------------------------------------------------------
     # 1. Configuration & Initialization
@@ -53,7 +62,7 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
     # ---------------------------------------------------------
     # 4. Run Inference Pipeline
     # ---------------------------------------------------------
-    
+
     # same instance
     if os.path.exists(f"{Path(tiltseries_file).stem.replace('_tiltseries','')}_prompts.npy"):
         print('Running same-instance inference pipeline...')
@@ -72,6 +81,9 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
         )
     # cross-instance
     else:
+        # Source tomogram dimensions are independent of the target dimensions.
+        prompt_nx, prompt_ny, prompt_nz = np.load('prompts_dimensions.npy')
+        prompt_tomogram_whd = (prompt_nx, prompt_nz, prompt_ny)
 
         # load tilt-series where prompt was defined
         prompt_tiltseries = np.load('prompts_tiltseries.npy')
@@ -87,7 +99,7 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
         print('Getting prototypes...')
         prototypes_dict = inference.pipeline_get_prototypes(
             model=model,
-            tomogram_whd=tomogram_whd,
+            tomogram_whd=prompt_tomogram_whd,
             tiltseries=prompt_tiltseries,
             thetas=prompt_tilt_angles,
             prompts_xyz=prompts_xyz,
@@ -100,7 +112,7 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
         centers, diameters, labels, scores = inference.pipeline_inference_with_prototypes(
             model=model,
             processor_3d=processor_3d,
-            tomogram_whd=tomogram_whd,  # reuse; set a different one if applicable
+            tomogram_whd=tomogram_whd,
             tiltseries=tiltseries,
             thetas=tilt_angles,
             prototypes_dict=prototypes_dict,
@@ -108,7 +120,7 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
             confidence_score_threshold=confidence_score_threshold,
             device=device,
         )
-    
+
     if len(centers) > 0:
         # ---------------------------------------------------------
         # 5. Output Results
@@ -118,16 +130,27 @@ def run_fulltilt(dimensions,tiltseries_file,tilt_angles,prompts_xyz, prompts_lab
         print(f'Diameters: {diameters[:10]}')
         print(f'Labels: {labels[:10]}')
         print(f'Confidence scores: {scores[:10]}')
-        
+
         # reverse z-dimension to match pyp convention
-        centers[:,2] = dimensions[1] - centers[:,2]
-    
+        centers[:, 2] = dimensions[1] - centers[:, 2]
+
     return centers
 
-def fulltilt_predict( name, dimensions, diameter, num_queries, nms_threshold, confidence_score_threshold, device = 'cuda', checkpoint_path = 'weights/fulltilt.pth', config_file = 'configs/cfg_cryo.py' ):
+
+def fulltilt_predict(
+    name,
+    dimensions,
+    diameter,
+    num_queries,
+    nms_threshold,
+    confidence_score_threshold,
+    device='cuda',
+    checkpoint_path='weights/fulltilt.pth',
+    config_file='configs/cfg_cryo.py',
+):
 
     particle_coordinates = np.array([])
-    
+
     # read manual cordinates if they exist
     if os.path.exists('prompts.npy'):
         # read unbinned coordinates from website
@@ -141,47 +164,89 @@ def fulltilt_predict( name, dimensions, diameter, num_queries, nms_threshold, co
 
         tilt_angles = load_fulltilt_angles(name)
 
-        particle_coordinates = run_fulltilt( dimensions, name + "_tiltseries.npy", tilt_angles, prompts_xyz, prompts_label, diameters, num_queries, nms_threshold, confidence_score_threshold, device, checkpoint_path, config_file )
+        particle_coordinates = run_fulltilt(
+            dimensions,
+            name + "_tiltseries.npy",
+            tilt_angles,
+            prompts_xyz,
+            prompts_label,
+            diameters,
+            num_queries,
+            nms_threshold,
+            confidence_score_threshold,
+            device,
+            checkpoint_path,
+            config_file,
+        )
     else:
         print("No prompts found!")
-        
+
     return particle_coordinates
+
 
 def main():
 
     parser = OptionParser()
-
-    parser.add_option("--name", type="string", default='postprocess', help="Output rootname")
-
-    parser.add_option("--dimensions", type="string", default="", help="Comma separated dimensions (x,y,z)")
-
-    parser.add_option("--diameter", type="float", default=0, help="Particle diameter in binned voxels")
-
-    parser.add_option("--device", type="string", default="cuda", help="Use GPU acceleration")
-
-    parser.add_option("--num_queries", type="int", default=900, help="Number of queries")
-
-    parser.add_option("--nms_threshold", type="float", default=-1, help="Threshold for non-maximum suppression")
-
-    parser.add_option("--confidence_score_threshold", type="float", default=0.0, help="Threshold for confidence score")
-
-    parser.add_option("--checkpoint_path", type="string", default="weights/fulltilt.pth", help="Path to trained model weights (*.pth)")
-
-    parser.add_option("--config_file", type="string", default="configs/cfg_cryo.py", help="Path to model configuration file (*.py)")
-
+    parser.add_option(
+        "--name", type="string", default='postprocess', help="Output rootname",
+    )
+    parser.add_option(
+        "--dimensions", type="string", default="", help="Comma separated dimensions (x,y,z)",
+    )
+    parser.add_option(
+        "--diameter", type="float", default=0, help="Particle diameter in binned voxels",
+    )
+    parser.add_option(
+        "--device", type="string", default="cuda", help="Use GPU acceleration",
+    )
+    parser.add_option(
+        "--num_queries", type="int", default=900, help="Number of queries",
+    )
+    parser.add_option(
+        "--nms_threshold", type="float", default=-1, help="Threshold for non-maximum suppression",
+    )
+    parser.add_option(
+        "--confidence_score_threshold",
+        type="float",
+        default=0.0,
+        help="Threshold for confidence score",
+    )
+    parser.add_option(
+        "--checkpoint_path",
+        type="string",
+        default="weights/fulltilt.pth",
+        help="Path to trained model weights (*.pth)",
+    )
+    parser.add_option(
+        "--config_file",
+        type="string",
+        default="configs/cfg_cryo.py",
+        help="Path to model configuration file (*.py)",
+    )
     (options, args) = parser.parse_args()
-    
+
     # Parse the dimensions
     if options.dimensions:
         x, y, z = map(int, options.dimensions.split(','))
     else:
         x, y, z = 0, 0, 0
     dimensions = np.array([x, y, z])
-    coordinates = fulltilt_predict( options.name, dimensions, options.diameter, options.num_queries, options.nms_threshold, options.confidence_score_threshold, options.device, options.checkpoint_path, options.config_file )
+    coordinates = fulltilt_predict(
+        options.name,
+        dimensions,
+        options.diameter,
+        options.num_queries,
+        options.nms_threshold,
+        options.confidence_score_threshold,
+        options.device,
+        options.checkpoint_path,
+        options.config_file,
+    )
 
     # save results to file
     if len(coordinates) > 0:
-        np.save( f"{options.name}_coordinates.npy", coordinates )
+        np.save(f"{options.name}_coordinates.npy", coordinates)
+
 
 if __name__ == '__main__':
     main()
