@@ -242,7 +242,7 @@ def printHeader(headerdict):
     for field in header_fields:
         name = field[0]
         value = headerdict[name]
-        print(("{-10}:  {}".format(name, value)))
+        print("{:<10}:  {}".format(name, value))
 
 
 def zeros(n):
