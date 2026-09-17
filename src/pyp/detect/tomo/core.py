@@ -531,8 +531,8 @@ def process_virion_multiprocessing(
                 get_tomo_path(), virion_name
             )
             local_run.run_shell_command(command)
-            command = "convert -resize 1080x360 {1}_binned_nad.png {1}_binned_nad.png".format(
-                get_imod_path(), virion_name
+            command = "convert -resize 1080x360 {0}_binned_nad.png {0}_binned_nad.png".format(
+                virion_name
             )
             local_run.run_shell_command(command)
 
@@ -2665,6 +2665,7 @@ EOF
                     vector = np.array(
                         [vector[0] / norm, vector[1] / norm, vector[2] / norm, 0]
                     )
+                    from pyp.analysis.geometry import transformations as vtk
                     normZ_m = vtk.rotation_matrix(np.radians(-normZ), [0, 0, 1])
                     normX_m = vtk.rotation_matrix(np.radians(-normX), [1, 0, 0])
                     result = np.dot(normX_m, np.dot(normZ_m, vector))

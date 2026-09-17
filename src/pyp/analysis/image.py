@@ -137,7 +137,7 @@ eot
                 mrc.appendArray(binned)
 
     else:
-        message = "Unknown downsampling method: ".format(method)
+        message = "Unknown downsampling method: {}".format(method)
         raise Exception(message)
 
     if "fft" not in method.lower():

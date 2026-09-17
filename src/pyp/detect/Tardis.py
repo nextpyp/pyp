@@ -128,7 +128,7 @@ def tardis_segmentation(parameters, input, local_output):
 
         if z_thickness != -1:
             if not (0.0 <= z_thickness <= parameters["tomo_rec_thickness"]):
-                raise ValueError(f"z_thickness must be between 0 and {parameters["tomo_rec_thickness"]}.")
+                raise ValueError(f"z_thickness must be between 0 and {parameters['tomo_rec_thickness']}.")
 
             z_thickness /= float(parameters["tomo_rec_binning"])
 

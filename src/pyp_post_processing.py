@@ -41,11 +41,12 @@ def plotsf(result, pixel_size):
     os.remove(result + ".sf")
 
 
-def optimize_bfactor():
+# TODO: this is not used anywhere in the repo??
+def optimize_bfactor(image):
 
     from scipy.stats import kurtosis
 
-    kurtosis(image)
+    return kurtosis(image)
 
 
 def histogram_equalization(image, nrbins=256):

@@ -1265,7 +1265,7 @@ _rlnMicrographName #18"""
             tomo_half2 = os.path.join( os.getcwd(), name + "_half2.rec")
             
             sub_tomograms = sub_tomograms_per_tomo
-            f.write(f"\n{i + 1}    {tomo}   {tomo_half1}    {tomo_half2}    {pixel_size}    {df}    {parameters['scope_voltage']}    {parameters['scope_cs']}    {parameters['scope_wgh']}   None    None    {min_tilt}    {max_tilt}    None {sub_tomograms}   ./corrected_tomos/_n2n_{parameters.get("tomo_denoise_isonet2_denoise_arch")}_{name}_half1.mrc    ./deconv/{name}.rec   {tomo}")
+            f.write(f"\n{i + 1}    {tomo}   {tomo_half1}    {tomo_half2}    {pixel_size}    {df}    {parameters['scope_voltage']}    {parameters['scope_cs']}    {parameters['scope_wgh']}   None    None    {min_tilt}    {max_tilt}    None {sub_tomograms}   ./corrected_tomos/_n2n_{parameters.get('tomo_denoise_isonet2_denoise_arch')}_{name}_half1.mrc    ./deconv/{name}.rec   {tomo}")
 
 
 def isonet2_ctf_deconvolve(tomo_star, parameters, output = './deconv'):
@@ -1358,17 +1358,17 @@ def build_command_options( parameters, prefix, values, booleans, strings, style=
            
     # we always pass these parameters
     for key in values:
-        isonet_parameters += f" --{key.replace("_",style)} {parameters.get(prefix + '_' + key)}"
+        isonet_parameters += f" --{key.replace('_', style)} {parameters.get(prefix + '_' + key)}"
 
     # we only pass these if True
     for key in booleans:
         if parameters.get(prefix + '_' + key):
-            isonet_parameters += f" --{key.replace("_",style)}"
+            isonet_parameters += f" --{key.replace('_', style)}"
     
     # we only pass these if not empty
     for key in strings:
         parameter = parameters.get(prefix + '_' + key)
         if parameter is not None and len(str(parameter)) > 0:
-            isonet_parameters += f" --{key.replace("_",style)} {parameter}"
+            isonet_parameters += f" --{key.replace('_', style)} {parameter}"
 
     return isonet_parameters
