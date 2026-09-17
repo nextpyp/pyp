@@ -701,7 +701,7 @@ def reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force
                 os.remove(f"{name}_aligned.aln")
 
     else:
-        logger.warning(f"Skipping reconstruction because {parameters["tomo_rec_method"].lower()} was already used for alignment")
+        logger.warning(f"Skipping reconstruction because {parameters['tomo_rec_method'].lower()} was already used for alignment")
         
 def convert_eer_and_tif_to_mrc_and_gain_correct(frame_name, parameters):
 
