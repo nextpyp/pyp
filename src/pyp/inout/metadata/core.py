@@ -628,18 +628,27 @@ def get_new_input_list(parameters, inputlist):
     else:
         is_spr = False
 
+    detect_rad = parameters.get("detect_rad")
+    detect_method = parameters.get("detect_method") or ""
     spr_pick = (
-                is_spr 
-                and "detect_rad" in parameters and parameters["detect_rad"] > 0
-                and not ("none" in parameters["detect_method"] or "pyp-train" in parameters["detect_method"])
+                is_spr
+                and detect_rad is not None and detect_rad > 0
+                and not ("none" in detect_method or "pyp-train" in detect_method)
                 )
+    tomo_vir_rad = parameters.get("tomo_vir_rad")
+    tomo_vir_detect_method = parameters.get("tomo_vir_detect_method") or ""
+    tomo_vir_method = parameters.get("tomo_vir_method") or ""
     tomo_vir_pick = (
-                    "tomo_vir_rad" in parameters and parameters["tomo_vir_rad"] > 0
-                    and not ("none" in parameters["tomo_vir_detect_method"] or "none" in parameters["tomo_vir_method"] or "pyp-train" in parameters["tomo_vir_method"])
+                    tomo_vir_rad is not None and tomo_vir_rad > 0
+                    and not ("none" in tomo_vir_detect_method or "none" in tomo_vir_method or "pyp-train" in tomo_vir_method)
                     )
+    tomo_spk_rad = parameters.get("tomo_spk_rad")
+    tomo_vir_detect_rad = parameters.get("tomo_vir_detect_rad")
+    tomo_pick_method = parameters.get("tomo_pick_method") or ""
+    tomo_spk_method = parameters.get("tomo_spk_method") or ""
     tomo_spk_pick = (
-                    "tomo_spk_rad" in parameters and parameters["tomo_spk_rad"] > 0 or "tomo_vir_detect_rad" in parameters and parameters["tomo_vir_detect_rad"] > 0
-                        and not ("none" in parameters["tomo_pick_method"] or "pyp-train" in parameters["tomo_spk_method"])
+                    tomo_spk_rad is not None and tomo_spk_rad > 0 or tomo_vir_detect_rad is not None and tomo_vir_detect_rad > 0
+                        and not ("none" in tomo_pick_method or "pyp-train" in tomo_spk_method)
                     )
 
     if spr_pick or tomo_vir_pick or tomo_spk_pick:

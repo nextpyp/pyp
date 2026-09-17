@@ -57,7 +57,8 @@ def tomo_vir_is_required(parameters):
 def is_required(parameters,name):
     """Whether to detect and extract particles."""
     extensions = ["box"]
-    return "detect_rad" in parameters and parameters["detect_rad"] > 0 and not utils.has_files(name, extensions)
+    detect_rad = parameters.get("detect_rad")
+    return detect_rad is not None and detect_rad > 0 and not utils.has_files(name, extensions)
 
 
 def is_done(name):
