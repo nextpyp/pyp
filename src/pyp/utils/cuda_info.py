@@ -73,6 +73,7 @@ def get_cuda():
             raise OSError("could not load any of: " + ' '.join(libnames))
         result = cuda.cuInit(0)
         if result != CUDA_SUCCESS:
+            error_str = ctypes.c_char_p()
             cuda.cuGetErrorString(result, ctypes.byref(error_str))
             logger.error("cuInit failed with error code %d: %s" % (result, error_str.value.decode()))
             return None
@@ -125,7 +126,8 @@ def get_gpu_info():
                 return 1
             logger.info(f"\t--- GPU {i} ---")
             if cuda.cuDeviceGetName(ctypes.c_char_p(name), len(name), device) == CUDA_SUCCESS:
-                logger.info(f"\tName: {name.split(b'\0', 1)[0].decode()}")
+                device_name = name.split(b"\0", 1)[0].decode()
+                logger.info(f"\tName: {device_name}")
             if cuda.cuDeviceGetAttribute(ctypes.byref(cores), CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, device) == CUDA_SUCCESS:
                 logger.info(f"\tMultiprocessors: {cores.value}")
                 if cuda.cuDeviceGetAttribute(ctypes.byref(threads_per_core), CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR, device) == CUDA_SUCCESS:
