@@ -253,7 +253,7 @@ def pick_particles(
 
             # run jasper
             command = "unset DISPLAY; {0}/jasper pickSingle {1}_jasper.xml {1}".format(
-                os.environ["JASPERDIR"], name, name
+                os.environ["JASPERDIR"], name
             )
             logger.info("\nUsing configuration file {0}_jasper.xml:\n".format(name))
             local_run.run_shell_command("cat {0}_jasper.xml".format(name))
@@ -685,6 +685,7 @@ def pick_particles(
 
                 oparameters = project_params.load_pyp_parameters()
                 mparameters = project_params.load_pyp_parameters()
+                ctf = np.loadtxt(f"{name}.ctf")  # NOTE: guess from L1280; is it true?
                 if (
                     mparameters["scope_pixel"] == "0"
                     or "auto" in mparameters["scope_pixel"].lower()
