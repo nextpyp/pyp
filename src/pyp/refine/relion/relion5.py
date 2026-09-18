@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import shutil
 import numpy as np
 from pathlib import Path
@@ -25,7 +26,7 @@ from pyp.inout.image import mrc, img2webp
 from pyp.inout.metadata import pyp_metadata
 from pyp.inout.metadata.pyp_metadata import Relion
 from pyp.inout.metadata.cistem_star_file import *
-from pyp.utils import symlink_relative
+from pyp.utils import ensure_real_directory, symlink_relative
 from pyp.system import project_params, set_up
 from pyp.system.db_comm import save_reconstruction_to_website
 from pyp.detect.isonet_tools import build_command_options
@@ -75,8 +76,12 @@ def filament_selection(parameters):
 
     opts = build_command_options(parameters, prefix, values, booleans, strings, style="_")
 
-    optimiser_star = sorted(glob.glob(f"Class2D/run_it*_optimiser.star"))[-1]
-    output_dir = f"Select/"
+    class2d_dir = parameters.get("_class2d_dir") or "Class2D"
+    opts_stars = sorted(glob.glob(f"{class2d_dir}/run_it*_optimiser.star"))
+    if not opts_stars:
+        raise Exception(f"Cannot find {class2d_dir}/run_it*_optimiser.star for filament selection")
+    optimiser_star = opts_stars[-1]
+    output_dir = "Select/" if class2d_dir == "Class2D" else f"Select/{Path(class2d_dir).name}/"
 
     command = f"{get_relion_path()}/relion_filament_selection{opts} --i {optimiser_star} --o {output_dir}"
     local_run.stream_shell_command(command)
@@ -114,7 +119,10 @@ def _link_missing_relion_files(src, dest):
         target = dest / item.name
         if target.exists() or target.is_symlink():
             continue
-        symlink_relative(str(item.resolve()), str(target))
+        try:
+            symlink_relative(str(item.resolve()), str(target))
+        except FileExistsError:
+            continue
 
 
 def _link_relion_subfolder(parameters, subfolder):
@@ -130,7 +138,10 @@ def _link_relion_subfolder(parameters, subfolder):
         dest.rmdir()
 
     if not dest.exists() and src is not None:
-        symlink_relative(str(src), str(dest))
+        try:
+            symlink_relative(str(src), str(dest))
+        except FileExistsError:
+            pass
         return dest
 
     if dest.is_dir() and not dest.is_symlink() and src is not None:
@@ -315,6 +326,10 @@ def _ensure_class2d_class_averages(parameters, optimiser):
 
 def class_ranker(parameters):
     """Run a single relion_class_ranker job on the upstream Class2D optimiser."""
+    split_count = upstream_class2d_split_count(parameters)
+    if split_count > 1:
+        combine_selected_split_particles(parameters, split_count)
+        return 0
     os.makedirs("relion/Select", exist_ok=True)
     _link_relion_subfolder(parameters, "Class2D")
     _link_relion_subfolder(parameters, "Extract")
@@ -600,6 +615,47 @@ _rlnMicrographPsiImage #14
 # extract
 #########
 
+def _extract_has_class_selection(parameters):
+    """True when Particle Extraction is parented on Class Selection (re-extract)."""
+    parent = project_params.primary_data_parent(parameters.get("data_parent"))
+    if not parent:
+        return False
+    parent_params = project_params.load_parameters(parent)
+    block = ""
+    if parent_params and parent_params != 0:
+        block = parent_params.get("micromon_block") or ""
+    if block in ("sp-class-selection", "spr_class_select"):
+        return True
+    return Path(parent).name.startswith("sp-class-selection-")
+
+
+def _extract_bg_radius(parameters):
+    """Background radius in unbinned pixels: 75% of the binned box half-width."""
+    box = parameters.get("extract_box") or 0
+    try:
+        box = int(box)
+    except (TypeError, ValueError):
+        box = 0
+    if box <= 0:
+        raise Exception("Set a box size before running Particle Extraction")
+    return int(box / 2 * 0.75)
+
+
+def _find_select_particles_star(parameters):
+    candidates = [Path("Select/particles.star"), Path("relion/Select/particles.star")]
+    for path in candidates:
+        if path.is_file() and _star_particle_count(path) > 0:
+            return path
+    matches = [
+        Path(path)
+        for path in project_params.glob_in_data_ancestors(
+            parameters.get("data_parent"), "relion/Select/particles.star"
+        )
+        if _star_particle_count(path) > 0
+    ]
+    return matches[0] if matches else None
+
+
 def extract(parameters):
     """Run relion_preprocess_mpi to extract particles."""
 
@@ -684,13 +740,32 @@ def extract(parameters):
         f"{get_relion_path()}/relion_preprocess_mpi",
     )
 
-    if parameters.get('relion_classify_optimize_particle_diameter') == -1:
-        # use 75% of the box size for the background radius
-        bg_radius = int(parameters.get('extract_box')/2*.75)
+    bg_radius = _extract_bg_radius(parameters)
+    extract_size = int(parameters.get("extract_box") * (parameters.get("extract_bin") or 1))
+    scale = int(parameters.get("extract_box"))
+    common = (
+        f"{preprocess} --part_star Extract/particles.star --part_dir Extract --extract"
+        f" --extract_size {extract_size} --scale {scale} --float16 --norm"
+        f" --bg_radius {bg_radius} --white_dust -1 --black_dust -1 --invert_contrast"
+        f" {helical_options}"
+    )
+    if _extract_has_class_selection(parameters):
+        _link_relion_subfolder(parameters, "Select")
+        select_star = _find_select_particles_star(parameters)
+        if select_star is None:
+            raise Exception(
+                "Cannot find Select/particles.star from Class Selection for re-extract"
+            )
+        rel_select = os.path.relpath(select_star, Path.cwd())
+        command = (
+            f"{common} --i AutoPick/micrographs_autopick.star"
+            f" --reextract_data_star {rel_select}"
+        )
     else:
-        bg_radius = parameters.get('relion_classify_optimize_particle_diameter')/2.0/parameters.get('scope_pixel')/parameters.get('extract_bin')
-
-    command = f"{preprocess} --i AutoPick/micrographs_autopick.star --coord_list AutoPick/autopick.star --part_star Extract/particles.star --part_dir Extract --extract --extract_size {parameters.get('extract_box')*parameters.get('extract_bin')} --scale {parameters.get('extract_box')} --float16 --norm --bg_radius {bg_radius} --white_dust -1 --black_dust -1 --invert_contrast {helical_options}"
+        command = (
+            f"{common} --i AutoPick/micrographs_autopick.star"
+            " --coord_list AutoPick/autopick.star"
+        )
     local_run.stream_shell_command(command)
 
 # class2d
@@ -714,8 +789,8 @@ def _class2d_input_particles(parameters):
     """Particle STAR for Class2D, relative to the relion/ working directory.
 
     After Class Selection, classify the selected subset using particle stacks
-    already extracted by the parent 2D Classification block. Otherwise extract
-    from AutoPick, or reuse an ancestor Extract/particles.star when present.
+    already extracted by Particle Extraction. Otherwise reuse Extract/particles.star.
+    Class2D never runs relion_preprocess_mpi.
     """
     if _class2d_has_class_selection(parameters):
         extract_dir = Path("Extract")
@@ -738,16 +813,241 @@ def _class2d_input_particles(parameters):
         logger.info("Class2D reusing extracted particles from %s", extract_star)
         return "Extract/particles.star"
 
-    extract(parameters)
-    return "Extract/particles.star"
+    raise Exception(
+        "Cannot find Extract/particles.star. Run Particle Extraction first."
+    )
 
 
-def classify(parameters):
+def class2d_nr_split(parameters):
+    """Number of VDAM particle splits. Always 1 unless optimizer is vdam."""
+    if parameters.get("relion_classify_optimize_optimizer") != "vdam":
+        return 1
+    try:
+        n = int(parameters.get("relion_classify_optimize_nr_split") or 1)
+    except (TypeError, ValueError):
+        return 1
+    return max(1, min(n, 16))
+
+
+def class2d_split_particles_star(split_index):
+    """Relion writes Select/particles_split00001.star (5-digit) or particles_split1.star."""
+    candidates = [
+        Path(f"Select/particles_split{split_index}.star"),
+        Path(f"Select/particles_split{int(split_index):05d}.star"),
+    ]
+    for path in candidates:
+        if path.is_file():
+            return str(path)
+    matches = sorted(glob.glob("Select/particles_split*.star"))
+    if 1 <= int(split_index) <= len(matches):
+        return matches[int(split_index) - 1]
+    raise Exception(
+        f"Cannot find Select/particles_split{split_index}.star; particle split failed"
+    )
+
+
+def class2d_split_index_from_argv():
+    """Parse --file split{N} or SLURM_ARRAY_TASK_ID into a 1-based split index."""
+    for i, arg in enumerate(sys.argv):
+        if arg in ("--file", "-file") and i + 1 < len(sys.argv):
+            match = re.search(r"split(\d+)", sys.argv[i + 1])
+            if match:
+                return int(match.group(1))
+    task = os.environ.get("SLURM_ARRAY_TASK_ID")
+    if task:
+        try:
+            return int(task)
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+def prepare_class2d_workspace(parameters):
+    """Link ancestor Extract/AutoPick/Micrographs and local mrc averages. Job-root cwd.
+
+    Run this once from the Class2D launch job before submitting the split array.
+    """
+    os.makedirs("relion/Class2D", exist_ok=True)
+    data_set = parameters.get("data_set")
+    films_file = "{}.films".format(data_set)
+    if not os.path.exists(films_file):
+        raise Exception(f"No .films file found in {os.getcwd()}")
+    imagelist = [line.strip() for line in open(films_file, "r") if line.strip()]
+
+    parent_root = project_params.primary_data_parent(parameters.get("data_parent"))
+    if parent_root:
+        project_params.heal_mrc_averages_from_ancestors(
+            parameters.get("data_parent"), imagelist, root=parent_root
+        )
+    project_params.heal_mrc_averages_from_ancestors(
+        parameters.get("data_parent"), imagelist
+    )
+    readable_mrcs = [
+        name for name in imagelist
+        if project_params.find_in_data_ancestors(
+            parameters.get("data_parent"), "mrc", f"{name}.mrc"
+        )
+    ]
+    if not readable_mrcs:
+        raise Exception(
+            "Cannot find micrographs; frame averages must be saved during pre-processing!"
+        )
+
+    micrographs_dir = ensure_real_directory("relion/Micrographs")
+    autopick_dir = ensure_real_directory("relion/AutoPick")
+    _link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
+    _link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
+    _link_relion_subfolder(parameters, "Extract")
+    for name in imagelist:
+        src = project_params.find_in_data_ancestors(
+            parameters.get("data_parent"), "mrc", f"{name}.mrc"
+        )
+        dest = Path(micrographs_dir) / f"{name}.mrc"
+        if dest.is_symlink() or dest.exists():
+            continue
+        if src:
+            try:
+                symlink_relative(str(Path(src).resolve()), str(dest))
+            except FileExistsError:
+                pass
+
+    if not (Path("relion/Extract") / "particles.star").exists() and not (
+        (Path(autopick_dir) / "micrographs_autopick.star").exists()
+        and (Path(autopick_dir) / "autopick.star").exists()
+    ):
+        merge(imagelist)
+    return imagelist
+
+
+def split_class2d_particles(parameters):
+    """Split the Class2D input star with relion_star_handler --split. Job-root cwd."""
+    n = class2d_nr_split(parameters)
+    if n <= 1:
+        return n
+    prepare_class2d_workspace(parameters)
+    _link_relion_subfolder(parameters, "Select")
+    os.makedirs("relion/Select", exist_ok=True)
+    cwd = os.getcwd()
+    os.chdir("relion")
+    try:
+        particles_file = _class2d_input_particles(parameters)
+        command = (
+            f"{get_relion_path()}/relion_star_handler --i {particles_file}"
+            f" --o Select/particles.star --split --nr_split {n}"
+            " --pipeline_control Select/"
+        )
+        local_run.stream_shell_command(command)
+    finally:
+        os.chdir(cwd)
+    return n
+
+
+def missing_class2d_splits(parameters):
+    """1-based split indexes that did not finish successfully."""
+    n = class2d_nr_split(parameters)
+    missing = []
+    for k in range(1, n + 1):
+        log = Path("log") / f"split{k}.log"
+        ok_log = log.is_file() and "finished successfully" in log.read_text(
+            encoding="utf-8", errors="ignore"
+        )
+        opts = sorted(glob.glob(f"relion/Class2D/split{k}/run_it*_optimiser.star"))
+        if not ok_log or not opts:
+            missing.append(k)
+    return missing
+
+
+def write_class2d_splits_manifest(parameters):
+    n = class2d_nr_split(parameters)
+    dest = Path("relion/Class2D/splits.txt")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text("".join(f"{k}\n" for k in range(1, n + 1)), encoding="utf-8")
+
+
+def upstream_class2d_split_count(parameters):
+    """How many Class2D splits the parent 2D block produced."""
+    local = Path("relion/Class2D/splits.txt")
+    candidates = [local] if local.is_file() else []
+    candidates.extend(
+        Path(path)
+        for path in project_params.glob_in_data_ancestors(
+            parameters.get("data_parent"), "relion/Class2D/splits.txt"
+        )
+    )
+    for path in candidates:
+        lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if lines:
+            return len(lines)
+    parent = project_params.primary_data_parent(parameters.get("data_parent"))
+    if parent:
+        parent_params = project_params.load_parameters(parent)
+        if parent_params and parent_params != 0:
+            return class2d_nr_split(parent_params)
+    return 1
+
+
+def combine_selected_split_particles(parameters, split_count):
+    """Filter each split's data.star, then relion_star_handler --combine (D17 JoinStar)."""
+    _link_relion_subfolder(parameters, "Class2D")
+    os.makedirs("relion/Select", exist_ok=True)
+    os.makedirs("relion/JoinStar", exist_ok=True)
+    cwd = os.getcwd()
+    os.chdir("relion")
+    try:
+        inputs = []
+        for k in range(1, split_count + 1):
+            selected_file = Path(f"Select/selected_classes_split{k}.txt")
+            if not selected_file.is_file():
+                selected_file = Path("Select/selected_classes.txt")
+            selected = []
+            if selected_file.is_file():
+                for line in selected_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    token = line.strip()
+                    if token.isdigit():
+                        selected.append(int(token))
+            data_stars = sorted(glob.glob(f"Class2D/split{k}/run_it*_data.star"))
+            if not data_stars:
+                raise Exception(f"Cannot find Class2D/split{k}/run_it*_data.star")
+            dest = Path(f"Select/split{k}/particles.star")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if selected:
+                _filter_star_by_class_numbers(data_stars[-1], dest, selected)
+            else:
+                dest.write_text("", encoding="utf-8")
+            if dest.is_file() and _star_particle_count(dest) > 0:
+                inputs.append(str(dest))
+        if not inputs:
+            raise Exception("No particles selected from any Class2D split")
+        quoted = " ".join(inputs)
+        command = (
+            f"{get_relion_path()}/relion_star_handler --combine"
+            f' --i " {quoted} " --check_duplicates rlnImageName'
+            " --o JoinStar/join_particles.star --pipeline_control JoinStar/"
+        )
+        local_run.stream_shell_command(command)
+        join = Path("JoinStar/join_particles.star")
+        select = Path("Select/particles.star")
+        if join.is_file():
+            if select.exists() or select.is_symlink():
+                select.unlink()
+            select.symlink_to(os.path.relpath(join, select.parent))
+    finally:
+        os.chdir(cwd)
+
+
+def classify(parameters, split_index=None):
     """Run Relion 2D classification."""
 
     os.chdir("relion")
 
-    particles_file = _class2d_input_particles(parameters)
+    if split_index:
+        particles_file = class2d_split_particles_star(split_index)
+        out_dir = f"Class2D/split{split_index}"
+        classes_prefix = f"split{split_index}_"
+    else:
+        particles_file = _class2d_input_particles(parameters)
+        out_dir = "Class2D"
+        classes_prefix = ""
 
     # allow_coarser         No 
     # ctf_intact_first_peak        Yes 
@@ -844,31 +1144,22 @@ def classify(parameters):
     
     executable = class2d_refine_launcher(parameters, get_relion_path())
 
-    os.makedirs("Class2D", exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)
     
-    command = f"{executable} {opts} --o Class2D/run --i {particles_file} --pipeline_control Class2D/"
+    command = f"{executable} {opts} --o {out_dir}/run --i {particles_file} --pipeline_control {out_dir}/"
 
     class_counter = 0
     published = set()
     def obs(line):
         nonlocal class_counter
-        classes = glob.glob("Class2D/run_it*_classes.mrcs")
+        classes = glob.glob(f"{out_dir}/run_it*_classes.mrcs")
         for element in classes:
             if element in published:
                 continue
             if not _mrc_volume_is_complete(element):
                 continue
             pngfile = element.replace(".mrcs", ".png")
-            """
-            N = plot.contact_sheet(
-                mrc.read(element), cols=cols, rescale=True
-            )
-            writepng(data=N, pngfile=str(pngfile))
-            webpfile = str(pngfile).replace(".png", ".webp")
-            img2webp(pngfile, webpfile)
-            """
-            new_name = f"relion_class2D_{class_counter}"
-            new_name = Path(pngfile).stem
+            new_name = f"{classes_prefix}{Path(pngfile).stem}"
             try:
                 frealign.plot_refine2d_reconstructions(element, new_name, pngfile, parameters)
             except Exception as exc:

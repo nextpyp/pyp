@@ -1912,6 +1912,7 @@ def split(parameters):
         cryocare_train = parameters["data_mode"] == "tomo" and parameters["tomo_denoise_method_train"] == "cryocare" and parameters["micromon_block"] == "tomo-denoising-train" 
         heterogeneity = "drgn" in parameters.get("micromon_block")
         relion_classify = parameters["data_mode"] == "spr" and parameters["micromon_block"] == "sp-class2d-refinement"
+        relion_extract = parameters.get("micromon_block") in ("sp-relion-extract", "spr_relion_extract")
         relion_class_ranker = parameters.get("micromon_block") in ("sp-class-selection", "spr_class_select")
         tomo_class_select = parameters.get("micromon_block") in ("tomo-class-selection", "tomo_class_select")
         relion_initial_spa = parameters.get("data_mode") == "spr" and parameters.get("micromon_block") in (
@@ -2012,19 +2013,17 @@ def split(parameters):
                 use_gpu=gpu
             ).strip()
 
-        elif relion_classify:
+        elif relion_extract:
 
-            from pyp.refine.relion.resources import class2d_relion_allocation
+            from pyp.refine.relion.resources import relion_slurm_allocation
 
-            use_gpu = relion_wants_gpu(parameters)
-            # VDAM ignores Relion Nodes and stays on one node; EM honors them.
-            allocation = class2d_relion_allocation(parameters)
+            allocation = relion_slurm_allocation(parameters)
             slurm.submit_jobs(
                 ".",
                 run_pyp(command="pyp", script=True),
-                jobtype="relion_classify",
-                jobname="Class2D (gpu)" if use_gpu else "Class2D",
-                queue=get_gpu_queue(parameters) if use_gpu else parameters.get("slurm_relion_queue", ""),
+                jobtype="relion_extract",
+                jobname="Extract",
+                queue=parameters.get("slurm_relion_queue", "") or parameters.get("slurm_queue", ""),
                 scratch=0,
                 threads=allocation["cpus_per_task"],
                 gres=parameters["slurm_relion_gres"],
@@ -2033,11 +2032,90 @@ def split(parameters):
                 walltime=parameters["slurm_relion_walltime"],
                 dependencies="",
                 csp_no_stacks=parameters["csp_no_stacks"],
-                use_gpu=use_gpu,
+                use_gpu=False,
                 nodes=allocation["nodes"],
                 ntasks=allocation["ntasks"],
                 ntasks_per_node=allocation["ntasks_per_node"],
             )
+
+        elif relion_classify:
+
+            from pyp.refine.relion.resources import class2d_relion_allocation
+            from pyp.refine.relion import relion5
+
+            use_gpu = relion_wants_gpu(parameters)
+            # VDAM ignores Relion Nodes and stays on one node; EM honors them.
+            allocation = class2d_relion_allocation(parameters)
+            nr_split = relion5.class2d_nr_split(parameters)
+            if nr_split > 1:
+                missing_file = "class2d_splits_missing"
+                if not os.path.exists(missing_file):
+                    relion5.split_class2d_particles(parameters)
+                    split_indexes = list(range(1, nr_split + 1))
+                else:
+                    with open(missing_file) as f:
+                        split_indexes = [int(x) for x in f.read().split() if x.strip().isdigit()]
+                    if not split_indexes:
+                        split_indexes = list(range(1, nr_split + 1))
+                swarm_file = slurm.create_class2d_split_swarm_file(parameters, split_indexes)
+                array_id = slurm.submit_jobs(
+                    "swarm",
+                    swarm_file,
+                    jobtype="relion_classify",
+                    jobname="Class2D (gpu)" if use_gpu else "Class2D",
+                    queue=get_gpu_queue(parameters) if use_gpu else parameters.get("slurm_relion_queue", ""),
+                    scratch=0,
+                    threads=allocation["cpus_per_task"],
+                    gres=parameters["slurm_relion_gres"],
+                    account=parameters.get("slurm_relion_account"),
+                    memory=allocation["mem_gb"],
+                    walltime=parameters["slurm_relion_walltime"],
+                    dependencies="",
+                    tasks_per_arr=1,
+                    csp_no_stacks=parameters["csp_no_stacks"],
+                    use_gpu=use_gpu,
+                    nodes=allocation["nodes"],
+                    ntasks=allocation["ntasks"],
+                    ntasks_per_node=allocation["ntasks_per_node"],
+                )
+                merge_tasks = int(parameters.get("slurm_merge_tasks") or 2)
+                merge_mem = int(parameters.get("slurm_merge_memory_per_task") or 4)
+                slurm.submit_jobs(
+                    ".",
+                    run_pyp(command="pyp", script=True),
+                    jobtype="relion_classify_merge",
+                    jobname="Merge",
+                    queue=parameters.get("slurm_merge_queue") or parameters.get("slurm_queue") or "",
+                    scratch=0,
+                    threads=merge_tasks,
+                    gres=parameters.get("slurm_merge_gres") or "",
+                    account=parameters.get("slurm_merge_account"),
+                    memory=merge_tasks * merge_mem,
+                    walltime=parameters.get("slurm_merge_walltime") or "1-00:00:00",
+                    dependencies=str(array_id).strip() if array_id else "",
+                    csp_no_stacks=parameters["csp_no_stacks"],
+                    use_gpu=False,
+                )
+            else:
+                slurm.submit_jobs(
+                    ".",
+                    run_pyp(command="pyp", script=True),
+                    jobtype="relion_classify",
+                    jobname="Class2D (gpu)" if use_gpu else "Class2D",
+                    queue=get_gpu_queue(parameters) if use_gpu else parameters.get("slurm_relion_queue", ""),
+                    scratch=0,
+                    threads=allocation["cpus_per_task"],
+                    gres=parameters["slurm_relion_gres"],
+                    account=parameters.get("slurm_relion_account"),
+                    memory=allocation["mem_gb"],
+                    walltime=parameters["slurm_relion_walltime"],
+                    dependencies="",
+                    csp_no_stacks=parameters["csp_no_stacks"],
+                    use_gpu=use_gpu,
+                    nodes=allocation["nodes"],
+                    ntasks=allocation["ntasks"],
+                    ntasks_per_node=allocation["ntasks_per_node"],
+                )
 
         elif relion_class_ranker:
 
@@ -6152,11 +6230,36 @@ if __name__ == "__main__":
                     logger.error("nextPYP (export_star) failed")
                     raise
 
+            elif "relion_extract" in os.environ:
+                try:
+                    del os.environ["relion_extract"]
+
+                    parameters = parse_arguments("pre_process")
+
+                    if parameters != 0:
+                        os.makedirs("relion/Extract", exist_ok=True)
+                        from pyp.refine.relion import relion5
+                        relion5._link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
+                        relion5._link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
+                        cwd = os.getcwd()
+                        os.chdir("relion")
+                        try:
+                            relion5.extract(parameters)
+                        finally:
+                            os.chdir(cwd)
+
+                    logger.info("nextPYP (relion_extract) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_extract) failed")
+                    raise
+
             elif "relion_classify" in os.environ:
                 try:
                     del os.environ["relion_classify"]
 
                     parameters = parse_arguments("pre_process")
+                    if parameters == 0:
+                        raise Exception("Failed to load Class2D parameters; check the job folder and pyp_params.toml")
 
                     if parameters != 0:
 
@@ -6164,70 +6267,71 @@ if __name__ == "__main__":
                             logger.error("You need to pick particles before running refinement")
                             raise
 
-                        # run relion refinement
-                        os.makedirs("relion/Class2D", exist_ok=True)
-
-                        data_set = parameters.get("data_set")
-                        films_file = "{}.films".format(data_set)
-                        assert os.path.exists(films_file), f"No .films file found in {os.getcwd()}"
-                        imagelist = [line.strip() for line in open(films_file, "r") if line.strip()]
-
-                        # Heal broken mrc/ links in this job and the parent picking
-                        # block. Class2D used to write through relion/Micrographs and
-                        # replace picking averages with ../../mrc/*.mrc.
-                        parent_root = project_params.primary_data_parent(parameters.get("data_parent"))
-                        if parent_root:
-                            project_params.heal_mrc_averages_from_ancestors(
-                                parameters.get("data_parent"), imagelist, root=parent_root
-                            )
-                        project_params.heal_mrc_averages_from_ancestors(
-                            parameters.get("data_parent"), imagelist
-                        )
-                        readable_mrcs = [
-                            name for name in imagelist
-                            if project_params.find_in_data_ancestors(
-                                parameters.get("data_parent"), "mrc", f"{name}.mrc"
-                            )
-                        ]
-                        assert readable_mrcs, (
-                            "Cannot find micrographs; frame averages must be saved during pre-processing!"
-                        )
-
-                        # Use real local directories. Folder symlinks to the parent
-                        # Relion tree made later writes clobber picking mrc/ and
-                        # overwrite AutoPick/micrographs_autopick.star with a particle star.
                         from pyp.refine.relion import relion5
-                        micrographs_dir = ensure_real_directory("relion/Micrographs")
-                        autopick_dir = ensure_real_directory("relion/AutoPick")
-                        relion5._link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
-                        relion5._link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
-                        # Particle stacks from an ancestor Class2D; do not re-extract after Class Selection.
-                        relion5._link_relion_subfolder(parameters, "Extract")
-                        for name in imagelist:
-                            src = project_params.find_in_data_ancestors(
-                                parameters.get("data_parent"), "mrc", f"{name}.mrc"
-                            )
-                            dest = Path(micrographs_dir) / f"{name}.mrc"
-                            if dest.is_symlink() or dest.exists():
-                                dest.unlink()
-                            if src:
-                                symlink_relative(str(Path(src).resolve()), str(dest))
-
-                        if not (Path("relion/Extract") / "particles.star").exists() and not (
-                            (Path(autopick_dir) / "micrographs_autopick.star").exists()
-                            and (Path(autopick_dir) / "autopick.star").exists()
-                        ):
-                            relion5.merge(imagelist)
-                        relion5.classify(parameters)
+                        split_index = relion5.class2d_split_index_from_argv()
+                        if not split_index:
+                            # Single Class2D job: set up Relion links here.
+                            # Split arrays do this once in the launch job instead.
+                            relion5.prepare_class2d_workspace(parameters)
+                        relion5.classify(parameters, split_index=split_index)
                         if (
                             parameters.get("relion_classify_helix_helical_selection_by_dendrogram")
                             or parameters.get("relion_classify_general_helical_selection_by_dendrogram")
                         ):
+                            if split_index:
+                                parameters["_class2d_dir"] = f"Class2D/split{split_index}"
                             relion5.filament_selection(parameters)
 
                     logger.info("nextPYP (relion_classify) finished successfully")
                 except:
                     logger.error("nextPYP (relion_classify) failed")
+                    raise
+
+            elif "relion_classify_merge" in os.environ:
+                try:
+                    del os.environ["relion_classify_merge"]
+
+                    parameters = parse_arguments("pre_process")
+                    if parameters == 0:
+                        raise Exception("Failed to load Class2D merge parameters; check the job folder and pyp_params.toml")
+
+                    if parameters != 0:
+                        from pyp.refine.relion import relion5
+                        missing = relion5.missing_class2d_splits(parameters)
+                        retry_flag = "{}.class2d_retries".format(parameters.get("data_set") or "class2d")
+                        retries = 0
+                        if os.path.exists(retry_flag):
+                            with open(retry_flag) as f:
+                                retries = int(f.read() or 0)
+                        retries += 1
+                        missing_file = "class2d_splits_missing"
+                        if missing:
+                            max_retries = parameters.get("slurm_merge_retries", 1)
+                            if retries > max_retries:
+                                raise Exception(
+                                    "Reached maximum number of retries. Please check for errors in the Class2D split logs"
+                                )
+                            logger.warning(
+                                "%s Class2D split(s) failed, attempt %s of %s to re-submit jobs",
+                                len(missing),
+                                retries,
+                                max_retries,
+                            )
+                            with open(missing_file, "w") as f:
+                                f.write("\n".join(str(k) for k in missing))
+                            with open(retry_flag, "w") as f:
+                                f.write(str(retries))
+                            split(parameters)
+                            logger.info("nextPYP (relion_classify_merge) finished successfully")
+                        else:
+                            if os.path.exists(missing_file):
+                                os.remove(missing_file)
+                            if os.path.exists(retry_flag):
+                                os.remove(retry_flag)
+                            relion5.write_class2d_splits_manifest(parameters)
+                            logger.info("nextPYP (relion_classify_merge) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_classify_merge) failed")
                     raise
 
             elif "relion_class_ranker" in os.environ:

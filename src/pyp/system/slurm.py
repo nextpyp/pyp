@@ -130,6 +130,27 @@ def create_pyp_swarm_file(parameters, files, timestamp, run_mode, swarm_file="pr
     return swarm_file, gpu
 
 
+def create_class2d_split_swarm_file(parameters, split_indexes, swarm_file="class2d_splits.swarm"):
+    """One swarm line per Class2D VDAM split."""
+    os.makedirs("swarm", exist_ok=True)
+    Path("log").mkdir(exist_ok=True)
+    use_gpu = relion_wants_gpu(parameters)
+    cwd = os.getcwd()
+    lines = [
+        "cd '{cwd}'; mkdir -p log; set -o pipefail; export relion_classify=relion_classify; {pyp} --file 'split{k}' 2>&1 | tee log/split{k}.log".format(
+            cwd=cwd,
+            pyp=run_pyp(command="pyp", script=True, gpu=use_gpu),
+            k=k,
+        )
+        for k in split_indexes
+    ]
+    path = os.path.join("swarm", swarm_file)
+    with open(path, "w") as f:
+        f.write("\n".join(lines))
+        f.write("\n")
+    return swarm_file
+
+
 def create_train_swarm_file(timestamp, train_type, train_jobtype=None, swarm_file="train.swarm"):
     with open(os.path.join("swarm", swarm_file), "w") as f:
         f.write(

@@ -1669,6 +1669,9 @@ def parse_parameters(my_parameters,block,mode):
     # create parser
     parser = parse_from_groups(tabs, my_parameters)
     parser.add_argument("-params_file", "--params_file")
+    # Swarm array lines pass --file / --path for element names and cwd; they are not PYP args.
+    parser.add_argument("-file", "--file")
+    parser.add_argument("-path", "--path")
 
     # parse input
     if my_parameters != 0:
