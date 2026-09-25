@@ -221,6 +221,26 @@ def get_nn3d_feature_flags(args):
         flags.append("--hm_fullres")
     return " ".join(flags) + (" " if flags else "")
 
+def zero_based_milo_labels(labels):
+    """Convert 1-based MiLoPYP eval cluster ids to 0-based parquet labels.
+
+    The eval block numbers clusters from 1. simsiam filters ``--labels`` against
+    the parquet ``label`` column, whose ids start at 0.
+    """
+    if labels is None:
+        return ""
+    converted = []
+    for token in str(labels).replace(" ", "").split(","):
+        if not token:
+            continue
+        try:
+            value = int(token)
+        except ValueError:
+            continue
+        if value >= 1:
+            converted.append(str(value - 1))
+    return ",".join(converted)
+
 def tomotrain(args):
     """Train NN for 3D particle picking.
 
@@ -793,7 +813,7 @@ def milotrain(args):
         if args['detect_milo_use_iterative']:
             labels = ""
             if args.get('detect_milo_labels'):
-                labels = args['detect_milo_labels']
+                labels = zero_based_milo_labels(args['detect_milo_labels'])
             iterative = f"--patch_coordinates {args['detect_milo_patch_coordinates']} --labels \"{labels}\" "
 
             if args['detect_milo_exclude_labels']:
@@ -882,7 +902,7 @@ def milotrain(args):
         if args['detect_milo_use_iterative']:
             labels = ""
             if args.get('detect_milo_labels'):
-                labels = args['detect_milo_labels']
+                labels = zero_based_milo_labels(args['detect_milo_labels'])
             iterative = f"--patch_coordinates {args['detect_milo_patch_coordinates']} --labels \"{labels}\" "
 
             if args['detect_milo_exclude_labels']:
@@ -1255,7 +1275,7 @@ def miloeval(args):
             if args['detect_milo_use_iterative']:
                 labels = ""
                 if args.get('detect_milo_labels'):
-                    labels = args['detect_milo_labels']
+                    labels = zero_based_milo_labels(args['detect_milo_labels'])
                 iterative = f"--patch_coordinates {args['detect_milo_patch_coordinates']} --labels \"{labels}\" "
 
                 if args['detect_milo_exclude_labels']:
@@ -1338,7 +1358,7 @@ def miloeval(args):
             if args['detect_milo_use_iterative']:
                 labels = ""
                 if args.get('detect_milo_labels'):
-                    labels = args['detect_milo_labels']
+                    labels = zero_based_milo_labels(args['detect_milo_labels'])
                 iterative = f"--patch_coordinates {args['detect_milo_patch_coordinates']} --labels \"{labels}\" "
 
                 if args['detect_milo_exclude_labels']:
