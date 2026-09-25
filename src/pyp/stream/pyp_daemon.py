@@ -248,6 +248,8 @@ def pyp_daemon(args):
     # Look for new and unprocesed data for a maximum of timeout days
 
     current_count = 0
+    # Log a pattern mismatch once per distinct count, not once per file per pass.
+    last_unmatched_report = None
 
     import toml
 
@@ -451,6 +453,23 @@ def pyp_daemon(args):
             if parameters["stream_compress"] != "none" and restart_or_clean:
                 all_files += [ Path(s).stem for s in glob.glob( os.path.join( session_dir, "raw", "*." + parameters["stream_compress"] ) ) ]
 
+            unmatched = 0
+            unmatched_example = None
+            name_regex = None
+            if (
+                "tomo" in args["data_mode"]
+                and args["movie_source"] != "mdoc"
+                and not args["movie_no_frames"]
+            ):
+                try:
+                    name_regex = re.compile(
+                        movie2regex(args["movie_pattern"].split(".")[0], filename="*")
+                    )
+                except Exception:
+                    logger.warning(
+                        f"Could not compile movie pattern {args['movie_pattern']}"
+                    )
+
             for f in all_files:
                 if args["gain_reference"]:
                     gain_stems = [
@@ -502,13 +521,13 @@ def pyp_daemon(args):
                         if args["movie_source"] == "mdoc":
                             name = Path(f).stem.replace(".mrc", "")
                         elif not args["movie_no_frames"]:
-                            regex = movie2regex(args["movie_pattern"].split(".")[0], filename="*")
-                            r = re.compile(regex)
-                            try:
-                                name = re.match(r, f).group(1)
-                            except:
-                                logger.warning(f"Could not determine tilt-series name from {f} using pattern {args['movie_pattern']}")
+                            match = name_regex.match(f) if name_regex is not None else None
+                            if match is None:
+                                unmatched += 1
+                                if unmatched_example is None:
+                                    unmatched_example = f
                                 continue
+                            name = match.group(1)
                         else:
                             name = f
                         # check that all files are present
@@ -544,6 +563,15 @@ def pyp_daemon(args):
                         # cap number of jobs submitted, except when restart or clean flags were raised
                         if len(tobesubmitted) >= args["slurm_bundle_size"] and not restart_or_clean:
                             break
+
+            report = (unmatched, args.get("movie_pattern"), unmatched_example)
+            if unmatched == 0:
+                last_unmatched_report = None
+            elif report != last_unmatched_report:
+                logger.warning(
+                    f"Could not determine tilt-series name for {unmatched} file(s) using pattern {args['movie_pattern']}. Example: {unmatched_example}"
+                )
+                last_unmatched_report = report
 
         # Submit jobs to swarm
         if len(tobesubmitted) > 0:
