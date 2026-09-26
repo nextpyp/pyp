@@ -2063,8 +2063,44 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
     else:
         inputlist = []
 
+    # Relion/select blocks do not write per-micrograph preprocess logs.
+    # Skip get_missing_files ("Looking for failed jobs") for them.
+    skip_failed_job_scan_blocks = {
+        "tomo-merge",
+        "tomo-merge-particles",
+        "tomo-import-pure",
+        "tomo-particles-train",
+        "sp-relion-extract",
+        "spr_relion_extract",
+        "tomo-subvol-extract",
+        "tomo_subvol_extract",
+        "tomo-stack-extract",
+        "tomo_stack_extract",
+        "sp-class2d-refinement",
+        "sp-class-selection",
+        "spr_class_select",
+        "tomo-class-selection",
+        "tomo_class_select",
+        "sp-initial-refine-relion",
+        "spr_initial_refine_relion",
+        "sp-helix-inimodel2d",
+        "spr_helix_inimodel2d",
+        "sp-relion-class3d",
+        "spr_relion_class3d",
+        "tomo-relion-class3d",
+        "tomo_relion_class3d",
+        "sp-relion-ctfrefine",
+        "spr_relion_ctfrefine",
+        "sp-relion-polish",
+        "spr_relion_polish",
+    }
+    skip_failed_job_scan = new_parameters.get("micromon_block") in skip_failed_job_scan_blocks
+
     # initialize all _force parameters if previous run was successful
-    if len(inputlist) and len(get_missing_files(previous_parameters, inputlist, exhaustive=False)) == 0 or new_parameters.get("micromon_block") in ("tomo-merge","tomo-merge-particles","tomo-import-pure"):
+    if skip_failed_job_scan or (
+        len(inputlist)
+        and len(get_missing_files(previous_parameters, inputlist, exhaustive=False)) == 0
+    ):
         new_parameters["movie_force"] = False
         new_parameters["ctf_force"] = False
         new_parameters["detect_force"] = False
@@ -2075,7 +2111,7 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
             new_parameters["tomo_mem_force"] = False
             new_parameters["tomo_denoise_force"] = False
 
-    if len(differences) > 0 and new_parameters.get("micromon_block") not in ("tomo-particles-train", "tomo-merge", "tomo-merge-particles", "sp-class2d-refinement", "sp-class-selection", "spr_class_select", "tomo-class-selection", "tomo_class_select", "sp-initial-refine-relion", "spr_initial_refine_relion", "sp-helix-inimodel2d", "spr_helix_inimodel2d", "sp-relion-class3d", "spr_relion_class3d", "tomo-relion-class3d", "tomo_relion_class3d", "sp-relion-ctfrefine", "spr_relion_ctfrefine", "sp-relion-polish", "spr_relion_polish"):
+    if len(differences) > 0 and new_parameters.get("micromon_block") not in skip_failed_job_scan_blocks:
 
         for k in differences:
 
