@@ -3670,13 +3670,140 @@ def _ensure_particle_stack(parameters, micrograph, export_parameters):
     return None
 
 
+def _is_refined_parfile(path):
+    if path is None:
+        return False
+    name = str(path)
+    return not name.endswith("_volumes.txt")
+
+
+def _latest_refined_parfile_in(root):
+    latest, _ = project_params.get_latest_refinement_reference(root, parfile_compress=True)
+    if _is_refined_parfile(latest):
+        return latest
+    latest, _ = project_params.get_latest_refinement_reference(root, parfile_compress=False)
+    if _is_refined_parfile(latest):
+        return latest
+    return None
+
+
+def find_upstream_refinement_parfile(parameters):
+    """Latest refined parfile (.bz2, folder, or .par) from this job or a parent."""
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+        found = _latest_refined_parfile_in(root)
+        if found is not None:
+            return str(found)
+    return None
+
+
+def _imagelist_from_films(parameters):
+    data_set = parameters.get("data_set") or ""
+    for candidate in (f"{data_set}.films", f"{data_set}.micrographs"):
+        path = Path(candidate)
+        if path.is_file():
+            names = [line.strip() for line in path.read_text().splitlines() if line.strip()]
+            if names:
+                return names
+    for relative in (f"{data_set}.films", f"{data_set}.micrographs"):
+        found = project_params.find_in_data_ancestors(parameters.get("data_parent"), relative)
+        if found and Path(found).exists():
+            names = [line.strip() for line in Path(found).read_text().splitlines() if line.strip()]
+            if names:
+                return names
+    return []
+
+
+def _stage_refinement_parfile(par_input, parameters):
+    """Copy/decompress a refined parfile into this job without mutating a parent block."""
+    par_input = Path(par_input)
+    dest_dir = Path("frealign") / "maps"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    threads = int(parameters.get("slurm_merge_tasks") or parameters.get("slurm_tasks") or 1)
+    if par_input.is_dir():
+        dest = dest_dir / par_input.name
+        if dest.resolve() != par_input.resolve():
+            if dest.exists():
+                shutil.rmtree(dest)
+            shutil.copytree(par_input, dest)
+        return str(dest)
+    dest = dest_dir / par_input.name
+    if dest.resolve() != par_input.resolve():
+        shutil.copy2(par_input, dest)
+    dest = dest.resolve()
+    if dest.suffix == ".bz2":
+        unpacked = dest.with_suffix("")
+        frealign_parfile.Parameters.decompress_parameter_file_and_move(
+            dest, unpacked, threads=threads
+        )
+        return str(unpacked)
+    return str(dest)
+
+
+@timer.Timer(
+    "export_refinement_relion",
+    text="Export refinement metadata to Relion STAR took: {}",
+    logger=logger.info,
+)
+def export_refinement_relion_star(parameters, imagelist=None):
+    """Write Relion STAR from the latest refined parfile (former reconstruct.export_enable).
+
+    Used by Particle Extraction / Particle Stack Extraction so the extract block
+    holds stacks plus alignment metadata for the Relion pipeline. Also used by
+    CLI ``csp -export_enable`` on refinement jobs.
+    """
+    if "local" in str(parameters.get("extract_fmt") or "").lower():
+        return None
+    par_input = find_upstream_refinement_parfile(parameters)
+    if not par_input:
+        return None
+    imagelist = list(imagelist) if imagelist else _imagelist_from_films(parameters)
+    if not imagelist:
+        logger.warning("No micrograph/tilt-series list for Relion STAR export")
+        return None
+
+    for name in imagelist:
+        _symlink_upstream_tilt_series_assets(parameters, name)
+
+    parfile = _stage_refinement_parfile(par_input, parameters)
+    mode = str(parameters.get("data_mode") or "").lower() or "tomo"
+    globalmeta = pyp_metadata.GlobalMetadata(
+        parameters["data_set"],
+        parameters,
+        imagelist=imagelist,
+        mode=mode,
+        getpickle=True,
+        parfile=parfile,
+        path="./pkl",
+    )
+    select = parameters.get("extract_cls", 1)
+    globalmeta.meta2Star(
+        parameters["data_set"] + ".star",
+        imagelist,
+        select=select,
+        stack="stack.mrc",
+        parfile=parfile,
+        output_path=".",
+    )
+    dest = Path("relion") / "matching_optimisation_set.star"
+    spa_dest = Path("relion") / f"{parameters['data_set']}.star"
+    if dest.is_file():
+        return dest
+    if spa_dest.is_file():
+        return spa_dest
+    return Path("relion")
+
+
 @timer.Timer(
     "export_picking_relion",
     text="Export picking to Relion STAR took: {}",
     logger=logger.info,
 )
-def export_picking_relion_star(parameters, imagelist):
-    """Build initial cistem parfiles from picking volumes and export Relion tomography STAR."""
+def export_picking_relion_star(parameters, imagelist, rebuild_stacks=True):
+    """Build initial cistem parfiles from picking volumes and export Relion tomography STAR.
+
+    rebuild_stacks=False reuses relion/stacks/{name}_stack.mrcs from Particle Stack
+    Extraction instead of recropping projections.
+    """
     data_set = parameters["data_set"]
     volumes_file = _find_picking_volumes_file(parameters)
     if not volumes_file:

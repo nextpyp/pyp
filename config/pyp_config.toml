@@ -7176,10 +7176,11 @@ condition = { arg="denoise_flatten_spectrum", value="true" }
 
 [tabs.reconstruct.export_enable]
 name = "Export metadata (*.star)"
-description = "Export metadata after reconstruction"
+description = "CLI / legacy: export Relion STAR after reconstruction. Particle Extraction and Particle Stack Extraction now write Relion STAR automatically."
 type = "bool"
 default = false
 advanced = true
+hidden = true
 
 [tabs.reconstruct.min_occ]
 name = "Min occupancy"

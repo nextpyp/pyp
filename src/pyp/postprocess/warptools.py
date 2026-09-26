@@ -1029,7 +1029,12 @@ def save_native_relion_stacks(parameters):
 
 
 def export_native_relion_metadata(parameters):
-    """Whether CSP should export native Relion STAR metadata after reconstruction."""
+    """Whether CSP should export native Relion STAR metadata after reconstruction.
+
+    Web refinement blocks hide reconstruct.export_enable; Particle Extraction and
+    Particle Stack Extraction write Relion STAR instead. This flag remains for
+    CLI ``csp -export_enable`` and saved legacy args.
+    """
     if extract_particle_export_method(parameters) == "warp":
         return False
     return bool(parameters.get("reconstruct_export_enable"))

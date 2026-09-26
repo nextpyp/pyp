@@ -1310,52 +1310,14 @@ def run_merge(input_dir="scratch", ordering_file="ordering.txt"):
             except:
                 raise Exception("Failed to copy files?")
 
-    # export metadata in star format
-    if warptools.export_native_relion_metadata(mp) and "local" not in mp["extract_fmt"].lower():
+    # CLI / legacy: reconstruct.export_enable still writes STAR here.
+    # Web refinement blocks hide that option; extract blocks write STAR instead.
+    if warptools.export_native_relion_metadata(mp):
+        from pyp.inout.metadata.core import export_refinement_relion_star
 
-        with timer.Timer(
-            "Export to star", text = "Export metadata to .star format took: {}", logger=logger.info
-        ):
-            mode = mp["data_mode"].lower()
-            export_iteration = mp["refine_iter"]
-            micrographs = {}
-            all_micrographs_file = mp["data_set"] + ".films"
-            with open(all_micrographs_file) as f:
-                index = 0
-                for line in f.readlines():
-                    micrographs[line.strip()] = index
-                    index += 1
-
-            par_input = os.path.join(project_dir, "frealign", "maps", mp["data_set"] + "_r01_%02d" % ( export_iteration - 1 ) + ".bz2")
-
-            if not os.path.exists(par_input):
-                raise Exception(f"Cannot find {par_input} to read particle alignments")
-
-            if os.path.isdir(par_input):
-                parfile = par_input
-            elif par_input.endswith(".bz2"):
-                parfile = par_input.replace(".bz2", "")
-                frealign_parfile.Parameters.decompress_parameter_file_and_move(Path(par_input), Path(parfile), threads=mp["slurm_tasks"])
-            else:
-                raise Exception(f"Unknown parfile format: {par_input}")
-
-            imagelist = list(micrographs.keys())
-
-            globalmeta = pyp_metadata.GlobalMetadata(
-                mp["data_set"],
-                mp,
-                imagelist=imagelist,
-                mode=mode,
-                getpickle=True,
-                parfile=parfile,
-                path="./pkl"
-                )
-
-            select = mp["extract_cls"]
-            globalmeta.meta2Star(mp["data_set"] + ".star", imagelist, select=select, stack="stack.mrc", parfile=parfile, output_path=project_dir)
-            
-            # cleanup
-            shutil.rmtree(Path(parfile), ignore_errors=True)
+        written = export_refinement_relion_star(mp)
+        if written is None and "local" not in str(mp.get("extract_fmt") or "").lower():
+            raise Exception("Cannot find a refined parfile to export Relion STAR metadata")
 
     # launch relion refinement if needed
     if mp.get("micromon_block") == "tomo-relion-refinement":
