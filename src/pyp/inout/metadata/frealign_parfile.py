@@ -599,21 +599,24 @@ class Parameters:
             Number of parallel threads
         """
 
-        if os.path.exists(input + ".bz2"):
-            input += ".bz2"
+        if os.path.exists(str(input) + ".bz2"):
+            input = str(input) + ".bz2"
+        input = str(input)
         if input.endswith(".bz2"):
-            # decompress file in local scratch directory
-            folder = Path(input).absolute().parent
+            # Resolve before chdir: launch jobs pass frealign/maps/*.bz2 while
+            # PYP_SCRATCH is a different directory, so a relative path misses the archive.
+            input_path = Path(input).resolve()
+            folder = input_path.parent
             current_dir = os.getcwd()
             try:
                 # try to go to local scratch first
                 os.chdir(os.environ["PYP_SCRATCH"])
-            except: 
-                # if we don't have permission or it does not exist, 
-                # try to go to the folder where the input is 
+            except Exception:
+                # if we don't have permission or it does not exist,
+                # try to go to the folder where the input is
                 os.chdir(folder)
-            Parameters.decompress_file(input, threads)
-            output = os.path.join(os.getcwd(), Path(input).name[:-4])
+            Parameters.decompress_file(str(input_path), threads)
+            output = os.path.join(os.getcwd(), input_path.name[:-4])
             os.chdir(current_dir)
         else:
             output = input
