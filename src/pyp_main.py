@@ -2015,27 +2015,58 @@ def split(parameters):
 
         elif relion_extract:
 
-            from pyp.refine.relion.resources import relion_slurm_allocation
+            from pyp.refine.relion import relion5
+            from pyp.inout.image.extract_gallery import delete_gallery_list
 
-            allocation = relion_slurm_allocation(parameters)
+            delete_gallery_list()
+            names = relion5.prepare_extract_workspace(parameters)
+            Path("log").mkdir(exist_ok=True)
+            Path("swarm").mkdir(exist_ok=True)
+            merge_dep = ""
+            if not parameters.get("slurm_merge_only"):
+                swarm_file = slurm.create_relion_extract_swarm_file(names)
+                split_tasks = int(parameters.get("slurm_tasks") or 1)
+                split_mem = int(parameters.get("slurm_memory_per_task") or 4)
+                array_id = slurm.submit_jobs(
+                    "swarm",
+                    swarm_file,
+                    jobtype="relion_extract",
+                    jobname="Extract",
+                    queue=parameters.get("slurm_queue") or "",
+                    scratch=0,
+                    threads=split_tasks,
+                    memory=split_tasks * split_mem,
+                    gres=parameters.get("slurm_gres") or "",
+                    account=parameters.get("slurm_account"),
+                    walltime=parameters.get("slurm_walltime") or "1-00:00:00",
+                    dependencies="",
+                    tasks_per_arr=int(parameters.get("slurm_bundle_size") or 1),
+                    csp_no_stacks=parameters["csp_no_stacks"],
+                    use_gpu=False,
+                )
+                if array_id:
+                    array_id = str(array_id).strip()
+                    merge_dep = array_id if "_" in array_id.split()[0] else f"{array_id}_1"
+            else:
+                parameters["slurm_merge_only"] = False
+
+            merge_tasks = int(parameters.get("slurm_merge_tasks") or 2)
+            merge_mem = int(parameters.get("slurm_merge_memory_per_task") or 4)
             slurm.submit_jobs(
                 ".",
                 run_pyp(command="pyp", script=True),
-                jobtype="relion_extract",
-                jobname="Extract",
-                queue=parameters.get("slurm_relion_queue", "") or parameters.get("slurm_queue", ""),
+                jobtype="relion_extract_merge",
+                jobname="Merge",
+                queue=parameters.get("slurm_merge_queue") or parameters.get("slurm_queue") or "",
                 scratch=0,
-                threads=allocation["cpus_per_task"],
-                gres=parameters["slurm_relion_gres"],
-                account=parameters.get("slurm_relion_account"),
-                memory=allocation["mem_gb"],
-                walltime=parameters["slurm_relion_walltime"],
-                dependencies="",
+                threads=merge_tasks,
+                gres=parameters.get("slurm_merge_gres") or "",
+                account=parameters.get("slurm_merge_account"),
+                memory=merge_tasks * merge_mem,
+                walltime=parameters.get("slurm_merge_walltime") or "1-00:00:00",
+                dependencies=merge_dep,
                 csp_no_stacks=parameters["csp_no_stacks"],
                 use_gpu=False,
-                nodes=allocation["nodes"],
-                ntasks=allocation["ntasks"],
-                ntasks_per_node=allocation["ntasks_per_node"],
             )
 
         elif relion_classify:
@@ -6239,8 +6270,6 @@ if __name__ == "__main__":
                     if parameters != 0:
                         os.makedirs("relion/Extract", exist_ok=True)
                         from pyp.refine.relion import relion5
-                        relion5._link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
-                        relion5._link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
                         cwd = os.getcwd()
                         os.chdir("relion")
                         try:
@@ -6251,6 +6280,59 @@ if __name__ == "__main__":
                     logger.info("nextPYP (relion_extract) finished successfully")
                 except:
                     logger.error("nextPYP (relion_extract) failed")
+                    raise
+
+            elif "relion_extract_merge" in os.environ:
+                try:
+                    del os.environ["relion_extract_merge"]
+
+                    parameters = parse_arguments("pre_process")
+                    if parameters == 0:
+                        raise Exception("Failed to load Particle Extraction merge parameters; check the job folder and pyp_params.toml")
+
+                    from pyp.refine.relion import relion5
+                    job_root = os.path.abspath(os.getcwd())
+                    missing = relion5.live_merge_extract(parameters)
+                    retry_flag = "{}.retries".format(parameters.get("data_set") or "extract")
+                    retries = 0
+                    if os.path.exists(retry_flag):
+                        with open(retry_flag) as f:
+                            retries = int(f.read() or 0)
+                    retries += 1
+                    missing_file = "{}.micrographs_missing".format(parameters.get("data_set") or "extract")
+                    if missing:
+                        max_retries = parameters.get("slurm_merge_retries", 1)
+                        if retries > max_retries:
+                            raise Exception(
+                                "Reached maximum number of retries. Please check for errors in the Particle Extraction split logs"
+                            )
+                        logger.warning(
+                            "%s extract job(s) failed, attempt %s of %s to re-submit jobs",
+                            len(missing),
+                            retries,
+                            max_retries,
+                        )
+                        with open(missing_file, "w") as f:
+                            f.write("\n".join(missing) + "\n")
+                        with open(retry_flag, "w") as f:
+                            f.write(str(retries))
+                        split(parameters)
+                    else:
+                        if os.path.exists(missing_file):
+                            os.remove(missing_file)
+                        if os.path.exists(retry_flag):
+                            os.remove(retry_flag)
+                        extract_count = relion5._star_particle_count(
+                            os.path.join(job_root, "relion", "Extract", "particles.star")
+                        )
+                        if extract_count <= 0:
+                            extract_count = relion5._star_particle_count(
+                                os.path.join(job_root, "Extract", "particles.star")
+                            )
+                        relion5.publish_particle_count(extract_count)
+                    logger.info("nextPYP (relion_extract_merge) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_extract_merge) failed")
                     raise
 
             elif "relion_classify" in os.environ:

@@ -616,6 +616,16 @@ _rlnMicrographPsiImage #14
 # extract
 #########
 
+_EXTRACT_FILTER_TABLES = {
+    "micrographs",
+    "particles",
+    "images",
+    "coordinate_files",
+}
+_EXTRACT_PARTICLE_TABLES = {"particles", "images"}
+_STAR_IMAGE_SUFFIXES = (".mrc", ".mrcs", ".tif", ".tiff", ".eer")
+
+
 def _extract_has_class_selection(parameters):
     """True when Particle Extraction is parented on Class Selection (re-extract)."""
     parent = project_params.primary_data_parent(parameters.get("data_parent"))
@@ -657,99 +667,348 @@ def _find_select_particles_star(parameters):
     return matches[0] if matches else None
 
 
-def extract(parameters):
-    """Run relion_preprocess_mpi to extract particles."""
+def _micrograph_basename(value):
+    """Relion Micrographs/foo.mrc (or a bare name) -> foo."""
+    token = str(value or "").strip()
+    if not token:
+        return ""
+    name = Path(token.split()[0]).name
+    lower = name.lower()
+    for suffix in _STAR_IMAGE_SUFFIXES:
+        if lower.endswith(suffix):
+            return name[: -len(suffix)]
+    return Path(name).stem
 
+
+def extract_micrograph_name_from_argv():
+    """Parse --file <micrograph> from argv (split swarm lines)."""
+    for i, arg in enumerate(sys.argv):
+        if arg in ("--file", "-file") and i + 1 < len(sys.argv):
+            return _micrograph_basename(sys.argv[i + 1])
+    return None
+
+
+def _relion_existing(*parts):
+    """Prefer a path in cwd, then under relion/."""
+    direct = Path(*parts)
+    if direct.exists():
+        return direct
+    nested = Path("relion", *parts)
+    if nested.exists():
+        return nested
+    return direct
+
+
+def _read_name_list(path):
+    path = Path(path)
+    if not path.is_file():
+        return []
+    return [line.strip() for line in path.read_text(encoding="utf-8", errors="ignore").splitlines() if line.strip()]
+
+
+def _write_name_list(path, names):
+    Path(path).write_text("\n".join(names) + ("\n" if names else ""), encoding="utf-8")
+
+
+def _star_table_key(header_line):
+    name = header_line.strip()
+    if name.startswith("data_"):
+        return name[5:]
+    return name
+
+
+def _row_matches_micrograph(values, labels, micrograph):
+    target = _micrograph_basename(micrograph)
+    if not target:
+        return False
+    for index, label in enumerate(labels):
+        if label in ("_rlnMicrographName", "_rlnMicrographCoordinates") and index < len(values):
+            if _micrograph_basename(values[index]) == target:
+                return True
+    return False
+
+
+def _read_star_loop(path, table_names):
+    """Return (labels, list of raw row lines, list of split values) for the first matching table."""
+    path = Path(path)
+    wanted = set(table_names)
+    if not path.is_file():
+        return [], [], []
+    in_table = False
+    in_loop = False
+    headers_done = False
+    labels = []
+    rows = []
+    values = []
+    with open(path, encoding="utf-8", errors="ignore") as handle:
+        for line in handle:
+            trimmed = line.strip()
+            if trimmed.startswith("data_"):
+                if in_table and labels:
+                    return labels, rows, values
+                in_table = _star_table_key(trimmed) in wanted
+                in_loop = False
+                headers_done = False
+                labels = []
+                continue
+            if not in_table:
+                continue
+            if trimmed == "loop_":
+                in_loop = True
+                continue
+            if in_loop and trimmed.startswith("_"):
+                labels.append(trimmed.split()[0])
+                headers_done = True
+                continue
+            if in_loop and headers_done and trimmed and not trimmed.startswith("#"):
+                rows.append(line if line.endswith("\n") else line + "\n")
+                values.append(trimmed.split())
+    return labels, rows, values
+
+
+def _micrograph_names_from_star(path, tables=None):
+    tables = tables or ("micrographs", "particles", "images", "coordinate_files")
+    labels, _rows, values = _read_star_loop(path, tables)
+    names = []
+    seen = set()
+    index = None
+    for i, label in enumerate(labels):
+        if label == "_rlnMicrographName":
+            index = i
+            break
+    if index is None:
+        return names
+    for row in values:
+        if index >= len(row):
+            continue
+        name = _micrograph_basename(row[index])
+        if name and name not in seen:
+            seen.add(name)
+            names.append(name)
+    return names
+
+
+def _filter_star_by_micrograph(src, dest, micrograph, filter_tables=None):
+    """Copy src to dest, keeping only rows whose micrograph matches."""
+    src = Path(src)
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    filter_tables = set(filter_tables or _EXTRACT_FILTER_TABLES)
+    target = _micrograph_basename(micrograph)
+    in_table = ""
+    in_loop = False
+    headers_done = False
+    labels = []
+    filter_this = False
+    with open(src, encoding="utf-8", errors="ignore") as reader, open(dest, "w", encoding="utf-8") as writer:
+        for line in reader:
+            trimmed = line.strip()
+            if trimmed.startswith("data_"):
+                in_table = _star_table_key(trimmed)
+                in_loop = False
+                headers_done = False
+                labels = []
+                filter_this = in_table in filter_tables
+                writer.write(line)
+                continue
+            if trimmed == "loop_":
+                in_loop = True
+                headers_done = False
+                labels = []
+                writer.write(line)
+                continue
+            if in_loop and trimmed.startswith("_"):
+                labels.append(trimmed.split()[0])
+                headers_done = True
+                writer.write(line)
+                continue
+            if in_loop and headers_done and trimmed and not trimmed.startswith("#"):
+                if filter_this and labels:
+                    if _row_matches_micrograph(trimmed.split(), labels, target):
+                        writer.write(line)
+                    continue
+                writer.write(line)
+                continue
+            writer.write(line)
+    return dest
+
+
+def extract_micrograph_names(parameters):
+    """Micrographs to extract: retry list, Select (re-extract), or AutoPick."""
+    data_set = parameters.get("data_set") or "extract"
+    missing = Path(f"{data_set}.micrographs_missing")
+    if missing.is_file():
+        names = _read_name_list(missing)
+        if names:
+            return names
+    if _extract_has_class_selection(parameters):
+        select = _find_select_particles_star(parameters)
+        if select is not None:
+            names = _micrograph_names_from_star(select, tables=("particles", "images"))
+            if names:
+                return names
+    for rel in (
+        Path("relion/AutoPick/micrographs_autopick.star"),
+        Path("AutoPick/micrographs_autopick.star"),
+        Path("relion/AutoPick/autopick.star"),
+        Path("AutoPick/autopick.star"),
+    ):
+        if rel.is_file():
+            names = _micrograph_names_from_star(rel)
+            if names:
+                return names
+    return []
+
+
+def prepare_extract_workspace(parameters):
+    """Link ancestor Relion folders and write {dataset}.micrographs. Job-root cwd."""
+    os.makedirs("relion/Extract/Micrographs", exist_ok=True)
+    os.makedirs("relion/Extract/tmp", exist_ok=True)
     _link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
     _link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
+    if _extract_has_class_selection(parameters):
+        _link_relion_subfolder(parameters, "Select")
+    names = extract_micrograph_names(parameters)
+    if not names:
+        raise Exception("Cannot find micrographs to extract; run picking first")
+    data_set = parameters.get("data_set") or "extract"
+    if not Path(f"{data_set}.micrographs_missing").is_file():
+        _write_name_list(f"{data_set}.micrographs", names)
+    return names
 
-    """
-    relion_preprocess_mpi 
-    --i AutoPick/job018/micrographs_autopick.star 
-    --coord_list AutoPick/job024/autopick.star 
-    --part_star Extract/job029/particles.star 
-    --part_dir Extract/job029/ 
-    --extract 
-    --extract_size 128 
-    --float16  
-    --norm 
-    --bg_radius 48 
-    --white_dust -1 
-    --black_dust -1 
-    --invert_contrast   
-    --pipeline_control Extract/job029/
-    """
 
-    # bg_diameter         -1 
-    # black_dust         -1 
-    # coords_suffix Schemes/amyproc/autopick_trace/autopick.star 
-    # do_extract_helix        Yes 
-    # do_float16        Yes 
-    # do_fom_threshold         No 
-    #  do_invert        Yes 
-    #    do_norm        Yes 
-    #   do_queue         No 
-    # do_recenter         No 
-    # do_reextract         No 
-    # do_rescale        Yes 
-    # do_reset_offsets         No 
-    # extract_size        768 
-    # helical_bimodal_angular_priors        Yes 
-    # helical_nr_asu          3 
-    # helical_rise       4.75 
-    # helical_tube_outer_diameter        200 
-    # min_dedicated         24 
-    # minimum_pick_fom          0 
-    # recenter_x          0 
-    # recenter_y          0 
-    # recenter_z          0 
-    #    rescale        128 
-    #  star_mics $$input_mics 
-    # white_dust         -1 
-    
-    # TODO: MUST USE HELICAL OPTIONS
-
-    os.makedirs("Extract", exist_ok=True)
-
-    """
-    ===== Helix extraction =====
-                             --helix (false) : Extract helical segments
-              --helical_outer_diameter (-1.) : Outer diameter of helical tubes in Angstroms (for masks of helical segments)
-                     --from_startend (false) : Extract helical segments from tube start-end coordinates
-                        --from_lines (false) : Extract helical segments from picked lines
-                        --helical_nr_asu (1) : Number of helical asymmetrical units
-                         --helical_rise (0.) : Helical rise (in Angstroms)
-    --helical_bimodal_angular_priors (false) : Add bimodal angular priors for helical segments
-         --helical_cut_into_segments (false) : Cut helical tubes into segments
-    """
-
+def _extract_helical_options(parameters):
     helical_options = ""
     if parameters.get("extract_relion_helical"):
         helical_options = " --helix --helical_cut_into_segments"
         if parameters.get("extract_relion_helical_tube_outer_diameter"):
             helical_options += f" --helical_outer_diameter {parameters['extract_relion_helical_tube_outer_diameter']}"
         if parameters.get("extract_relion_helical_bimodal_angular_priors"):
-            helical_options += " --helical_bimodal_angular_priors"        
+            helical_options += " --helical_bimodal_angular_priors"
         if parameters.get("extract_relion_helical_nr_asu"):
             helical_options += f" --helical_nr_asu {parameters['extract_relion_helical_nr_asu']}"
         if parameters.get("extract_relion_helical_rise"):
             helical_options += f" --helical_rise {parameters['extract_relion_helical_rise']}"
+    return helical_options
 
-    preprocess = relion_mpi_command(
-        class2d_relion_parameters(parameters),
-        class2d_refine_mpi_ranks(parameters),
-        f"{get_relion_path()}/relion_preprocess_mpi",
+
+def _extract_box_scale(parameters):
+    box = int(parameters.get("extract_box") or 0)
+    if box <= 0:
+        raise Exception("Set a box size before running Particle Extraction")
+    extract_bin = int(parameters.get("extract_bin") or 1)
+    return box * extract_bin, box
+
+
+def _extract_scratch_workdir(micrograph):
+    root = (os.environ.get("PYP_SCRATCH") or "").strip()
+    if not root:
+        return None
+    return Path(root) / micrograph
+
+
+def _extract_micrograph_file(micrograph, mics_star=None):
+    if mics_star and Path(mics_star).is_file():
+        labels, _rows, values = _read_star_loop(mics_star, ("micrographs",))
+        index = _label_index(labels, "_rlnMicrographName")
+        if index is not None and values and index < len(values[0]):
+            path = Path(values[0][index])
+            if not path.is_absolute():
+                path = Path.cwd() / path
+            if path.is_file():
+                return path
+    for cand in (
+        Path("Micrographs") / f"{micrograph}.mrc",
+        Path("Micrographs") / f"{micrograph}.mrcs",
+        Path("relion/Micrographs") / f"{micrograph}.mrc",
+        Path("relion/Micrographs") / f"{micrograph}.mrcs",
+    ):
+        if cand.is_file():
+            return cand
+    raise Exception(f"Cannot find micrograph image for {micrograph}")
+
+
+def _prepare_extract_scratch(project, scratch, micrograph, mics_dest, select_dest):
+    """Copy the micrograph to $PYP_SCRATCH/{name} and mirror Relion relative paths."""
+    if scratch.exists():
+        shutil.rmtree(scratch)
+    (scratch / "Micrographs").mkdir(parents=True)
+    (scratch / "Extract" / "Micrographs").mkdir(parents=True)
+    (scratch / "Extract" / "tmp").mkdir(parents=True)
+
+    src = _extract_micrograph_file(micrograph, project / mics_dest)
+    dest_mic = scratch / "Micrographs" / src.name
+    logger.info(f"Copying {src} to local scratch")
+    shutil.copy2(src, dest_mic)
+
+    autopick = project / "AutoPick"
+    if autopick.exists() and not (scratch / "AutoPick").exists():
+        os.symlink(autopick.resolve(), scratch / "AutoPick")
+
+    shutil.copy2(project / mics_dest, scratch / mics_dest)
+    if select_dest:
+        shutil.copy2(project / select_dest, scratch / select_dest)
+    logger.info(f"Running on directory {scratch}")
+    return scratch
+
+
+def _copy_extract_outputs_from_scratch(project, scratch, micrograph):
+    dest_dir = project / "Extract" / "Micrographs"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    src_dir = scratch / "Extract" / "Micrographs"
+    if not src_dir.is_dir():
+        return
+    for src in src_dir.iterdir():
+        if src.is_file() and src.name.startswith(micrograph):
+            shutil.copy2(src, dest_dir / src.name)
+
+
+def _assert_extract_outputs(micrograph):
+    """Fail the split job if Relion did not write the per-micrograph extract products."""
+    star = Path(f"Extract/Micrographs/{micrograph}_extract.star")
+    assert star.is_file() and star.stat().st_size > 0, (
+        f"relion_preprocess did not write {star.as_posix()}"
     )
+    npart = _star_particle_count(star)
+    stack = Path(f"Extract/Micrographs/{micrograph}.mrcs")
+    if npart > 0:
+        assert stack.is_file() and stack.stat().st_size > 0, (
+            f"relion_preprocess wrote {npart} particle(s) in {star.name} but not {stack.as_posix()}"
+        )
 
+
+def extract(parameters, micrograph=None):
+    """Run non-MPI relion_preprocess for one micrograph."""
+    if micrograph is None:
+        micrograph = extract_micrograph_name_from_argv()
+    micrograph = _micrograph_basename(micrograph)
+    if not micrograph:
+        raise Exception("Particle Extraction split job requires --file <micrograph>")
+
+    _link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
+    _link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
+
+    os.makedirs("Extract/Micrographs", exist_ok=True)
+    os.makedirs("Extract/tmp", exist_ok=True)
+
+    mics_src = _relion_existing("AutoPick", "micrographs_autopick.star")
+    if not mics_src.is_file():
+        raise Exception("Cannot find AutoPick/micrographs_autopick.star for Particle Extraction")
+    mics_dest = Path(f"Extract/tmp/{micrograph}_mics.star")
+    _filter_star_by_micrograph(mics_src, mics_dest, micrograph, filter_tables=("micrographs",))
+
+    helical_options = _extract_helical_options(parameters)
+    preprocess = f"{get_relion_path()}/relion_preprocess"
     bg_radius = _extract_bg_radius(parameters)
-    extract_size = int(parameters.get("extract_box") * (parameters.get("extract_bin") or 1))
-    scale = int(parameters.get("extract_box"))
+    extract_size, scale = _extract_box_scale(parameters)
+    part_star = f"Extract/Micrographs/{micrograph}_extract.star"
     common = (
-        f"{preprocess} --part_star Extract/particles.star --part_dir Extract --extract"
+        f"{preprocess} --part_star {part_star} --part_dir Extract --extract"
         f" --extract_size {extract_size} --scale {scale} --float16 --norm"
         f" --bg_radius {bg_radius} --white_dust -1 --black_dust -1 --invert_contrast"
         f" {helical_options}"
     )
+    select_dest = None
     if _extract_has_class_selection(parameters):
         _link_relion_subfolder(parameters, "Select")
         select_star = _find_select_particles_star(parameters)
@@ -758,16 +1017,358 @@ def extract(parameters):
                 "Cannot find Select/particles.star from Class Selection for re-extract"
             )
         rel_select = os.path.relpath(select_star, Path.cwd())
+        select_dest = Path(f"Extract/tmp/{micrograph}_select.star")
+        _filter_star_by_micrograph(rel_select, select_dest, micrograph)
         command = (
-            f"{common} --i AutoPick/micrographs_autopick.star"
-            f" --reextract_data_star {rel_select}"
+            f"{common} --i {mics_dest.as_posix()}"
+            f" --reextract_data_star {select_dest.as_posix()}"
         )
     else:
         command = (
-            f"{common} --i AutoPick/micrographs_autopick.star"
+            f"{common} --i {mics_dest.as_posix()}"
             " --coord_list AutoPick/autopick.star"
         )
-    local_run.stream_shell_command(command)
+
+    project = Path.cwd()
+    scratch = _extract_scratch_workdir(micrograph)
+    if scratch is not None:
+        _prepare_extract_scratch(project, scratch, micrograph, mics_dest, select_dest)
+        os.chdir(scratch)
+    try:
+        proc = local_run.stream_shell_command(command)
+        assert proc is None or getattr(proc, "returncode", 0) == 0, (
+            f"relion_preprocess failed with exit code {getattr(proc, 'returncode', None)}"
+        )
+        _assert_extract_outputs(micrograph)
+        if scratch is not None:
+            _copy_extract_outputs_from_scratch(project, scratch, micrograph)
+    finally:
+        if scratch is not None:
+            os.chdir(project)
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _extract_star_for(name):
+    for path in (
+        Path("relion/Extract/Micrographs") / f"{name}_extract.star",
+        Path("Extract/Micrographs") / f"{name}_extract.star",
+    ):
+        if path.is_file():
+            return path
+    return Path("relion/Extract/Micrographs") / f"{name}_extract.star"
+
+
+def _particles_star_dest():
+    if Path("relion").is_dir() or Path("relion/Extract").exists():
+        return Path("relion/Extract/particles.star")
+    return Path("Extract/particles.star")
+
+
+def extract_micrograph_ready(name):
+    log = Path("log") / f"{name}.log"
+    if not log.is_file():
+        return False
+    text = log.read_text(encoding="utf-8", errors="ignore")
+    if "finished successfully" not in text:
+        return False
+    return _extract_star_for(name).is_file()
+
+
+def _label_index(labels, *names):
+    for name in names:
+        try:
+            return labels.index(name)
+        except ValueError:
+            continue
+    return None
+
+
+def _build_extract_optics_text(parameters):
+    """Optics block matching Relion joinAllStarFiles (first extract or re-extract)."""
+    extract_size, scale = _extract_box_scale(parameters)
+    reextract = _extract_has_class_selection(parameters)
+    if reextract:
+        select = _find_select_particles_star(parameters)
+        if select is not None:
+            text = _optics_from_particle_star(
+                select, extract_size, scale, _mic_angpix_by_optics_group()
+            )
+            if text:
+                return text
+    for rel in (
+        Path("relion/AutoPick/micrographs_autopick.star"),
+        Path("AutoPick/micrographs_autopick.star"),
+    ):
+        if rel.is_file():
+            text = _optics_from_micrographs_star(rel, extract_size, scale)
+            if text:
+                return text
+    raise Exception("Cannot build Extract optics; missing AutoPick/micrographs_autopick.star")
+
+
+def _optics_from_micrographs_star(path, extract_size, scale):
+    labels, _rows, values = _read_star_loop(path, ("optics",))
+    if not values:
+        return ""
+    name_i = _label_index(labels, "_rlnOpticsGroupName")
+    group_i = _label_index(labels, "_rlnOpticsGroup")
+    orig_i = _label_index(labels, "_rlnMicrographOriginalPixelSize")
+    volt_i = _label_index(labels, "_rlnVoltage")
+    cs_i = _label_index(labels, "_rlnSphericalAberration")
+    ac_i = _label_index(labels, "_rlnAmplitudeContrast")
+    pix_i = _label_index(labels, "_rlnMicrographPixelSize", "_rlnImagePixelSize")
+    lines = [
+        "# version 50001",
+        "",
+        "data_optics",
+        "",
+        "loop_ ",
+        "_rlnOpticsGroupName #1 ",
+        "_rlnOpticsGroup #2 ",
+        "_rlnMicrographOriginalPixelSize #3 ",
+        "_rlnVoltage #4 ",
+        "_rlnSphericalAberration #5 ",
+        "_rlnAmplitudeContrast #6 ",
+        "_rlnImagePixelSize #7 ",
+        "_rlnImageSize #8 ",
+        "_rlnImageDimensionality #9 ",
+        "_rlnCtfDataAreCtfPremultiplied #10 ",
+    ]
+    for row in values:
+        mic_angpix = float(row[pix_i]) if pix_i is not None and pix_i < len(row) else 1.0
+        image_angpix = mic_angpix * (float(extract_size) / float(scale)) if scale else mic_angpix
+        orig = row[orig_i] if orig_i is not None and orig_i < len(row) else f"{mic_angpix:.6f}"
+        lines.append(
+            " ".join(
+                [
+                    row[name_i] if name_i is not None and name_i < len(row) else "opticsGroup1",
+                    row[group_i] if group_i is not None and group_i < len(row) else "1",
+                    orig,
+                    row[volt_i] if volt_i is not None and volt_i < len(row) else "300.000000",
+                    row[cs_i] if cs_i is not None and cs_i < len(row) else "2.700000",
+                    row[ac_i] if ac_i is not None and ac_i < len(row) else "0.100000",
+                    f"{image_angpix:.6f}",
+                    str(int(scale)),
+                    "2",
+                    "0",
+                ]
+            )
+        )
+    lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def _mic_angpix_by_optics_group():
+    """Micrograph angstrom/pixel keyed by optics group number and name."""
+    for rel in (
+        Path("relion/AutoPick/micrographs_autopick.star"),
+        Path("AutoPick/micrographs_autopick.star"),
+    ):
+        if not rel.is_file():
+            continue
+        labels, _rows, values = _read_star_loop(rel, ("optics",))
+        pix_i = _label_index(labels, "_rlnMicrographPixelSize", "_rlnImagePixelSize")
+        if pix_i is None:
+            continue
+        group_i = _label_index(labels, "_rlnOpticsGroup")
+        name_i = _label_index(labels, "_rlnOpticsGroupName")
+        by_group = {}
+        for row in values:
+            if pix_i >= len(row):
+                continue
+            try:
+                pix = float(row[pix_i])
+            except (TypeError, ValueError):
+                continue
+            if group_i is not None and group_i < len(row):
+                by_group[row[group_i]] = pix
+            if name_i is not None and name_i < len(row):
+                by_group[row[name_i]] = pix
+        if by_group:
+            return by_group
+    return {}
+
+
+def _optics_from_particle_star(path, extract_size, scale, mic_angpix_by_group=None):
+    """Re-extract: keep particle-star optics groups, update pixel size and box."""
+    labels, _rows, values = _read_star_loop(path, ("optics",))
+    if not values:
+        return ""
+    group_i = _label_index(labels, "_rlnOpticsGroup")
+    name_i = _label_index(labels, "_rlnOpticsGroupName")
+    mic_pix_i = _label_index(labels, "_rlnMicrographPixelSize")
+    image_pix_i = _label_index(labels, "_rlnImagePixelSize")
+    dim_i = _label_index(labels, "_rlnImageDimensionality")
+    out_labels = list(labels)
+    for extra in (
+        "_rlnImagePixelSize",
+        "_rlnImageSize",
+        "_rlnImageDimensionality",
+        "_rlnCtfDataAreCtfPremultiplied",
+    ):
+        if extra not in out_labels:
+            out_labels.append(extra)
+    drop = {"_rlnParticleSelectionType", "_rlnMicrographPixelSize"}
+    out_labels = [label for label in out_labels if label not in drop]
+    lines = [
+        "# version 50001",
+        "",
+        "data_optics",
+        "",
+        "loop_ ",
+    ]
+    for i, label in enumerate(out_labels, 1):
+        lines.append(f"{label} #{i} ")
+    mic_angpix_by_group = mic_angpix_by_group or {}
+    for row in values:
+        mapped = {labels[i]: row[i] for i in range(min(len(labels), len(row)))}
+        mic_angpix = None
+        if group_i is not None and group_i < len(row):
+            mic_angpix = mic_angpix_by_group.get(row[group_i])
+        if mic_angpix is None and name_i is not None and name_i < len(row):
+            mic_angpix = mic_angpix_by_group.get(row[name_i])
+        if mic_angpix is None and mic_pix_i is not None and mic_pix_i < len(row):
+            try:
+                mic_angpix = float(row[mic_pix_i])
+            except (TypeError, ValueError):
+                mic_angpix = None
+        if mic_angpix is not None and scale:
+            mapped["_rlnImagePixelSize"] = f"{mic_angpix * (float(extract_size) / float(scale)):.6f}"
+        elif image_pix_i is not None and image_pix_i < len(row):
+            # already the extracted pixel size; do not multiply again
+            mapped["_rlnImagePixelSize"] = row[image_pix_i]
+        mapped["_rlnImageSize"] = str(int(scale))
+        if dim_i is not None and dim_i < len(row):
+            mapped["_rlnImageDimensionality"] = row[dim_i]
+        else:
+            mapped["_rlnImageDimensionality"] = mapped.get("_rlnImageDimensionality") or "2"
+        mapped["_rlnCtfDataAreCtfPremultiplied"] = "0"
+        lines.append(" ".join(mapped.get(label, "0") for label in out_labels))
+    lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def _particle_loop_from_extract_star(path):
+    labels, rows, _values = _read_star_loop(path, _EXTRACT_PARTICLE_TABLES)
+    drop_index = _label_index(labels, "_rlnParticleSelectionType")
+    if drop_index is None:
+        return labels, rows
+    new_labels = [label for i, label in enumerate(labels) if i != drop_index]
+    new_rows = []
+    for row in rows:
+        parts = row.split()
+        if drop_index < len(parts):
+            del parts[drop_index]
+            new_rows.append(" ".join(parts) + "\n")
+        else:
+            new_rows.append(row)
+    return new_labels, new_rows
+
+
+def write_combined_particles_star(parameters, names, dest=None):
+    """Write Extract/particles.star in the given micrograph order (Relion join order)."""
+    dest = Path(dest) if dest is not None else _particles_star_dest()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    optics = _build_extract_optics_text(parameters)
+    tmp = dest.with_name(dest.name + ".tmp")
+    count = 0
+    with open(tmp, "w", encoding="utf-8") as out:
+        out.write(optics)
+        if not optics.endswith("\n"):
+            out.write("\n")
+        written_header = False
+        for name in names:
+            star = _extract_star_for(name)
+            if not star.is_file():
+                continue
+            labels, rows = _particle_loop_from_extract_star(star)
+            if not written_header:
+                out.write("\n# version 50001\n\ndata_particles\n\nloop_ \n")
+                for i, label in enumerate(labels, 1):
+                    out.write(f"{label} #{i} \n")
+                written_header = True
+            elif labels:
+                pass
+            for row in rows:
+                out.write(row if row.endswith("\n") else row + "\n")
+                count += 1
+        out.write("\n")
+    tmp.replace(dest)
+    return count
+
+
+def append_extract_stars(parameters, names, dest=None):
+    """Append newly finished _extract.star files to particles.star (live merge)."""
+    dest = Path(dest) if dest is not None else _particles_star_dest()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    existing = dest.is_file() and dest.stat().st_size > 0
+    if not existing:
+        return write_combined_particles_star(parameters, names, dest=dest)
+    count = 0
+    with open(dest, "a", encoding="utf-8") as out:
+        for name in names:
+            star = _extract_star_for(name)
+            if not star.is_file():
+                continue
+            _labels, rows = _particle_loop_from_extract_star(star)
+            for row in rows:
+                out.write(row if row.endswith("\n") else row + "\n")
+                count += 1
+        out.flush()
+    return count
+
+
+def live_merge_extract(parameters, interval=10, timeout=None, sleep=time.sleep):
+    """Poll for per-micrograph extract stars and write particles.star.
+
+    Returns None when every micrograph is merged, or the remaining names when
+    the caller should retry failed split jobs.
+    """
+    data_set = parameters.get("data_set") or "extract"
+    names = _read_name_list(f"{data_set}.micrographs") or extract_micrograph_names(parameters)
+    if not names:
+        raise Exception("Cannot find micrographs to merge")
+    sidecar = Path(f"{data_set}.extract_merged")
+    merged = set(_read_name_list(sidecar))
+    dest = _particles_star_dest()
+    if dest.is_file():
+        merged.update(_micrograph_names_from_star(dest, tables=("particles", "images")))
+    pending = [name for name in names if name not in merged]
+
+    if timeout is None:
+        try:
+            from pyp.system import slurm
+
+            timeout = slurm.get_total_seconds(str(parameters.get("slurm_merge_walltime") or "1-00:00:00")) - 10 * 60
+        except Exception:
+            timeout = 50 * 60
+        timeout = max(int(timeout), 30)
+    else:
+        timeout = max(int(timeout), 0)
+    start = time.time()
+
+    while True:
+        newly = [name for name in pending if extract_micrograph_ready(name)]
+        if newly:
+            if dest.is_file() and dest.stat().st_size > 0 and merged:
+                append_extract_stars(parameters, newly, dest=dest)
+            else:
+                write_combined_particles_star(parameters, newly, dest=dest)
+            merged.update(newly)
+            _write_name_list(sidecar, [name for name in names if name in merged])
+            pending = [name for name in names if name not in merged]
+            logger.info("Extract merge: %s / %s micrograph(s)", len(merged), len(names))
+        if not pending:
+            write_combined_particles_star(parameters, names, dest=dest)
+            if sidecar.exists():
+                sidecar.unlink()
+            from pyp.inout.image.extract_gallery import write_spa_extract_gallery
+            retry_flag = Path(f"{data_set}.retries")
+            write_spa_extract_gallery(keep_existing=retry_flag.is_file())
+            return None
+        if time.time() - start >= timeout:
+            return pending
+        sleep(interval)
 
 # class2d
 #########

@@ -150,33 +150,54 @@ def test_filter_star_drops_unselected_classes(tmp_path):
 
 def test_extract_first_uses_coord_list(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PYP_SCRATCH", raising=False)
     Path("AutoPick").mkdir()
-    Path("AutoPick/micrographs_autopick.star").write_text("data_\n", encoding="utf-8")
+    Path("AutoPick/micrographs_autopick.star").write_text(
+        "data_micrographs\n\nloop_\n_rlnMicrographName #1\nMicrographs/micA.mrc\n",
+        encoding="utf-8",
+    )
     Path("AutoPick/autopick.star").write_text("data_\n", encoding="utf-8")
     commands = []
     monkeypatch.setattr(relion5, "_link_relion_subfolder_files_from_ancestors", lambda *a, **k: None)
     monkeypatch.setattr(relion5, "_extract_has_class_selection", lambda p: False)
-    monkeypatch.setattr(relion5, "relion_mpi_command", lambda *a, **k: "/opt/relion/bin/relion_preprocess_mpi")
-    monkeypatch.setattr(relion5.local_run, "stream_shell_command", lambda command: commands.append(command))
-    relion5.extract({"extract_box": 256, "extract_bin": 4})
+    def fake_run(command):
+        commands.append(command)
+        Path("Extract/Micrographs").mkdir(parents=True, exist_ok=True)
+        Path("Extract/Micrographs/micA_extract.star").write_text(
+            "data_images\n\nloop_\n_rlnImageName #1\n", encoding="utf-8"
+        )
+    monkeypatch.setattr(relion5.local_run, "stream_shell_command", fake_run)
+    relion5.extract({"extract_box": 256, "extract_bin": 4}, micrograph="micA")
     assert commands
     assert "--coord_list AutoPick/autopick.star" in commands[0]
     assert "--reextract_data_star" not in commands[0]
+    assert "relion_preprocess_mpi" not in commands[0]
     assert Path("Extract").is_dir()
 
 
 def test_extract_reextract_uses_select_star(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PYP_SCRATCH", raising=False)
     Path("Select").mkdir()
+    Path("AutoPick").mkdir()
+    Path("AutoPick/micrographs_autopick.star").write_text(
+        "data_micrographs\n\nloop_\n_rlnMicrographName #1\nMicrographs/micA.mrc\n",
+        encoding="utf-8",
+    )
     _particle_star("Select/particles.star", [1, 2])
     commands = []
     monkeypatch.setattr(relion5, "_link_relion_subfolder_files_from_ancestors", lambda *a, **k: None)
     monkeypatch.setattr(relion5, "_link_relion_subfolder", lambda *a, **k: Path("Select"))
     monkeypatch.setattr(relion5, "_extract_has_class_selection", lambda p: True)
     monkeypatch.setattr(relion5, "_find_select_particles_star", lambda p: Path("Select/particles.star"))
-    monkeypatch.setattr(relion5, "relion_mpi_command", lambda *a, **k: "/opt/relion/bin/relion_preprocess_mpi")
-    monkeypatch.setattr(relion5.local_run, "stream_shell_command", lambda command: commands.append(command))
-    relion5.extract({"extract_box": 256, "extract_bin": 1})
+    def fake_run(command):
+        commands.append(command)
+        Path("Extract/Micrographs").mkdir(parents=True, exist_ok=True)
+        Path("Extract/Micrographs/micA_extract.star").write_text(
+            "data_images\n\nloop_\n_rlnImageName #1\n", encoding="utf-8"
+        )
+    monkeypatch.setattr(relion5.local_run, "stream_shell_command", fake_run)
+    relion5.extract({"extract_box": 256, "extract_bin": 1}, micrograph="micA")
     assert "--reextract_data_star" in commands[0]
 
 

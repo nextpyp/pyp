@@ -130,6 +130,32 @@ def create_pyp_swarm_file(parameters, files, timestamp, run_mode, swarm_file="pr
     return swarm_file, gpu
 
 
+def create_relion_extract_swarm_file(files, swarm_file="relion_extract.swarm"):
+    """One swarm line per micrograph for Particle Extraction."""
+    return create_named_extract_swarm_file(files, "relion_extract", swarm_file)
+
+
+def create_named_extract_swarm_file(files, jobtype, swarm_file):
+    """One swarm line per micrograph or tilt-series for an extract jobtype."""
+    os.makedirs("swarm", exist_ok=True)
+    Path("log").mkdir(exist_ok=True)
+    cwd = os.getcwd()
+    lines = [
+        "cd '{cwd}'; mkdir -p log; set -o pipefail; export {jobtype}={jobtype}; {pyp} --file '{name}' 2>&1 | tee log/{name}.log".format(
+            cwd=cwd,
+            pyp=run_pyp(command="pyp", script=True),
+            name=name,
+            jobtype=jobtype,
+        )
+        for name in files
+    ]
+    path = os.path.join("swarm", swarm_file)
+    with open(path, "w") as f:
+        f.write("\n".join(lines))
+        f.write("\n")
+    return swarm_file
+
+
 def create_class2d_split_swarm_file(parameters, split_indexes, swarm_file="class2d_splits.swarm"):
     """One swarm line per Class2D VDAM split."""
     os.makedirs("swarm", exist_ok=True)
@@ -618,7 +644,7 @@ def submit_jobs(
         procs = 1
 
     # call the corresponding submission function
-    if is_list and ( procs > 1 or jobtype == "cspswarm"):
+    if is_list and ( procs > 1 or jobtype == "cspswarm" or jobtype == "relion_extract"):
         id = jobs.submit_commands(
             submit_dir,
             command_file,

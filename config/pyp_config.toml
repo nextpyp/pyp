@@ -58,8 +58,9 @@ forwarded_tabs = [ "data", "scope", "gain" ]
 
 [blocks.spr_relion_extract]
 name = "Particle Extraction"
-description = "Particle extraction (relion_preprocess_mpi)"
-tabs = [ "extract", "relion_gui_compute", "slurm" ]
+description = "Particle extraction (one job per micrograph)"
+tabs = [ "extract", "slurm" ]
+
 
 [blocks.spr_class_refine]
 name = "SPA Coarse Refinement"
