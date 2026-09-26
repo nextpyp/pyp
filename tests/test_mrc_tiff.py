@@ -1,9 +1,11 @@
 """Single-frame TIFF must be converted to MRC before mrc.read()."""
 
 import os
+import struct
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 
 from pyp.inout.image import mrc
@@ -66,3 +68,36 @@ def test_stage_single_frame_average_converts_mode_12_mrc(tmp_path):
     ):
         stage_single_frame_average(str(src), str(dest))
         convert.assert_called_once_with(str(src), str(dest), mode=2)
+
+
+def _write_mode12_stack(path, values, nx, ny, nz):
+    header = bytearray(1024)
+    struct.pack_into("<4i", header, 0, nx, ny, nz, 12)
+    path.write_bytes(bytes(header) + np.asarray(values, dtype=np.float16).tobytes())
+
+
+def test_read_mode_12_float16_stack(tmp_path):
+    nx = ny = 2
+    nz = 2
+    values = np.arange(1, nx * ny * nz + 1, dtype=np.float16)
+    path = tmp_path / "particles.mrcs"
+    _write_mode12_stack(path, values, nx, ny, nz)
+
+    image = mrc.read(str(path))
+
+    assert image.shape == (nz, ny, nx)
+    assert image.dtype == np.float32
+    np.testing.assert_allclose(image.reshape(-1), values.astype(np.float32))
+
+
+def test_readframe_mode_12_float16(tmp_path):
+    nx = ny = 2
+    nz = 2
+    values = np.arange(1, nx * ny * nz + 1, dtype=np.float16)
+    path = tmp_path / "particles.mrcs"
+    _write_mode12_stack(path, values, nx, ny, nz)
+
+    frame = mrc.readframe(str(path), 1)
+
+    assert frame.shape == (ny, nx)
+    np.testing.assert_allclose(frame.reshape(-1), values.astype(np.float32)[nx * ny :])

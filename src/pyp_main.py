@@ -2590,7 +2590,7 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
                 frame_num = get_image_dimensions(raw_name)[-1]
                 if frame_num == 1:
                     # TIFF and other non-MRC singles must be converted; mrc.read cannot parse them.
-                    # Mode 12 (4-bit MRC) is promoted to float32. Other MRC files are linked.
+                    # Mode 12 (half-precision MRC) is promoted to float32. Other MRC files are linked.
                     stage_single_frame_average(name + extension, name + ".avg")
                     # assuming gain corrected for single frame image
                     aligned_average = mrc.read(name + ".avg")

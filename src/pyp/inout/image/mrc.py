@@ -85,6 +85,7 @@ mrc2numpy = {
     #     int16 arrays somehow.
     4: numpy.complex64,
     6: numpy.uint16,  # according to UCSF
+    12: numpy.float16,  # MRC2014 / RELION --float16
     101: numpy.uint8,  # s4-bit format support
 }
 
@@ -870,6 +871,8 @@ def read(filename):
             dt = numpy.dtype("i1")
         elif dt == "uint8":
             dt = numpy.dtype("u1")
+        elif dt == "float16":
+            dt = numpy.dtype("f2")
         else:
             print(("ERROR - mrc type {} not recognized.".format(dt)))
 
@@ -911,6 +914,8 @@ def readframe(filename, frame):
         dt = numpy.dtype("i1")
     elif dt == "uint8":
         dt = numpy.dtype("u1")
+    elif dt == "float16":
+        dt = numpy.dtype("f2")
     else:
         print(("ERROR - mrc type {} not recognized.".format(dt)))
 

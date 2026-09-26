@@ -959,8 +959,8 @@ def stage_single_frame_average(src, dest):
     """Make ``dest`` an MRC average of a single-frame image.
 
     IMOD can read TIFF and other raw formats; ``mrc.read`` cannot. Non-MRC
-    inputs and 4-bit MRC (mode 12) are converted with newstack. Other MRC
-    files are linked.
+    inputs and half-precision MRC (mode 12) are converted with newstack.
+    Other MRC files are linked.
     """
     if (not is_mrc_like(src)) or get_image_mode(src) == 12:
         logger.info("Converting single-frame image %s to MRC %s", src, dest)
