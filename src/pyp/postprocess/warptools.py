@@ -4978,6 +4978,38 @@ def _apply_mcore_mask_to_species(parameters, mask_path="m/mask.mrc"):
     logger.info("Installed M-core species mask %s", dest)
 
 
+def _symmetry_text(value):
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text or text.lower() in ("none", "null"):
+        return ""
+    return text
+
+
+def _mcore_species_symmetry(parameters):
+    """Point-group symmetry passed to MTools create_species.
+
+    M-core forwards the particle tab, so a missing particle_sym is filled with
+    the schema default C1. The half-maps come from Relion, whose symmetry is
+    relion_gui_ref_sym (for example O). That value must win over the default.
+    """
+    for key in ("relion_gui_ref_sym", "relion_gui_io_sym"):
+        text = _symmetry_text(parameters.get(key))
+        if text:
+            return text
+
+    particle = _symmetry_text(parameters.get("particle_sym"))
+    if particle and particle.upper() != "C1":
+        return particle
+
+    initial = _symmetry_text(parameters.get("relion_initial_optimize_sym"))
+    if initial and initial.upper() != "C1":
+        return initial
+
+    return particle or "C1"
+
+
 def create_species(parameters):
     
     """
@@ -5017,7 +5049,8 @@ def create_species(parameters):
     diameter = _mtools_cli_number(
         parameters.get('mcore_species_diameter') or 2 * parameters.get('particle_rad', 65)
     )
-    sym = parameters.get('particle_sym', 'O')
+    sym = _mcore_species_symmetry(parameters)
+    parameters["particle_sym"] = sym
     angpix_resample = _mcore_angpix_resample(parameters)
     lowpass = _mtools_cli_number(parameters.get('mcore_species_lowpass', 12))
 
