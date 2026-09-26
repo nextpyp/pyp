@@ -189,7 +189,6 @@ def test_relion_block_tabs_unchanged():
         "slurm",
     ]
     assert blocks["spr_class_refine"]["tabs"] == [
-        "extract",
         "relion_classify_ctf",
         "relion_classify_optimize",
         "relion_classify_sampling",
@@ -211,6 +210,7 @@ def test_relion_block_tabs_unchanged():
         "tomo_relion_class3d",
         "spr_relion_ctfrefine",
         "spr_relion_polish",
+        "spr_class_refine",
     ]
     assert "spr_initial_refine_relion" not in tabs["slurm"]["relion_j"]["visible"]
     assert "tomo_initial_refine_relion" not in tabs["slurm"]["relion_j"]["visible"]

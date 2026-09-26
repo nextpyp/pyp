@@ -40,7 +40,11 @@ def relion_refine_uses_random_halves(parameters):
         "spr_relion_ctfrefine",
         "sp-relion-polish",
         "spr_relion_polish",
+        "sp-class2d-refinement",
+        "spr_class_refine",
     ):
+        return False
+    if parameters.get("relion_classify_optimize_optimizer"):
         return False
     if parameters.get("relion_refine_general_split_random_halves"):
         return True
@@ -80,10 +84,12 @@ def class2d_relion_allocation(parameters):
 
 
 def class2d_refine_mpi_ranks(parameters):
-    """MPI ranks for Class2D EM. One rank per allocated core, matching the
-    historical ``-n slurm_relion_tasks`` count when Nodes is 1.
+    """MPI ranks for Class2D EM: ``floor((threads / nodes) / j)`` per node.
+
+    Matches Refine3D packing so ``--j`` is ``slurm_relion_j`` rather than one
+    rank per reserved core.
     """
-    return class2d_relion_allocation(parameters)["total_cpus"]
+    return class2d_relion_allocation(parameters)["mpi_ranks"]
 
 
 def class2d_refine_launcher(parameters, relion_path):

@@ -1233,7 +1233,14 @@ def _class2d_classify_options(parameters):
     if parameters.get("relion_classify_optimize_strict_lowres_exp") != -1:
         opts += f" --strict_lowres_exp {parameters['relion_classify_optimize_strict_lowres_exp']}"
 
-    opts += f" --j {parameters['slurm_relion_tasks']}"
+    threads = parameters.get("slurm_relion_j") or 2
+    try:
+        threads = int(threads)
+    except (TypeError, ValueError):
+        threads = 2
+    if threads <= 0:
+        threads = 2
+    opts += f" --j {threads}"
     opts += _relion_compute_cli_options(parameters)
     opts += " --flatten_solvent --oversampling 1 --norm --scale"
     opts += _relion_blush_options(parameters)

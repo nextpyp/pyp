@@ -15,6 +15,7 @@ def _class2d_base(**overrides):
         "relion_classify_optimize_particle_diameter": 100,
         "relion_classify_optimize_strict_lowres_exp": -1,
         "slurm_relion_tasks": 6,
+        "slurm_relion_j": 2,
     }
     params.update(overrides)
     return params
@@ -150,6 +151,8 @@ def test_class2d_old_general_keys_still_emit_flags():
     assert "--pad 2" in opts
     assert "--dont_combine_weights_via_disc" in opts
     assert "--flatten_solvent" in opts
+    assert "--j 2" in opts
+    assert "--j 6" not in opts
 
 
 def test_class2d_new_tab_keys_emit_same_flags():
@@ -168,6 +171,21 @@ def test_class2d_new_tab_keys_emit_same_flags():
     assert "--helix" in opts
     assert "--helical_rise_initial 4.75" in opts
     assert "--ignore_helical_symmetry" not in opts
+
+
+def test_class2d_j_follows_relion_j_not_tasks():
+    opts = relion5._class2d_classify_options(
+        _class2d_base(slurm_relion_tasks=12, slurm_relion_j=4)
+    )
+    assert "--j 4" in opts
+    assert "--j 12" not in opts
+
+
+def test_class2d_j_defaults_when_unset():
+    opts = relion5._class2d_classify_options(
+        _class2d_base(slurm_relion_j=None)
+    )
+    assert "--j 2" in opts
 
 
 def test_reference_tab_aliases_from_new_keys():

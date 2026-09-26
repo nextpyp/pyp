@@ -141,12 +141,18 @@ def test_class2d_em_honors_relion_nodes():
     assert resources.class2d_refine_mpi_ranks(_class2d_parameters()) == 4
 
 
-def test_class2d_em_single_node_keeps_thread_count_as_ranks():
+def test_class2d_em_single_node_packs_ranks_from_j():
     parameters = _class2d_parameters(slurm_relion_nodes=1)
     allocation = resources.class2d_relion_allocation(parameters)
     assert allocation["nodes"] == 1
     assert allocation["cpus_per_task"] == 6
-    assert resources.class2d_refine_mpi_ranks(parameters) == 6
+    # floor(6 / 2) ranks, matching Refine3D packing
+    assert resources.class2d_refine_mpi_ranks(parameters) == 3
+
+
+def test_class2d_em_does_not_force_odd_gold_standard_ranks():
+    parameters = _class2d_parameters(slurm_relion_nodes=1, slurm_relion_tasks=8, slurm_relion_j=2)
+    assert resources.class2d_refine_mpi_ranks(parameters) == 4
 
 
 def test_class2d_vdam_ignores_relion_nodes():
