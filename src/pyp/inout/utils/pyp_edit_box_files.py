@@ -48,6 +48,15 @@ def coordinates_from_mod_file(filename):
     return numpy.array([])
 
 
+def _imod_sphere_radius(radius):
+    """IMOD point2model -sphere only accepts a positive integer."""
+    try:
+        value = int(round(float(radius)))
+    except (TypeError, ValueError):
+        value = 50
+    return max(1, value)
+
+
 def coordinates_to_model_file(coordinates,filename,radius=50):
     """Save 3D coordinates as IMOD model
 
@@ -60,7 +69,8 @@ def coordinates_to_model_file(coordinates,filename,radius=50):
     numpy.savetxt("{}.box".format(name), coordinates.astype('float').astype('str'), fmt='%s', delimiter='\t')
 
     # convert to IMOD model
-    command = f"{get_imod_path()}/bin/point2model -scat -sphere {radius} -values 1 -input {name}.box -output {name}.mod"
+    sphere = _imod_sphere_radius(radius)
+    command = f"{get_imod_path()}/bin/point2model -scat -sphere {sphere} -values 1 -input {name}.box -output {name}.mod"
     run_shell_command(command)
 
     command = f"{get_imod_path()}/bin/imodtrans -Y -T {name}.mod {filename}"
