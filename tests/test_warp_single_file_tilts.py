@@ -603,6 +603,125 @@ def test_visible_frames_rejects_a_stack_it_cannot_pair(tmp_path):
         warptools._reconcile_warp_visible_frames(star)
 
 
+def _relion_euler_matrix(rot, tilt, psi):
+    """Relion's Euler_angles2matrix: Rz(psi) Ry(tilt) Rz(rot)."""
+    def rz(angle):
+        c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        return np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
+
+    def ry(angle):
+        c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        return np.array([[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]])
+
+    return rz(psi) @ ry(tilt) @ rz(rot)
+
+
+@pytest.mark.parametrize(
+    "rot, tilt, psi",
+    [(0.0, 0.0, 0.0), (37.5, 64.0, -121.0), (-170.0, 12.0, 175.0), (90.0, 179.0, -90.0)],
+)
+def test_native_pose_to_warp_frame_conjugates_by_the_z_mirror(rot, tilt, psi):
+    mirror = np.diag([1.0, 1.0, -1.0])
+    new_rot, new_tilt, new_psi, origin = warptools._native_pose_to_warp_frame(
+        rot, tilt, psi, [1.5, -2.0, 3.25]
+    )
+
+    assert _relion_euler_matrix(new_rot, new_tilt, new_psi) == pytest.approx(
+        mirror @ _relion_euler_matrix(rot, tilt, psi) @ mirror, abs=1e-9
+    )
+    assert -180.0 < new_rot <= 180.0 and -180.0 < new_psi <= 180.0
+    assert origin == [1.5, -2.0, -3.25]
+
+
+def _posed_particle(x, y, z):
+    from pyp.inout.metadata.cistem_star_file import Particle
+
+    return Particle(
+        particle_index=0,
+        shift_x=4.0,
+        shift_y=-3.0,
+        shift_z=7.5,
+        psi=33.0,
+        theta=58.0,
+        phi=-102.0,
+        x_position_3d=x,
+        y_position_3d=y,
+        z_position_3d=z,
+        score=1.0,
+        occ=1.0,
+    )
+
+
+def _poses_of(star_path):
+    """(rot, tilt, psi) and (ox, oy, oz) for every data row."""
+    rows = [
+        line.split()
+        for line in star_path.read_text().splitlines()
+        if line.strip().startswith("TS_01")
+    ]
+    return [
+        (
+            tuple(float(value) for value in tokens[5:8]),
+            tuple(float(value) for value in tokens[8:11]),
+        )
+        for tokens in rows
+    ]
+
+
+def test_warp_frame_export_differs_from_the_mirrored_one_by_the_z_mirror(
+    tmp_path, monkeypatch
+):
+    # With Warp's frame kept, M-core (which reads Warp's XMLs, not the tomograms
+    # STAR) sees the same geometry Relion refined against, so the poses have to be
+    # conjugated by diag(1, 1, -1) rather than the projection matrices.
+    monkeypatch.chdir(tmp_path)
+    refined = {
+        "TS_01": {
+            index: _posed_particle(*(coord * 8 for coord in pick))
+            for index, pick in enumerate(_POSE_JOIN_PICKS)
+        }
+    }
+
+    monkeypatch.setattr(warptools, "WARP_EXPORT_MIRROR_TOMO_FRAME", True)
+    mirrored = _pose_join_star(tmp_path / "mirrored.star", _POSE_JOIN_PICKS)
+    warptools._apply_native_poses_to_particles_star(
+        mirrored, refined, _POSE_JOIN_PARAMETERS
+    )
+
+    monkeypatch.setattr(warptools, "WARP_EXPORT_MIRROR_TOMO_FRAME", False)
+    warp = _pose_join_star(tmp_path / "warp.star", _POSE_JOIN_PICKS)
+    warptools._apply_native_poses_to_particles_star(warp, refined, _POSE_JOIN_PARAMETERS)
+
+    mirror = np.diag([1.0, 1.0, -1.0])
+    for (native_angles, native_origin), (warp_angles, warp_origin) in zip(
+        _poses_of(mirrored), _poses_of(warp)
+    ):
+        assert _relion_euler_matrix(*warp_angles) == pytest.approx(
+            mirror @ _relion_euler_matrix(*native_angles) @ mirror, abs=1e-5
+        )
+        assert warp_origin[0] == pytest.approx(native_origin[0], abs=1e-6)
+        assert warp_origin[1] == pytest.approx(native_origin[1], abs=1e-6)
+        assert warp_origin[2] == pytest.approx(-native_origin[2], abs=1e-6)
+        assert native_origin[2] != 0.0
+
+
+def test_warp_export_keeps_warps_tomogram_frame_by_default(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert warptools.WARP_EXPORT_MIRROR_TOMO_FRAME is False
+
+    calls = []
+    monkeypatch.setattr(warptools, "_read_refined_particles", lambda parameters: {})
+    monkeypatch.setattr(
+        warptools, "_apply_native_poses_to_particles_star", lambda *args: 1
+    )
+    monkeypatch.setattr(
+        warptools, "_mirror_warp_tomogram_frame", lambda path: calls.append(path)
+    )
+    warptools.apply_native_poses_to_warp_export({"data_set": "set"})
+
+    assert calls == []
+
+
 def test_visible_frames_keeps_the_z_sampling_consistent(tmp_path):
     (tmp_path / "stacks").mkdir()
     stack = _write_stack(tmp_path / "stacks" / "p1.mrcs", 5)

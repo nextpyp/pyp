@@ -348,10 +348,15 @@ WARP_INTERNAL_TOMOGRAMS_STAR = Path("relion/matching_tomograms.star")
 
 # Warp writes per-tilt projection matrices in a tilt-series frame whose Z axis is
 # the negative of the one nextpyp uses in its native Relion export, so the two are
-# related by conjugation with diag(1, 1, -1). Conjugating Warp's matrices puts both
-# exports in the same frame, which is what lets refined CSP poses be written into
-# the Warp STAR unchanged. Set to False to keep Warp's own frame instead.
-WARP_EXPORT_MIRROR_TOMO_FRAME = True
+# related by conjugation with diag(1, 1, -1).
+#
+# False keeps Warp's own frame in the tomograms STAR and moves the refined CSP
+# poses into it instead (see ``_native_pose_to_warp_frame``). M-core has to see
+# the same frame as Relion: it never reads the tomograms STAR, only Warp's
+# tilt-series XMLs, so poses refined against mirrored matrices reconstruct into a
+# smeared map in M. True conjugates Warp's matrices instead and writes the poses
+# unchanged, which suits Relion alone but not a downstream M-core block.
+WARP_EXPORT_MIRROR_TOMO_FRAME = False
 
 # Elements of each 4x4 projection matrix row that flip sign under that conjugation.
 WARP_TOMO_MIRROR_ELEMENTS = {
@@ -1416,6 +1421,8 @@ def _apply_native_poses_to_particles_star(star_path, refined, parameters):
             particle.shift_z,
         )
         origin = list(_relion5_origin_angst_from_cistem(dx, dy, dz))
+        if not WARP_EXPORT_MIRROR_TOMO_FRAME:
+            rot, tilt, psi, origin = _native_pose_to_warp_frame(rot, tilt, psi, origin)
 
         # The pose is relative to the refined position while the crop is centred on
         # the pick Warp was steered to, so the origin has to carry the difference.
@@ -1465,6 +1472,33 @@ def _apply_native_poses_to_particles_star(star_path, refined, parameters):
             skipped,
         )
     return counts["updated"]
+
+
+def _wrap_degrees(angle):
+    """Map an angle in degrees onto (-180, 180]."""
+    wrapped = math.fmod(float(angle), 360.0)
+    if wrapped <= -180.0:
+        wrapped += 360.0
+    elif wrapped > 180.0:
+        wrapped -= 360.0
+    return wrapped
+
+
+def _native_pose_to_warp_frame(rot, tilt, psi, origin):
+    """Move a Relion pose from nextpyp's tomogram frame into Warp's.
+
+    The frames differ by D = diag(1, 1, -1). The rotation becomes D R D, which for
+    Relion's ZYZ convention R = Rz(psi) Ry(tilt) Rz(rot) is Rz(psi) Ry(-tilt) Rz(rot),
+    the same rotation as (rot + 180, tilt, psi + 180). The origin is a tomogram-frame
+    vector, so only its z flips. Coordinates need nothing: Warp echoes the picks
+    back in its own frame.
+    """
+    return (
+        _wrap_degrees(rot + 180.0),
+        tilt,
+        _wrap_degrees(psi + 180.0),
+        [origin[0], origin[1], -origin[2]],
+    )
 
 
 def _mirror_warp_tomogram_frame(star_path):
