@@ -3299,7 +3299,7 @@ def _find_picking_volumes_file(parameters):
     )
     if volumes_file is not None:
         return str(volumes_file)
-    matches = project_params.glob_in_data_ancestors(
+    matches = project_params.glob_in_nearest_data_ancestor(
         parameters.get("data_parent"), "frealign/*_original_volumes.txt"
     )
     if matches:

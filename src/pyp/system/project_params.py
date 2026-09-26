@@ -1302,6 +1302,31 @@ def glob_in_data_ancestors(parameter, pattern):
     return matches
 
 
+def glob_in_nearest_data_ancestor(parameter, patterns, skip_start=False):
+    """Glob matches from the closest block in the data_parent chain that has any.
+
+    ``glob_in_data_ancestors`` concatenates every ancestor nearest-first, so its
+    last entry belongs to the most distant block (e.g. another user's project
+    reached through an import). Callers wanting the latest file of the direct
+    upstream block should take ``[-1]`` of this list instead.
+
+    ``patterns`` may be a single glob or a sequence; matches are sorted per
+    pattern and concatenated in pattern order, all from the same block.
+    """
+    if isinstance(patterns, str):
+        patterns = (patterns,)
+    cwd = Path(os.getcwd()).resolve()
+    for root in iter_data_ancestor_roots(parameter):
+        if skip_start and Path(root).resolve() == cwd:
+            continue
+        matches = []
+        for pattern in patterns:
+            matches.extend(sorted(glob.glob(os.path.join(root, pattern))))
+        if matches:
+            return matches
+    return []
+
+
 def create_micrographs_list(parameters):
     micrographs = "{}.micrographs".format(parameters["data_set"])
     if os.path.exists(micrographs + "_missing"):

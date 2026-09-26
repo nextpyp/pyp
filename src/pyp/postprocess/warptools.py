@@ -2539,11 +2539,11 @@ def link_upstream_relion_refine3d(parameters):
         return
 
     dest_dir.mkdir(parents=True, exist_ok=True)
-    upstream_files = project_params.glob_in_data_ancestors(
+    upstream_files = project_params.glob_in_nearest_data_ancestor(
         parameters.get("data_parent"), f"relion/Refine3D/{job}/*"
     )
     if not upstream_files:
-        upstream_files = project_params.glob_in_data_ancestors(
+        upstream_files = project_params.glob_in_nearest_data_ancestor(
             parameters.get("data_parent"), "relion/Refine3D/*/run_data.star"
         )
     if not upstream_files:
@@ -2611,7 +2611,7 @@ def _read_native_imagelist(parameters):
         "*.micrographs",
     )
     for pattern in patterns:
-        matches = project_params.glob_in_data_ancestors(
+        matches = project_params.glob_in_nearest_data_ancestor(
             parameters.get("data_parent"), pattern
         )
         if not matches:
@@ -3496,7 +3496,7 @@ def _find_upstream_warp_settings(parameters):
     data_parent = parameters.get("data_parent")
 
     for pattern in WARP_SETTINGS_NAMES:
-        matches = project_params.glob_in_data_ancestors(data_parent, pattern)
+        matches = project_params.glob_in_nearest_data_ancestor(data_parent, pattern)
         if matches:
             return Path(matches[-1])
 
@@ -3674,11 +3674,11 @@ def link_upstream_warp_assets_for_relion(parameters):
     _ensure_canonical_warp_root()
     upstream_root = None
     # Prefer the block that produced the Relion optimisation set (particle export).
-    matches = project_params.glob_in_data_ancestors(
-        parameters.get("data_parent"), "relion/matching_optimisation_set.star"
+    matches = project_params.glob_in_nearest_data_ancestor(
+        parameters.get("data_parent"), "relion/matching_optimisation_set.star", skip_start=True
     )
     if matches:
-        candidate = Path(matches[-1]).parent.parent  # .../relion/file -> block root
+        candidate = Path(matches[0]).parent.parent  # .../relion/file -> block root
         if _block_has_warp_tiltseries(candidate):
             upstream_root = candidate
 
@@ -4802,14 +4802,73 @@ def _resolve_mcore_population_name(parameters):
 def _population_path(parameters):
     return f"m/{_resolve_mcore_population_name(parameters)}.population"
 
-def create_mask(parameters):
+
+def _mcore_auto_mask_enabled(parameters):
+    """True when the M-core form's Auto mask checkbox should build a mask.
+
+    A missing value keeps the schema default (on). Stringy ``"false"`` must
+    not count as on: a non-empty string is truthy in Python.
+    """
+    if "mcore_refine_auto_mask" not in parameters:
+        return True
+    value = parameters.get("mcore_refine_auto_mask")
+    if value is None:
+        return True
+    return as_bool(value)
+
+
+def _mcore_mask_reference(parameters):
+    """Relion map used as the input to ``relion_mask_create``."""
+    configured = parameters.get("mcore_refine_mask_reference")
+    if configured and Path(configured).is_file():
+        return str(configured)
+
+    local = _relion_refine3d_path(parameters, "run_class001.mrc")
+    if Path(local).is_file():
+        return local
+
+    ancestors = project_params.glob_in_nearest_data_ancestor(
+        parameters.get("data_parent"), "relion/Refine3D/*/run_class001.mrc"
+    )
+    if ancestors:
+        return str(ancestors[-1])
+    return local
+
+
+def _mrc_dimensions(path):
+    """Return ``(nx, ny, nz)`` from an MRC header, or None if the file is too short."""
+    with open(path, "rb") as handle:
+        raw = handle.read(12)
+    if len(raw) < 12:
+        return None
+    return struct.unpack("<3i", raw)
+
+
+def create_mask(parameters, *, required=True):
 
     os.makedirs('m', exist_ok=True)
     mask_path = 'm/mask.mrc'
-    if parameters.get('mcore_refine_auto_mask', True):
-        reference = parameters.get('mcore_refine_mask_reference') or _relion_refine3d_path(parameters, 'run_class001.mrc')
+    if _mcore_auto_mask_enabled(parameters):
+        reference = _mcore_mask_reference(parameters)
+        if not Path(reference).is_file():
+            message = (
+                "Auto mask is enabled, but the Relion reference map for "
+                f"relion_mask_create was not found: {reference}"
+            )
+            if required:
+                raise FileNotFoundError(message)
+            logger.warning("%s; keeping the existing species mask", message)
+            return
         threshold = parameters.get('mcore_refine_mask_threshold', 0.0)
-        command = f"relion_mask_create --i {reference} --o {mask_path} --ini_threshold {threshold}"
+        if threshold in (None, ""):
+            threshold = 0.0
+        command = (
+            "relion_mask_create"
+            f" --i {shlex.quote(str(reference))}"
+            f" --o {shlex.quote(mask_path)}"
+            f" --ini_threshold {threshold}"
+        )
+        logger.info("Creating M-core auto mask: %s", command)
         _run_warptools_command(command)
     else:
         external_mask_path = parameters.get('mcore_refine_mask_path')
@@ -5320,7 +5379,7 @@ def _find_mcore_ctf_star(parameters):
     if found:
         return found
 
-    ancestor_matches = project_params.glob_in_data_ancestors(
+    ancestor_matches = project_params.glob_in_nearest_data_ancestor(
         parameters.get("data_parent"), "relion/stacks/*_particles.star"
     )
     if ancestor_matches:
@@ -5347,7 +5406,7 @@ def _find_mcore_tomograms_star(parameters):
     if found:
         return found
 
-    ancestor_matches = project_params.glob_in_data_ancestors(
+    ancestor_matches = project_params.glob_in_nearest_data_ancestor(
         parameters.get("data_parent"), "relion/*_tomograms.star"
     )
     if ancestor_matches:

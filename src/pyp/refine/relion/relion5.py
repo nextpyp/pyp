@@ -175,11 +175,11 @@ def _link_relion_subfolder_files_from_ancestors(parameters, subfolder):
 
 def _find_class2d_optimiser(parameters):
     """Locate the latest Class2D optimiser.star from this block or an ancestor."""
-    matches = project_params.glob_in_data_ancestors(
+    matches = project_params.glob_in_nearest_data_ancestor(
         parameters.get("data_parent"), "relion/Class2D/run_it*_optimiser.star"
     )
     if matches:
-        return Path(sorted(matches)[-1])
+        return Path(matches[-1])
     local = sorted(glob.glob("relion/Class2D/run_it*_optimiser.star"))
     if local:
         return Path(local[-1])
@@ -2072,6 +2072,19 @@ def _star_particle_count(path):
     return count
 
 
+def _nearest_ancestor_particles_star(parameters, pattern):
+    """Latest non-empty STAR matching pattern in the closest data_parent block."""
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent")):
+        found = [
+            Path(path)
+            for path in sorted(glob.glob(os.path.join(root, pattern)))
+            if _star_particle_count(path) > 0
+        ]
+        if found:
+            return found[-1]
+    return None
+
+
 def _read_selected_class_nums(parameters):
     """Class numbers chosen in the Class Selection UI (selected_classes.txt)."""
     candidates = []
@@ -2107,15 +2120,9 @@ def _find_class2d_data_star(parameters):
         if local:
             return local[-1]
         ancestor_pattern = pattern if pattern.startswith("relion/") else f"relion/{pattern}"
-        matches = [
-            Path(path)
-            for path in project_params.glob_in_data_ancestors(
-                parameters.get("data_parent"), ancestor_pattern
-            )
-            if _star_particle_count(path) > 0
-        ]
-        if matches:
-            return matches[-1]
+        found = _nearest_ancestor_particles_star(parameters, ancestor_pattern)
+        if found is not None:
+            return found
     return None
 
 
@@ -2319,7 +2326,7 @@ def _find_class_averages_star(parameters):
     matches = project_params.glob_in_data_ancestors(
         parameters.get("data_parent"), "relion/Select/class_averages.star"
     )
-    for path in reversed(matches):
+    for path in matches:
         path = Path(path)
         if path.is_file() and _star_has_image_labels(path) and "@" in path.read_text(encoding="utf-8", errors="ignore"):
             return path
@@ -2675,7 +2682,7 @@ def _find_nonempty_select_particles(parameters):
     matches = project_params.glob_in_data_ancestors(
         parameters.get("data_parent"), "relion/Select/particles.star"
     )
-    for path in reversed(matches):
+    for path in matches:
         path = Path(path)
         if _star_particle_count(path) > 0:
             return path
@@ -2706,15 +2713,9 @@ def _find_spa_particles_star(parameters):
         if local:
             return local[-1]
         ancestor_pattern = pattern if pattern.startswith("relion/") else f"relion/{pattern}"
-        matches = [
-            Path(path)
-            for path in project_params.glob_in_data_ancestors(
-                parameters.get("data_parent"), ancestor_pattern
-            )
-            if _star_particle_count(path) > 0
-        ]
-        if matches:
-            return matches[-1]
+        found = _nearest_ancestor_particles_star(parameters, ancestor_pattern)
+        if found is not None:
+            return found
     return None
 
 
@@ -2885,8 +2886,8 @@ def link_upstream_relion_tomo(parameters):
     if (relion_dir / "matching_optimisation_set.star").exists():
         return
 
-    matches = project_params.glob_in_data_ancestors(
-        parameters.get("data_parent"), "relion/matching_optimisation_set.star"
+    matches = project_params.glob_in_nearest_data_ancestor(
+        parameters.get("data_parent"), "relion/matching_optimisation_set.star", skip_start=True
     )
     if not matches:
         raise FileNotFoundError(
@@ -2912,8 +2913,8 @@ def _symlink_upstream_relion_subtree(parameters, relative_path):
         parameters.get("data_parent"), *relative_path.split("/")
     )
     if found is None:
-        matches = project_params.glob_in_data_ancestors(
-            parameters.get("data_parent"), relative_path.rstrip("/") + "/*"
+        matches = project_params.glob_in_nearest_data_ancestor(
+            parameters.get("data_parent"), relative_path.rstrip("/") + "/*", skip_start=True
         )
         if not matches:
             return
@@ -3122,7 +3123,7 @@ def _ensure_local_films(parameters):
     if local_films.exists():
         return str(local_films)
 
-    matches = project_params.glob_in_data_ancestors(
+    matches = project_params.glob_in_nearest_data_ancestor(
         parameters.get("data_parent"), "*.films"
     )
     if not matches:
@@ -3914,15 +3915,16 @@ def _find_relion_tomo_particles_star(parameters=None):
                 if Path(pattern).exists():
                     candidates.append(pattern)
 
-        for pattern in (
-            "relion/stacks/*_particles.star",
-            "relion/*_particles.star",
-            "relion/matching.star",
-        ):
-            ancestor_matches = project_params.glob_in_data_ancestors(
-                parameters.get("data_parent"), pattern
+        candidates.extend(
+            project_params.glob_in_nearest_data_ancestor(
+                parameters.get("data_parent"),
+                (
+                    "relion/stacks/*_particles.star",
+                    "relion/*_particles.star",
+                    "relion/matching.star",
+                ),
             )
-            candidates.extend(ancestor_matches)
+        )
 
     if candidates:
         return candidates[-1]
@@ -3958,14 +3960,12 @@ def _find_relion_tomograms_star(parameters=None):
                 if Path(pattern).exists():
                     candidates.append(pattern)
 
-        for pattern in (
-            "relion/matching_tomograms.star",
-            "relion/*_tomograms.star",
-        ):
-            ancestor_matches = project_params.glob_in_data_ancestors(
-                parameters.get("data_parent"), pattern
+        candidates.extend(
+            project_params.glob_in_nearest_data_ancestor(
+                parameters.get("data_parent"),
+                ("relion/matching_tomograms.star", "relion/*_tomograms.star"),
             )
-            candidates.extend(ancestor_matches)
+        )
 
     if candidates:
         return candidates[-1]

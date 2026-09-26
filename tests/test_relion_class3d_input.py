@@ -210,3 +210,47 @@ def test_sidecar_rewrites_class3d_particles(tmp_path, monkeypatch):
     text = Path(ios).read_text(encoding="utf-8")
     assert "_rlnTomoParticlesFile               class3d_input_particles.star" in text
     assert Path("class3d_input_particles.star").resolve() == particles.resolve()
+def _block(path, data_parent=None, relion_export=False, warp=False):
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True)
+    config = f'data_parent = "{data_parent}"\n' if data_parent else ""
+    (path / ".pyp_config.toml").write_text(config, encoding="utf-8")
+    if relion_export:
+        _write_opt_set(path / "relion" / "matching_optimisation_set.star", f"{path.name}_particles.star")
+        _write_particles(path / "relion" / f"{path.name}_particles.star")
+    if warp:
+        (path / "warp" / "warp_tiltseries" / "particleseries").mkdir(parents=True)
+    return path
+
+
+def _export_chain(tmp_path):
+    """job -> stack-extract (export) -> import -> foreign reconstruct (older export)."""
+    foreign = _block(tmp_path / "foreign", relion_export=True, warp=True)
+    imported = _block(tmp_path / "import", data_parent=foreign)
+    extract = _block(tmp_path / "extract", data_parent=imported, relion_export=True, warp=True)
+    job = _block(tmp_path / "job", data_parent=extract)
+    return job, extract
+
+
+def test_link_upstream_relion_tomo_prefers_nearest_export(tmp_path, monkeypatch):
+    job, extract = _export_chain(tmp_path)
+    monkeypatch.chdir(job)
+
+    relion5.link_upstream_relion_tomo({"data_parent": str(extract)})
+
+    linked = job / "relion" / "matching_optimisation_set.star"
+    assert linked.resolve() == (extract / "relion" / "matching_optimisation_set.star").resolve()
+    assert (job / "relion" / "extract_particles.star").is_symlink()
+    assert not (job / "relion" / "foreign_particles.star").exists()
+
+
+def test_upstream_warp_assets_prefer_nearest_export(tmp_path, monkeypatch):
+    from pyp.postprocess import warptools
+
+    job, extract = _export_chain(tmp_path)
+    monkeypatch.chdir(job)
+    relion5.link_upstream_relion_tomo({"data_parent": str(extract)})
+
+    warptools.link_upstream_warp_assets_for_relion({"data_parent": str(extract)})
+
+    assert (job / "warp").resolve() == (extract / "warp").resolve()
