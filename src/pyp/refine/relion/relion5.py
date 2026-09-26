@@ -2,6 +2,7 @@ import os
 import re
 import sys
 import shutil
+import time
 import numpy as np
 from pathlib import Path
 import pickle
@@ -3447,9 +3448,12 @@ def validate_tomo_relion_upstream(parameters):
         and not relion_star
         and not (Path("relion") / "matching_optimisation_set.star").exists()
     ):
+        parent = project_params.primary_data_parent(parameters.get("data_parent") or "")
         raise Exception(
             "Cannot find particle alignments from upstream calculate reconstruction "
-            "(frealign/*_original_volumes.txt or relion/matching_optimisation_set.star)"
+            "(frealign/*_original_volumes.txt or relion/matching_optimisation_set.star). "
+            f"The upstream block {Path(parent).name if parent else '(none)'} has no outputs; "
+            "run it first."
         )
 
     if not parameters.get("particle_rad"):
@@ -3490,13 +3494,10 @@ def _particles_star_uses_warp_paths(relion_dir):
     ios = relion_dir / "matching_optimisation_set.star"
     if ios.is_file():
         try:
-            for line in ios.read_text(encoding="utf-8", errors="ignore").splitlines():
-                s = line.strip()
-                if s.startswith("_rlnTomoParticlesFile"):
-                    parts = s.split()
-                    if len(parts) >= 2:
-                        candidates.append(relion_dir / parts[-1])
-                    break
+            stored = _star_scalar(ios, ("_rlnTomoParticlesFile",))
+            resolved = _resolve_optimisation_set_member(relion_dir, stored)
+            if resolved is not None:
+                candidates.append(resolved)
         except OSError:
             pass
     candidates.extend(sorted(relion_dir.glob("*_particles.star")))
@@ -3607,6 +3608,7 @@ def _symlink_upstream_relion_subtree(parameters, relative_path):
 _RELION_OPT_SET_FAMILIES = ("Class3D", "Refine3D", "InitialModel")
 _CLASS3D_IOS_NAME = "class3d_input_optimisation_set.star"
 _CLASS3D_PARTICLES_NAME = "class3d_input_particles.star"
+_WORKING_OPT_SET_NAME = "working_optimisation_set.star"
 
 
 def _optimisation_set_iteration(path):
@@ -3641,14 +3643,49 @@ def _relion_dir_for_optimisation_set(opt_set):
     return Path(opt_set).resolve().parent.parent.parent
 
 
+def _resolve_optimisation_set_member(relion_dir, stored):
+    """Resolve a STAR path from an optimisation set, including stale scratch paths.
+
+    Launch jobs used to write absolute PYP_SCRATCH paths into
+    matching_optimisation_set.star. Those directories disappear before the
+    Relion worker starts, but the same basename still lives next to the opt set.
+    """
+    if not stored:
+        return None
+    stored = str(stored).strip().strip('"')
+    path = Path(stored)
+    relion_dir = Path(relion_dir)
+    candidates = []
+    if path.is_absolute():
+        candidates.extend((path, relion_dir / path.name, Path(".") / path.name))
+    else:
+        candidates.extend(
+            (
+                relion_dir / stored,
+                Path(".") / stored,
+                relion_dir.parent / stored,
+                path,
+            )
+        )
+    seen = set()
+    for candidate in candidates:
+        try:
+            key = str(candidate)
+            if key in seen:
+                continue
+            seen.add(key)
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 def _optimisation_set_has_particles(opt_set):
     particles = _star_scalar(opt_set, ("_rlnTomoParticlesFile",))
     if not particles:
         return False
-    particles_path = Path(particles)
-    if not particles_path.is_absolute():
-        particles_path = _relion_dir_for_optimisation_set(opt_set) / particles
-    return particles_path.is_file()
+    return _resolve_optimisation_set_member(_relion_dir_for_optimisation_set(opt_set), particles) is not None
 
 
 def _is_local_class3d_output(opt_set):
@@ -3733,12 +3770,76 @@ def _materialize_class3d_ios_sidecar(opt_set):
     return _CLASS3D_IOS_NAME
 
 
+def _working_optimisation_set_arg(relion_dir=None):
+    """Return a usable --ios name for this Relion cwd, or None."""
+    relion_dir = Path(relion_dir or ".")
+    working = relion_dir / _WORKING_OPT_SET_NAME
+    if not working.is_file():
+        return None
+    particles = _star_scalar(working, ("_rlnTomoParticlesFile",))
+    if _resolve_optimisation_set_member(relion_dir, particles) is None:
+        return None
+    if relion_dir.resolve() == Path.cwd().resolve():
+        return _WORKING_OPT_SET_NAME
+    return str(working)
+
+
+def _sanitize_optimisation_set(opt_set, relion_dir):
+    """Replace missing absolute scratch paths with local relative STAR names."""
+    opt_set = Path(opt_set)
+    if not opt_set.is_file():
+        return opt_set
+    replacements = {}
+    for label in ("_rlnTomoParticlesFile", "_rlnTomoTomogramsFile"):
+        stored = _star_scalar(opt_set, (label,))
+        resolved = _resolve_optimisation_set_member(relion_dir, stored)
+        if resolved is None or not stored:
+            continue
+        stored_path = Path(str(stored).strip())
+        if stored_path.is_absolute() and stored_path.name == resolved.name:
+            replacements[label] = resolved.name
+    if not replacements:
+        return opt_set
+    rewritten = []
+    for line in opt_set.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True):
+        stripped = line.lstrip()
+        replaced = False
+        for label, value in replacements.items():
+            if stripped.startswith(label):
+                rewritten.append(f"{label}   {value}\n")
+                replaced = True
+                break
+        if not replaced:
+            rewritten.append(line)
+    if opt_set.is_symlink():
+        opt_set.unlink()
+    opt_set.write_text("".join(rewritten), encoding="utf-8")
+    return opt_set
+
+
+def _tomo_relion_ios_arg():
+    """Return --ios for Refine3D / InitialModel relative to the relion/ cwd."""
+    working = _working_optimisation_set_arg(Path("."))
+    if working:
+        return working
+    matching = Path("matching_optimisation_set.star")
+    if matching.is_file():
+        _sanitize_optimisation_set(matching, Path("."))
+        return "matching_optimisation_set.star"
+    raise FileNotFoundError("Cannot find matching_optimisation_set.star for Relion tomography")
+
+
 def _tomo_class3d_ios_arg(parameters):
     """Return Relion --ios path relative to the relion/ working directory."""
     matching = Path("matching_optimisation_set.star")
     chosen = _choose_class3d_optimisation_set(_collect_class3d_optimisation_sets(parameters))
     if chosen is None:
+        working = _working_optimisation_set_arg(Path("."))
+        if working:
+            logger.info("Class3D particles: %s (rebuilt stacks)", working)
+            return working
         if matching.is_file():
+            _sanitize_optimisation_set(matching, Path("."))
             logger.info("Class3D particles: matching_optimisation_set.star (no upstream Relion poses)")
             return "matching_optimisation_set.star"
         raise FileNotFoundError(
@@ -4040,6 +4141,7 @@ def prepare_tomo_relion_refine_upstream(parameters):
             link_upstream_relion_tomo(parameters)
 
     _symlink_upstream_relion_subtree(parameters, "relion/stacks")
+    _symlink_upstream_relion_subtree(parameters, f"relion/{_PARTICLE_STACKS_DIR}")
     _symlink_upstream_relion_subtree(parameters, "relion/InitialModel")
     if is_relion_class3d_block(parameters):
         # Keep parent Refine3D poses readable. The shared Refine3D prepare path
@@ -4057,7 +4159,312 @@ def prepare_tomo_relion_refine_upstream(parameters):
         if _is_unresolved_relion_reference(parameters.get("relion_gui_io_ref")):
             parameters["relion_gui_io_ref"] = init_model
 
+    materialize_relion5_particle_stacks(Path("relion"))
+    link_relion_tomo_movies(parameters, Path("relion"))
     return parameters
+
+
+_SECTION_RANGE_IMAGE = re.compile(r"^(\d+)@(.+_stack\.mrcs)$")
+_PARTICLE_STACKS_DIR = "particle_stacks"
+
+
+def _visible_frame_count(mask):
+    text = str(mask).strip().strip("[]")
+    if not text:
+        return 0
+    return sum(1 for part in text.split(",") if part.strip() not in {"", "0"})
+
+
+def _iter_star_loop_rows(path, block="data_particles"):
+    lines = Path(path).read_text().splitlines()
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip() == block)
+    except StopIteration:
+        return
+    i = start + 1
+    while i < len(lines) and lines[i].strip() != "loop_":
+        i += 1
+    if i >= len(lines):
+        return
+    i += 1
+    cols = []
+    while i < len(lines) and lines[i].strip().startswith("_"):
+        cols.append(lines[i].split()[0])
+        i += 1
+    while i < len(lines):
+        stripped = lines[i].strip()
+        if not stripped or stripped.startswith("data_") or stripped.startswith("loop_"):
+            break
+        if stripped.startswith("#"):
+            i += 1
+            continue
+        parts = stripped.split()
+        if len(parts) >= len(cols):
+            yield {col: parts[idx] for idx, col in enumerate(cols)}
+        i += 1
+
+
+def _rewrite_star_image_names(src, dest, image_map, name_col="_rlnImageName"):
+    lines = Path(src).read_text().splitlines(keepends=True)
+    out = []
+    in_particles = False
+    cols = []
+    col_idx = None
+    collecting_cols = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped == "data_particles":
+            in_particles = True
+            collecting_cols = False
+            cols = []
+            col_idx = None
+            out.append(line)
+            continue
+        if in_particles and stripped == "loop_":
+            collecting_cols = True
+            out.append(line)
+            continue
+        if in_particles and collecting_cols and stripped.startswith("_"):
+            cols.append(stripped.split()[0])
+            if stripped.split()[0] == name_col:
+                col_idx = len(cols) - 1
+            out.append(line)
+            continue
+        if in_particles and collecting_cols:
+            collecting_cols = False
+        if (
+            in_particles
+            and col_idx is not None
+            and stripped
+            and not stripped.startswith("#")
+            and not stripped.startswith("_")
+            and not stripped.startswith("data_")
+            and not stripped.startswith("loop_")
+        ):
+            parts = stripped.split()
+            if len(parts) > col_idx and parts[col_idx] in image_map:
+                parts[col_idx] = image_map[parts[col_idx]]
+                line = "\t".join(parts) + ("\n" if line.endswith("\n") else "")
+        if stripped.startswith("data_") and stripped != "data_particles":
+            in_particles = False
+        out.append(line)
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text("".join(out))
+
+
+def _optimisation_set_star_path(relion_dir, field):
+    ios = Path(relion_dir) / "matching_optimisation_set.star"
+    if not ios.is_file():
+        return None
+    return _resolve_optimisation_set_member(relion_dir, _star_scalar(ios, (field,)))
+
+
+def _section_range_stack_name(stack, start):
+    """Relion ImageName of the particle stack cut from `stack` at section `start`."""
+    series = Path(stack).name[: -len("_stack.mrcs")]
+    return f"{_PARTICLE_STACKS_DIR}/{series}_s{int(start):06d}.mrcs"
+
+
+def _writable_local_dir(path):
+    """Make `path` a real directory, keeping files linked from an upstream symlink."""
+    path = Path(path)
+    if path.is_symlink():
+        upstream = path.resolve()
+        path.unlink()
+        path.mkdir(parents=True)
+        if upstream.is_dir():
+            for src in upstream.iterdir():
+                symlink_relative(str(src), str(path / src.name))
+    else:
+        path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _split_series_stack_sections(relion_dir, rows):
+    """Write each particle's sections as its own stack; return {old: new ImageName}.
+
+    Sections are negated: CSP extraction writes protein dark and Relion
+    expects protein white.
+    """
+    import mrcfile
+
+    relion_dir = Path(relion_dir)
+    image_map = {}
+    pending = {}
+    for row in rows:
+        image = row.get("_rlnImageName") or ""
+        match = _SECTION_RANGE_IMAGE.match(image)
+        if not match or image in image_map:
+            continue
+        start, stack = int(match.group(1)), match.group(2)
+        count = _visible_frame_count(row.get("_rlnTomoVisibleFrames") or "")
+        if start < 1 or count < 1:
+            raise ValueError(f"Invalid section range for Relion particle {image}")
+        dest = _section_range_stack_name(stack, start)
+        image_map[image] = dest
+        if not (relion_dir / dest).is_file():
+            pending.setdefault(stack, []).append((start, count, dest))
+
+    if pending:
+        _writable_local_dir(relion_dir / _PARTICLE_STACKS_DIR)
+    for stack, ranges in pending.items():
+        with mrcfile.mmap(str(relion_dir / stack), mode="r", permissive=True) as src:
+            data = src.data if src.data.ndim == 3 else src.data[np.newaxis, ...]
+            for start, count, dest in ranges:
+                end = start - 1 + count
+                if end > data.shape[0]:
+                    raise ValueError(
+                        f"{stack} has {data.shape[0]} sections; "
+                        f"particle needs sections {start}-{end}"
+                    )
+                sections = -np.asarray(data[start - 1 : end], dtype=np.float32)
+                target = relion_dir / dest
+                tmp = target.with_name(target.name + ".tmp")
+                mrc.write(sections, str(tmp))
+                tmp.replace(target)
+    if pending:
+        logger.info(
+            "Split %s Relion particle stacks from %s tilt-series stacks",
+            sum(len(ranges) for ranges in pending.values()),
+            len(pending),
+        )
+    return image_map
+
+
+def _rewrite_star_image_names_inplace(path, image_map):
+    """Rewrite ImageNames, breaking a parent symlink so extract jobs stay unchanged."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".rewrite")
+    _rewrite_star_image_names(path, tmp, image_map)
+    if path.exists() or path.is_symlink():
+        path.unlink()
+    tmp.replace(path)
+
+
+def materialize_relion5_particle_stacks(relion_dir="relion"):
+    """Give every particle in section-range form its own stack file for Relion.
+
+    Particle Stack Extraction keeps one `stacks/{name}_stack.mrcs` per tilt
+    series and names each particle `start@stacks/{name}_stack.mrcs`, with the
+    section count set by `_rlnTomoVisibleFrames`. Relion 5 reads the whole
+    file named by ImageName and `N@` selects a single section, so the ranges
+    are split into `particle_stacks/` of this job before relion_refine runs.
+    """
+    relion_dir = Path(relion_dir)
+    matching = relion_dir / "matching_optimisation_set.star"
+    if matching.is_file():
+        _sanitize_optimisation_set(matching, relion_dir)
+    if _particles_star_uses_warp_paths(relion_dir):
+        return
+    particles = _optimisation_set_star_path(relion_dir, "_rlnTomoParticlesFile")
+    if particles is None or not particles.is_file():
+        return
+
+    image_map = _split_series_stack_sections(
+        relion_dir, _iter_star_loop_rows(particles, "data_particles")
+    )
+    if not image_map:
+        return
+
+    _rewrite_star_image_names_inplace(particles, image_map)
+    logger.info("Pointed %s Relion ImageNames at particle stacks", len(image_map))
+
+
+def _tomogram_tilt_series_entries(relion_dir):
+    """Yield (tomo_name, tilt-series path) from the Relion tomograms STAR."""
+    relion_dir = Path(relion_dir)
+    tomograms = None
+    for ios_name in (_WORKING_OPT_SET_NAME, "matching_optimisation_set.star"):
+        ios = relion_dir / ios_name
+        if not ios.is_file():
+            continue
+        tomograms = _resolve_optimisation_set_member(
+            relion_dir, _star_scalar(ios, ("_rlnTomoTomogramsFile",))
+        )
+        if tomograms is not None and tomograms.is_file():
+            break
+        tomograms = None
+    if tomograms is None:
+        matches = sorted(relion_dir.glob("*_tomograms.star"))
+        tomograms = matches[0] if matches else None
+    if tomograms is None or not Path(tomograms).is_file():
+        return
+    for row in _iter_star_loop_rows(tomograms, "data_global"):
+        name = (row.get("_rlnTomoName") or "").strip()
+        dest = (row.get("_rlnTomoTiltSeriesName") or "").strip().strip('"')
+        if name and dest:
+            yield name, dest
+
+
+def _tilt_series_mrc_source(parameters, name, start=None):
+    """Locate the aligned tilt-series MRC for a Relion Movies/ link."""
+    parent = (parameters or {}).get("data_parent")
+    for parts in (("mrc", f"{name}.mrc"), ("raw", f"{name}.mrc")):
+        found = project_params.find_in_data_ancestors(parent, *parts, start=start)
+        if found is not None:
+            return Path(found)
+    data_path = (parameters or {}).get("data_path")
+    if data_path:
+        for match in project_params.glob_data_paths(data_path):
+            if Path(match).stem == name:
+                return Path(match)
+    return None
+
+
+def link_relion_tomo_movies(parameters, relion_dir="relion"):
+    """Create relion/Movies/*.mrc links listed in _rlnTomoTiltSeriesName.
+
+    Particle Stack Extraction writes Movies/{name}.mrc into the tomograms STAR
+    but only creates those files during a one-shot meta2Star export. Combined
+    per-series fragments and inherited Relion folders omit Movies/, so Relion
+    5.1 fails immediately with "Cannot read file Movies/tiltN.mrc".
+    """
+    relion_dir = Path(relion_dir)
+    resolved = relion_dir.resolve()
+    start = str(resolved.parent if resolved.name == "relion" else resolved)
+    linked = 0
+    missing = []
+    for name, dest_rel in _tomogram_tilt_series_entries(relion_dir):
+        dest = Path(dest_rel)
+        dest_path = dest if dest.is_absolute() else relion_dir / dest
+        if dest_path.exists():
+            continue
+        # Warp ts_export_particles uses a placeholder Relion does not open.
+        if dest.name == "dummy_tiltseries.mrc":
+            continue
+        if dest.is_absolute():
+            missing.append(f"{name} ({dest_rel})")
+            continue
+        src = _tilt_series_mrc_source(parameters, name, start=start)
+        if src is None:
+            missing.append(f"{name} ({dest_rel})")
+            continue
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        if dest_path.is_symlink() or dest_path.exists():
+            dest_path.unlink()
+        symlink_relative(str(Path(src).resolve()), str(dest_path))
+        linked += 1
+    if linked:
+        logger.info("Linked %s Relion Movies tilt-series from upstream averages", linked)
+    if missing:
+        logger.warning(
+            "Relion tomograms STAR references missing tilt-series: %s",
+            ", ".join(missing),
+        )
+    return linked
+
+
+def _ensure_tomo_relion_runtime_stacks(parameters=None):
+    """Split section-range ImageNames into particle stacks before relion_refine."""
+    if Path("matching_optimisation_set.star").is_file() or Path(_WORKING_OPT_SET_NAME).is_file():
+        relion_dir = Path(".")
+    elif (Path("relion") / "matching_optimisation_set.star").is_file():
+        relion_dir = Path("relion")
+    else:
+        return
+    materialize_relion5_particle_stacks(relion_dir)
+    link_relion_tomo_movies(parameters, relion_dir)
 
 
 def prepare_relion_tomo_star(parameters):
@@ -4067,6 +4474,8 @@ def prepare_relion_tomo_star(parameters):
     relion_ios = relion_dir / "matching_optimisation_set.star"
     if relion_ios.exists():
         _link_upstream_warp_assets_for_relion_export(parameters, relion_dir)
+        materialize_relion5_particle_stacks(relion_dir)
+        link_relion_tomo_movies(parameters, relion_dir)
         return
 
     if project_params.glob_in_data_ancestors(
@@ -4074,6 +4483,8 @@ def prepare_relion_tomo_star(parameters):
     ):
         link_upstream_relion_tomo(parameters)
         _link_upstream_warp_assets_for_relion_export(parameters, relion_dir)
+        materialize_relion5_particle_stacks(relion_dir)
+        link_relion_tomo_movies(parameters, relion_dir)
         return
 
     from pyp.inout.metadata.core import export_picking_relion_star
@@ -4099,6 +4510,8 @@ def prepare_relion_tomo_star(parameters):
         raise Exception("No tilt-series in .films file for Relion export")
 
     export_picking_relion_star(parameters, imagelist)
+    materialize_relion5_particle_stacks(relion_dir)
+    link_relion_tomo_movies(parameters, relion_dir)
 
 
 def _relion_managed_gpu_ids(parameters):
@@ -5087,7 +5500,7 @@ def _initial_refine_relion_command(parameters, *, spa):
         offset_step = parameters.get("relion_refine_orientations_offset_step", 1)
         oversampling = parameters.get("relion_refine_orientations_oversampling", 1)
         command += (
-            f" --ios matching_optimisation_set.star"
+            f" --ios {_tomo_relion_ios_arg()}"
             f" --healpix_order {healpix}"
             f" --offset_range {offset_range}"
             f" --offset_step {offset_step}"
@@ -5170,6 +5583,7 @@ def _initial_refine_relion_spa(parameters):
 
 def _initial_refine_relion_tomo(parameters):
     """Tomography InitialModel from the Relion initial Optimisation / Compute tabs."""
+    _ensure_tomo_relion_runtime_stacks(parameters)
     iter_count = _spa_initial_iter_count(parameters)
     initial_model = f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc"
     os.makedirs("InitialModel/job001", exist_ok=True)
@@ -5732,6 +6146,7 @@ def auto_refine_relion(parameters):
     _enable_cuda_cache_disable()
     apply_relion_gui_aliases(parameters)
     inherit_upstream_tomo_relion_params(parameters)
+    _ensure_tomo_relion_runtime_stacks(parameters)
     parameters["relion_refine_general_k"] = 1
     parameters["relion_gui_optim_k"] = 1
     mpi_n = _relion_refine_mpi_count(parameters)
@@ -5758,7 +6173,7 @@ def auto_refine_relion(parameters):
     command = (
         f"{refine_launcher}"
         f" --o Refine3D/job001/run"
-        f" --ios matching_optimisation_set.star"
+        f" --ios {_tomo_relion_ios_arg()}"
         f" --ref {initial_model}"
         f"{_gui_auto_refine_options(parameters)}"
         f" --pipeline_control Refine3D/job001/"
@@ -5800,6 +6215,7 @@ def class3d_relion(parameters):
     _enable_cuda_cache_disable()
     apply_relion_gui_aliases(parameters)
     inherit_upstream_tomo_relion_params(parameters)
+    _ensure_tomo_relion_runtime_stacks(parameters)
 
     os.makedirs("Class3D/job001", exist_ok=True)
     num_classes = _relion_class_count(parameters, default=1)
@@ -6016,6 +6432,11 @@ def relion_refine(parameters):
     apply_relion_gui_aliases(parameters)
     if is_relion_class3d_block(parameters):
         return class3d_relion(parameters)
+    if (
+        parameters.get("data_mode") == "tomo"
+        or Path("matching_optimisation_set.star").is_file()
+    ):
+        _ensure_tomo_relion_runtime_stacks(parameters)
     parameters["relion_refine_general_k"] = 1
     parameters["relion_gui_optim_k"] = 1
 
@@ -6049,7 +6470,7 @@ def relion_refine(parameters):
     else:
         command = (
             f"{refine_launcher}"
-            f" --o Refine3D/job001/run --ios matching_optimisation_set.star --ref {refine_model}"
+            f" --o Refine3D/job001/run --ios {_tomo_relion_ios_arg()} --ref {refine_model}"
             f"{options} --pipeline_control Refine3D/job001/"
         )
 

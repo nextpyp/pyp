@@ -1049,14 +1049,25 @@ def export_native_relion_metadata(parameters):
 
 
 
+def _warp_export_particle_radius(parameters):
+    """Particle radius (Å) for Warp export.
+
+    Stack extract does not show the Sample tab, so fall back to the picking
+    radius inherited from the parent block.
+    """
+    for key in ("particle_rad", "tomo_pick_rad", "tomo_spk_rad", "tomo_vir_rad"):
+        value = parameters.get(key)
+        if value not in (None, "", 0, "0"):
+            return float(value)
+    raise ValueError(
+        "Particle radius is required for Warp particle export "
+        "(particle_rad, tomo_pick_rad, or tomo_spk_rad)"
+    )
+
+
 def _warp_export_diameter(parameters):
     """Particle diameter (Å) from particle radius."""
-    particle_rad = parameters.get("particle_rad")
-    if not particle_rad:
-        raise ValueError(
-            "Particle radius (particle_rad) is required for Warp particle export"
-        )
-    return 2 * float(particle_rad)
+    return 2 * _warp_export_particle_radius(parameters)
 
 
 def _warp_export_output_angpix(parameters):
@@ -1873,16 +1884,31 @@ def _native_pick_coords_angpix(parameters):
 
 
 def _warp_export_parfile(parameters):
-    """Locate the CSP parfile holding the refined poses to export.
+    """Locate the CSP parfile holding the poses to export.
 
     Same convention as the native export in ``particle_cspt.csp_merge``: the
     alignments come from the iteration before the current one. Falls back to the
     highest numbered archive so the export still works when ``refine_iter`` is
     missing from the Warp job parameters.
+
+    Particle stack extraction uses the upstream block's refined ``.bz2`` when
+    one exists. Only when the parent has no CSP archive is a first-iter
+    ``_r01_01.bz2`` built from ``*_original_volumes.txt``.
     """
     # Absolute, because decompression runs from the local scratch directory.
     maps_dir = (Path("frealign") / "maps").resolve()
     data_set = parameters["data_set"]
+
+    from pyp.extract.tomo_extract import (
+        is_stack_extract_block,
+        stack_extract_alignment_archive,
+        write_extract_parfile_from_volumes,
+    )
+
+    if is_stack_extract_block(parameters):
+        upstream = stack_extract_alignment_archive(parameters)
+        if upstream:
+            return upstream
 
     refine_iter = parameters.get("refine_iter")
     if refine_iter:
@@ -1893,6 +1919,9 @@ def _warp_export_parfile(parameters):
     archives = sorted(maps_dir.glob(f"{data_set}_r01_[0-9][0-9].bz2"))
     if archives:
         return archives[-1]
+
+    if is_stack_extract_block(parameters):
+        return write_extract_parfile_from_volumes(parameters)
 
     raise FileNotFoundError(
         f"Cannot find a CSP parfile in {maps_dir} to read particle alignments from; "
@@ -1911,12 +1940,16 @@ def _read_refined_particles(parameters):
     threads = int(
         parameters.get("slurm_warp_tasks") or parameters.get("slurm_tasks") or 1
     )
+    already_unpacked = decompressed.is_dir() and any(
+        decompressed.glob("*_extended.cistem")
+    )
 
     refined = {}
     try:
-        frealign_parfile.Parameters.decompress_parameter_file_and_move(
-            archive, decompressed, threads=threads
-        )
+        if not already_unpacked:
+            frealign_parfile.Parameters.decompress_parameter_file_and_move(
+                archive, decompressed, threads=threads
+            )
         for path in sorted(decompressed.glob("*_extended.cistem")):
             series = re.sub(r"_r\d+_extended\.cistem$", "", path.name)
             if series == path.name:
@@ -2318,6 +2351,11 @@ def export_particles_relion(parameters):
             )
 
     apply_native_poses_to_warp_export(parameters)
+
+    from pyp.extract.tomo_extract import finalize_warp_stack_extract, is_stack_extract_block
+
+    if is_stack_extract_block(parameters):
+        finalize_warp_stack_extract(parameters)
 
     logger.info("Warp particle export complete (native Relion layout)")
 
@@ -6261,11 +6299,6 @@ def refinement(parameters):
         logger.info("Refining...")
         mcore_iterate(parameters)
     else:
-        if not os.path.exists(population):
-            create_population(parameters)
-        if not _population_has_sources(population):
-            create_source(parameters)
-        create_mask(parameters)
         create_species(parameters)
         check_setup(parameters)
 

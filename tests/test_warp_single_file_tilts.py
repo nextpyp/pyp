@@ -129,6 +129,21 @@ def test_warp_export_output_angpix_defaults_missing_binning_to_one():
     assert warptools._warp_export_output_angpix(parameters) == 1.2
 
 
+def test_warp_export_diameter_uses_particle_rad():
+    assert warptools._warp_export_diameter({"particle_rad": 65}) == 130
+
+
+def test_warp_export_diameter_falls_back_to_pick_radius():
+    assert warptools._warp_export_diameter({"tomo_pick_rad": 80.0}) == 160.0
+    assert warptools._warp_export_diameter({"tomo_spk_rad": 50}) == 100
+
+
+def test_warp_export_diameter_prefers_particle_rad_over_pick():
+    assert warptools._warp_export_diameter(
+        {"particle_rad": 65, "tomo_pick_rad": 80}
+    ) == 130
+
+
 def test_native_tomo_dimensions_describe_the_reconstruction_not_the_images(
     tmp_path, monkeypatch
 ):
@@ -601,6 +616,54 @@ def test_visible_frames_rejects_a_stack_it_cannot_pair(tmp_path):
 
     with pytest.raises(ValueError, match="neither"):
         warptools._reconcile_warp_visible_frames(star)
+
+
+def test_warp_export_parfile_uses_upstream_bz2(tmp_path, monkeypatch):
+    maps = tmp_path / "frealign" / "maps"
+    maps.mkdir(parents=True)
+    upstream = maps / "parent_r01_02.bz2"
+    upstream.write_bytes(b"bz2")
+    identity = maps / "set_r01_01.bz2"
+    identity.write_bytes(b"identity")
+    monkeypatch.chdir(tmp_path)
+
+    def boom(parameters):
+        raise AssertionError("must not build a volumes list when an upstream bz2 exists")
+
+    monkeypatch.setattr(
+        "pyp.extract.tomo_extract.write_extract_parfile_from_volumes", boom
+    )
+    found = warptools._warp_export_parfile(
+        {
+            "data_set": "set",
+            "micromon_block": "tomo-stack-extract",
+        }
+    )
+    assert Path(found) == upstream.resolve()
+
+
+def test_warp_export_parfile_builds_from_volumes_on_extract(tmp_path, monkeypatch):
+    archive = tmp_path / "frealign" / "maps" / "set_r01_01.bz2"
+    archive.parent.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    called = {}
+
+    def fake_write(parameters):
+        called["yes"] = True
+        archive.write_bytes(b"bz2")
+        return archive
+
+    monkeypatch.setattr(
+        "pyp.extract.tomo_extract.write_extract_parfile_from_volumes", fake_write
+    )
+    found = warptools._warp_export_parfile(
+        {
+            "data_set": "set",
+            "micromon_block": "tomo-stack-extract",
+        }
+    )
+    assert called["yes"] is True
+    assert found == archive
 
 
 def _relion_euler_matrix(rot, tilt, psi):

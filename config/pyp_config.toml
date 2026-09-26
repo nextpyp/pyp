@@ -61,6 +61,15 @@ name = "Particle Extraction"
 description = "Particle extraction (one job per micrograph)"
 tabs = [ "extract", "slurm" ]
 
+[blocks.tomo_subvol_extract]
+name = "Sub-volume Extraction"
+description = "Extract sub-volumes (one job per tilt-series)"
+tabs = [ "tomo_ext", "slurm" ]
+
+[blocks.tomo_stack_extract]
+name = "Particle Stack Extraction"
+description = "Extract particle stacks (one job per tilt-series)"
+tabs = [ "extract", "slurm" ]
 
 [blocks.spr_class_refine]
 name = "SPA Coarse Refinement"
@@ -181,7 +190,7 @@ tabs = [ "data", "gain", "scope", "movie", "slurm", "micromon" ]
 [blocks.tomo_import]
 name = "TOMO import"
 description = "CLI Import for TOMO"
-tabs = [ "data", "movie", "tomo_ali", "ctf", "tomo_rec", "tomo_vir", "tomo_spk", "detect_nn3d", "tomo_ext", "slurm" ]
+tabs = [ "data", "movie", "tomo_ali", "ctf", "tomo_rec", "tomo_vir", "tomo_spk", "detect_nn3d", "slurm" ]
 
 [blocks.tomo_import_pure]
 name = "TOMO import"
@@ -196,7 +205,7 @@ tabs = [ "import", "data", "gain", "scope", "tomo_rec", "slurm" ]
 [blocks.tomo_session]
 name = "TOMO Session Import"
 description = "Star data import for TOMO"
-tabs = [ "movie", "tomo_ali", "ctf", "tomo_rec", "tomo_vir", "tomo_spk", "detect_nn3d", "tomo_ext", "slurm" ]
+tabs = [ "movie", "tomo_ali", "ctf", "tomo_rec", "tomo_vir", "tomo_spk", "detect_nn3d", "slurm" ]
 
 [blocks.tomo_merge]
 name = "TOMO Session Import"
@@ -211,7 +220,7 @@ tabs = [ "slurm" ]
 [blocks.tomo_pre_process]
 name = "TOMO Pre-processing (legacy)"
 description = "Frame/tilt-series alignment, CTF, and particle picking"
-tabs = [ "movie", "tomo_ali", "ctf", "tomo_rec", "tomo_denoise", "tomo_mem", "tomo_vir", "tomo_spk", "detect_nn3d", "tomo_ext", "slurm" ]
+tabs = [ "movie", "tomo_ali", "ctf", "tomo_rec", "tomo_denoise", "tomo_mem", "tomo_vir", "tomo_spk", "detect_nn3d", "slurm" ]
 forwarded_tabs = [ "data", "scope", "gain" ]
 
 [blocks.tomo_pure_preprocess]
@@ -241,19 +250,19 @@ forwarded_tabs = [ "data", "scope" ]
 [blocks.tomo_picking]
 name = "TOMO Particle-picking"
 description = "Size-based, import, manual and virions"
-tabs = [ "tomo_pick", "tomo_ext", "slurm" ]
+tabs = [ "tomo_pick", "slurm" ]
 forwarded_tabs = [ "data", "scope", "movie" ]
 
 [blocks.tomo_par_open]
 name = "TOMO Particle-picking"
 description = "Particle picking on open surfaces"
-tabs = [ "tomo_srf", "tomo_ext", "slurm" ]
+tabs = [ "tomo_srf", "slurm" ]
 forwarded_tabs = [ "data", "scope", "movie" ]
 
 [blocks.tomo_par_close]
 name = "TOMO Particle-picking"
 description = "Uniform sampling or TM on virion surfaces"
-tabs = [ "tomo_srf", "tomo_ext", "slurm" ]
+tabs = [ "tomo_srf", "slurm" ]
 forwarded_tabs = [ "data", "scope", "movie" ]
 
 [blocks.tomo_initial_refine]
@@ -376,7 +385,7 @@ tabs = [ "detect_milo", "slurm" ]
 [blocks.tomo_milo_eval]
 name = "MiLoPYP evaluation"
 description = "Evaluate MiLoPYP (trained model required)"
-tabs = [ "detect_milo", "tomo_ext", "slurm" ]
+tabs = [ "detect_milo", "slurm" ]
 
 [blocks.tomo_particles_train]
 name = "TOMO Particles Training"
@@ -386,12 +395,12 @@ tabs = [ "detect_nn3d", "slurm" ] # TODO ?
 [blocks.tomo_particles_eval]
 name = "TOMO Particles Evaluation"
 description = "NN-based picking (trained model required)"
-tabs = [ "detect_nn3d", "tomo_ext", "slurm" ]
+tabs = [ "detect_nn3d", "slurm" ]
 
 [blocks.tomo_fulltilt_eval]
 name = "TOMO Particles Evaluation"
 description = "Prompt-based picking from tilt-series"
-tabs = [ "detect_fulltilt", "tomo_ext", "slurm" ]
+tabs = [ "detect_fulltilt", "slurm" ]
 
 [blocks.tomo_clean]
 name = "TOMO Particle Cleaning"
@@ -3362,14 +3371,14 @@ name = "Skip gold fiducials"
 description = "Skip particle projections that overlap with gold particles"
 type = "bool"
 default = true
-hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "spr_relion_extract", "stream_spa",  "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean"]
+hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "spr_relion_extract", "tomo_subvol_extract", "stream_spa",  "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean"]
 
 [tabs.extract.ctf_handedness]
 name = "Invert CTF handedness"
 description = "Use reverse CTF handedness when extracting particle projections"
 type = "bool"
 default = false
-hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "spr_relion_extract", "stream_spa", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean" ]
+hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "spr_relion_extract", "tomo_subvol_extract", "stream_spa", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean" ]
 
 [tabs.extract.ctf_handedness_force]
 name = "Force re-calculation of CTF handedness"
@@ -3401,7 +3410,7 @@ name = "Use only clean particles"
 description = "Only extract clean particles for processing"
 type = "bool"
 default = false
-hidden = [ "spr_coarse_refine", "spr_flexible_refine", "spr_class_refine", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "stream_spa", "stream_tomo", "spr_map_clean", "tomo_map_clean"]
+hidden = [ "spr_coarse_refine", "spr_flexible_refine", "spr_class_refine", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "stream_spa", "stream_tomo", "spr_map_clean", "tomo_map_clean", "tomo_stack_extract"]
 
 [tabs.extract.cls]
 name = "Clean only"
@@ -3422,7 +3431,7 @@ name = "Extract helical segments"
 description = "Extract helical segments"
 type = "bool"
 default = false
-hidden = [ "spr_coarse_refine", "spr_flexible_refine", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "stream_spa", "stream_tomo", "spr_map_clean", "tomo_map_clean"]
+hidden = [ "spr_coarse_refine", "spr_flexible_refine", "tomo_initial_refine", "tomo_initial_reconstruct", "tomo_reference_refine", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "stream_spa", "stream_tomo", "spr_map_clean", "tomo_map_clean", "tomo_stack_extract"]
 
 [tabs.extract.relion_helical_tube_outer_diameter]
 name = "Tube diameter (A)"
@@ -3459,6 +3468,7 @@ type = "bool"
 default = false
 advanced = true
 copyToNewBlock = false
+hidden = [ "spr_relion_extract", "tomo_subvol_extract", "tomo_stack_extract", "tomo_initial_refine", "tomo_reference_refine", "tomo_initial_reconstruct", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_coarse_refine", "tomo_map_clean" ]
 
 [tabs.extract.particle_export]
 name = "Particle export method"
@@ -3466,9 +3476,9 @@ description = "native: nextpyp CSP extraction; warp: Warp/M ts_export_particles 
 type = "enum"
 enum = { native = "native (CSP extract)", warp = "Warp (ts_export_particles)" }
 default = "native"
-condition = { arg="stacks", value="true" }
-advanced = true
-hidden = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "spr_import", "spr_import_star", "spr_pre_process", "spr_pure_preprocess", "spr_picking", "spr_session", "stream_spa", "spr_map_clean" ]
+# This block always writes stacks, so the method is a first-class choice.
+# Do not condition on extract.stacks (that checkbox is hidden here).
+visible = [ "tomo_stack_extract" ]
 
 [tabs.extract.using_frames]
 name = "Using frames"
@@ -5679,6 +5689,12 @@ type = "bool"
 default = true
 condition = { arg="method", value=["auto","import","manual","pyp-eval"] }
 
+[tabs.tomo_spk.coords]
+name = "Export coordinates"
+description = "Export particle coordinates in IMOD format (sva/*.spk)"
+type = "bool"
+default = false
+
 [tabs.tomo_pick]
 _name = "Particle detection"
 _description = "Sub-tomogram detection parameters"
@@ -5823,6 +5839,12 @@ description = "Randomize in-plane particle orientations to reduce mising wedge e
 type = "bool"
 default = true
 condition = { arg="method", value=["auto","import","manual"] }
+
+[tabs.tomo_pick.coords]
+name = "Export coordinates"
+description = "Export particle coordinates in IMOD format (sva/*.spk)"
+type = "bool"
+default = false
 
 [tabs.tomo_pick.vir_rad]
 name = "Virion radius (A)"
@@ -6086,15 +6108,15 @@ _description = "Sub-tomogram extraction parameters"
 name = "Sub-volume export format"
 description = "Format to extract sub-tomograms (only needed if processing outside nextPYP)"
 type = "enum"
-enum = { none="none", 3DAVG="3davg (do not invert contrast)", eman="eman (invert contrast)" }
-default = "none"
+enum = { 3DAVG="3davg (do not invert contrast)", eman="eman (invert contrast)" }
+default = "3DAVG"
 
 [tabs.tomo_ext.size]
 name = "Sub-tomogram size (voxels)"
 description = "Size to use for sub-tomogram extraction"
 type = "int"
-default = 128
-condition = { arg="fmt", value=["eman","3DAVG"] }
+default = 0
+required = true
 
 [tabs.tomo_ext.padd]
 name = "Sub-tomogram padding"
@@ -6243,6 +6265,7 @@ name = "Export coordinates"
 description = "Export particle coordinates in IMOD format (sva/*.spk)"
 type = "bool"
 default = false
+hidden = true
 
 # 2D classification parameters
 
@@ -13988,7 +14011,7 @@ copyToNewBlock = false
 hidden = [
   "spr_class_refine", "spr_class_select", "tomo_class_select", "spr_coarse_refine", "spr_denoise", "spr_denoise_eval",
   "spr_denoise_train", "spr_drgn", "spr_fine_refine", "spr_flexible_refine",
-  "spr_helix_inimodel2d", "spr_import", "spr_import_raw", "spr_import_star",
+  "spr_helix_inimodel2d", "spr_relion_extract", "tomo_subvol_extract", "tomo_stack_extract", "spr_import", "spr_import_raw", "spr_import_star",
   "spr_map_clean", "spr_merge", "spr_picking", "spr_picking_eval",
   "spr_picking_train", "spr_pre_process", "spr_prismpyp", "spr_pure_preprocess", "spr_segment",
   "spr_session", "spr_tomo_map_clean", "spr_tomo_map_mask", "spr_tomo_post_process", "stream_spr",
@@ -14331,7 +14354,7 @@ name = "Warp/M, Threads"
 description = "Number of threads used for the Warp/M job"
 type = "int"
 default = 1
-visible = [ "tomo_mcore_refine", "tomo_initial_reconstruct", "tomo_new_coarse_refine" ]
+visible = [ "tomo_mcore_refine", "tomo_stack_extract" ]
 condition = { tab="extract", arg="particle_export", value="warp" }
 
 [tabs.slurm.warp_memory_per_task]
@@ -14339,7 +14362,7 @@ name = "Warp/M, Memory per thread (GB)"
 description = "Amount of memory per thread to request for the Warp/M job"
 type = "int"
 default = 4
-visible = [ "tomo_mcore_refine", "tomo_initial_reconstruct", "tomo_new_coarse_refine" ]
+visible = [ "tomo_mcore_refine", "tomo_stack_extract" ]
 condition = { tab="extract", arg="particle_export", value="warp" }
 advanced = true
 
@@ -14348,7 +14371,7 @@ name = "Warp/M, Walltime (dd-hh:mm:ss)"
 description = "Max running time for the Warp/M job"
 type = "str"
 default = "1-00:00:00"
-visible = [ "tomo_mcore_refine", "tomo_initial_reconstruct", "tomo_new_coarse_refine" ]
+visible = [ "tomo_mcore_refine", "tomo_stack_extract" ]
 condition = { tab="extract", arg="particle_export", value="warp" }
 advanced = true
 
@@ -14357,7 +14380,7 @@ name = "Warp/M, Gres"
 description = "List of generic resource scheduling options (e.g., lscratch:500,gpu:H100:1)"
 type = "str"
 default = ""
-visible = [ "tomo_mcore_refine", "tomo_initial_reconstruct", "tomo_new_coarse_refine" ]
+visible = [ "tomo_mcore_refine", "tomo_stack_extract" ]
 condition = { tab="extract", arg="particle_export", value="warp" }
 advanced = true
 

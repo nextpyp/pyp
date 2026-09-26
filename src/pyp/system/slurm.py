@@ -1208,7 +1208,7 @@ def launch_warp_export_particles(parameters: dict, dependencies=""):
     else:
         jobname = "warptools_export_particles"
 
-    submit_jobs(
+    return submit_jobs(
         ".",
         swarm_file,
         jobtype,

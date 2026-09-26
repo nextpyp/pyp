@@ -32,14 +32,21 @@ def tomo_spk_is_required(parameters):
     )
 
 def tomo_subvolume_extract_is_required(parameters):
-    return (
-        "tomo_ext_size" in parameters 
-        and parameters["tomo_ext_size"] > 0 
-        and parameters["tomo_ext_fmt"] != "none" 
-        and parameters.get("micromon_block") != "tomo-initial-reconstruct" 
-        and parameters.get("micromon_block") != "tomo-reference-refinement" 
-        and parameters.get("micromon_block") != "tomo-initial-refinement"
-    )
+    block = parameters.get("micromon_block")
+    if block in (
+        "tomo-initial-reconstruct",
+        "tomo-reference-refinement",
+        "tomo-initial-refinement",
+    ):
+        return False
+    size = parameters.get("tomo_ext_size", 0)
+    fmt = parameters.get("tomo_ext_fmt", "none")
+    if not size or size <= 0 or fmt == "none":
+        return False
+    if block in ("tomo-subvol-extract", "tomo_subvol_extract"):
+        return True
+    # Soft shim: old picking-ish jobs that already chose a format keep extracting.
+    return fmt in ("3DAVG", "eman")
 
 def tomo_vir_is_required(parameters):
     """Whether to detect and extract virions."""

@@ -623,7 +623,11 @@ def save_tomo_results_lean(name, parameters, current_path):
         
         files["mrc"] += [ '_vir????_binned_nad.mrc', '_vir????_ccc_0.vtp', '_vir????_binned_nad_seg.mrc' ]
 
-    if parameters.get("tomo_ext_coords"):
+    if (
+        parameters.get("tomo_pick_coords")
+        or parameters.get("tomo_spk_coords")
+        or parameters.get("tomo_ext_coords")
+    ):
         files["sva"].append( '.spk' )
 
     files["pkl"] = [ '.pkl' ]

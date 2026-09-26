@@ -2259,6 +2259,9 @@ def csp_extract_coordinates(
 
             # generate new parx file from previous parx (not containing frame)
             # NOTE: we move this part above (converting data into frames))
+            from pyp.extract.tomo_extract import ensure_first_iter_csp_volumes
+
+            ensure_first_iter_csp_volumes(parameters, name=filename)
             allparxs = tomo_extract_coordinates(
                 filename, parameters, use_frames, extract_projections=False
             )
@@ -2277,7 +2280,7 @@ def csp_extract_coordinates(
     return allparxs
 
 def tomo_extract_coordinates(
-    filename, parameters, use_frames=True, extract_projections=False
+    filename, parameters, use_frames=True, extract_projections=False, show_progress=True
 ):
     """Extract per-frame box and parx for TOMO.
 
@@ -2289,6 +2292,9 @@ def tomo_extract_coordinates(
         Main configurations taken from .pyp_config
     extract_projections : bool, optional
         TODO, by default False
+    show_progress : bool, optional
+        Draw the per-particle progress bar. Pass False when running inside
+        mpi.submit_function_to_workers, which already draws one bar for all calls.
 
     Returns
     ----------
@@ -2503,7 +2509,7 @@ EOF
 
         # traverse all virions in tilt series
         logger.info(f"Parsing metadata for {virion_coordinates.shape[0]:,} particle(s)/virion(s)")
-        with tqdm(desc="Progress", total=virion_coordinates.shape[0], file=TQDMLogger()) as pbar:
+        with tqdm(desc="Progress", total=virion_coordinates.shape[0], file=TQDMLogger(), disable=not show_progress) as pbar:
             for vir in range(virion_coordinates.shape[0]):
 
                 if os.path.exists("mod/%s.txt" % name):
@@ -3342,6 +3348,7 @@ def _symlink_upstream_tilt_series_assets(parameters, micrograph):
         f"pkl/{micrograph}.pkl",
         f"mrc/{micrograph}.rec",
         f"mrc/{micrograph}.mrc",
+        f"raw/{micrograph}.mrc",
         f"mrc/{micrograph}_bin.ali",
         f"mrc/{micrograph}.ali",
         f"mod/{micrograph}.spk",
@@ -3362,15 +3369,35 @@ def _symlink_upstream_tilt_series_assets(parameters, micrograph):
 
 def _find_upstream_ali(project_path, micrograph):
     for candidate in (
-        os.path.join(project_path, "mrc", f"{micrograph}_bin.ali"),
         os.path.join(project_path, "mrc", f"{micrograph}.ali"),
+        os.path.join(project_path, "mrc", f"{micrograph}_bin.ali"),
     ):
         if os.path.exists(candidate):
             return candidate
     return None
 
 
+def _stage_spike_model(metadata, micrograph, ext_params, binning, picking_root=None):
+    """Use the .spk the old picking extract used: local file, then mod/, then pickle box.
+
+    Picking often persists coordinates only in the pickle. meta2PYP already writes
+    {micrograph}.spk via writeModelFile. Rewriting that from box with an extra
+    /tomo_rec_binning puts particles at the wrong SHIFT.
+    """
+    for suffix in (".spk", ".txt", ".openmod"):
+        if os.path.exists(f"{micrograph}{suffix}"):
+            return True
+    if picking_root:
+        for suffix in (".spk", ".txt", ".openmod"):
+            src = os.path.join(picking_root, "mod", f"{micrograph}{suffix}")
+            if os.path.exists(src):
+                symlink_relative(str(Path(src).resolve()), f"{micrograph}{suffix}")
+                return True
+    return _write_spk_from_box(metadata, micrograph, ext_params, binning)
+
+
 def _write_spk_from_box(metadata, micrograph, ext_params, binning):
+    """Write {micrograph}.spk from pickle box (already binned IMOD/.spk coordinates)."""
     if "box" not in metadata.data:
         return False
 
@@ -3389,7 +3416,12 @@ def _write_spk_from_box(metadata, micrograph, ext_params, binning):
         * float(ext_params.get("data_bin", 1))
         * float(binning)
     )
-    coords = box[:, :3] / float(binning)
+    # IMOD -sphere rejects fractional radii (e.g. 3.17 from Å / pixel / bin).
+    binned_spike_radius = max(1, int(round(binned_spike_radius)))
+    # box xyz is already in the binned tomogram / .spk frame (e.g. 5–335 on a 340
+    # pixel reconstruction). Dividing by tomo_rec_binning again was the dedicated
+    # extract-block bug: SHIFT then used ~center-of-tilt instead of the pick.
+    coords = box[:, :3]
     if box.shape[1] > 3:
         radius_col = box[:, 3:4]
     else:
@@ -3454,8 +3486,16 @@ def _extract_particle_stack(project_path, micrograph, export_parameters, stack_m
 
     metadata = pyp_metadata.LocalMetadata(pkl_file, is_spr=False)
     binning = int(ext_params.get("tomo_rec_binning", 1) or 1)
-    tomo_x, tomo_y = metadata.data["tomo"].to_numpy().astype(int)[0, 0:2]
-    x, y = int(tomo_x), int(tomo_y)
+    x = y = None
+    if "global_ctf" in metadata.data:
+        ctf = metadata.data["global_ctf"].to_numpy().astype(int)
+        if ctf.ndim == 2 and ctf.shape[0] > 7:
+            x, y = int(ctf[6, 0]), int(ctf[7, 0])
+        elif ctf.ndim == 1 and ctf.size > 7:
+            x, y = int(ctf[6]), int(ctf[7])
+    if not x or not y:
+        tomo_x, tomo_y = metadata.data["tomo"].to_numpy().astype(int)[0, 0:2]
+        x, y = int(tomo_x) * binning, int(tomo_y) * binning
     excluded_views = []
     if "exclude" in metadata.data:
         excluded_views = [int(f) + 1 for f in metadata.data["exclude"].to_numpy()[:, -1]]
@@ -3483,14 +3523,9 @@ def _extract_particle_stack(project_path, micrograph, export_parameters, stack_m
 
         symlink_relative(str(Path(ali_file).resolve()), f"{micrograph}.ali")
 
-        has_coords = False
-        for suffix in (".spk", ".txt", ".openmod"):
-            src = os.path.join(project_path, "mod", f"{micrograph}{suffix}")
-            if os.path.exists(src):
-                symlink_relative(str(Path(src).resolve()), f"{micrograph}{suffix}")
-                has_coords = True
-        if not has_coords:
-            has_coords = _write_spk_from_box(metadata, micrograph, ext_params, binning)
+        has_coords = _stage_spike_model(
+            metadata, micrograph, ext_params, binning, picking_root=project_path
+        )
         if not has_coords:
             logger.warning(
                 f"No particle coordinates available for {micrograph} in picking export"
@@ -3857,13 +3892,17 @@ def export_picking_relion_star(parameters, imagelist, rebuild_stacks=True):
         extended_binary = os.path.join(parfile_dir, f"{micrograph}_r01_extended.cistem")
         alignment_parameters.to_binary(par_binary, extended_output=extended_binary)
 
-        stack_mrcs = _build_relion_tomo_stack_from_parfile(
-            micrograph, par_binary, extended_binary, export_parameters
-        )
-        if not stack_mrcs:
-            stack_mrcs = _ensure_particle_stack(
-                parameters, micrograph, export_parameters
+        if rebuild_stacks:
+            stack_mrcs = _build_relion_tomo_stack_from_parfile(
+                micrograph, par_binary, extended_binary, export_parameters
             )
+            if not stack_mrcs:
+                stack_mrcs = _ensure_particle_stack(
+                    parameters, micrograph, export_parameters
+                )
+        else:
+            stack_path = Path("relion") / "stacks" / f"{micrograph}_stack.mrcs"
+            stack_mrcs = str(stack_path) if stack_path.is_file() else None
         if not stack_mrcs:
             logger.warning(
                 f"No particle stack for {micrograph}; skipping in Relion export"

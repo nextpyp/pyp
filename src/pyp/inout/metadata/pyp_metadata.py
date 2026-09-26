@@ -1122,6 +1122,13 @@ class GlobalMetadata:
         assert os.path.isdir(parfile), "Input parameter path is not a directory"
         
         parameter_list = [image_name for image_name in glob.glob(os.path.join(parfile, "*.cistem")) if not "_extended" in image_name and not "_stat.cistem" in image_name]
+        if imagelist is not None:
+            allowed = set(imagelist)
+            parameter_list = [
+                path
+                for path in parameter_list
+                if Path(path).name.split("_r0")[0] in allowed
+            ]
 
         par_data, tilt_dict, particles_dict = cistem_star_file.merge_all_binary_with_filmid(
             parameter_list, read_extend=True, intact=True, imagelist=imagelist
@@ -1131,7 +1138,7 @@ class GlobalMetadata:
         self.extended = [tilt_dict, particles_dict]
 
 
-    def meta2Star(self, filename, imagelist, select=1, stack="stack.mrcs", parfile="", frame_refinement=False, version="30001", output_path="."):
+    def meta2Star(self, filename, imagelist, select=1, stack="stack.mrcs", parfile="", frame_refinement=False, version="30001", output_path=".", write_optimisation_set=True):
         """
         From metadata to star file for relion import
         """
@@ -1596,8 +1603,14 @@ _rlnOriginZAngst #3
                         particle_obj = self.extended[1][micrograph]
 
                         current_film_index = self.refinement["IMAGE_IS_ACTIVE"].to_numpy() == micrograph
-                        length = len(str(np.count_nonzero(current_film_index)))
                         particle_counter = 1
+                        combined_stack = os.path.join(output_path, "relion", "stacks", micrograph + "_stack.mrcs")
+                        try:
+                            from pyp.inout.image.core import get_image_dimensions
+
+                            combined_nz = get_image_dimensions(combined_stack)[2]
+                        except Exception:
+                            combined_nz = None
                         for particle_index in particle_obj.keys():
 
                             particle_obj = self.extended[1][micrograph][particle_index]
@@ -1686,31 +1699,35 @@ _rlnOriginZAngst #3
                             tomo_visible_frames_string = f"[{','.join(tomo_visible_frames.astype('str').tolist())}]"
 
                             if np.count_nonzero(condition) > 0:
-                                
-                                # figure out image name
-                                image_name = f"{micrograph}_p{int(particle_index+1):0{length}d}_stack.mrcs"
-
-                                if not os.path.exists(os.path.join(output_path,'relion','stacks',image_name)):
-                                    # create image stack for current particle
-                                    stack = os.path.join(output_path,'relion','stacks', micrograph+"_stack.mrcs")
-                                    command = f"{get_imod_path()}/bin/newstack -quiet -fromone -secs {particle_counter}-{particle_counter+len(tomo_visible_frames_indexes)-1} {stack} {os.path.join(os.environ['PYP_SCRATCH'],image_name)}"
-                                    run_shell_command(command,log_level=logging.TRACE)
-
-                                    # Relion 5 2D stacks are compact (visible frames only), not a
-                                    # full tilt series padded with zeros.
-                                    actual_images = mrc.read(os.path.join(os.environ['PYP_SCRATCH'],image_name))
-                                    relion_stack = _relion5_compact_2d_stack(actual_images)
-                                    mrc.write(-1*relion_stack,os.path.join(output_path,'relion','stacks',image_name))
-                                    os.remove(os.path.join(os.environ['PYP_SCRATCH'],image_name))
-                                    
-                                    # metadata for star file
-                                    particle = list(map(str, [micrograph, counter, relion_x, relion_y, relion_z, f"{dx:.3f}", f"{dy:.3f}", f"{dz:.3f}", f"{rot:.2f}", f"{tilt:.2f}", f"{psi:.2f}", micrograph+f"/{int(particle_index+1)}", optics_group, "stacks/"+image_name, tomo_visible_frames_string] ))
+                                n_vis = len(tomo_visible_frames_indexes)
+                                start = particle_counter
+                                end = particle_counter + n_vis - 1
+                                if combined_nz is not None and end > combined_nz:
+                                    logger.warning(
+                                        "Skipping %s particle %s: sections %s-%s exceed series stack z=%s",
+                                        micrograph,
+                                        int(particle_index + 1),
+                                        start,
+                                        end,
+                                        combined_nz,
+                                    )
+                                elif not os.path.exists(combined_stack):
+                                    logger.warning(
+                                        "No series stack %s; skipping Relion particle %s/%s",
+                                        combined_stack,
+                                        micrograph,
+                                        int(particle_index + 1),
+                                    )
+                                else:
+                                    # Section range: first section @ series stack, length = visible frames.
+                                    # relion5.materialize_relion5_particle_stacks splits it for relion_refine.
+                                    image_name = f"{start:06d}@stacks/{micrograph}_stack.mrcs"
+                                    particle = list(map(str, [micrograph, counter, relion_x, relion_y, relion_z, f"{dx:.3f}", f"{dy:.3f}", f"{dz:.3f}", f"{rot:.2f}", f"{tilt:.2f}", f"{psi:.2f}", micrograph+f"/{int(particle_index+1)}", optics_group, image_name, tomo_visible_frames_string] ))
                                     header += "\t".join(particle) + "\n"
-
-                                    particle_counter += len(tomo_visible_frames_indexes)
                                     counter += 1
                                     class_num *= -1
                                     random_subset = 1 if random_subset == 2 else 2
+                                particle_counter += n_vis
 
                         pbar.update(1)
                     optics_group += 1
@@ -1718,16 +1735,17 @@ _rlnOriginZAngst #3
             with open(particle_file, "w") as f:
                 f.write(header)
             logger.info(f"Particle metadata exported to {particle_file}")
-            
-            # save set in star file
-            with open(os.path.join( os.path.abspath(output_path),"relion","matching_optimisation_set.star"),'w') as f:
-                f.write(f"""
+
+            # Parallel per-series extract jobs must not race on this shared file.
+            if write_optimisation_set:
+                with open(os.path.join( os.path.abspath(output_path),"relion","matching_optimisation_set.star"),'w') as f:
+                    f.write(f"""
 data_
 
 _rlnTomoParticlesFile   {dataset}_particles.star
 _rlnTomoTomogramsFile   {dataset}_tomograms.star
 """
-                        )
+                            )
 
             ###### end of coord.star #######
 

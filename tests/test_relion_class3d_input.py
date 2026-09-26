@@ -111,6 +111,46 @@ def test_tomo_ios_falls_back_to_matching_set(tmp_path, monkeypatch):
     assert ios == "matching_optimisation_set.star"
 
 
+def test_resolve_optimisation_set_member_falls_back_to_basename(tmp_path):
+    particles = _write_particles(tmp_path / "set_particles.star")
+    stale = tmp_path / "scratch" / "gone" / "set_particles.star"
+    resolved = relion5._resolve_optimisation_set_member(tmp_path, str(stale))
+    assert resolved == particles
+
+
+def test_sanitize_optimisation_set_rewrites_stale_scratch_path(tmp_path):
+    particles = _write_particles(tmp_path / "set_particles.star")
+    opt = _write_opt_set(
+        tmp_path / "matching_optimisation_set.star",
+        str(tmp_path / "scratch" / "oldjob" / "set_particles.star"),
+    )
+    relion5._sanitize_optimisation_set(opt, tmp_path)
+    assert relion5._star_scalar(opt, ("_rlnTomoParticlesFile",)) == particles.name
+
+
+def test_tomo_ios_prefers_valid_working_set(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    particles = _write_particles(tmp_path / "set_particles.star")
+    Path(tmp_path / "matching_optimisation_set.star").write_text("data_\n", encoding="utf-8")
+    (tmp_path / relion5._WORKING_OPT_SET_NAME).write_text(
+        f"data_\n\n_rlnTomoParticlesFile   {particles}\n",
+        encoding="utf-8",
+    )
+    ios = relion5._tomo_class3d_ios_arg({"data_parent": str(tmp_path / "missing-parent")})
+    assert ios == relion5._WORKING_OPT_SET_NAME
+
+
+def test_tomo_ios_ignores_stale_working_set(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path(tmp_path / "matching_optimisation_set.star").write_text("data_\n", encoding="utf-8")
+    (tmp_path / relion5._WORKING_OPT_SET_NAME).write_text(
+        "data_\n\n_rlnTomoParticlesFile   /scratch/gone/set_particles.star\n",
+        encoding="utf-8",
+    )
+    ios = relion5._tomo_class3d_ios_arg({"data_parent": str(tmp_path / "missing-parent")})
+    assert ios == "matching_optimisation_set.star"
+
+
 def test_tomo_ios_skips_it000_class3d_and_uses_matching(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     opt = _write_opt_set(
@@ -210,6 +250,81 @@ def test_sidecar_rewrites_class3d_particles(tmp_path, monkeypatch):
     text = Path(ios).read_text(encoding="utf-8")
     assert "_rlnTomoParticlesFile               class3d_input_particles.star" in text
     assert Path("class3d_input_particles.star").resolve() == particles.resolve()
+
+
+def _write_movies_tomograms(relion, name="tilt7"):
+    (relion / f"{name}_tomograms.star").write_text(
+        "data_global\n\nloop_ \n"
+        "_rlnTomoName #1 \n_rlnTomoTiltSeriesName #2 \n"
+        f"{name}\tMovies/{name}.mrc\n"
+    )
+    (relion / "matching_optimisation_set.star").write_text(
+        "data_\n\n"
+        f"_rlnTomoParticlesFile   {name}_particles.star\n"
+        f"_rlnTomoTomogramsFile   {name}_tomograms.star\n"
+    )
+    (relion / f"{name}_particles.star").write_text(
+        "data_particles\n\nloop_\n_rlnTomoName #1\n_rlnImageName #2\n"
+        f"{name}\tstacks/{name}_stack.mrcs\n"
+    )
+
+
+def test_link_relion_tomo_movies_from_ancestor_mrc(tmp_path, monkeypatch):
+    job = tmp_path / "job"
+    parent = tmp_path / "preprocess"
+    (parent / "mrc").mkdir(parents=True)
+    (parent / "mrc" / "tilt7.mrc").write_bytes(b"mrc")
+    relion = job / "relion"
+    relion.mkdir(parents=True)
+    _write_movies_tomograms(relion)
+    monkeypatch.chdir(job)
+
+    linked = relion5.link_relion_tomo_movies(
+        {"data_parent": str(parent)}, relion
+    )
+    dest = relion / "Movies" / "tilt7.mrc"
+    assert linked == 1
+    assert dest.is_symlink()
+    assert dest.resolve() == (parent / "mrc" / "tilt7.mrc").resolve()
+    assert relion5.link_relion_tomo_movies({"data_parent": str(parent)}, relion) == 0
+
+
+def test_link_relion_tomo_movies_skips_warp_dummy(tmp_path, monkeypatch):
+    job = tmp_path / "job"
+    relion = job / "relion"
+    relion.mkdir(parents=True)
+    (relion / "set_tomograms.star").write_text(
+        "data_global\n\nloop_ \n"
+        "_rlnTomoName #1 \n_rlnTomoTiltSeriesName #2 \n"
+        "tilt1.tomostar\tdummy_tiltseries.mrc\n"
+    )
+    (relion / "matching_optimisation_set.star").write_text(
+        "data_\n\n"
+        "_rlnTomoParticlesFile   set_particles.star\n"
+        "_rlnTomoTomogramsFile   set_tomograms.star\n"
+    )
+    monkeypatch.chdir(job)
+    assert relion5.link_relion_tomo_movies({}, relion) == 0
+    assert not (relion / "dummy_tiltseries.mrc").exists()
+
+
+def test_prepare_relion_tomo_star_links_movies(tmp_path, monkeypatch):
+    job = tmp_path / "job"
+    parent = tmp_path / "preprocess"
+    (parent / "mrc").mkdir(parents=True)
+    (parent / "mrc" / "tilt7.mrc").write_bytes(b"mrc")
+    relion = job / "relion"
+    relion.mkdir(parents=True)
+    _write_movies_tomograms(relion)
+    monkeypatch.chdir(job)
+    monkeypatch.setattr(relion5, "inherit_upstream_tomo_relion_params", lambda p: None)
+    monkeypatch.setattr(relion5, "_link_upstream_warp_assets_for_relion_export", lambda *a, **k: None)
+    relion5.prepare_relion_tomo_star({"data_parent": str(parent), "data_set": "job"})
+    dest = relion / "Movies" / "tilt7.mrc"
+    assert dest.is_symlink()
+    assert dest.resolve() == (parent / "mrc" / "tilt7.mrc").resolve()
+
+
 def _class3d_params_with_legacy_placeholders(**overrides):
     params = {
         "micromon_block": "tomo-relion-class3d",

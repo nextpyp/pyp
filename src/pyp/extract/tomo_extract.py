@@ -1,0 +1,1693 @@
+"""Dedicated tomography sub-volume and particle-stack extraction jobs."""
+
+from __future__ import annotations
+
+import glob
+import math
+import os
+import shutil
+from pathlib import Path
+
+import numpy as np
+
+from pyp.inout.image.extract_gallery import (
+    delete_gallery_list,
+    write_subvol_gallery,
+    write_tomo_stack_gallery,
+)
+from pyp.inout.metadata.core import (
+    _find_picking_volumes_file,
+    _merge_project_params,
+    _symlink_upstream_tilt_series_assets,
+    _upstream_particle_export_root,
+)
+from pyp.refine.relion.relion5 import extract_micrograph_name_from_argv, link_relion_tomo_movies
+from pyp.system import project_params
+from pyp.system.logging import logger
+
+SUBVOL_BLOCKS = {"tomo-subvol-extract", "tomo_subvol_extract"}
+STACK_BLOCKS = {"tomo-stack-extract", "tomo_stack_extract"}
+CSP_FIRST_ITER_BLOCKS = {
+    "tomo-initial-reconstruct",
+    "tomo-initial-refinement",
+    "tomo-reference-refinement",
+}
+SHIM_SUBVOL_FMTS = {"3DAVG", "eman"}
+
+
+def is_subvol_extract_block(parameters):
+    return parameters.get("micromon_block") in SUBVOL_BLOCKS
+
+
+def is_stack_extract_block(parameters):
+    return parameters.get("micromon_block") in STACK_BLOCKS
+
+
+def is_csp_first_iter_block(parameters):
+    """Calculate reconstruction, Ab-initio, and Reference-based first-iter CSP."""
+    return parameters.get("micromon_block") in CSP_FIRST_ITER_BLOCKS
+
+
+def should_launch_warp_export(parameters):
+    """True when stack extract should run Warp ts_export_particles instead of per-series jobs."""
+    from pyp.postprocess.warptools import extract_particle_export_method
+
+    return is_stack_extract_block(parameters) and extract_particle_export_method(parameters) == "warp"
+
+
+def is_tomo_extract_block(parameters):
+    return is_subvol_extract_block(parameters) or is_stack_extract_block(parameters)
+
+
+def apply_extract_reconstruction_settings(parameters):
+    """Copy tomo_ext_* onto tomo_rec_* so IMOD tilt matches the old picking extract path."""
+    if parameters.get("tomo_ext_default"):
+        return parameters
+    for key in list(parameters.keys()):
+        rec_key = key.replace("tomo_ext_", "tomo_rec_", 1) if key.startswith("tomo_ext_") else None
+        if rec_key and rec_key in parameters:
+            parameters[rec_key] = parameters[key]
+    return parameters
+
+
+def tilt_series_xy(metadata, name=None):
+    """Unbinned aligned tilt-series size, same source as picking / joint extract."""
+    if metadata is not None and "global_ctf" in getattr(metadata, "data", {}):
+        ctf = metadata.data["global_ctf"].to_numpy().astype(int)
+        if ctf.ndim == 1 and ctf.size > 7:
+            x, y = int(ctf[6]), int(ctf[7])
+            if x > 0 and y > 0:
+                return x, y
+        if ctf.ndim == 2 and ctf.shape[0] > 7:
+            x, y = int(ctf[6, 0]), int(ctf[7, 0])
+            if x > 0 and y > 0:
+                return x, y
+    if name and os.path.exists(f"{name}.ali"):
+        from pyp.inout.image.core import get_image_dimensions
+
+        x, y, _ = get_image_dimensions(f"{name}.ali")
+        return int(x), int(y)
+    raise Exception(f"Cannot determine unbinned tilt-series size for {name or 'tilt-series'}")
+
+
+def _find_upstream_mrc(parameters, picking_root, name):
+    """Locate the unbinned tilt-series MRC (movie_no_frames data lives here)."""
+    candidates = []
+    roots = [picking_root]
+    roots.extend(project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""))
+    for root in roots:
+        if not root:
+            continue
+        candidates.extend(
+            (
+                os.path.join(root, "raw", f"{name}.mrc"),
+                os.path.join(root, "mrc", f"{name}.mrc"),
+                os.path.join(root, f"{name}.mrc"),
+            )
+        )
+    data_path = str(parameters.get("data_path") or "")
+    if "*" in data_path:
+        for path in glob.glob(data_path):
+            if Path(path).stem == name:
+                candidates.append(path)
+    elif data_path:
+        candidates.append(data_path)
+    for found in (
+        project_params.find_in_data_ancestors(parameters.get("data_parent"), "raw", f"{name}.mrc"),
+        project_params.find_in_data_ancestors(parameters.get("data_parent"), "mrc", f"{name}.mrc"),
+    ):
+        if found:
+            candidates.append(found)
+    for path in candidates:
+        if path and os.path.exists(path):
+            return path
+    return None
+
+
+def _ensure_local_mrc(name, parameters, picking_root):
+    dest = f"{name}.mrc"
+    if os.path.exists(dest):
+        return dest
+    src = _find_upstream_mrc(parameters, picking_root, name)
+    if not src:
+        return None
+    from pyp.utils import symlink_relative
+
+    symlink_relative(str(Path(src).resolve()), dest)
+    return dest
+
+
+def _copy_raw_frames(parameters, picking_root, frame_list):
+    copied = []
+    roots = [picking_root]
+    roots.extend(project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""))
+    for fname in frame_list:
+        if not fname:
+            continue
+        dest = os.path.basename(fname)
+        if os.path.exists(dest):
+            copied.append(dest)
+            continue
+        src = None
+        for root in roots:
+            for candidate in (
+                os.path.join(root, "raw", dest),
+                os.path.join(root, dest),
+                os.path.join(root, "raw", fname),
+            ):
+                if os.path.exists(candidate):
+                    src = candidate
+                    break
+            if src:
+                break
+        if src is None:
+            src = project_params.find_in_data_ancestors(
+                parameters.get("data_parent"), "raw", dest
+            )
+        if src and os.path.exists(src):
+            shutil.copy2(src, dest)
+            copied.append(dest)
+        else:
+            logger.warning("Missing raw frame %s", dest)
+    return copied
+
+
+def ensure_unbinned_ali(name, parameters, x, y, picking_root):
+    """Rebuild {name}.ali the same way picking / joint extract does.
+
+    Persisted preprocess output is usually mrc/{name}_bin.ali. extract_spk_direct
+    reconstructs from the unbinned aligned tilt-series, so a binned stack here
+    produces volumes at the wrong scale and SHIFT.
+    """
+    from pyp.inout.image.core import generate_aligned_tiltseries, get_image_dimensions
+
+    ali = f"{name}.ali"
+    if os.path.exists(ali):
+        try:
+            ax, ay, _ = get_image_dimensions(ali)
+            if int(ax) == int(x) and int(ay) == int(y):
+                return ali
+            logger.warning(
+                "Existing %s is %s x %s, expected unbinned %s x %s; regenerating",
+                ali,
+                ax,
+                ay,
+                x,
+                y,
+            )
+        except Exception:
+            logger.warning("Could not read %s; regenerating unbinned aligned tilt-series", ali)
+
+    _ensure_local_mrc(name, parameters, picking_root)
+
+    frame_list = []
+    if os.path.exists("frame_list.txt") and not parameters.get("movie_no_frames"):
+        frame_list = [line.strip() for line in open("frame_list.txt") if line.strip()]
+    if frame_list:
+        from pyp import preprocess
+        import pyp.inout.image as imageio
+
+        copied = _copy_raw_frames(parameters, picking_root, frame_list)
+        if not copied:
+            raise Exception(f"No raw frames found to rebuild unbinned {name}.ali")
+        first = copied[0]
+        dims = get_image_dimensions(first)
+        preprocess.regenerate_average_quick(
+            name,
+            parameters,
+            dims,
+            copied,
+            make_square=False,
+            project_dir=picking_root,
+        )
+        if parameters.get("tomo_ali_format"):
+            squarex = int(math.ceil(x / 512.0) * 512)
+            squarey = int(math.ceil(y / 512.0) * 512)
+        else:
+            squarex, squarey = x, y
+        square = max(squarex, squarey)
+        aligned_tilts = [Path(frame).stem + ".avg" for frame in copied]
+        imageio.tiltseries_to_squares(
+            name, parameters, aligned_tilts, len(aligned_tilts), square, binning=1
+        )
+        generate_aligned_tiltseries(name, parameters, x, y)
+    elif os.path.exists(f"{name}.mrc") and os.path.exists(f"{name}.xf"):
+        import pyp.inout.image as imageio
+
+        z = get_image_dimensions(f"{name}.mrc")[2]
+        if parameters.get("tomo_ali_format"):
+            square = max(
+                int(math.ceil(x / 512.0) * 512),
+                int(math.ceil(y / 512.0) * 512),
+            )
+        else:
+            square = max(x, y)
+        imageio.tiltseries_to_squares(name, parameters, [], z, square, binning=1)
+        generate_aligned_tiltseries(name, parameters, x, y)
+    else:
+        raise Exception(
+            f"Cannot rebuild unbinned {name}.ali (need raw frames or {name}.mrc + {name}.xf)"
+        )
+    if not os.path.exists(ali):
+        raise Exception(f"Failed to generate unbinned aligned tilt-series {ali}")
+    return ali
+
+
+def tilt_series_names(parameters):
+    data_set = parameters.get("data_set") or ""
+    for candidate in (f"{data_set}.films", f"{data_set}.micrographs", "micrographs"):
+        path = Path(candidate)
+        if path.is_file():
+            names = [line.strip() for line in path.read_text().splitlines() if line.strip()]
+            if names:
+                return names
+    found = project_params.find_in_data_ancestors(
+        parameters.get("data_parent"), f"{data_set}.films"
+    )
+    if found and Path(found).exists():
+        return [line.strip() for line in Path(found).read_text().splitlines() if line.strip()]
+    return []
+
+
+def prepare_extract_launch(parameters):
+    """Clear the gallery sample so a user re-run draws a new six."""
+    delete_gallery_list()
+    Path("webp").mkdir(exist_ok=True)
+    Path("log").mkdir(exist_ok=True)
+    Path("swarm").mkdir(exist_ok=True)
+    names = tilt_series_names(parameters)
+    if not names:
+        raise Exception("No tilt-series found for tomography extraction")
+    if is_stack_extract_block(parameters):
+        _stage_refined_parfile_for_extract(parameters)
+    return names
+
+
+def _stage_refined_parfile_for_extract(parameters):
+    """Decompress the parent refinement parfile once so split jobs can read per-series cistem."""
+    from pyp.inout.metadata.core import (
+        _stage_refinement_parfile,
+        find_upstream_refinement_parfile,
+    )
+
+    par = find_upstream_refinement_parfile(parameters)
+    if not par:
+        return None
+    staged = _stage_refinement_parfile(par, parameters)
+    logger.info("Staged refined alignments for stack extract: %s", staged)
+    return staged
+
+
+def _latest_refined_parfiles(parameters, name):
+    data_set = parameters.get("data_set") or ""
+    patterns = [
+        f"frealign/maps/{data_set}_r01_??/{name}_r01.cistem",
+        f"frealign/maps/{name}/{name}_r01.cistem",
+        f"frealign/maps/{name}_r01.cistem",
+        f"frealign/maps/{data_set}_r01_??/{name}_r01_01.cistem",
+    ]
+    matches = []
+    for pattern in patterns:
+        matches.extend(glob.glob(pattern))
+    if not matches:
+        ancestor = project_params.find_in_data_ancestors(
+            parameters.get("data_parent"), "frealign", "maps"
+        )
+        if ancestor:
+            matches.extend(glob.glob(os.path.join(ancestor, f"*/*{name}*_r01.cistem")))
+            matches.extend(glob.glob(os.path.join(ancestor, f"{name}_r01.cistem")))
+    if not matches:
+        return None, None
+    par = sorted(matches)[-1]
+    extended = par.replace(".cistem", "_extended.cistem")
+    if not os.path.exists(extended):
+        sibling = os.path.join(os.path.dirname(par), f"{name}_r01_extended.cistem")
+        extended = sibling if os.path.exists(sibling) else extended
+    return par, extended
+
+
+def _prepare_stack_extract_parameters(parameters):
+    """First-iter CSP extract settings, plus parent metadata for coordinates."""
+    params = parameters.copy()
+    picking_root = _upstream_particle_export_root(params)
+    if picking_root:
+        params = _merge_project_params(params, picking_root)
+        for key in (
+            "extract_box",
+            "extract_bin",
+            "extract_fmt",
+            "extract_stacks",
+            "micromon_block",
+            "data_set",
+            "data_parent",
+            "refine_parfile_tomo",
+            "refine_model",
+        ):
+            if parameters.get(key) is not None:
+                params[key] = parameters[key]
+    params["data_mode"] = "tomo"
+    params["extract_fmt"] = "frealign"
+    params["refine_iter"] = 2
+    params["csp_refine_micrographs"] = False
+    params["csp_refine_particles"] = False
+    params["csp_refine_ctf"] = False
+    params["csp_frame_refinement"] = False
+    params.setdefault("csp_parx_only", False)
+    params.setdefault("csp_Grid", "1,1,1")
+    params.setdefault("csp_Grid_spr", "1,1")
+    params.setdefault("csp_version", "1")
+    params.setdefault("csp_UseImagesForRefinementMin", 0)
+    params.setdefault("csp_UseImagesForRefinementMax", 20)
+    params.setdefault("csp_RefineProjectionCutoff", 0)
+    params.setdefault("csp_NumberOfRandomIterations", 0)
+    params.setdefault("csp_GridSearch", False)
+    params.setdefault("refine_beamtilt", False)
+    params.setdefault("class_num", 1)
+    params.setdefault("reconstruct_mintilt", -90.0)
+    params.setdefault("reconstruct_maxtilt", 90.0)
+    params.setdefault("extract_method", "imod")
+    params.setdefault("slurm_tasks", 1)
+    params.setdefault("slurm_memory_per_task", 5)
+    params.setdefault("extract_bin", 1)
+    params.setdefault("data_bin", 1)
+    params.setdefault("tomo_rec_binning", 1)
+    params.setdefault("tomo_ext_binn", 1)
+    if not params.get("particle_rad"):
+        params["particle_rad"] = (
+            params.get("tomo_pick_rad") or params.get("tomo_spk_rad") or 100
+        )
+    return params
+
+
+def _ensure_films_file(parameters, name):
+    data_set = parameters.get("data_set") or "extract"
+    films = Path(f"{data_set}.films")
+    if films.is_file():
+        return films
+    films.write_text(f"{name}\n")
+    return films
+
+
+def _volumes_lists_series(path, name):
+    if not path or not os.path.exists(path):
+        return False
+    prefix = f"{name}_spk"
+    try:
+        with open(path) as handle:
+            for line in handle:
+                parts = line.split()
+                if not parts:
+                    continue
+                particle = os.path.basename(parts[-1])
+                if particle.startswith(prefix) and particle.endswith(".rec"):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _write_volume_rows(dest, rows):
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(dest, "w") as handle:
+        for row in rows:
+            handle.write(
+                "%d\t%.2f\t%.2f\t%d\t%d\t%d\t%d\t%d\t%d\t%f\t%f\t%f\t"
+                "%f\t%f\t%f\t%f\t%f\t%f\t%f\t%f\t%f\t%f\t%f\t%f\t%f\t%f\t%f\t%f\t"
+                "%d\t%d\t%d\t%d\t%s\n"
+                % row
+            )
+    return dest
+
+
+def _identity_volume_rows(name, parameters):
+    """Identity alignments for first-iter extract, same naming as extract_spk_direct."""
+    coords = _load_series_coordinates(name, parameters)
+    n_particles = len(coords) if coords is not None else 0
+    if n_particles <= 0:
+        return []
+    box = int(parameters.get("extract_box") or parameters.get("tomo_ext_size") or 128)
+    half = box / 2.0
+    tilt_min, tilt_max = _tilt_range(name, parameters)
+    rows = []
+    for index in range(n_particles):
+        rows.append(
+            (
+                index + 1,
+                tilt_min,
+                tilt_max,
+                half,
+                half,
+                half,
+                box,
+                box,
+                box,
+                0.0,
+                0.0,
+                0.0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                1,
+                1,
+                1,
+                0,
+                "%s_spk%04d.rec" % (name, index),
+            )
+        )
+    return rows
+
+
+def write_identity_volumes_for_series(name, parameters, dest):
+    rows = _identity_volume_rows(name, parameters)
+    if not rows:
+        return None
+    return _write_volume_rows(dest, rows)
+
+
+def _resolved_volumes_path(path):
+    if path is None:
+        return None
+    text = str(path).strip()
+    if not text or text.lower() in {"auto", "none"}:
+        return None
+    try:
+        resolved = project_params.resolve_path(text)
+    except Exception:
+        resolved = text
+    return resolved if resolved and Path(resolved).is_file() else None
+
+
+def _is_volumes_txt(path):
+    name = Path(path).name.lower()
+    return name.endswith(".txt") and "volumes" in name
+
+
+def ensure_first_iter_csp_volumes(parameters, name=None):
+    """Use a populated volumes.txt, or write identity alignments from picks.
+
+    After extract moved out of picking, parent ``*_original_volumes.txt`` is
+    header-only. ``tomo_extract_coordinates`` then skips every particle.
+    Same fallback Particle Stack Extraction already uses.
+    """
+    current = _resolved_volumes_path(parameters.get("refine_parfile_tomo"))
+    if current and not _is_volumes_txt(current):
+        return current
+    if current and _volumes_has_particles(current):
+        return current
+
+    if name:
+        dest_root = Path("frealign")
+        dest_root.mkdir(parents=True, exist_ok=True)
+        written = write_identity_volumes_for_series(
+            name, parameters, dest_root / f"{name}_volumes.txt"
+        )
+        if written:
+            parameters["refine_parfile_tomo"] = str(Path(written).resolve())
+            logger.info(
+                "Wrote identity alignments for %s because the parent volumes file listed no particles",
+                name,
+            )
+            return parameters["refine_parfile_tomo"]
+
+    written = write_stack_extract_volumes(parameters)
+    if written and _volumes_has_particles(written):
+        parameters["refine_parfile_tomo"] = str(Path(written).resolve())
+        logger.info(
+            "Wrote identity alignments from picks because the parent volumes file listed no particles"
+        )
+        return parameters["refine_parfile_tomo"]
+    return current
+
+
+def _ensure_stack_extract_volumes(parameters, name, dest_dir=None):
+    """tomo_extract_coordinates skips any particle not listed in volumes.txt.
+
+    Prefer an upstream volumes/bz2-derived list. If this block has no bz2,
+    write identity alignments from picks into dest_dir (scratch).
+    """
+    found = _find_upstream_volumes_file(parameters)
+    if found and _volumes_lists_series(found, name):
+        return found
+    dest_root = Path(dest_dir) if dest_dir else Path("frealign")
+    dest_root.mkdir(parents=True, exist_ok=True)
+    dest = dest_root / f"{name}_volumes.txt"
+    written = write_identity_volumes_for_series(name, parameters, dest)
+    return str(written) if written else None
+
+
+def _write_dummy_csp_reference(parameters, maps_dir):
+    """First-iter CSP extract needs a box-sized map; write it only on scratch."""
+    from pyp.inout.image import mrc
+
+    maps_dir = Path(maps_dir)
+    maps_dir.mkdir(parents=True, exist_ok=True)
+    box = int(parameters.get("extract_box") or 128)
+    dest = maps_dir / f"{parameters['data_set']}_r01_01.mrc"
+    if not dest.is_file():
+        mrc.write(np.ones((box, box, box), dtype=np.float32), str(dest))
+    parameters["refine_model"] = str(dest)
+    return dest
+
+
+def _run_csp_particle_extract(parameters, name, allparxs, current_path, working_path):
+    """Same extract as a first-iter CSP block: mode -2 via csp_refinement."""
+    from pyp.align.core import csp_refinement
+
+    os.makedirs(os.path.join(working_path, "frealign", "maps"), exist_ok=True)
+    os.makedirs(os.path.join(working_path, "frealign", "scratch"), exist_ok=True)
+    _write_dummy_csp_reference(parameters, os.path.join(working_path, "frealign", "maps"))
+    os.chdir(working_path)
+    try:
+        csp_refinement(
+            parameters,
+            name,
+            current_path,
+            working_path,
+            False,
+            allparxs,
+            parameters.get("refine_iter") or 2,
+        )
+    finally:
+        os.chdir(current_path)
+
+
+def _copy_if_exists(src, dest):
+    src = Path(src)
+    dest = Path(dest)
+    if not src.is_file():
+        return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dest)
+    return True
+
+
+def _publish_stack_extract_finals(name, working_path, current_path, stackfile):
+    """Copy the per-tilt-series stack and STAR fragments. STAR ImageNames point at this file."""
+    project_stacks = Path(current_path) / "relion" / "stacks"
+    project_relion = Path(current_path) / "relion"
+    dest = project_stacks / f"{name}_stack.mrcs"
+    _copy_if_exists(stackfile, dest)
+    for fname in (f"{name}_particles.star", f"{name}_tomograms.star"):
+        _copy_if_exists(Path(working_path) / "relion" / fname, project_relion / fname)
+    return str(dest) if dest.is_file() else None
+
+
+def _has_parx_rows(allparxs):
+    if allparxs is None:
+        return False
+    if isinstance(allparxs, (list, tuple)):
+        return len(allparxs) > 0 and allparxs[0].get_num_rows() > 0
+    size = getattr(allparxs, "size", None)
+    if size is not None:
+        return size > 0
+    return False
+
+
+def _stack_extract_imagefile(name, frame_list, use_frames):
+    if use_frames and len(frame_list) > 0:
+        return frame_list
+    if os.path.exists(os.path.join("mrc", name + ".mrc")):
+        return "mrc/" + name
+    if os.path.exists(os.path.join("raw", name + ".mrc")):
+        return "raw/" + name
+    if len(frame_list) > 0:
+        return frame_list
+    raise Exception("Data does not have frames or pre-processing was incomplete")
+
+
+def _write_stack_from_parx(alignment, image_path, dest, boxsize, coordinate_binning):
+    """Crop 2D projections from the (possibly binned) raw tilt-series.
+
+    tomo extract.extract_particles is stack-less (extract=False). CSP later writes
+    stacks in mode -2, which needs a reference map this block does not have.
+    Coordinates from tomo_extract_coordinates are on the raw micrographs, so
+    crop from the downsampled raw tilt-series, not from _bin.ali.
+    """
+    from pyp.inout.image import mrc
+    from pyp.inout.metadata.core import _crop_particle_from_frame
+    from pyp.inout.metadata.cistem_star_file import (
+        IMIND,
+        ORIGINAL_X_POSITION,
+        ORIGINAL_Y_POSITION,
+        POSITION_IN_STACK,
+    )
+
+    data = alignment.get_data()
+    if data is None or len(data) == 0 or not os.path.exists(image_path):
+        return None
+
+    x_col = alignment.get_index_of_column(ORIGINAL_X_POSITION)
+    y_col = alignment.get_index_of_column(ORIGINAL_Y_POSITION)
+    imind_col = alignment.get_index_of_column(IMIND)
+    pos_col = alignment.get_index_of_column(POSITION_IN_STACK)
+    binning = float(coordinate_binning or 1) or 1.0
+
+    dest = os.path.abspath(dest)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.exists(dest):
+        os.remove(dest)
+
+    count = 0
+    empty = np.zeros((boxsize, boxsize), dtype=np.float32)
+    rows = data[np.argsort(data[:, pos_col])]
+    for row in rows:
+        particle = _crop_particle_from_frame(
+            mrc.readframe(image_path, int(row[imind_col])),
+            float(row[x_col]) / binning,
+            float(row[y_col]) / binning,
+            boxsize,
+        )
+        # Keep a section for every parfile row so meta2Star's consecutive
+        # per-particle slices stay aligned with POSITION_IN_STACK.
+        if particle is None:
+            particle = empty
+        if count == 0:
+            mrc.write(particle, dest)
+        else:
+            mrc.append(particle, dest)
+        count += 1
+
+    if count == 0:
+        if os.path.exists(dest):
+            os.remove(dest)
+        return None
+    logger.info("Wrote %s with %s particle projection(s)", dest, f"{count:,}")
+    return dest
+
+
+def _stage_working_mrc(name, working_path, current_path):
+    dest = os.path.join(working_path, name + ".mrc")
+    if os.path.exists(dest):
+        return dest
+    for src in (
+        os.path.join(current_path, "mrc", name + ".mrc"),
+        os.path.join(current_path, "raw", name + ".mrc"),
+    ):
+        if os.path.exists(src):
+            shutil.copy2(src, dest)
+            return dest
+    return None
+
+
+def run_stack_split(parameters, name=None):
+    """Extract 2D projections the same way a first-iter CSP split job does.
+
+    Coordinates come from volumes.txt (generated here when no bz2 parfile is
+    available). CSP mode -2 writes the stack on local scratch; only Relion
+    artifacts are copied back to the project directory.
+    """
+    from pyp.inout.metadata import pyp_metadata
+    from pyp.inout.metadata.core import csp_extract_coordinates
+    from pyp.system.db_comm import load_config_files, load_csp_results
+    from pyp_main import csp_extract_frames
+
+    name = name or extract_micrograph_name_from_argv()
+    if not name:
+        raise Exception("Particle Stack Extraction split job requires --file <tilt-series>")
+
+    current_path = os.getcwd()
+    parameters = _prepare_stack_extract_parameters(parameters)
+    _ensure_films_file(parameters, name)
+
+    leftover_maps = Path("frealign") / "maps" / f"{parameters['data_set']}_r01_01"
+    if leftover_maps.is_dir():
+        shutil.rmtree(leftover_maps)
+
+    scratch_root = os.environ.get("PYP_SCRATCH") or "/tmp"
+    working_path = os.path.join(scratch_root, name)
+    shutil.rmtree(working_path, ignore_errors=True)
+    os.makedirs(os.path.join(working_path, "frealign", "maps"), exist_ok=True)
+    os.makedirs(os.path.join(working_path, "frealign", "scratch"), exist_ok=True)
+    os.makedirs(os.path.join(working_path, "relion", "stacks"), exist_ok=True)
+
+    volumes = _ensure_stack_extract_volumes(
+        parameters, name, dest_dir=os.path.join(working_path, "frealign")
+    )
+    if not volumes:
+        logger.warning("No particle coordinates available for %s", name)
+        return None
+    parameters["refine_parfile_tomo"] = str(Path(volumes).resolve())
+    _write_dummy_csp_reference(parameters, os.path.join(working_path, "frealign", "maps"))
+
+    load_csp_results(name, parameters, Path(current_path), Path(working_path))
+    load_config_files(parameters["data_set"], Path(current_path), Path(working_path))
+    _stage_working_mrc(name, working_path, current_path)
+    films = Path(current_path) / f"{parameters['data_set']}.films"
+    if films.is_file():
+        scratch_films = Path(working_path) / films.name
+        if not scratch_films.exists():
+            scratch_films.symlink_to(films.resolve())
+
+    frame_list = []
+    metafile = os.path.join(working_path, name + ".pkl")
+    if os.path.exists(metafile):
+        os.chdir(working_path)
+        try:
+            metadata = pyp_metadata.LocalMetadata(metafile, is_spr=False)
+            metadata.meta2PYP()
+            if "frames" in metadata.data:
+                frame_list = metadata.data["frames"]
+        finally:
+            os.chdir(current_path)
+
+    use_frames = False
+    imagefile = _stack_extract_imagefile(name, frame_list, use_frames)
+
+    os.chdir(working_path)
+    try:
+        _symlink_upstream_tilt_series_assets(parameters, name)
+        allparxs = csp_extract_coordinates(
+            name,
+            parameters,
+            working_path,
+            current_path,
+            skip=False,
+            only_inside=False,
+            use_frames=use_frames,
+            use_existing_frame_alignments=True,
+        )
+    finally:
+        os.chdir(current_path)
+    if not _has_parx_rows(allparxs):
+        logger.warning("No valid particle projections in this micrograph/tilt-series")
+        return None
+
+    stackfile = os.path.join(working_path, "frealign", name + "_stack.mrc")
+    os.chdir(current_path)
+    try:
+        csp_extract_frames(
+            allparxs,
+            parameters,
+            name,
+            imagefile,
+            stackfile,
+            working_path,
+            current_path,
+        )
+    finally:
+        os.chdir(current_path)
+
+    # tomo extract_particles is stack-less; CSP mode -2 writes the stack.
+    if not os.path.exists(stackfile):
+        _run_csp_particle_extract(parameters, name, allparxs, current_path, working_path)
+
+    if not os.path.exists(stackfile):
+        raise Exception(f"CSP extract produced no stack for {name}")
+
+    scratch_stack = os.path.join(working_path, "relion", "stacks", f"{name}_stack.mrcs")
+    shutil.copy2(stackfile, scratch_stack)
+    os.chdir(working_path)
+    try:
+        write_series_relion_star(parameters, name, allparxs)
+    finally:
+        os.chdir(current_path)
+
+    dest = _publish_stack_extract_finals(name, working_path, current_path, stackfile)
+    if dest:
+        logger.info("Wrote Relion stack %s", dest)
+        return dest
+    raise Exception(f"CSP extract produced no stack for {name}")
+
+
+def unbinned_spike_coordinates(metadata, binning):
+    """Unbinned picks, same array detect_and_extract_particles hands to the .spk writer."""
+    data = metadata.data if hasattr(metadata, "data") else metadata
+    web = data.get("web") if isinstance(data, dict) else None
+    if isinstance(web, dict):
+        coords = web.get("spike_coordinates")
+        if coords is not None:
+            arr = np.asarray(coords, dtype=float)
+            if arr.size > 0:
+                return arr
+    if isinstance(data, dict) and "box" in data:
+        box = data["box"].to_numpy() if hasattr(data["box"], "to_numpy") else np.asarray(data["box"])
+        if box.size > 0:
+            out = np.asarray(box, dtype=float).copy()
+            out[:, :3] *= float(binning)
+            return out
+    return None
+
+
+def write_spk_like_picking(name, coordinates, parameters, binning):
+    """Write {name}.spk the way detect_and_extract_particles did before extract_spk_direct.
+
+    meta2PYP's writeModelFile is not that path (extra Y/Z swap on already-loaded
+    imodinfo points). Picking always did:
+
+        pyp_coordinates = spike_coordinates[:, [0, 2, 1, 3]] / binning
+        coordinates_to_model_file(...)
+    """
+    from pyp.inout.utils import pyp_edit_box_files as imod
+
+    if coordinates is None or len(coordinates) == 0:
+        return False
+    coords = np.asarray(coordinates, dtype=float)
+    if coords.shape[1] == 5:
+        spike_coordinates = coords[:, [0, 1, 2, 4]]
+    else:
+        spike_coordinates = coords
+    radius = parameters.get("tomo_spk_rad") or parameters.get("tomo_pick_rad") or 0
+    pixel = float(parameters.get("scope_pixel") or 1) * float(parameters.get("data_bin") or 1)
+    binned_spike_radius = (
+        max(1, int(radius / pixel / float(binning))) if radius and pixel else 3
+    )
+    pyp_coordinates = spike_coordinates[:, [0, 2, 1, 3]] / float(binning)
+    imod.coordinates_to_model_file(
+        pyp_coordinates, f"{name}.spk", radius=binned_spike_radius
+    )
+    return os.path.exists(f"{name}.spk")
+
+
+def aligned_tilt_series_xy(name, parameters, metadata, picking_root, project_path):
+    """Reproduce tomoswarm x, y and unbinned {name}.ali before extract_spk_direct."""
+    from pyp import preprocess
+    from pyp.inout.image.core import generate_aligned_tiltseries, get_tilt_axis_angle
+    from pyp.system.db_comm import load_tomo_results
+    from pyp.utils import symlink_relative
+
+    load_tomo_results(name, parameters, Path(picking_root), Path(os.getcwd()))
+
+    rec = os.path.join(picking_root, "mrc", f"{name}.rec")
+    if os.path.exists(rec) and not os.path.exists(f"{name}.rec"):
+        symlink_relative(str(Path(rec).resolve()), f"{name}.rec")
+    if os.path.exists(f"{name}.tlt"):
+        shutil.copy(f"{name}.tlt", f"{name}.rawtlt")
+
+    parameters = dict(parameters)
+    parameters["movie_no_frames"] = True
+    md = metadata.data if hasattr(metadata, "data") else metadata
+    x, y = preprocess.read_tilt_series(
+        name,
+        parameters,
+        md,
+        current_path=Path(picking_root),
+        working_path=Path(os.getcwd()),
+        project_path=Path(project_path),
+    )[:2]
+    try:
+        tilt_axis_angle = get_tilt_axis_angle(name)
+    except Exception:
+        tilt_axis_angle = (md.get("web") or {}).get("tilt_axis_angle") or 0
+    if (
+        tilt_axis_angle % 180 > 45
+        and tilt_axis_angle % 180 < 135
+        and not parameters.get("tomo_ali_square")
+        and x != y
+    ):
+        x, y = y, x
+        logger.info(
+            "Resizing aligned tilt-series to %s x %s to accomodate tilt-axis orientation",
+            f"{int(x):,}",
+            f"{int(y):,}",
+        )
+    generate_aligned_tiltseries(name, parameters, x, y)
+    return int(x), int(y)
+
+
+def run_subvol_split(parameters, name=None):
+    """Extract 3DAVG/EMAN sub-volumes for one tilt-series into sva/*spk????.rec.
+
+    Dedicated extract scratch is not tomoswarm: do not call load_tomo_results /
+    read_tilt_series (that re-ingests movies and dies when tomo_spk_files is empty).
+    Rebuild unbinned .ali from upstream MRC+XF, write .spk the way
+    detect_and_extract_particles did, remap tomo_ext_* onto tomo_rec_*, then
+    extract_spk_direct.
+    """
+    from pyp import merge
+    from pyp.detect import tomo as detect_tomo
+    from pyp.inout.metadata import pyp_metadata
+    from pyp.inout.metadata.core import (
+        _merge_project_params,
+        _stage_spike_model,
+        _upstream_particle_export_root,
+    )
+    from pyp.utils import glob_spike_files
+
+    name = name or extract_micrograph_name_from_argv()
+    if not name:
+        raise Exception("Sub-volume Extraction split job requires --file <tilt-series>")
+
+    project_path = os.getcwd()
+    picking_root = _upstream_particle_export_root(parameters) or project_path
+    ext_params = _merge_project_params(parameters, picking_root)
+    if not ext_params.get("tomo_ext_fmt") or ext_params.get("tomo_ext_fmt") == "none":
+        ext_params["tomo_ext_fmt"] = "3DAVG"
+    if ext_params.get("tomo_ext_size", 0) <= 0:
+        ext_params["tomo_ext_size"] = ext_params.get("extract_box") or 128
+    if not ext_params.get("tomo_ext_binn"):
+        ext_params["tomo_ext_binn"] = 1
+    if not ext_params.get("tomo_spk_rad"):
+        ext_params["tomo_spk_rad"] = ext_params.get("tomo_pick_rad") or 0
+    ext_params["data_mode"] = "tomo"
+    ext_params["micromon_block"] = "tomo-subvol-extract"
+    apply_extract_reconstruction_settings(ext_params)
+
+    pkl_file = os.path.join(picking_root, "pkl", f"{name}.pkl")
+    if not os.path.exists(pkl_file):
+        logger.warning("Missing upstream %s", pkl_file)
+        return None
+
+    metadata = pyp_metadata.LocalMetadata(pkl_file, is_spr=False)
+    binning = int(ext_params.get("tomo_rec_binning", 1) or 1)
+    # writeModelFile mutates box in place (Y/Z swap). Read picks first.
+    coords = unbinned_spike_coordinates(metadata, binning)
+
+    scratch = os.path.join(
+        os.environ.get("PYP_SCRATCH", "/tmp"), f"tomo_subvol_{name}"
+    )
+    os.makedirs(scratch, exist_ok=True)
+    current_dir = os.getcwd()
+    try:
+        os.chdir(scratch)
+        if not os.environ.get("PYP_SCRATCH"):
+            os.environ["PYP_SCRATCH"] = scratch
+
+        metadata.meta2PYP(path=scratch, data_path=os.path.join(picking_root, "raw/"))
+
+        rec = os.path.join(picking_root, "mrc", f"{name}.rec")
+        if os.path.exists(rec):
+            from pyp.utils import symlink_relative
+
+            symlink_relative(str(Path(rec).resolve()), f"{name}.rec")
+        else:
+            logger.warning("Missing upstream tomogram %s", rec)
+            return None
+
+        x, y = tilt_series_xy(metadata, name)
+        ensure_unbinned_ali(name, ext_params, x, y, picking_root)
+
+        if coords is not None:
+            write_spk_like_picking(name, coords, ext_params, binning)
+        elif not _stage_spike_model(
+            metadata, name, ext_params, binning, picking_root=picking_root
+        ):
+            logger.warning("No particle coordinates available for %s", name)
+            return None
+
+        exclude_views = merge.do_exclude_views(name)
+        tilt_options = merge.get_tilt_options(ext_params, exclude_views)
+        zfact = ""
+        if os.path.exists(f"IMOD/{name}.zfac"):
+            zfact = f"-ZFACTORFILE IMOD/{name}.zfac"
+
+        detect_tomo.extract_spk_direct(
+            parameters=ext_params,
+            name=name,
+            x=int(x),
+            y=int(y),
+            binning=binning,
+            zfact=zfact,
+            tilt_angles=metadata.data["tlt"].to_numpy(),
+            tilt_options=tilt_options,
+            calculate_normals=True,
+        )
+
+        sva_dest = os.path.join(project_path, "sva")
+        os.makedirs(sva_dest, exist_ok=True)
+        copied = []
+        for rec_file in glob_spike_files(name):
+            if not _is_three_d_volume(rec_file):
+                logger.warning(
+                    "Skipping %s: not a 3D sub-tomogram (this is a 2D stack/projection)",
+                    rec_file,
+                )
+                continue
+            dest = os.path.join(sva_dest, os.path.basename(rec_file))
+            shutil.copy2(rec_file, dest)
+            copied.append(dest)
+        for txt_file in glob.glob(f"{name}_vir????.txt"):
+            shutil.copy2(txt_file, os.path.join(sva_dest, os.path.basename(txt_file)))
+        if not copied:
+            logger.warning("Sub-volume extraction produced no %s_spk????.rec files", name)
+            return None
+        logger.info("Wrote %s 3D sub-tomograms for %s to %s", len(copied), name, sva_dest)
+        return copied
+    except Exception:
+        logger.exception("Sub-volume extraction failed for %s", name)
+        raise
+    finally:
+        os.chdir(current_dir)
+
+
+def _is_three_d_volume(path):
+    """True if path looks like a 3D MRC/REC (Z > 1). Unreadable files are kept."""
+    try:
+        from pyp.inout.image.core import get_image_dimensions
+
+        dims = get_image_dimensions(str(path))
+        return len(dims) >= 3 and int(dims[2]) > 1
+    except Exception:
+        return True
+
+
+def _log_finished_successfully(path):
+    if not Path(path).is_file():
+        return False
+    text = Path(path).read_text(encoding="utf-8", errors="ignore")
+    return "finished successfully" in text
+
+
+def extract_split_succeeded(name):
+    """True when the split log exists and reports a successful finish (SPA extract rule)."""
+    if _log_finished_successfully(Path("log") / f"{name}.log"):
+        return True
+    # Warp export is one job for all tilt-series.
+    return _log_finished_successfully(Path("log") / "warp_export_particles.log")
+
+
+def stack_artifact_ready(name):
+    native = Path("relion") / "stacks" / f"{name}_stack.mrcs"
+    if native.is_file():
+        return True
+    warp_dir = Path("warp") / "warp_tiltseries" / "particleseries" / name
+    return warp_dir.is_dir() and any(warp_dir.glob(f"{name}_*.mrcs"))
+
+
+def stack_ready(name):
+    return extract_split_succeeded(name) and stack_artifact_ready(name)
+
+
+def subvol_artifact_ready(name):
+    sva = Path("sva")
+    return any(sva.glob(f"{name}_spk*.rec"))
+
+
+def subvol_ready(name):
+    return extract_split_succeeded(name) and subvol_artifact_ready(name)
+
+
+def missing_names(names, ready):
+    return [name for name in names if not ready(name)]
+
+
+def _volumes_has_particles(path):
+    try:
+        with open(path) as handle:
+            for line in handle:
+                if line.startswith("number") or not line.strip():
+                    continue
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _find_upstream_volumes_file(parameters):
+    found = _find_picking_volumes_file(parameters)
+    if found and _volumes_has_particles(found):
+        return found
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+        matches = sorted(glob.glob(os.path.join(root, "frealign", "*_volumes.txt")))
+        for path in reversed(matches):
+            if _volumes_has_particles(path):
+                return path
+    return None
+
+
+def _load_series_coordinates(name, parameters):
+    root = _upstream_particle_export_root(parameters) or "."
+    spk = Path(root) / "mod" / f"{name}.spk"
+    if spk.is_file():
+        try:
+            from pyp.inout.utils import pyp_edit_box_files as imod
+
+            coords = imod.coordinates_from_mod_file(str(spk))
+            if coords is not None and len(coords) > 0:
+                return coords
+        except Exception:
+            logger.debug("Could not read coordinates from %s", spk, exc_info=True)
+    pkl = Path(root) / "pkl" / f"{name}.pkl"
+    if pkl.is_file():
+        try:
+            from pyp.inout.metadata import pyp_metadata
+
+            metadata = pyp_metadata.LocalMetadata(str(pkl), is_spr=False)
+            if "box" in metadata.data:
+                arr = metadata.data["box"].to_numpy()
+                if arr is not None and getattr(arr, "size", 0) > 0:
+                    return arr
+        except Exception:
+            logger.debug("Could not read box coordinates from %s", pkl, exc_info=True)
+    return None
+
+
+def _tilt_range(name, parameters):
+    root = _upstream_particle_export_root(parameters) or "."
+    pkl = Path(root) / "pkl" / f"{name}.pkl"
+    if pkl.is_file():
+        try:
+            from pyp.inout.metadata import pyp_metadata
+
+            metadata = pyp_metadata.LocalMetadata(str(pkl), is_spr=False)
+            if "tlt" in metadata.data:
+                tlt = metadata.data["tlt"].to_numpy()
+                return float(tlt.min()), float(tlt.max())
+        except Exception:
+            pass
+    return -60.0, 60.0
+
+
+def write_series_vir_list(name, parameters):
+    """Write sva/{name}_vir0000.txt so merge can build frealign/*_volumes.txt."""
+    rows = _identity_volume_rows(name, parameters)
+    if not rows:
+        return None
+    Path("sva").mkdir(exist_ok=True)
+    return _write_volume_rows(Path("sva") / f"{name}_vir0000.txt", rows)
+
+
+def stack_extract_alignment_archive(parameters):
+    """Refined CSP ``.bz2`` from the upstream block.
+
+    Launch stages that archive into this job's ``frealign/maps`` under the
+    parent block's name. Particle stack extraction should read those poses.
+    A ``{data_set}_r01_01.bz2`` in the same folder is the identity-alignment
+    fallback and is not treated as the upstream archive.
+    """
+    data_set = str(parameters.get("data_set") or "")
+    maps_dir = Path("frealign") / "maps"
+
+    def _foreign(directory):
+        if not directory.is_dir():
+            return None
+        matches = sorted(
+            path
+            for path in directory.glob("*_r01_[0-9][0-9].bz2")
+            if not (data_set and path.name.startswith(data_set + "_"))
+        )
+        return matches[-1] if matches else None
+
+    staged = _foreign(maps_dir)
+    if staged and staged.is_file():
+        return staged.resolve()
+
+    cwd = Path(".").resolve()
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+        if Path(root).resolve() == cwd:
+            continue
+        latest, _ = project_params.get_latest_refinement_reference(
+            root, parfile_compress=True
+        )
+        if not latest or not str(latest).endswith(".bz2") or not Path(latest).is_file():
+            continue
+        maps_dir.mkdir(parents=True, exist_ok=True)
+        dest = maps_dir / Path(latest).name
+        if dest.resolve() != Path(latest).resolve() and not dest.is_file():
+            shutil.copy2(latest, dest)
+        return dest.resolve() if dest.is_file() else Path(latest).resolve()
+    return None
+
+
+def _drop_identity_alignment_files(parameters):
+    """Remove the volumes list and the bz2 built from it.
+
+    Those files replace the upstream CSP poses with identity alignments.
+    """
+    data_set = str(parameters.get("data_set") or "")
+    if not data_set:
+        return
+    volumes = Path("frealign") / f"{data_set}_original_volumes.txt"
+    if volumes.is_file():
+        volumes.unlink()
+    maps_dir = Path("frealign") / "maps"
+    archive = maps_dir / f"{data_set}_r01_01.bz2"
+    unpacked = maps_dir / f"{data_set}_r01_01"
+    if archive.is_file():
+        archive.unlink()
+    if unpacked.is_dir():
+        shutil.rmtree(unpacked)
+
+
+def write_stack_extract_volumes(parameters):
+    """Write frealign/{data_set}_original_volumes.txt without rebuilding stacks.
+
+    Skipped when the upstream block already produced a refined ``.bz2``.
+    """
+    archive = stack_extract_alignment_archive(parameters)
+    if archive:
+        _drop_identity_alignment_files(parameters)
+        logger.info(
+            "Using upstream alignments %s instead of writing a volumes list",
+            archive,
+        )
+        return None
+
+    Path("frealign").mkdir(exist_ok=True)
+    dest = Path("frealign") / f"{parameters['data_set']}_original_volumes.txt"
+    vir_files = list(Path("sva").glob("*_vir????.txt")) if Path("sva").is_dir() else []
+    if not vir_files:
+        for name in tilt_series_names(parameters):
+            write_series_vir_list(name, parameters)
+        vir_files = list(Path("sva").glob("*_vir????.txt")) if Path("sva").is_dir() else []
+    if vir_files:
+        from pyp_main import generate_list_of_all_subvolumes
+
+        written = generate_list_of_all_subvolumes(parameters)
+        if written and Path(written).is_file():
+            logger.info("Wrote particle list %s", written)
+            return written
+    src = _find_upstream_volumes_file(parameters)
+    if src:
+        if Path(src).resolve() != dest.resolve():
+            shutil.copy2(src, dest)
+        logger.info("Wrote %s from upstream %s", dest, src)
+        return dest
+    logger.warning("Could not write %s: no particle coordinates or upstream volumes file", dest)
+    return None
+
+
+def _write_series_cistem_from_volumes(name, params, parfile_dir, volumes):
+    """Write one series' first-iter cistem pair from volumes.txt."""
+    from pyp.inout.metadata.core import tomo_extract_coordinates
+
+    _symlink_upstream_tilt_series_assets(params, name)
+    allparxs = tomo_extract_coordinates(
+        name, params, use_frames=False, show_progress=False
+    )
+    if not _has_parx_rows(allparxs):
+        logger.warning("No particle alignments for %s in %s", name, volumes)
+        return
+    dest_par = os.path.join(parfile_dir, f"{name}_r01.cistem")
+    dest_ext = os.path.join(parfile_dir, f"{name}_r01_extended.cistem")
+    allparxs[0].to_binary(dest_par, extended_output=dest_ext)
+
+
+def write_extract_parfile_from_volumes(parameters):
+    """Build ``frealign/maps/{data_set}_r01_01.bz2`` from the extract volumes list.
+
+    Used only when the upstream block has no refined ``.bz2``. The poses Warp
+    injects into the Relion STAR then come from ``*_original_volumes.txt``
+    (created from picks if that file is missing), converted to first-iter
+    cistem binaries and compressed the same way a first CSP merge would.
+    """
+    from pyp.inout.metadata import frealign_parfile
+    from pyp.system import mpi
+
+    volumes = write_stack_extract_volumes(parameters)
+    if not volumes or not Path(volumes).is_file():
+        raise FileNotFoundError(
+            "Cannot write particle alignments: no frealign/*_original_volumes.txt "
+            "and no particle coordinates to create one from"
+        )
+
+    params = _prepare_stack_extract_parameters(parameters)
+    params["refine_parfile_tomo"] = str(Path(volumes).resolve())
+    if not params.get("extract_box"):
+        pixel = float(params.get("scope_pixel") or 0)
+        radius = float(params.get("particle_rad") or 0)
+        if pixel > 0 and radius > 0:
+            params["extract_box"] = int(round(2 * radius / pixel))
+    if not params.get("extract_box"):
+        raise ValueError(
+            "extract_box is required to turn volumes.txt into a CSP parfile"
+        )
+
+    data_set = parameters["data_set"]
+    maps_dir = Path("frealign") / "maps"
+    parfile_dir = maps_dir / f"{data_set}_r01_01"
+    if parfile_dir.exists():
+        shutil.rmtree(parfile_dir)
+    parfile_dir.mkdir(parents=True, exist_ok=True)
+
+    names = tilt_series_names(parameters)
+    if not names:
+        raise FileNotFoundError(
+            "Cannot write particle alignments: no tilt-series list for this extract block"
+        )
+
+    mpi.submit_function_to_workers(
+        _write_series_cistem_from_volumes,
+        [(name, params, str(parfile_dir), str(volumes)) for name in names],
+    )
+    wrote = sum(1 for path in parfile_dir.glob("*_r01.cistem") if "_extended" not in path.name)
+
+    if wrote == 0:
+        shutil.rmtree(parfile_dir, ignore_errors=True)
+        raise FileNotFoundError(
+            f"Could not build CSP alignments from {volumes} for any tilt-series"
+        )
+
+    archive = maps_dir / f"{data_set}_r01_01.bz2"
+    threads = int(
+        parameters.get("slurm_warp_tasks")
+        or parameters.get("slurm_merge_tasks")
+        or parameters.get("slurm_tasks")
+        or 1
+    )
+    cwd = os.getcwd()
+    os.chdir(maps_dir)
+    try:
+        frealign_parfile.Parameters.compress_parameter_file(
+            parfile_dir.name, archive.name, threads=threads
+        )
+    finally:
+        os.chdir(cwd)
+
+    if not archive.is_file():
+        raise FileNotFoundError(f"Failed to compress particle alignments to {archive}")
+
+    logger.info(
+        "Wrote first-iter alignments for %d tilt-series from %s to %s",
+        wrote,
+        volumes,
+        archive,
+    )
+    return archive.resolve()
+
+
+def series_star_paths(name):
+    return (
+        Path("relion") / f"{name}_particles.star",
+        Path("relion") / f"{name}_tomograms.star",
+    )
+
+
+def series_star_ready(name):
+    particles, tomograms = series_star_paths(name)
+    return particles.is_file() and tomograms.is_file()
+
+
+def _parfile_dir_for_series(parameters, name, allparxs=None):
+    """Return a directory that contains only this series' cistem files.
+
+    Split jobs share frealign/maps. GlobalMetadata globs *.cistem in the
+    parfile directory, so a shared folder would merge every other series
+    into this STAR and assign them sequential film ids.
+    """
+    dest_dir = Path("frealign") / "maps" / name
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_par = dest_dir / f"{name}_r01.cistem"
+    dest_ext = dest_dir / f"{name}_r01_extended.cistem"
+
+    refined, extended = _latest_refined_parfiles(parameters, name)
+    if refined:
+        if Path(refined).resolve() != dest_par.resolve():
+            shutil.copy2(refined, dest_par)
+        if extended and os.path.exists(extended):
+            if Path(extended).resolve() != dest_ext.resolve():
+                shutil.copy2(extended, dest_ext)
+        return str(dest_dir)
+    if allparxs is not None and _has_parx_rows(allparxs) and hasattr(allparxs[0], "to_binary"):
+        allparxs[0].to_binary(str(dest_par), extended_output=str(dest_ext))
+        return str(dest_dir)
+    return None
+
+
+def write_series_relion_star(parameters, name, allparxs=None):
+    """Write Relion 5 STAR fragments for one tilt-series (split job)."""
+    from pyp.inout.metadata import pyp_metadata
+
+    params = _prepare_stack_extract_parameters(parameters)
+    _symlink_upstream_tilt_series_assets(params, name)
+    parfile = _parfile_dir_for_series(params, name, allparxs)
+    if not parfile:
+        raise Exception(f"No alignment metadata to write Relion STAR for {name}")
+
+    Path("relion").mkdir(exist_ok=True)
+    globalmeta = pyp_metadata.GlobalMetadata(
+        params["data_set"],
+        params,
+        imagelist=[name],
+        mode="tomo",
+        getpickle=True,
+        parfile=parfile,
+        path="./pkl",
+    )
+    globalmeta.meta2Star(
+        f"{name}.star",
+        [name],
+        select=params.get("extract_cls", 1),
+        stack="stack.mrc",
+        parfile=parfile,
+        output_path=".",
+        write_optimisation_set=False,
+    )
+    particles, tomograms = series_star_paths(name)
+    if not particles.is_file() or not tomograms.is_file():
+        raise FileNotFoundError(f"Particle stack extraction did not write Relion STAR for {name}")
+    logger.info("Wrote Relion STAR fragments for %s", name)
+    return particles, tomograms
+
+
+def _split_star_blocks(text):
+    blocks = []
+    name = None
+    current = []
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith("data_"):
+            if name is not None or current:
+                blocks.append((name, "".join(current)))
+            name = stripped
+            current = [line]
+        else:
+            current.append(line)
+    if name is not None or current:
+        blocks.append((name, "".join(current)))
+    return blocks
+
+
+def _parse_star_loop(block_text):
+    labels = []
+    rows = []
+    in_loop = False
+    for raw in block_text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("data_"):
+            continue
+        if line.startswith("loop_"):
+            in_loop = True
+            labels = []
+            continue
+        if in_loop and line.startswith("_"):
+            labels.append(line.split()[0])
+            continue
+        if in_loop and labels:
+            rows.append(line.split())
+    return labels, rows
+
+
+def _write_star_loop(block_name, labels, rows):
+    lines = [f"{block_name}\n", "\n", "loop_ \n"]
+    for i, label in enumerate(labels, 1):
+        lines.append(f"{label} #{i} \n")
+    for row in rows:
+        lines.append("\t".join(row) + "\n")
+    return "".join(lines)
+
+
+def combine_series_relion_stars(parameters, names):
+    """Join per-series Relion STAR fragments the way the old extract_stacks merge did."""
+    data_set = parameters.get("data_set") or "extract"
+    Path("relion").mkdir(exist_ok=True)
+    particle_dest = Path("relion") / f"{data_set}_particles.star"
+    tomogram_dest = Path("relion") / f"{data_set}_tomograms.star"
+    opt_dest = Path("relion") / "matching_optimisation_set.star"
+
+    global_labels = None
+    global_rows = []
+    tilt_blocks = []
+    general = None
+    optics_labels = None
+    optics_rows = []
+    particle_labels = None
+    particle_rows = []
+
+    for index, name in enumerate(names, 1):
+        particles, tomograms = series_star_paths(name)
+        if not particles.is_file() or not tomograms.is_file():
+            raise FileNotFoundError(f"Missing Relion STAR fragments for {name}")
+
+        for block_name, block_text in _split_star_blocks(tomograms.read_text()):
+            if block_name == "data_global":
+                labels, rows = _parse_star_loop(block_text)
+                if global_labels is None:
+                    global_labels = labels
+                name_i = labels.index("_rlnOpticsGroupName") if "_rlnOpticsGroupName" in labels else None
+                for row in rows:
+                    row = list(row)
+                    if name_i is not None and name_i < len(row):
+                        row[name_i] = f"opticsGroup{index}"
+                    global_rows.append(row)
+            elif block_name and block_name.startswith("data_") and block_name != "data_global":
+                tilt_blocks.append(block_text if block_text.endswith("\n") else block_text + "\n")
+
+        for block_name, block_text in _split_star_blocks(particles.read_text()):
+            if block_name == "data_general" and general is None:
+                general = block_text if block_text.endswith("\n") else block_text + "\n"
+            elif block_name == "data_optics":
+                labels, rows = _parse_star_loop(block_text)
+                if optics_labels is None:
+                    optics_labels = labels
+                group_i = labels.index("_rlnOpticsGroup") if "_rlnOpticsGroup" in labels else None
+                name_i = labels.index("_rlnOpticsGroupName") if "_rlnOpticsGroupName" in labels else None
+                for row in rows:
+                    row = list(row)
+                    if group_i is not None and group_i < len(row):
+                        row[group_i] = str(index)
+                    if name_i is not None and name_i < len(row):
+                        row[name_i] = f"opticsGroup{index}"
+                    optics_rows.append(row)
+            elif block_name == "data_particles":
+                labels, rows = _parse_star_loop(block_text)
+                if particle_labels is None:
+                    particle_labels = labels
+                group_i = labels.index("_rlnOpticsGroup") if "_rlnOpticsGroup" in labels else None
+                for row in rows:
+                    row = list(row)
+                    if group_i is not None and group_i < len(row):
+                        row[group_i] = str(index)
+                    particle_rows.append(row)
+
+    if not global_labels or not particle_labels:
+        raise FileNotFoundError("Per-series Relion STAR fragments were empty")
+
+    # Relion 5.1 stays in the previous 9-column tilt loop unless a blank
+    # line separates tables; without it, the next `data_tiltN` is read as a
+    # 1-column row ("Expected = 9 Found = 1").
+    tilt_text = []
+    for block in tilt_blocks:
+        if tilt_text and not tilt_text[-1].endswith("\n\n"):
+            tilt_text.append("\n")
+        tilt_text.append(block if block.endswith("\n") else block + "\n")
+    tomogram_dest.write_text(
+        _write_star_loop("data_global", global_labels, global_rows)
+        + "\n"
+        + "".join(tilt_text)
+    )
+    parts = []
+    if general:
+        parts.append(general.rstrip() + "\n\n")
+    if optics_labels:
+        parts.append(_write_star_loop("data_optics", optics_labels, optics_rows) + "\n")
+    parts.append(_write_star_loop("data_particles", particle_labels, particle_rows))
+    particle_dest.write_text("".join(parts))
+    opt_dest.write_text(
+        "\n"
+        "data_\n"
+        "\n"
+        f"_rlnTomoParticlesFile   {data_set}_particles.star\n"
+        f"_rlnTomoTomogramsFile   {data_set}_tomograms.star\n"
+    )
+    logger.info("Combined Relion STAR files for %s tilt-series", len(names))
+    return opt_dest
+
+
+def _remove_series_star_fragments(names):
+    """Drop per-series STAR leftovers so Relion only sees the combined files."""
+    for name in names or []:
+        for path in series_star_paths(name):
+            if path.is_file():
+                path.unlink()
+
+
+def write_stack_extract_relion_star(parameters, names=None):
+    """Write Relion tomography STAR files the way reconstruct.export_enable did.
+
+    One-shot meta2Star for all tilt-series (not a concatenation of split
+    fragments). Warp export already writes matching_optimisation_set.star in
+    that same layout. Per-series tiltN_*.star leftovers are removed so the
+    Relion block does not symlink them in.
+    """
+    dest = Path("relion") / "matching_optimisation_set.star"
+    names = names or tilt_series_names(parameters)
+    if dest.is_file():
+        _remove_series_star_fragments(names)
+        logger.info("Relion optimisation set already present; skipping STAR export")
+        link_relion_tomo_movies(parameters, Path("relion"))
+        return dest
+
+    if not names:
+        raise Exception("No tilt-series found for Relion STAR export")
+
+    present = [name for name in names if series_star_ready(name)]
+    if present and len(present) == len(names):
+        dest = combine_series_relion_stars(parameters, names)
+        _remove_series_star_fragments(names)
+        link_relion_tomo_movies(parameters, Path("relion"))
+        return dest
+    if present:
+        missing = [name for name in names if name not in present]
+        raise FileNotFoundError(
+            "Particle stack extraction is missing Relion STAR fragments for: "
+            + ", ".join(missing)
+        )
+
+    params = _prepare_stack_extract_parameters(parameters)
+    from pyp.inout.metadata.core import (
+        export_picking_relion_star,
+        export_refinement_relion_star,
+        find_upstream_refinement_parfile,
+    )
+
+    if find_upstream_refinement_parfile(params):
+        export_refinement_relion_star(params, names)
+        if not dest.is_file():
+            raise FileNotFoundError(
+                "Particle stack extraction did not create relion/matching_optimisation_set.star from refined alignments"
+            )
+        _remove_series_star_fragments(names)
+        logger.info("Wrote Relion STAR files from refined alignments for %s tilt-series", len(names))
+        link_relion_tomo_movies(parameters, Path("relion"))
+        return dest
+
+    export_picking_relion_star(params, names, rebuild_stacks=False)
+    if not dest.is_file():
+        raise FileNotFoundError(
+            "Particle stack extraction did not create relion/matching_optimisation_set.star"
+        )
+    _remove_series_star_fragments(names)
+    logger.info("Wrote Relion STAR files for %s tilt-series", len(names))
+    link_relion_tomo_movies(parameters, Path("relion"))
+    return dest
+
+
+def merge_stack_extract(parameters, keep_gallery=False):
+    """Check per-series stacks and return missing names so failed splits can retry.
+
+    Split jobs already wrote the stacks (and any per-series metadata). Merge must
+    not rebuild stacks. After all series are ready it writes the volumes list,
+    Relion STAR files, and gallery.
+    """
+    names = tilt_series_names(parameters)
+    missing = missing_names(names, stack_ready)
+    if missing:
+        return missing
+    write_stack_extract_volumes(parameters)
+    write_stack_extract_relion_star(parameters, names)
+    write_tomo_stack_gallery(keep_existing=keep_gallery)
+    return None
+
+
+def finalize_warp_stack_extract(parameters):
+    """Write volumes list and preview gallery after the single Warp export job."""
+    write_stack_extract_volumes(parameters)
+    write_stack_extract_relion_star(parameters)
+    write_tomo_stack_gallery()
+
+
+def merge_subvol_extract(parameters, keep_gallery=False):
+    names = tilt_series_names(parameters)
+    missing = missing_names(names, subvol_ready)
+    if missing:
+        return missing
+    Path("frealign").mkdir(exist_ok=True)
+    from pyp_main import generate_list_of_all_subvolumes
+
+    generate_list_of_all_subvolumes(parameters)
+    write_subvol_gallery(keep_existing=keep_gallery)
+    return None

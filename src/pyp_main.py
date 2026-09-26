@@ -1613,7 +1613,18 @@ def generate_list_of_all_subvolumes(parameters):
     Returns:
         _type_: _description_
     """
-    if detect.tomo_spk_is_required(parameters):
+    from pyp.extract.tomo_extract import (
+        is_csp_first_iter_block,
+        is_stack_extract_block,
+        is_subvol_extract_block,
+    )
+
+    if (
+        detect.tomo_spk_is_required(parameters)
+        or is_subvol_extract_block(parameters)
+        or is_stack_extract_block(parameters)
+        or is_csp_first_iter_block(parameters)
+    ):
         # produce .txt file for 3DAVG
         timestamp = datetime.datetime.fromtimestamp(time.time()).strftime(
             "%Y%m%d_%H%M%S"
@@ -1637,10 +1648,11 @@ def generate_list_of_all_subvolumes(parameters):
         else:
             randomize_from_block = parameters.get("tomo_pick_rand")
 
-        randomize_in_plane_rotations = ( parameters["tomo_vir_rad"] > 0 and parameters["tomo_vir_detect_rand"] 
-                                        or parameters["tomo_spk_rad"] > 0 and parameters["tomo_spk_rand"]
-                                        or parameters["tomo_pick_rad"] > 0 and randomize_from_block
-                                        ) and not parameters.get("tomo_pick_method") == "pytom"
+        randomize_in_plane_rotations = (
+            parameters.get("tomo_vir_rad", 0) > 0 and parameters.get("tomo_vir_detect_rand")
+            or parameters.get("tomo_spk_rad", 0) > 0 and parameters.get("tomo_spk_rand")
+            or parameters.get("tomo_pick_rad", 0) > 0 and randomize_from_block
+        ) and parameters.get("tomo_pick_method") != "pytom"
         if randomize_in_plane_rotations:
             logger.info(f"Randomizing in-plane rotations")
 
@@ -1913,6 +1925,9 @@ def split(parameters):
         heterogeneity = "drgn" in parameters.get("micromon_block")
         relion_classify = parameters["data_mode"] == "spr" and parameters["micromon_block"] == "sp-class2d-refinement"
         relion_extract = parameters.get("micromon_block") in ("sp-relion-extract", "spr_relion_extract")
+        from pyp.extract.tomo_extract import is_stack_extract_block, is_subvol_extract_block
+        tomo_subvol_extract = is_subvol_extract_block(parameters)
+        tomo_stack_extract = is_stack_extract_block(parameters)
         relion_class_ranker = parameters.get("micromon_block") in ("sp-class-selection", "spr_class_select")
         tomo_class_select = parameters.get("micromon_block") in ("tomo-class-selection", "tomo_class_select")
         relion_initial_spa = parameters.get("data_mode") == "spr" and parameters.get("micromon_block") in (
@@ -2068,6 +2083,70 @@ def split(parameters):
                 csp_no_stacks=parameters["csp_no_stacks"],
                 use_gpu=False,
             )
+
+        elif tomo_subvol_extract or tomo_stack_extract:
+
+            from pyp.extract import tomo_extract
+
+            names = tomo_extract.prepare_extract_launch(parameters)
+            Path("log").mkdir(exist_ok=True)
+            Path("swarm").mkdir(exist_ok=True)
+            merge_dep = ""
+            split_jobtype = "tomo_subvol_extract" if tomo_subvol_extract else "tomo_stack_extract"
+            merge_jobtype = f"{split_jobtype}_merge"
+            warp_export = tomo_extract.should_launch_warp_export(parameters)
+            if warp_export:
+                # One GPU job writes stacks, STAR files, volumes, and the gallery.
+                if not parameters.get("slurm_merge_only"):
+                    slurm.launch_warp_export_particles(parameters)
+            else:
+                if not parameters.get("slurm_merge_only"):
+                    swarm_file = slurm.create_named_extract_swarm_file(
+                        names, split_jobtype, f"{split_jobtype}.swarm"
+                    )
+                    split_tasks = int(parameters.get("slurm_tasks") or 1)
+                    split_mem = int(parameters.get("slurm_memory_per_task") or 4)
+                    array_id = slurm.submit_jobs(
+                        "swarm",
+                        swarm_file,
+                        jobtype=split_jobtype,
+                        jobname="Extract",
+                        queue=parameters.get("slurm_queue") or "",
+                        scratch=0,
+                        threads=split_tasks,
+                        memory=split_tasks * split_mem,
+                        gres=parameters.get("slurm_gres") or "",
+                        account=parameters.get("slurm_account"),
+                        walltime=parameters.get("slurm_walltime") or "1-00:00:00",
+                        dependencies="",
+                        tasks_per_arr=int(parameters.get("slurm_bundle_size") or 1),
+                        csp_no_stacks=parameters["csp_no_stacks"],
+                        use_gpu=False,
+                    )
+                    if array_id:
+                        array_id = str(array_id).strip()
+                        merge_dep = array_id if "_" in array_id.split()[0] else f"{array_id}_1"
+                else:
+                    parameters["slurm_merge_only"] = False
+
+                merge_tasks = int(parameters.get("slurm_merge_tasks") or 2)
+                merge_mem = int(parameters.get("slurm_merge_memory_per_task") or 4)
+                slurm.submit_jobs(
+                    ".",
+                    run_pyp(command="pyp", script=True),
+                    jobtype=merge_jobtype,
+                    jobname="Merge",
+                    queue=parameters.get("slurm_merge_queue") or parameters.get("slurm_queue") or "",
+                    scratch=0,
+                    threads=merge_tasks,
+                    gres=parameters.get("slurm_merge_gres") or "",
+                    account=parameters.get("slurm_merge_account"),
+                    memory=merge_tasks * merge_mem,
+                    walltime=parameters.get("slurm_merge_walltime") or "1-00:00:00",
+                    dependencies=merge_dep,
+                    csp_no_stacks=parameters["csp_no_stacks"],
+                    use_gpu=False,
+                )
 
         elif relion_classify:
 
@@ -3064,7 +3143,7 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         logger.info(exclude_virions)
 
     # transfer over sub-tomogram extraction settings to tomo_rec
-    if parameters.get("micromon_block") in ("tomo-picking", "tomo-particles-eval", "tomo-picking-open", "tomo-picking-closed") and not parameters.get("tomo_ext_default") and parameters.get("tomo_ext_fmt") != "none":
+    if parameters.get("micromon_block") in ("tomo-picking", "tomo-particles-eval", "tomo-picking-open", "tomo-picking-closed", "tomo-subvol-extract", "tomo_subvol_extract") and not parameters.get("tomo_ext_default") and parameters.get("tomo_ext_fmt") != "none":
         keys = sorted([ k for k in parameters.keys() if k.startswith("tomo_ext_") and k.replace("tomo_ext_","tomo_rec_") in parameters.keys() ])
         for k in keys:
             logger.debug(f"Setting parameter {k.replace('tomo_ext_','tomo_rec_')} to {parameters[k]}")
@@ -6335,6 +6414,78 @@ if __name__ == "__main__":
                     logger.error("nextPYP (relion_extract_merge) failed")
                     raise
 
+            elif "tomo_subvol_extract" in os.environ:
+                try:
+                    del os.environ["tomo_subvol_extract"]
+                    parameters = parse_arguments("pre_process")
+                    if parameters != 0:
+                        from pyp.extract import tomo_extract
+                        tomo_extract.run_subvol_split(parameters)
+                    logger.info("nextPYP (tomo_subvol_extract) finished successfully")
+                except:
+                    logger.error("nextPYP (tomo_subvol_extract) failed")
+                    raise
+
+            elif "tomo_stack_extract" in os.environ:
+                try:
+                    del os.environ["tomo_stack_extract"]
+                    parameters = parse_arguments("pre_process")
+                    if parameters != 0:
+                        from pyp.extract import tomo_extract
+                        tomo_extract.run_stack_split(parameters)
+                    logger.info("nextPYP (tomo_stack_extract) finished successfully")
+                except:
+                    logger.error("nextPYP (tomo_stack_extract) failed")
+                    raise
+
+            elif "tomo_subvol_extract_merge" in os.environ or "tomo_stack_extract_merge" in os.environ:
+                merge_env = "tomo_subvol_extract_merge" if "tomo_subvol_extract_merge" in os.environ else "tomo_stack_extract_merge"
+                try:
+                    del os.environ[merge_env]
+                    parameters = parse_arguments("pre_process")
+                    if parameters == 0:
+                        raise Exception("Failed to load tomography extract merge parameters")
+                    from pyp.extract import tomo_extract
+                    merge_fn = (
+                        tomo_extract.merge_subvol_extract
+                        if merge_env == "tomo_subvol_extract_merge"
+                        else tomo_extract.merge_stack_extract
+                    )
+                    retry_flag = "{}.retries".format(parameters.get("data_set") or "extract")
+                    retries = 0
+                    if os.path.exists(retry_flag):
+                        with open(retry_flag) as f:
+                            retries = int(f.read() or 0)
+                    missing = merge_fn(parameters, keep_gallery=os.path.exists(retry_flag))
+                    retries += 1
+                    missing_file = "{}.micrographs_missing".format(parameters.get("data_set") or "extract")
+                    if missing:
+                        max_retries = parameters.get("slurm_merge_retries", 1)
+                        if retries > max_retries:
+                            raise Exception(
+                                "Reached maximum number of retries. Please check for errors in the extract split logs"
+                            )
+                        logger.warning(
+                            "%s extract job(s) failed, attempt %s of %s to re-submit jobs",
+                            len(missing),
+                            retries,
+                            max_retries,
+                        )
+                        with open(missing_file, "w") as f:
+                            f.write("\n".join(missing) + "\n")
+                        with open(retry_flag, "w") as f:
+                            f.write(str(retries))
+                        split(parameters)
+                    else:
+                        if os.path.exists(missing_file):
+                            os.remove(missing_file)
+                        if os.path.exists(retry_flag):
+                            os.remove(retry_flag)
+                    logger.info("nextPYP (%s) finished successfully", merge_env)
+                except:
+                    logger.error("nextPYP (%s) failed", merge_env)
+                    raise
+
             elif "relion_classify" in os.environ:
                 try:
                     del os.environ["relion_classify"]
@@ -6683,8 +6834,12 @@ if __name__ == "__main__":
                             else:
                                 # resolve parameter file (*.txt from parent block)
                                 parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
-                                assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
-                                parameters["refine_parfile_tomo"] = parfile
+                                if parfile:
+                                    parameters["refine_parfile_tomo"] = parfile
+                                from pyp.extract.tomo_extract import ensure_first_iter_csp_volumes
+                                volumes = ensure_first_iter_csp_volumes(parameters)
+                                assert volumes and os.path.exists(volumes), "Could not find metadata file!"
+                                parameters["refine_parfile_tomo"] = volumes
                         
                         # reference-based
                         elif parameters.get("micromon_block") == "tomo-reference-refinement":
@@ -6740,8 +6895,12 @@ if __name__ == "__main__":
                             else:
                                 # resolve parameter file (*.txt from parent block)
                                 parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
-                                assert os.path.exists(project_params.resolve_path(parfile)), f"Could not find metadata file!"
-                                parameters["refine_parfile_tomo"] = parfile
+                                if parfile:
+                                    parameters["refine_parfile_tomo"] = parfile
+                                from pyp.extract.tomo_extract import ensure_first_iter_csp_volumes
+                                volumes = ensure_first_iter_csp_volumes(parameters)
+                                assert volumes and os.path.exists(volumes), "Could not find metadata file!"
+                                parameters["refine_parfile_tomo"] = volumes
 
                         # reference-free
                         elif parameters.get("micromon_block") == "tomo-initial-reconstruct":
@@ -6778,12 +6937,19 @@ if __name__ == "__main__":
                                 parameters["refine_parfile"] = project_params.resolve_path(parameters["csp_tomo_free_parfile"])
                             elif parameters.get("csp_tomo_free_format") == "txt":
                                 parameters["refine_parfile_tomo"] = project_params.resolve_path(parameters.get("csp_tomo_free_parfile_tomo"))
-                                assert os.path.exists(parameters["refine_parfile_tomo"]), f"3DAVG parameter file is missing!"
+                                from pyp.extract.tomo_extract import ensure_first_iter_csp_volumes
+                                volumes = ensure_first_iter_csp_volumes(parameters)
+                                assert volumes and os.path.exists(volumes), "3DAVG parameter file is missing!"
+                                parameters["refine_parfile_tomo"] = volumes
                             else:
                                 # find *.txt file from parent block
                                 parfile, _ = project_params.get_latest_refinement_reference(project_params.primary_data_parent(parameters["data_parent"]))
-                                parameters["refine_parfile_tomo"] = project_params.resolve_path(parfile)
-                                assert os.path.exists(parameters["refine_parfile_tomo"]), f"3DAVG parameter file is missing!"
+                                if parfile:
+                                    parameters["refine_parfile_tomo"] = project_params.resolve_path(parfile)
+                                from pyp.extract.tomo_extract import ensure_first_iter_csp_volumes
+                                volumes = ensure_first_iter_csp_volumes(parameters)
+                                assert volumes and os.path.exists(volumes), "3DAVG parameter file is missing!"
+                                parameters["refine_parfile_tomo"] = volumes
                                 
                         elif parameters.get("micromon_block") == "tomo-new-coarse-refinement":
 
@@ -6981,7 +7147,13 @@ if __name__ == "__main__":
                                     else:
                                         update_metadata_coordinates_and_merge(project_path=os.getcwd(),working_path=os.environ["PYP_SCRATCH"],parameters=parameters)
                                         # set the volumes files we just calculated as reference
-                                        parameters["refine_parfile_tomo"] = glob.glob("frealign/*_volumes.txt")[0]
+                                        from pyp.extract.tomo_extract import ensure_first_iter_csp_volumes
+                                        matches = glob.glob("frealign/*_volumes.txt")
+                                        if matches:
+                                            parameters["refine_parfile_tomo"] = matches[0]
+                                        volumes = ensure_first_iter_csp_volumes(parameters)
+                                        assert volumes, "Could not write particle volumes from picks"
+                                        parameters["refine_parfile_tomo"] = volumes
 
                                 elif len(project_params.glob_in_data_parents(parameters.get("data_parent"), "next/*.next")) > 1 and parameters.get("data_mode") == "spr" and parent_parameters.get("micromon_block") == "sp-preprocessing":
                                     os.makedirs( "next", exist_ok=True )
@@ -7014,8 +7186,7 @@ if __name__ == "__main__":
                         # extract_particle_export can persist as "warp" after stacks is unchecked.
                         launch_warp_export = (
                             parameters.get("micromon_block")
-                            in ("tomo-initial-reconstruct", "tomo-new-coarse-refinement")
-                            and parameters.get("extract_stacks")
+                            in ("tomo-stack-extract", "tomo_stack_extract")
                             and warptools.extract_particle_export_method(parameters) == "warp"
                         )
 
@@ -8683,10 +8854,12 @@ EOF
                 try:
                     del os.environ["warptools_export_particles"]
 
-                    parameters = parse_arguments("tomo_initial_reconstruct")
-
-                    if parameters != 0:
-                        warptools.export_particles_relion(parameters)
+                    # Stack extract does not include the Sample tab, so do not
+                    # parse as tomo_initial_reconstruct (requires particle_mw/rad).
+                    parameters = parse_arguments("tomo_stack_extract")
+                    if parameters == 0:
+                        raise Exception("Failed to load Warp particle export parameters")
+                    warptools.export_particles_relion(parameters)
 
                     logger.info("nextPYP (warptools_export_particles) finished successfully")
                 except:

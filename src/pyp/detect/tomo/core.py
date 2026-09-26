@@ -23,7 +23,7 @@ from pyp.inout.image import mrc, img2webp
 from pyp.inout.image.core import get_image_dimensions
 from pyp.inout.metadata import pyp_metadata
 from pyp.inout.utils import pyp_edit_box_files as imod
-from pyp.utils import timer, symlink_force, spike_index_from_name, SPIKE_PROJ_MRC_GLOB
+from pyp.utils import timer, symlink_force, spike_index_from_name, SPIKE_PROJ_MRC_GLOB, glob_spike_files
 from pyp.streampyp.web import Web
 from pyp.system import local_run, mpi, project_params
 from pyp.system.logging import get_verbose_level
@@ -2435,7 +2435,14 @@ def extract_spk_direct(
     # load spike coordinates
     if os.path.isfile("%s.spk" % name):
         spikes = imod.coordinates_from_mod_file("%s.spk" % name)
-        if parameters.get("micromon_block") not in [ "tomo-picking", "tomo-particles-eval", "tomo-fulltilt-eval", ""]:
+        if parameters.get("micromon_block") not in [
+            "tomo-picking",
+            "tomo-particles-eval",
+            "tomo-fulltilt-eval",
+            "tomo-subvol-extract",
+            "tomo_subvol_extract",
+            "",
+        ]:
             spikes = spikes[:, [0, 2, 1]]
     # if there's txt file from Wendy and Ye (particles picked in cryolo)
     elif os.path.isfile("%s.txt" % name):
@@ -2486,6 +2493,19 @@ EOF
             local_run.run_shell_command(command)
 
         arguments = []
+        keep_volumes = parameters.get("micromon_block") in (
+            "tomo-subvol-extract",
+            "tomo_subvol_extract",
+        )
+        # Streaming class2d may flatten volumes to 2D projections and delete the .rec.
+        # Sub-volume Extraction must keep the 3D IMOD reconstructions.
+        calculate_projections = (
+            not keep_volumes
+            and Web.exists
+            and parameters.get("data_mode") == "tomo"
+            and len(parameters.get("micromon_block") or "") == 0
+            and parameters.get("class2d_enable")
+        )
 
         normals_file = f"{name}_normals.txt"
         if os.path.exists(normals_file):
@@ -2631,7 +2651,7 @@ EOF
                     ypad_up,
                     pad_factor,
                     parameters,
-                    Web.exists and parameters.get('data_mode') == 'tomo' and len(parameters.get('micromon_block')) == 0 and parameters.get('class2d_enable'),
+                    calculate_projections,
                 )
             )
 
@@ -2744,20 +2764,31 @@ EOF
 
         if detect.tomo_subvolume_extract_is_required(parameters):
             if len(arguments) > 0:
+                logger.info(
+                    "Reconstructing %s 3D sub-tomograms (%s_spk????.rec) for %s",
+                    len(arguments),
+                    name,
+                    name,
+                )
                 mpi.submit_function_to_workers(spk_extract_and_process, arguments)
-
-                # merge all projections into one stack
-                from pathlib import Path
-                extraction_size = parameters.get('tomo_ext_size')
-                proj_stack = [
-                    str(f)
-                    for f in Path(os.getcwd()).rglob("*" + SPIKE_PROJ_MRC_GLOB)
-                    if spike_index_from_name(f) is not None
-                    and get_image_dimensions(str(f))[0:2] == [extraction_size, extraction_size]
-                ]
-                proj_stack.sort(key=spike_index_from_name)
-                if len(proj_stack) > 0:
-                    mrc.merge_fast(proj_stack, "%s_stack.mrc" % (name), remove=True)
+                recs = glob_spike_files(name)
+                if not recs:
+                    logger.warning(
+                        "Sub-volume extraction wrote no 3D volumes for %s", name
+                    )
+                if not keep_volumes:
+                    # Streaming / gallery helper: merge leftover 2D projections only.
+                    from pathlib import Path
+                    extraction_size = parameters.get('tomo_ext_size')
+                    proj_stack = [
+                        str(f)
+                        for f in Path(os.getcwd()).rglob("*" + SPIKE_PROJ_MRC_GLOB)
+                        if spike_index_from_name(f) is not None
+                        and get_image_dimensions(str(f))[0:2] == [extraction_size, extraction_size]
+                    ]
+                    proj_stack.sort(key=spike_index_from_name)
+                    if len(proj_stack) > 0:
+                        mrc.merge_fast(proj_stack, "%s_stack.mrc" % (name), remove=True)
             else:
                 logger.warning("No spikes to extract")
 
