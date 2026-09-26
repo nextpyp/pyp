@@ -210,6 +210,47 @@ def test_sidecar_rewrites_class3d_particles(tmp_path, monkeypatch):
     text = Path(ios).read_text(encoding="utf-8")
     assert "_rlnTomoParticlesFile               class3d_input_particles.star" in text
     assert Path("class3d_input_particles.star").resolve() == particles.resolve()
+def _class3d_params_with_legacy_placeholders(**overrides):
+    params = {
+        "micromon_block": "tomo-relion-class3d",
+        "relion_refine_general_iter": -1,
+        "relion_refine_init_ini_high": -1.0,
+        "relion_gui_io_ini_high": 60.0,
+    }
+    params.update(overrides)
+    relion5.apply_relion_gui_aliases(params)
+    return params
+
+
+def test_class3d_iter_and_ini_high_ignore_legacy_placeholders():
+    params = _class3d_params_with_legacy_placeholders(
+        relion_gui_optim_iter=1, relion_gui_ref_ini_high=4.0
+    )
+    assert relion5._first_positive_param(
+        params, relion5.RELION_ITER_KEYS, 25, cast=int
+    ) == 1
+    assert relion5._first_positive_param(
+        params, relion5.RELION_INI_HIGH_KEYS, 60
+    ) == 4.0
+
+
+def test_class3d_iter_and_ini_high_fall_back_to_defaults():
+    params = _class3d_params_with_legacy_placeholders(relion_gui_io_ini_high=None)
+    assert relion5._first_positive_param(
+        params, relion5.RELION_ITER_KEYS, 25, cast=int
+    ) == 25
+    assert relion5._first_positive_param(
+        params, relion5.RELION_INI_HIGH_KEYS, 60
+    ) == 60
+
+
+def test_class3d_legacy_iter_still_used_without_gui_value():
+    params = _class3d_params_with_legacy_placeholders(relion_refine_general_iter=7)
+    assert relion5._first_positive_param(
+        params, relion5.RELION_ITER_KEYS, 25, cast=int
+    ) == 7
+
+
 def _block(path, data_parent=None, relion_export=False, warp=False):
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)

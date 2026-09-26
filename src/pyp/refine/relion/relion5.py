@@ -1940,6 +1940,27 @@ def _param_is_set(value):
     return value not in (None, 0, "", "none")
 
 
+def _first_positive_param(parameters, keys, default, cast=float):
+    """First key with a value > 0; legacy relion_refine_* keys hold -1 when unset."""
+    for key in keys:
+        try:
+            value = cast(parameters.get(key))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
+    return default
+
+
+# GUI keys first: the legacy key usually holds a -1 placeholder that blocks aliasing.
+RELION_ITER_KEYS = ("relion_gui_optim_iter", "relion_refine_general_iter")
+RELION_INI_HIGH_KEYS = (
+    "relion_gui_ref_ini_high",
+    "relion_gui_io_ini_high",
+    "relion_refine_init_ini_high",
+)
+
+
 def _lookup_param_in_ancestors(parameters, *keys):
     """Return the first set parameter from the current job or ancestor configs."""
     for key in keys:
@@ -4969,13 +4990,7 @@ def _gui_auto_refine_options(parameters):
     parameters["relion_refine_general_split_random_halves"] = True
 
     particle_diameter = _relion_particle_diameter(parameters)
-    ini_high = parameters.get("relion_refine_init_ini_high")
-    try:
-        ini_high = float(ini_high)
-    except (TypeError, ValueError):
-        ini_high = -1
-    if ini_high <= 0:
-        ini_high = 60
+    ini_high = _first_positive_param(parameters, RELION_INI_HIGH_KEYS, 60)
     low_join = parameters.get("relion_refine_general_low_resol_join_halves")
     try:
         low_join = float(low_join)
@@ -5142,13 +5157,7 @@ def class3d_relion(parameters):
         num_classes = 1
     parameters["relion_refine_general_k"] = num_classes
     parameters["relion_gui_optim_k"] = num_classes
-    iter_count = parameters.get("relion_refine_general_iter")
-    try:
-        iter_count = int(iter_count)
-    except (TypeError, ValueError):
-        iter_count = -1
-    if iter_count <= 0:
-        iter_count = 25
+    iter_count = _first_positive_param(parameters, RELION_ITER_KEYS, 25, cast=int)
     parameters["relion_refine_general_iter"] = iter_count
     parameters["relion_gui_optim_iter"] = iter_count
     # Classification never uses gold-standard halves or auto-refine.
@@ -5173,13 +5182,7 @@ def class3d_relion(parameters):
 
     particle_diameter = _relion_particle_diameter(parameters)
 
-    ini_high = parameters.get("relion_refine_init_ini_high")
-    try:
-        ini_high = float(ini_high)
-    except (TypeError, ValueError):
-        ini_high = -1
-    if ini_high <= 0:
-        ini_high = 60
+    ini_high = _first_positive_param(parameters, RELION_INI_HIGH_KEYS, 60)
 
     refine_model = _relion_reference_map(parameters)
     if not refine_model or not Path(project_params.resolve_path(refine_model)).exists():
