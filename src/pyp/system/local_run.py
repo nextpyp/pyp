@@ -337,6 +337,25 @@ def stream_shell_command(command, log=None, observer=lambda line: True, report_f
     return proc
 
 
+def require_shell_success(proc, command):
+    """Raise if stream_shell_command ended with a non-zero exit.
+
+    Most callers used to ignore the return code, so a failed Relion (or any
+    other tool) still logged "finished successfully" and the website marked
+    the job green.
+    """
+    if proc is None:
+        return proc
+    returncode = getattr(proc, "returncode", 0)
+    if returncode != 0:
+        raise RuntimeError(
+            "Command failed ({0}): {1}".format(
+                _describe_exit(returncode), _shorten_command(command)
+            )
+        )
+    return proc
+
+
 def create_initial_multirun_file(
     fparameters, dataset, multirun_file="swarm/commands.swarm"
 ):

@@ -379,7 +379,8 @@ def class_ranker(parameters):
     try:
         _ensure_class2d_class_averages(parameters, optimiser)
         command = f"{get_relion_path()}/relion_class_ranker{opts}"
-        local_run.stream_shell_command(command)
+        proc = local_run.stream_shell_command(command)
+        _require_relion_success(proc, command)
         _fill_empty_select_particles(parameters)
     finally:
         os.chdir(cwd)
@@ -1172,7 +1173,8 @@ def classify(parameters, split_index=None):
             if os.path.exists(pngfile):
                 os.remove(pngfile)
 
-    local_run.stream_shell_command(command, observer=obs)
+    proc = local_run.stream_shell_command(command, observer=obs)
+    _require_relion_success(proc, command)
 
 
 def _class2d_classify_options(parameters):
@@ -3532,6 +3534,30 @@ def _write_relion_reconstruction_log(name, iteration, log_state):
         f.write("\n")
 
 
+def _pipeline_control_dir(command):
+    match = re.search(r"--pipeline_control\s+(\S+)", command or "")
+    if not match:
+        return None
+    return Path(match.group(1))
+
+
+def _require_relion_success(proc, command):
+    """Fail the PYP job when Relion itself failed.
+
+    Relion's non-zero exit used to be ignored, so nextPYP still logged
+    "finished successfully" and the website showed a green job.
+    Relion also writes RELION_JOB_EXIT_FAILURE under --pipeline_control
+    even when some MPI wrappers still return 0.
+    """
+    local_run.require_shell_success(proc, command)
+    control = _pipeline_control_dir(command)
+    if control is not None:
+        failure = control / "RELION_JOB_EXIT_FAILURE"
+        if failure.is_file():
+            raise RuntimeError(f"Relion reported failure in {failure}")
+    return proc
+
+
 def _stream_relion_shell_command(command, inner_obs, resolution_tracker, log_state):
     """Run a Relion command, teeing stdout to the per-iteration log state."""
 
@@ -3539,11 +3565,12 @@ def _stream_relion_shell_command(command, inner_obs, resolution_tracker, log_sta
         _relion_log_append_line(line, log_state)
         local_run._log_shell_message(logging.INFO, line)
 
-    return local_run.stream_shell_command(
+    proc = local_run.stream_shell_command(
         command,
         log=log,
         observer=_make_relion_observer(inner_obs, resolution_tracker),
     )
+    return _require_relion_success(proc, command)
 
 
 def _new_relion_resolution_tracker():
@@ -5390,6 +5417,11 @@ def relion_refine(parameters):
         resolution_tracker=resolution_tracker,
         log_state=log_state,
     )
+    refine_outputs = _expected_refine3d_outputs(parameters)
+    if not all(Path(path).exists() for path in refine_outputs):
+        missing = [path for path in refine_outputs if not Path(path).exists()]
+        raise FileNotFoundError(f"Refine3D outputs missing: {missing}")
+    return refine_outputs
 
 
 def _relion_cli_relpath(path):
@@ -6198,7 +6230,8 @@ def _ensure_spa_postprocess_star(parameters):
     if pixel not in (None, "", 0, "0"):
         command += f" --angpix {pixel}"
     logger.info("Generating PostProcess STAR: %s", command)
-    local_run.stream_shell_command(command)
+    proc = local_run.stream_shell_command(command)
+    _require_relion_success(proc, command)
     post = job_dir / "postprocess.star"
     if not post.is_file():
         raise FileNotFoundError(f"relion_postprocess did not write {post}")
@@ -6363,7 +6396,8 @@ def ctfrefine_relion(parameters):
     command += " --pipeline_control CtfRefine/job001/"
     command += _relion_additional_args(parameters)
     logger.info("CtfRefine: %s", command)
-    local_run.stream_shell_command(command)
+    proc = local_run.stream_shell_command(command)
+    _require_relion_success(proc, command)
     out = Path("CtfRefine/job001/particles_ctf_refine.star")
     if not out.is_file():
         raise FileNotFoundError(f"CtfRefine output missing: {out}")
@@ -6469,7 +6503,8 @@ def polish_relion(parameters):
     command += " --pipeline_control Polish/job001/"
     command += _relion_additional_args(parameters)
     logger.info("Bayesian polishing: %s", command)
-    local_run.stream_shell_command(command)
+    proc = local_run.stream_shell_command(command)
+    _require_relion_success(proc, command)
     if do_train:
         out = Path("Polish/job001/opt_params_all_groups.txt")
     else:
