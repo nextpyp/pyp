@@ -6268,12 +6268,17 @@ if __name__ == "__main__":
                             raise
 
                         from pyp.refine.relion import relion5
+                        job_root = os.path.abspath(os.getcwd())
                         split_index = relion5.class2d_split_index_from_argv()
                         if not split_index:
                             # Single Class2D job: set up Relion links here.
                             # Split arrays do this once in the launch job instead.
                             relion5.prepare_class2d_workspace(parameters)
                         relion5.classify(parameters, split_index=split_index)
+                        if not split_index:
+                            relion5.publish_particle_count(
+                                relion5.class2d_displayed_particle_count(job_root)
+                            )
                         if (
                             parameters.get("relion_classify_helix_helical_selection_by_dendrogram")
                             or parameters.get("relion_classify_general_helical_selection_by_dendrogram")
@@ -6329,6 +6334,9 @@ if __name__ == "__main__":
                             if os.path.exists(retry_flag):
                                 os.remove(retry_flag)
                             relion5.write_class2d_splits_manifest(parameters)
+                            relion5.publish_particle_count(
+                                relion5.class2d_displayed_particle_count(os.path.abspath(os.getcwd()))
+                            )
                             logger.info("nextPYP (relion_classify_merge) finished successfully")
                 except:
                     logger.error("nextPYP (relion_classify_merge) failed")
@@ -6342,7 +6350,16 @@ if __name__ == "__main__":
 
                     if parameters != 0:
                         from pyp.refine.relion import relion5
+                        job_root = os.path.abspath(os.getcwd())
                         relion5.class_ranker(parameters)
+                        selected = relion5._star_particle_count(
+                            os.path.join(job_root, "relion", "Select", "particles.star")
+                        )
+                        if selected <= 0:
+                            selected = relion5._star_particle_count(
+                                os.path.join(job_root, "Select", "particles.star")
+                            )
+                        relion5.publish_particle_count(selected)
 
                     logger.info("nextPYP (relion_class_ranker) finished successfully")
                 except:

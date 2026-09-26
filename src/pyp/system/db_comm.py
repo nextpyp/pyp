@@ -231,6 +231,26 @@ def save_refinement_bundle_to_website(name, iteration):
         except:
             logger.error("Failed to enter refinement into database")
 
+def save_particle_count_to_website(particle_count):
+    """Store a Relion particle-row count so the website does not rescan STAR files."""
+
+    if not Web.exists:
+        return
+    try:
+        count = int(particle_count)
+    except (TypeError, ValueError):
+        logger.error("Refusing to send a non-integer particle count: %s", particle_count)
+        return
+    if count <= 0:
+        return
+    try:
+        Web().write_particle_count(count)
+        logger.trace("Particle count %s entered into database successfully", f"{count:,}")
+    except Exception:
+        logger.error("Failed to enter particle count into database")
+        raise
+
+
 def save_classes_to_website(name, metadata):
 
     # if there's no website, don't bother saving anything

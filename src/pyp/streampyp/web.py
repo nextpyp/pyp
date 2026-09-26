@@ -345,6 +345,14 @@ class Web:
             iteration=iteration
         )
 
+    def write_particle_count(self, particle_count):
+
+        self._request(
+            "write_particle_count",
+            webid=self.webid,
+            particle_count=int(particle_count),
+        )
+
     def write_classes(self, classes_id, metadata):
 
         self._request(

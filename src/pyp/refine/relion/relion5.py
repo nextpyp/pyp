@@ -2075,6 +2075,55 @@ def _spa_relion_root():
     return Path(".")
 
 
+def class2d_displayed_particle_count(root=None):
+    """Row count the website shows on a 2D Classification block.
+
+    Prefer Extract/particles.star. Otherwise sum the latest data.star in each
+    split, then a single Class2D data.star, then Select/particles.star.
+    """
+    root = Path(root) if root is not None else Path(".")
+    extract = _star_particle_count(root / "relion" / "Extract" / "particles.star")
+    if extract <= 0:
+        extract = _star_particle_count(root / "Extract" / "particles.star")
+    if extract > 0:
+        return extract
+
+    split_total = 0
+    class2d = root / "relion" / "Class2D"
+    split_dirs = sorted(path for path in class2d.glob("split*") if path.is_dir())
+    for split_dir in split_dirs:
+        stars = sorted(split_dir.glob("*_data.star"))
+        if stars:
+            split_total += _star_particle_count(stars[-1])
+    if split_total > 0:
+        return split_total
+
+    data_stars = sorted(class2d.glob("run_it*_data.star"))
+    if data_stars:
+        from_class2d = _star_particle_count(data_stars[-1])
+        if from_class2d > 0:
+            return from_class2d
+
+    selected = _star_particle_count(root / "relion" / "Select" / "particles.star")
+    if selected <= 0:
+        selected = _star_particle_count(root / "Select" / "particles.star")
+    return selected
+
+
+def publish_particle_count(count):
+    """Send a finished block's particle-row count to the website."""
+    try:
+        count = int(count)
+    except (TypeError, ValueError):
+        return 0
+    if count <= 0:
+        return 0
+    from pyp.system.db_comm import save_particle_count_to_website
+    save_particle_count_to_website(count)
+    logger.info("Sent %s particles to the website", f"{count:,}")
+    return count
+
+
 def _star_particle_count(path):
     """Count particle rows in a Relion STAR file (data_particles / data_images)."""
     path = Path(path)
