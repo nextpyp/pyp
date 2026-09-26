@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import threading
 import time
 import numpy as np
@@ -27,6 +28,7 @@ from pyp.system import local_run, mpi
 from pyp.system import project_params
 from pyp.system.utils import get_imod_path, get_gpu_ids
 from pyp.utils import symlink_force, symlink_relative
+from pyp.utils.mdoc_frames import as_bool
 
 CUDA_CACHE_DISABLE_EXPORT = "export CUDA_CACHE_DISABLE=1; "
 
@@ -4917,6 +4919,65 @@ def create_mask(parameters, *, required=True):
             else:
                 raise FileNotFoundError(f"Shape mask file not found: {external_mask_path}")
 
+
+def _enable_species_manual_mask(species_file):
+    """Mark a species as using the manual mask file MTools already stores beside it."""
+    species_file = Path(species_file)
+    text = species_file.read_text(encoding="utf-8")
+    if 'Name="MaskUseManual"' in text:
+        text = re.sub(
+            r'(<Param Name="MaskUseManual" Value=")[^"]*(")',
+            r"\1True\2",
+            text,
+            count=1,
+        )
+    elif "</Species>" in text:
+        text = text.replace(
+            "</Species>",
+            '\t<Param Name="MaskUseManual" Value="True" />\n</Species>',
+            1,
+        )
+    species_file.write_text(text, encoding="utf-8")
+
+
+def _apply_mcore_mask_to_species(parameters, mask_path="m/mask.mrc"):
+    """Point an existing species at a newly built mask.
+
+    ``create_species --mask`` only runs the first time a species is registered.
+    Later M-core runs keep that species and would otherwise ignore Auto mask.
+    """
+    mask_path = Path(mask_path)
+    if not mask_path.is_file():
+        return
+
+    species_dir, species_name = _mcore_species_dir(parameters)
+    if species_dir is None or not species_name:
+        return
+
+    dest = Path(species_dir) / f"{species_name}_mask.mrc"
+    if dest.is_file() and not dest.is_symlink():
+        src_dim = _mrc_dimensions(mask_path)
+        dst_dim = _mrc_dimensions(dest)
+        if src_dim and dst_dim and src_dim != dst_dim:
+            logger.warning(
+                "Auto mask %s is %s but the existing species mask %s is %s; "
+                "leaving the species mask unchanged",
+                mask_path,
+                src_dim,
+                dest,
+                dst_dim,
+            )
+            return
+
+    if dest.exists() or dest.is_symlink():
+        dest.unlink()
+    shutil.copy2(mask_path, dest)
+    species_file = Path(species_dir) / f"{species_name}.species"
+    if species_file.is_file():
+        _enable_species_manual_mask(species_file)
+    logger.info("Installed M-core species mask %s", dest)
+
+
 def create_species(parameters):
     
     """
@@ -6131,9 +6192,25 @@ def refinement(parameters):
     _strip_inherited_mcore_versions()
     _clear_mcore_frealign_artifacts(parameters)
     population = _population_path(parameters)
+    # Chained and re-run blocks already have a species, so they skip MTools
+    # create_species. Auto mask still has to run: that is the only place
+    # relion_mask_create is invoked.
+    reuse_species = (
+        as_bool(parameters.get("mcore_skip_mtools_setup"))
+        or _population_has_species(population)
+    )
 
-    if parameters.get('mcore_skip_mtools_setup') or _population_has_species(population):
+    if not reuse_species:
+        if not os.path.exists(population):
+            create_population(parameters)
+        if not _population_has_sources(population):
+            create_source(parameters)
+
+    create_mask(parameters, required=not reuse_species)
+
+    if reuse_species:
         logger.info("Using existing M population/species (skipping MTools setup)")
+        _apply_mcore_mask_to_species(parameters)
         _sync_population_guids(population)
         # Always inherit the parent refinement_temp workspace when chaining,
         # not only when weight estimation is enabled.
