@@ -90,6 +90,11 @@ def submit_jobs_to_workers(commands, log_level=logging.INFO):
 
     if num_cpus > 1 and len(commands) > 1:
 
+        if parallel is None:
+            # Entry points other than pyp_main (tests, standalone exports) never
+            # call initialize_worker_pool(); create the pool on first use.
+            initialize_worker_pool()
+
         first_command = commands[0].split('\n')[0]
         if "/opt/" in first_command:
             first_command = first_command.split("/opt/")[1]
