@@ -17,10 +17,21 @@ from pyp.inout.image.core import get_image_dimensions
 from pyp.inout.metadata import cistem_star_file, frealign_parfile
 from pyp.inout.metadata.pyp_metadata import (
     LocalMetadata,
+    _relion5_centered_coords_angst,
     _relion5_origin_angst_from_cistem,
+    _tilt_from_extended,
 )
 from pyp.analysis import plot
-from pyp.analysis.geometry import cistem2_alignment2Relion
+from pyp.analysis.geometry import (
+    cistem2_alignment2Relion,
+    getRelionMatrix,
+    spk2Relion,
+    mean_rotation_matrix,
+    parse_relion_proj_rows,
+    relion_angles_from_matrix,
+    relion_rotation_matrix,
+    rotation_geodesic_deg,
+)
 from pyp.refine.frealign import frealign
 from pyp.system.db_comm import save_reconstruction_to_website
 from pyp.system.logging import logger
@@ -348,144 +359,10 @@ WARP_INPUT_PATTERN = "*_native_clean.star"
 WARP_INTERNAL_PARTICLES_STAR = Path("relion/matching.star")
 WARP_INTERNAL_TOMOGRAMS_STAR = Path("relion/matching_tomograms.star")
 
-# Warp writes per-tilt projection matrices in a tilt-series frame whose Z axis is
-# the negative of the one nextpyp uses in its native Relion export, so the two are
-# related by conjugation with diag(1, 1, -1).
-#
-# False keeps Warp's own frame in the tomograms STAR and moves the refined CSP
-# poses into it instead (see ``_native_pose_to_warp_frame``). M-core has to see
-# the same frame as Relion: it never reads the tomograms STAR, only Warp's
-# tilt-series XMLs, so poses refined against mirrored matrices reconstruct into a
-# smeared map in M. True conjugates Warp's matrices instead and writes the poses
-# unchanged, which suits Relion alone but not a downstream M-core block.
-WARP_EXPORT_MIRROR_TOMO_FRAME = False
-
-# Elements of each 4x4 projection matrix row that flip sign under that conjugation.
-WARP_TOMO_MIRROR_ELEMENTS = {
-    "rlnTomoProjX": (2,),
-    "rlnTomoProjY": (2,),
-    "rlnTomoProjZ": (0, 1),
-}
-
-# Constant part of the offset between where Warp crops a particle and where the
-# native extraction crops it, in output pixels along the pick frame's x, y and z.
-#
-# Zero, because no one triple is right. Averaging the cross-correlation of the two
-# extractions over thousands of particle/tilt pairs, what is left after the rest of
-# this correction differs by dataset -- (0.30, 0.28, 0.24) output pixels on 10304
-# against (1.54, 1.16, -1.45) on nysbc -- and is not a clean fraction of a pixel in
-# the output, pick or tilt frame, so it is not the centring convention it first
-# looked like. Earlier values here were fitted on one dataset and did not carry.
-#
-# Leaving it at zero also costs little: a component common to every particle is
-# absorbed by the origins injected with the poses, so it comes out as a rigid shift
-# of the reconstruction rather than as lost resolution. What does cost resolution is
-# per-particle disagreement about where Warp cropped, which a constant cannot fix.
-#
-# Set a non-zero triple to steer Warp's crops by a fixed amount instead.
-WARP_PICK_CROP_OFFSET_OUTPUT_PX = (0.0, 0.0, 0.0)
-
-# Sign of the term that folds the crop-to-pose gap into the injected origins, or
-# 0.0 to leave it out.
-#
-# The pose in the parfile is relative to the refined position, while the crop sits
-# on the pick Warp was steered to and ``rlnCoordinate`` reports that pick, so the
-# origin has to carry the difference. Part of it is rounding, since Warp crops on
-# whole tomogram voxels: over the 7,485 nysbc TS_01 particles the gap is
-# 0.436 +- 0.285 voxels per axis, and 0.285 is 1/sqrt(12), the spread of rounding to
-# a whole voxel. But the larger part appears when the parfile comes from a
-# classification or averaging parent, whose refined positions have genuinely moved
-# away from the picks.
-#
-# Relion subtracts the origin from the coordinate, hence the negative sign, and
-# both datasets agree: +1.0 costs 0.961 -> 0.877 on nysbc and 0.992 -> 0.952 on
-# 10304. Dropping the term altogether is what separates the two. Where positions
-# moved it is essential (nysbc falls to 0.835 with every shell past 0.12 collapsing
-# to zero), and where they barely moved it is a small liability (10304 improves from
-# 0.9923 to 0.9943, its 0.38 shell from 0.385 to 0.514). So the term is needed in
-# general but still carries a systematic error of its own, which is the open lead on
-# the resolution nextpyp and Relion do not yet share.
-WARP_POSE_PICK_RESIDUAL_SIGN = -1.0
-
-# There is no matching term along z, and none is needed. A z error moves a
-# particle along the beam, which changes its defocus rather than its position in
-# any tilt image, and the z residual here is a few angstroms against a defocus of
-# microns. Measured on nysbc: subtracting it either way leaves the map at 0.960
-# against 0.961 without it.
-
-# Grid Warp snaps a crop centre to, which decides how well the injected origins
-# describe where the crop really sits.
-#
-# Relion assumes a particle's stack is centred on its coordinate and refines the
-# rest into the origin, so the origins carry the gap between the crop centre and
-# the refined position. Getting the grid wrong leaves a per-particle error of up
-# to half a grid step, which blurs the reconstruction rather than shifting it, and
-# so costs resolution without moving the map.
-#
-# "none" takes the steered pick unrounded, "output" snaps it to a whole exported
-# pixel and "pick" to a whole voxel of the reconstruction the picks live in.
-#
-# "auto" reads the choice off the parfile, which is what makes this general. A
-# refinement that never moved a particle within an exported pixel has no sub-pixel
-# position to carry, and measuring the crop against an unrounded pick then invents a
-# displacement that is not there: on 10304 every one of 35,250 refined coordinates
-# is exactly on a whole exported pixel, and the invented term costs 2.14 A rms and
-# takes the 0.38 shell from 0.514 down to 0.385. Where the refinement did move
-# particles the term is real and essential, and dropping it collapses the map
-# (nysbc, whose coordinates are only half on the grid, falls to 0.835).
-WARP_CROP_CENTRE_GRID = "auto"
-
-# Fraction of refined coordinates that must sit on the exported-pixel grid before
-# "auto" concludes the parfile holds no sub-pixel positions. Not a tuned number:
-# the two behaviours seen so far are all of them (10304) and about half (nysbc), so
-# anything between those separates the cases. Kept strict so a genuinely refined
-# dataset is never mistaken for a quantized one.
-WARP_CROP_GRID_AUTO_FRACTION = 0.99
-
-
-def _positions_are_output_grid_quantized(refined, binning, output_px_per_pick_voxel):
-    """Whether refined positions only ever land on whole exported pixels.
-
-    Decides the "auto" crop-centre grid. Only x and y matter, since those are the
-    axes whose residual reaches the origins.
-    """
-    if not output_px_per_pick_voxel:
-        return False
-
-    total = 0
-    on_grid = 0
-    for particles in refined.values():
-        for particle in particles.values():
-            for position in (particle.x_position_3d, particle.y_position_3d):
-                steps = position / binning * output_px_per_pick_voxel
-                total += 1
-                if abs(steps - round(steps)) <= 1e-6:
-                    on_grid += 1
-    if not total:
-        return False
-    return on_grid / total >= WARP_CROP_GRID_AUTO_FRACTION
-
-
-def _snap_crop_centre(value, output_px_per_pick_voxel, grid):
-    """Put a crop centre in pick voxels onto the given grid.
-
-    "auto" has to be resolved against the parfile first, which only the caller can
-    do, so it is rejected here rather than guessed at.
-    """
-    if grid == "auto":
-        raise ValueError("the 'auto' crop-centre grid must be resolved by the caller")
-    if grid == "none":
-        return value
-    if grid == "pick":
-        return round(value)
-    if grid == "output":
-        if not output_px_per_pick_voxel:
-            return value
-        return round(value * output_px_per_pick_voxel) / output_px_per_pick_voxel
-    raise ValueError(
-        f"crop-centre grid is {grid!r}, expected one of 'auto', 'none', 'output', "
-        "'pick'"
-    )
+# Closed-form Warp export (no per-dataset fudge constants). Particle orientations
+# come from mean_f(P_f^T · R_f) over cisTEM per-image rows; matching STAR picks are
+# the refined 3D positions; Relion origins are zero because Warp crops on those
+# positions; coordinates are written as Relion-5 centered Å.
 
 
 def create_settings(parameters, tomo_dimensions=None):
@@ -739,16 +616,79 @@ def ts_defocus_hand(parameters, mode="check"):
     _run_warptools_command(command)
 
 
+def _export_ctf_handedness(parameters):
+    """The CTF handedness pyp refined with, as a bool.
+
+    ``extract_ctf_handedness`` is the UI setting that pyp copies into
+    ``csp_ctf_handedness`` when it launches a refinement (see ``pyp_main``), so
+    it is what the per-image defocus in the CSP bundle was computed with.
+    """
+    for key in ("extract_ctf_handedness", "csp_ctf_handedness"):
+        if key in parameters and parameters[key] is not None:
+            return bool(parameters[key])
+    return False
+
+
+def _relion_tomo_hand(parameters):
+    """``rlnTomoHand`` matching pyp's per-image defocus model.
+
+    Relion evaluates ``defocus_f + hand * pixel * (P_f (pos - centre))_z``.
+    With the native ``getRelionMatrix`` rows, pyp's per-image defocus
+    (``inout/metadata/core.py``: ``-(Z-cZ) cos(t) + (X-cX) sin(t)`` with the
+    tilt angle negated when ``csp_ctf_handedness`` is set) equals that expression
+    with ``hand=+1`` for handedness ``true`` and is closest to ``hand=-1`` for
+    ``false``, which is also what the native ``meta2Star`` export writes.
+    """
+    return 1.0 if _export_ctf_handedness(parameters) else -1.0
+
+
 def _maybe_set_warp_defocus_hand_for_export(parameters):
-    """When extract_ctf_handedness is enabled, flip Warp defocus handedness before export."""
-    if not parameters.get("extract_ctf_handedness"):
-        return
+    """Set Warp's defocus hand (``AreAnglesInverted``) to match pyp's CTF model.
+
+    ``ts_export_particles --2d`` does not write raw crops: it multiplies every
+    image by Warp's own CTF (defocus at the particle's depth in that tilt) and
+    by an exposure filter, and flags the optics group
+    ``rlnCtfDataAreCtfPremultiplied``. That depth term must therefore have the
+    same sign as pyp's per-image defocus, or the error is baked into the stacks
+    where Relion cannot undo it. With the Z-mirrored matching coordinates
+    (``_warp_matching_z``) Warp's ``AreAnglesInverted=False`` reproduces
+    ``rlnTomoHand=-1`` and ``True`` reproduces ``+1`` (checked against the cisTEM
+    per-image defocus on three datasets), so the flag follows
+    ``_relion_tomo_hand``. The flag does not move where Warp crops.
+    """
     settings = Path(WARP_EXPORT_SETTINGS)
     if not settings.is_file():
         raise FileNotFoundError(
             f"Cannot set Warp defocus handedness: missing {settings}"
         )
-    ts_defocus_hand(parameters, mode="set_flip")
+    mode = "set_flip" if _relion_tomo_hand(parameters) > 0 else "set_noflip"
+    logger.info(
+        "Warp defocus hand from extract_ctf_handedness=%s => %s (rlnTomoHand=%+.0f)",
+        _export_ctf_handedness(parameters),
+        mode,
+        _relion_tomo_hand(parameters),
+    )
+    ts_defocus_hand(parameters, mode=mode)
+
+
+def _write_tomograms_star_hand(tomograms_star, hand):
+    """Set ``rlnTomoHand`` of every row in the ``global`` loop to ``hand``."""
+    tomograms_star = Path(tomograms_star)
+    columns, _rows = _read_star_loop_rows(tomograms_star, "global")
+    if not columns or "rlnTomoHand" not in columns:
+        raise ValueError(
+            f"{tomograms_star} has no rlnTomoHand column in its global loop"
+        )
+    hand_at = columns.index("rlnTomoHand")
+
+    def transform(block, cols, tokens):
+        if block != "global":
+            return tokens
+        tokens = list(tokens)
+        tokens[hand_at] = f"{float(hand):.6f}"
+        return tokens
+
+    _rewrite_star_loop_rows(tomograms_star, transform, blocks=lambda b: b == "global")
 
 def ts_ctf(parameters):
     
@@ -1213,17 +1153,6 @@ def _star_column_index(columns, name, star_path):
         )
 
 
-def _negate_star_number(token):
-    """Flip the sign of a STAR numeric token without reformatting its digits."""
-    if float(token) == 0.0:
-        return token
-    if token.startswith("-"):
-        return token[1:]
-    if token.startswith("+"):
-        return "-" + token[1:]
-    return "-" + token
-
-
 def _series_from_tomo_name(name):
     """Strip the .tomostar suffix Warp puts on rlnTomoName."""
     return name[: -len(".tomostar")] if name.endswith(".tomostar") else name
@@ -1243,32 +1172,606 @@ def _lookup_refined_particle(refined, series, pind, star_path):
     return particle
 
 
-def _pose_join_rows(star_path, refined, parameters):
-    """Join the exported particles STAR onto the parfile records.
 
-    Returns ``(joined, skipped)``, where ``joined`` maps each tilt series to a
-    list of ``(pind, pick_xyz, refined_xyz)`` triples in reconstructed tomogram
-    voxels, and ``skipped`` counts exported picks with no refined pose.
+# Maximum mean geodesic spread (degrees) of P_f^T R_f across a particle's visible
+# tilts before falling back to the cisTEM 3D pose. A consistent frame is << 1 deg; a wrong
+# projection convention is tens of degrees.
+WARP_ORIENTATION_SPREAD_FAIL_DEG = 5.0
+
+
+def _parse_star_matrix3(proj_x, proj_y, proj_z):
+    return parse_relion_proj_rows(proj_x, proj_y, proj_z)
+
+
+def _tomogram_proj_matrices(tomograms_star, series):
+    """List of 3x3 P_f for one tilt series from the exported tomograms STAR."""
+    tomograms_star = Path(tomograms_star)
+    block = f"{series}.tomostar"
+    columns, rows = _read_star_loop_rows(tomograms_star, block)
+    if not columns:
+        columns, rows = _read_star_loop_rows(tomograms_star, series)
+    if not columns:
+        return []
+    ix = _star_column_index(columns, "rlnTomoProjX", tomograms_star)
+    iy = _star_column_index(columns, "rlnTomoProjY", tomograms_star)
+    iz = _star_column_index(columns, "rlnTomoProjZ", tomograms_star)
+    return [
+        _parse_star_matrix3(tokens[ix], tokens[iy], tokens[iz]) for tokens in rows
+    ]
+
+
+def _global_tomo_sizes(tomograms_star):
+    """{series: (size_x, size_y, size_z, tilt_angpix, hand)} from data_global."""
+    columns, rows = _read_star_loop_rows(tomograms_star, "global")
+    result = {}
+    if not columns:
+        return result
+    name_at = _star_column_index(columns, "rlnTomoName", tomograms_star)
+    for tokens in rows:
+        series = _series_from_tomo_name(tokens[name_at])
+        result[series] = (
+            float(tokens[_star_column_index(columns, "rlnTomoSizeX", tomograms_star)]),
+            float(tokens[_star_column_index(columns, "rlnTomoSizeY", tomograms_star)]),
+            float(tokens[_star_column_index(columns, "rlnTomoSizeZ", tomograms_star)]),
+            float(
+                tokens[
+                    _star_column_index(
+                        columns, "rlnTomoTiltSeriesPixelSize", tomograms_star
+                    )
+                ]
+            ),
+            float(tokens[_star_column_index(columns, "rlnTomoHand", tomograms_star)]),
+        )
+    return result
+
+
+def _match_tilt_index_by_angle(query_deg, angles, used=None, tol=0.51):
+    best = None
+    for index, angle in enumerate(angles):
+        if used is not None and index in used:
+            continue
+        delta = abs(((float(angle) - float(query_deg) + 180.0) % 360.0) - 180.0)
+        if best is None or delta < best[0]:
+            best = (delta, index)
+    if best is None or best[0] > tol:
+        return None
+    if used is not None:
+        used.add(best[1])
+    return best[1]
+
+
+def _warp_xml_tilt_angles(series):
+    import xml.etree.ElementTree as ET
+
+    xml_path = WARP_TILTSERIES_DIR / f"{series}.xml"
+    if not xml_path.is_file():
+        return []
+    node = ET.parse(xml_path).getroot().find("Angles")
+    if node is None or not node.text:
+        return []
+    return [float(x) for x in node.text.split()]
+
+
+def _refined_position_pick_voxels(particle, binning, pick_angpix, include_shifts=True):
+    """Refined 3D position in reconstructed-tomogram (pick) voxels.
+
+    Uses the extended-parfile ``x_position_3d - shift / pixel``: cisTEM's shift
+    is the translation that centres the particle, so the particle itself sits on
+    the opposite side of the stored position (the same convention pyp applies in
+    ``analysis/scores.py`` and that Relion's ``OriginAngst = +shift`` encodes).
+    Prefer :func:`_backproject_particle_positions`, which is derived from the
+    per-image crop positions and does not depend on how a given pyp block stored
+    the 3D position/shift pair.
     """
+    x = float(particle.x_position_3d) / binning
+    y = float(particle.y_position_3d) / binning
+    z = float(particle.z_position_3d) / binning
+    if include_shifts:
+        x -= float(particle.shift_x) / pick_angpix
+        y -= float(particle.shift_y) / pick_angpix
+        z -= float(particle.shift_z) / pick_angpix
+    return x, y, z
+
+
+def _native_ali_tlt_arrays(meta):
+    """``(ali[N, 6], tlt[N])`` float arrays from native pickle metadata."""
+    ali = meta.data["ali"]
+    tlt = meta.data["tlt"]
+    if hasattr(ali, "columns"):
+        ali_cols = ["m00", "m01", "m02", "m03", "dx", "dy"]
+        if all(col in ali.columns for col in ali_cols):
+            ali = ali[ali_cols].to_numpy()
+        else:
+            ali = ali.to_numpy()
+    elif hasattr(ali, "to_numpy"):
+        ali = ali.to_numpy()
+    if hasattr(tlt, "columns") and "tilt_angle" in tlt.columns:
+        tlt = tlt["tilt_angle"].to_numpy()
+    elif hasattr(tlt, "to_numpy"):
+        tlt = tlt.to_numpy()
+    ali = np.asarray(ali, dtype=float)
+    if ali.ndim == 1:
+        ali = ali.reshape(1, -1)
+    tlt = np.asarray(tlt, dtype=float).reshape(-1)
+    return ali, tlt
+
+
+def _native_scan_order(meta, count):
+    """Acquisition index (cisTEM TIND) of each angle-ordered tilt image."""
+    order = meta.data.get("order") if hasattr(meta.data, "get") else None
+    if order is None:
+        return np.arange(count, dtype=int)
+    order = np.asarray(order.to_numpy() if hasattr(order, "to_numpy") else order)
+    return order.reshape(-1)[:count].astype(int)
+
+
+def _mrc_header_dims(path):
+    """``(nx, ny, nz)`` of an MRC file from its header."""
+    with open(path, "rb") as handle:
+        nx, ny, nz = np.frombuffer(handle.read(12), dtype="<i4", count=3)
+    return int(nx), int(ny), int(nz)
+
+
+def _native_image_size(parameters, micrograph, meta):
+    """Raw tilt-image ``(nx, ny)`` the cisTEM per-image positions refer to."""
+    image = meta.data.get("image") if hasattr(meta.data, "get") else None
+    if image is not None:
+        try:
+            if hasattr(image, "at"):
+                return int(image.at[0, "x"]), int(image.at[0, "y"])
+            values = np.asarray(image).reshape(-1)
+            return int(values[0]), int(values[1])
+        except Exception:  # pragma: no cover - fall through to the header
+            pass
+    mrc_path = _find_native_sidecar_file(parameters, micrograph, "mrc", subdirs=("mrc",))
+    if mrc_path is None:
+        return None
+    nx, ny, _nz = _mrc_header_dims(mrc_path)
+    return nx, ny
+
+
+def _backproject_particle_positions(parameters, micrograph, images, meta=None):
+    """Refined 3D particle positions from the per-image cisTEM rows.
+
+    Inverts, by least squares, the exact model pyp used to place each crop
+    (``tomo_extract_coordinates``)::
+
+        [u, v] = T_f^-1 · [(X - cX) cos t_f + (Z - cZ) sin t_f, Y - cY] + s_f + image_centre
+
+    where ``T_f, s_f`` is the IMOD ``.xf`` of tilt ``f``, ``t_f`` its angle and
+    ``c*`` the centre of the reconstructed tomogram in unbinned pixels. Each crop
+    position is first moved by ``+(X_SHIFT, Y_SHIFT) / pixel``: cisTEM's shift
+    is the translation ``reconstruct3d`` applies to the image to centre the
+    particle, so the particle sits at ``+shift`` from the crop centre (the same
+    reading as pyp's ``x_position_3d - shift`` in ``analysis/scores.py``). The
+    result is the position the native map was actually built around,
+    independent of how the block stored ``x_position_3d`` versus ``PSHIFT``
+    (refinement blocks keep the crop centre plus a shift, imported-parfile blocks
+    store an already-recentred point).
+
+    Returns ``{pind: (x, y, z, rms_px)}`` in unbinned tomogram pixels, the same
+    frame as ``Particle.x_position_3d``. Particles with fewer than two usable
+    rows are omitted.
+    """
+    if images is None:
+        return {}
+    if meta is None:
+        meta = _load_native_tilt_series_metadata(parameters, micrograph)
+    if "tomo" not in meta.data:
+        return {}
+    image_size = _native_image_size(parameters, micrograph, meta)
+    if image_size is None:
+        return {}
+
+    pixel = float(parameters.get("scope_pixel") or 0) * float(
+        parameters.get("data_bin") or 1
+    )
+    if pixel <= 0:
+        raise ValueError("scope_pixel is required to back-project particle positions")
     binning = _native_pick_binning(parameters)
-    # Warp writes coordinates at the extracted pixel size while the picks it was
-    # given were in reconstructed tomogram voxels.
-    coord_scale = _native_pick_coords_angpix(parameters) / _warp_export_output_angpix(
-        parameters
+
+    ali, tlt = _native_ali_tlt_arrays(meta)
+    count = min(len(ali), len(tlt))
+    order = _native_scan_order(meta, count)
+    frame_of_tind = {int(tind): index for index, tind in enumerate(order)}
+
+    tomo = np.asarray(meta.data["tomo"]).reshape(-1)[:3].astype(float) * binning
+    c_x, c_y, c_z = tomo / 2.0
+    half_nx, half_ny = image_size[0] / 2.0, image_size[1] / 2.0
+
+    inverse = np.zeros((count, 6))
+    for index in range(count):
+        m = np.array([[ali[index, 0], ali[index, 1]], [ali[index, 2], ali[index, 3]]])
+        m_inv = np.linalg.inv(m)
+        shift = -m_inv @ np.array([ali[index, 4], ali[index, 5]])
+        inverse[index] = [m_inv[0, 0], m_inv[0, 1], m_inv[1, 0], m_inv[1, 1], *shift]
+
+    data = images.get_data()
+    pind_c = images.get_index_of_column(cistem_star_file.PIND)
+    tind_c = images.get_index_of_column(cistem_star_file.TIND)
+    x_c = images.get_index_of_column(cistem_star_file.ORIGINAL_X_POSITION)
+    y_c = images.get_index_of_column(cistem_star_file.ORIGINAL_Y_POSITION)
+    sx_c = images.get_index_of_column(cistem_star_file.X_SHIFT)
+    sy_c = images.get_index_of_column(cistem_star_file.Y_SHIFT)
+
+    equations = {}
+    for row in data:
+        frame = frame_of_tind.get(int(row[tind_c]))
+        if frame is None:
+            continue
+        t = np.radians(tlt[frame])
+        ca, sa = np.cos(t), np.sin(t)
+        m00, m01, m10, m11, s_x, s_y = inverse[frame]
+        u = float(row[x_c]) + float(row[sx_c]) / pixel
+        v = float(row[y_c]) + float(row[sy_c]) / pixel
+        # Move the known centre terms to the right-hand side.
+        base = m00 * (c_x * ca + c_z * sa) + m01 * c_y
+        base_v = m10 * (c_x * ca + c_z * sa) + m11 * c_y
+        rows_a, rhs = equations.setdefault(int(row[pind_c]), ([], []))
+        rows_a.append([m00 * ca, m01, m00 * sa])
+        rhs.append(u - s_x - half_nx + base)
+        rows_a.append([m10 * ca, m11, m10 * sa])
+        rhs.append(v - s_y - half_ny + base_v)
+
+    positions = {}
+    for pind, (rows_a, rhs) in equations.items():
+        if len(rows_a) < 4:
+            continue
+        a = np.asarray(rows_a)
+        b = np.asarray(rhs)
+        solution, _res, rank, _sv = np.linalg.lstsq(a, b, rcond=None)
+        if rank < 3:
+            continue
+        rms = float(np.sqrt(np.mean(np.square(a @ solution - b))))
+        positions[pind] = (
+            float(solution[0]),
+            float(solution[1]),
+            float(solution[2]),
+            rms,
+        )
+    return positions
+
+
+def _backprojected_positions_by_series(parameters, refined, images_by_series):
+    """``{series: {pind: (x, y, z, rms)}}`` for every series with per-image rows.
+
+    Logs how far the back-projected positions sit from the extended-parfile
+    ``x_position_3d - shift`` so blocks that store the pair differently are
+    visible in the export log.
+    """
+    result = {}
+    if not images_by_series:
+        return result
+    pick_angpix = _native_pick_coords_angpix(parameters)
+    binning = _native_pick_binning(parameters)
+    for series, images in images_by_series.items():
+        try:
+            positions = _backproject_particle_positions(parameters, series, images)
+        except FileNotFoundError as error:
+            logger.warning(
+                "Cannot back-project particle positions for %s (%s); "
+                "falling back to x_position_3d - shift",
+                series,
+                error,
+            )
+            continue
+        if not positions:
+            continue
+        result[series] = positions
+        deltas = []
+        for pind, (x, y, z, _rms) in positions.items():
+            particle = (refined.get(series) or {}).get(pind)
+            if particle is None:
+                particle = (refined.get(series) or {}).get(float(pind))
+            if particle is None:
+                continue
+            px, py, pz = _refined_position_pick_voxels(
+                particle, binning, pick_angpix, include_shifts=True
+            )
+            deltas.append(
+                np.hypot.reduce(
+                    [x / binning - px, y / binning - py, z / binning - pz]
+                )
+                * pick_angpix
+            )
+        fit_rms = float(np.mean([v[3] for v in positions.values()]))
+        if deltas:
+            logger.info(
+                "%s: back-projected %d particle positions (fit rms %.2f px); "
+                "median |pos - (x3d - shift)| = %.1f A, max %.1f A",
+                series,
+                len(positions),
+                fit_rms,
+                float(np.median(deltas)),
+                float(np.max(deltas)),
+            )
+    return result
+
+
+def _refined_pick_position(
+    particle, pind, backprojected, binning, pick_angpix, include_shifts=True
+):
+    """Refined position in pick voxels, from back-projection when available.
+
+    Back-projected positions already contain the refined shifts, so they are
+    only used when the caller wants shifts baked into the coordinate.
+    """
+    if include_shifts and backprojected:
+        entry = backprojected.get(int(pind))
+        if entry is not None:
+            return entry[0] / binning, entry[1] / binning, entry[2] / binning
+    return _refined_position_pick_voxels(
+        particle, binning, pick_angpix, include_shifts=include_shifts
     )
 
+
+def _warp_matching_z(z_pick, tomo_dimensions, binning):
+    """Z of a pyp pick as Warp's matching STAR must state it, in pick voxels.
+
+    ``ts_export_particles`` projects a coordinate with Z pointing the opposite
+    way from pyp's / IMOD's reconstruction: measured with synthetic frames on
+    three datasets, Warp's crop of a pick at ``Z`` lands where pyp's crop model
+    (``tomo_extract_coordinates``) puts ``D_z - Z``, independent of the
+    ``AreAnglesInverted`` (defocus-hand) flag, which only changes Warp's CTF
+    model. Mirroring Z about the volume centre here makes Warp crop the same
+    pixels pyp did; the particles STAR already lives in that frame because
+    ``spk2Relion`` mirrors Z the same way.
+    """
+    z_size = float(str(tomo_dimensions).split("x")[2]) / float(binning)
+    return z_size - float(z_pick)
+
+
+def _warp_frames_for_image_rows(
+    image_rows, images, warp_angles, series_tilts, frame_count
+):
+    """Pair each cisTEM image row with the Warp frame index it was taken from.
+
+    Frames are matched by the refined stage angle (extended ``Tilt.angle`` keyed
+    by TIND) against Warp's per-frame angles. Falling back to TIND as a frame
+    index is only correct when acquisition order equals angle order, which
+    dose-symmetric schemes violate. Rows that cannot be placed are skipped.
+    """
+    if not image_rows:
+        return []
+    tind_c = images.get_index_of_column(cistem_star_file.TIND)
+    pairs = []
+    used = set()
+    for row in image_rows:
+        tind = int(row[tind_c])
+        frame = None
+        stage_angle = None
+        if series_tilts:
+            tilt_obj = _tilt_from_extended(series_tilts, tind)
+            if tilt_obj is not None:
+                stage_angle = float(tilt_obj.angle)
+        if stage_angle is not None and warp_angles:
+            frame = _match_tilt_index_by_angle(stage_angle, warp_angles, used=used)
+        if frame is None and 0 <= tind < frame_count and tind not in used:
+            frame = tind
+        if frame is None or frame >= frame_count:
+            continue
+        used.add(frame)
+        pairs.append((row, frame))
+    return pairs
+
+
+def _orientation_from_image_rows(
+    image_rows, images, proj_matrices, warp_angles, series_tilts=None
+):
+    """A_i = mean_f(P_f^T · R_relion(PHI,THETA,PSI)) and mean geodesic spread.
+
+    Tilts are matched to Warp frames by stage angle (see
+    ``_warp_frames_for_image_rows``).
+    """
+    if not image_rows or not proj_matrices:
+        return None, float("nan")
+    psi_c = images.get_index_of_column(cistem_star_file.PSI)
+    theta_c = images.get_index_of_column(cistem_star_file.THETA)
+    phi_c = images.get_index_of_column(cistem_star_file.PHI)
+    recovered = []
+    for row, frame in _warp_frames_for_image_rows(
+        image_rows, images, warp_angles, series_tilts, len(proj_matrices)
+    ):
+        rot = float(row[phi_c])
+        tilt = float(row[theta_c])
+        psi = float(row[psi_c])
+        r_img = relion_rotation_matrix(rot, tilt, psi)
+        recovered.append(proj_matrices[frame].T @ r_img)
+    if not recovered:
+        return None, float("nan")
+    mean = mean_rotation_matrix(recovered)
+    spread = float(np.mean([rotation_geodesic_deg(mean, r) for r in recovered]))
+    return mean, spread
+
+
+def _load_series_image_rows(unpacked_dir):
+    """{series: Parameters} for per-image cisTEM rows in an unpacked parfile."""
+    result = {}
+    for path in sorted(Path(unpacked_dir).glob("*_r??.cistem")):
+        if path.name.endswith("_extended.cistem"):
+            continue
+        if "_stat" in path.name:
+            continue
+        series = re.sub(r"_r\d+\.cistem$", "", path.name)
+        if series == path.name:
+            continue
+        result[series] = cistem_star_file.Parameters.from_file(str(path))
+    return result
+
+
+def _read_refined_bundle(parameters, keep_dir=None):
+    """Particles, tilts and per-image rows from the CSP archive.
+
+    Returns ``(particles, tilts, images, unpacked_dir_or_None)``. When
+    ``keep_dir`` is set the unpacked tree is left there for the caller to remove;
+    otherwise it is deleted before returning.
+    """
+    archive = _warp_export_parfile(parameters)
+    decompressed = Path(str(archive)[: -len(".bz2")])
+    threads = int(
+        parameters.get("slurm_warp_tasks") or parameters.get("slurm_tasks") or 1
+    )
+    already_unpacked = decompressed.is_dir() and any(
+        decompressed.glob("*_extended.cistem")
+    )
+    remove_on_exit = False
+    try:
+        if not already_unpacked:
+            frealign_parfile.Parameters.decompress_parameter_file_and_move(
+                archive, decompressed, threads=threads
+            )
+            # Only remove trees we just unpacked; leave a pre-existing project
+            # unpack alone so later export steps can re-read it.
+            remove_on_exit = True
+        else:
+            remove_on_exit = False
+        particles = {}
+        tilts = {}
+        for path_ext in sorted(decompressed.glob("*_extended.cistem")):
+            series = re.sub(r"_r\d+_extended\.cistem$", "", path_ext.name)
+            if series == path_ext.name:
+                continue
+            extended = cistem_star_file.ExtendedParameters.from_file(str(path_ext))
+            part = extended.get_particles()
+            if part:
+                particles[series] = part
+            tilt = extended.get_tilts()
+            if tilt:
+                tilts[series] = tilt
+        images = _load_series_image_rows(decompressed)
+        if not particles:
+            raise FileNotFoundError(
+                f"No particle alignments found in {archive}; expected "
+                "*_extended.cistem entries with a particle block"
+            )
+        logger.info(
+            "Read refined poses for %d particles across %d tilt series from %s",
+            sum(len(v) for v in particles.values()),
+            len(particles),
+            archive,
+        )
+        if keep_dir is not None:
+            keep_dir = Path(keep_dir)
+            if decompressed.resolve() != keep_dir.resolve():
+                if keep_dir.exists():
+                    shutil.rmtree(keep_dir, ignore_errors=True)
+                shutil.move(str(decompressed), str(keep_dir))
+                remove_on_exit = False
+                return particles, tilts, images, keep_dir
+            remove_on_exit = False
+            return particles, tilts, images, decompressed
+        return particles, tilts, images, None
+    finally:
+        if remove_on_exit:
+            shutil.rmtree(decompressed, ignore_errors=True)
+
+
+
+def _image_rows_for_particle(images, pind):
+    if images is None:
+        return []
+    data = images.get_data()
+    pind_c = images.get_index_of_column(cistem_star_file.PIND)
+    return [row for row in data if int(row[pind_c]) == int(pind)]
+
+
+def _apply_native_poses_to_particles_star(
+    star_path,
+    refined,
+    parameters,
+    tomograms_star=None,
+    images_by_series=None,
+    tilts_by_series=None,
+    use_native_spk_coords=False,
+    bake_shifts_into_coords=True,
+):
+    """Write closed-form poses and Relion-5 centered coordinates into the STAR.
+
+    Orientation is the mean of ``P_f^T · R_f`` over the particle's cisTEM image
+    rows (matched to Warp frames by tilt index / angle). Origins are zero because
+    the matching STAR steered Warp to crop on the refined 3D position. Falls back
+    to ``cistem2_alignment2Relion`` (without any frame conjugation) when per-image
+    rows or projection matrices are unavailable.
+    """
+    star_path = Path(star_path)
+    tomograms_star = Path(
+        tomograms_star
+        or Path("relion") / f"{parameters['data_set']}_tomograms.star"
+    )
+    sizes = _global_tomo_sizes(tomograms_star) if tomograms_star.is_file() else {}
+    proj_cache = {}
+    angle_cache = {}
+    binning = _native_pick_binning(parameters)
+    pick_angpix = _native_pick_coords_angpix(parameters)
+    scope_pixel = float(parameters.get("scope_pixel") or pick_angpix / binning)
+    backprojected = (
+        _backprojected_positions_by_series(parameters, refined, images_by_series)
+        if bake_shifts_into_coords
+        else {}
+    )
+
+    counts = {"updated": 0, "series": set(), "fallback": 0, "spread_fail": 0}
+    skipped = 0
+
+    # Rewrite the particles loop: drop Coordinate*, write CenteredCoordinate*Angst,
+    # zero origins, inject eulers. Done by rebuilding the file so the header can
+    # change.
     columns, rows = _read_star_loop_rows(star_path, "particles")
-    if columns is None:
-        return {}, 0
+    if not columns:
+        return 0
 
     name_at = _star_column_index(columns, "rlnTomoName", star_path)
     id_at = _star_column_index(columns, "rlnTomoParticleId", star_path)
-    coord_at = [
-        _star_column_index(columns, f"rlnCoordinate{axis}", star_path) for axis in "XYZ"
-    ]
+    # Build the output column list.
+    drop = {
+        "rlnCoordinateX",
+        "rlnCoordinateY",
+        "rlnCoordinateZ",
+        "rlnCenteredCoordinateXAngst",
+        "rlnCenteredCoordinateYAngst",
+        "rlnCenteredCoordinateZAngst",
+        "rlnAngleRot",
+        "rlnAngleTilt",
+        "rlnAnglePsi",
+        "rlnOriginXAngst",
+        "rlnOriginYAngst",
+        "rlnOriginZAngst",
+    }
+    kept = [c for c in columns if c not in drop]
+    # Insert centered coords and angles/origins after particle id when possible.
+    out_columns = []
+    inserted = False
+    for col in kept:
+        out_columns.append(col)
+        if col == "rlnTomoParticleId" and not inserted:
+            out_columns.extend(
+                [
+                    "rlnCenteredCoordinateXAngst",
+                    "rlnCenteredCoordinateYAngst",
+                    "rlnCenteredCoordinateZAngst",
+                    "rlnAngleRot",
+                    "rlnAngleTilt",
+                    "rlnAnglePsi",
+                    "rlnOriginXAngst",
+                    "rlnOriginYAngst",
+                    "rlnOriginZAngst",
+                ]
+            )
+            inserted = True
+    if not inserted:
+        out_columns = [
+            "rlnCenteredCoordinateXAngst",
+            "rlnCenteredCoordinateYAngst",
+            "rlnCenteredCoordinateZAngst",
+            "rlnAngleRot",
+            "rlnAngleTilt",
+            "rlnAnglePsi",
+            "rlnOriginXAngst",
+            "rlnOriginYAngst",
+            "rlnOriginZAngst",
+        ] + kept
 
-    joined = {}
-    skipped = 0
+    out_rows = []
     for tokens in rows:
         series = _series_from_tomo_name(tokens[name_at])
         pind = int(float(tokens[id_at])) - 1
@@ -1276,208 +1779,135 @@ def _pose_join_rows(star_path, refined, parameters):
         if particle is None:
             skipped += 1
             continue
-        joined.setdefault(series, []).append(
-            (
-                pind,
-                [float(tokens[at]) / coord_scale for at in coord_at],
-                [
-                    particle.x_position_3d / binning,
-                    particle.y_position_3d / binning,
-                    particle.z_position_3d / binning,
-                ],
-            )
+
+        # Refined position in pick voxels (shifts baked so crop == pose).
+        x_pick, y_pick, z_pick = _refined_pick_position(
+            particle,
+            pind,
+            backprojected.get(series),
+            binning,
+            pick_angpix,
+            include_shifts=bake_shifts_into_coords,
         )
-    return joined, skipped
+        # Tomogram size in unbinned tilt pixels.
+        if series in sizes:
+            size_x, size_y, size_z, tilt_angpix, _hand = sizes[series]
+        else:
+            dims = _native_tomo_dimensions(
+                parameters, _read_native_imagelist(parameters)
+            ).split("x")
+            size_x, size_y, size_z = map(float, dims)
+            tilt_angpix = scope_pixel
 
-
-# Below this many particles a tilt series has too few positions for the join
-# statistics to mean anything, so it is taken on trust.
-POSE_JOIN_MIN_PARTICLES = 8
-# Reject the join when the typical refined position sits further than this
-# fraction of the field scale from the pick it was joined to. Measured over the
-# 196 Kelly tilt series, a correct join never exceeds 0.164 and a randomly
-# permuted one never drops below 0.376, so this sits ~1.5x clear of both.
-POSE_JOIN_MAX_DISPLACEMENT_FRACTION = 0.25
-# Picks sampled when estimating the field scale, which is only a distribution
-# median and does not need all of a 7800-particle series.
-POSE_JOIN_FIELD_SAMPLE = 1024
-
-
-def _fit_pick_frame_to_poses(picks, poses):
-    """Put the picks in the parfile's frame, fitting the Z sign and offset.
-
-    The pick frame's Z axis is mirrored relative to the parfile's, so rather than
-    assume that convention both signs are tried and the better fit is kept.
-    """
-    best = None
-    for sign in (-1.0, 1.0):
-        candidate = picks.copy()
-        candidate[:, 2] = sign * candidate[:, 2]
-        candidate[:, 2] += np.median(poses[:, 2] - candidate[:, 2])
-        displacement = float(np.median(np.linalg.norm(poses - candidate, axis=1)))
-        if best is None or displacement < best[0]:
-            best = (displacement, sign, candidate)
-    return best
-
-
-def _pick_field_scale(picks):
-    """Median distance between two picks, the scale of the field they occupy."""
-    if len(picks) > POSE_JOIN_FIELD_SAMPLE:
-        sample = np.random.default_rng(0).choice(
-            len(picks), POSE_JOIN_FIELD_SAMPLE, replace=False
-        )
-        picks = picks[sample]
-    pairwise = np.linalg.norm(picks[:, None, :] - picks[None, :, :], axis=-1)
-    return float(np.median(pairwise[np.triu_indices(len(picks), 1)]))
-
-
-def _check_pose_join_ordering(star_path, joined):
-    """Verify the STAR rows and the parfile records describe the same particles.
-
-    The parfile keeps *refined* 3D positions, so they need not equal the pick
-    they started from. On a subvolume-averaging path they move a long way: over
-    the Kelly series the typical particle ends up ~15 voxels from its pick, which
-    is further apart than the picks themselves are spaced. Neither requiring the
-    two to agree nor asking that each pose stay nearest to its own pick can
-    survive that.
-
-    What does separate the two cases is how far the poses move relative to the
-    size of the field they sit in. A correct join leaves every pose near its own
-    pick, so the displacement stays a small fraction of the distance between two
-    arbitrary particles; a misjoin scatters poses across the whole field, so the
-    displacement grows to that distance. See
-    ``POSE_JOIN_MAX_DISPLACEMENT_FRACTION`` for the measured margin.
-    """
-    for series, entries in sorted(joined.items()):
-        if len(entries) < POSE_JOIN_MIN_PARTICLES:
-            continue
-
-        picks = np.array([entry[1] for entry in entries], dtype=float)
-        poses = np.array([entry[2] for entry in entries], dtype=float)
-        displacement, z_sign, picks = _fit_pick_frame_to_poses(picks, poses)
-
-        field = _pick_field_scale(picks)
-        if field <= 0.0:
-            # Every pick at one position; nothing to tell apart.
-            continue
-
-        fraction = displacement / field
-        if fraction > POSE_JOIN_MAX_DISPLACEMENT_FRACTION:
-            raise ValueError(
-                f"The {star_path} rows and the parfile records for {series} are not "
-                f"in the same order: across {len(entries)} particles the refined "
-                f"position sits a median {displacement:.3f} voxels from the pick it "
-                f"is joined to, which is {fraction:.3f} of the {field:.3f} voxel "
-                f"field the picks occupy, above the "
-                f"{POSE_JOIN_MAX_DISPLACEMENT_FRACTION:.2f} a correctly ordered join "
-                f"stays under (Z fitted as "
-                f"{'mirrored' if z_sign < 0 else 'direct'})"
-            )
-
-
-def _apply_native_poses_to_particles_star(star_path, refined, parameters):
-    """Replace Warp's placeholder poses with the refined CSP alignments.
-
-    Warp assigns ``rlnTomoParticleId`` in the order the picks were handed to it,
-    so ``rlnTomoParticleId - 1`` is the box ``PIND``. The parfile only keeps
-    particles that were refined, so a pick can be absent; those STAR rows are
-    dropped rather than aborting the export. That the join lines up at all is
-    checked against the 3D coordinates before anything is written.
-    """
-    star_path = Path(star_path)
-    joined, skipped = _pose_join_rows(star_path, refined, parameters)
-    _check_pose_join_ordering(star_path, joined)
-
-    binning = _native_pick_binning(parameters)
-    pick_angpix = _native_pick_coords_angpix(parameters)
-    coord_scale = pick_angpix / _warp_export_output_angpix(parameters)
-    # Where Warp actually cropped, which is not what the coordinates say: the
-    # export steers the picks into Warp's frame, then restores the native ones in
-    # the STAR once Warp has echoed them back.
-    pick_frame = _native_pick_frame_correction(
-        parameters, _read_native_imagelist(parameters)
-    )
-
-    crop_grid = WARP_CROP_CENTRE_GRID
-    if crop_grid == "auto":
-        if _positions_are_output_grid_quantized(refined, binning, coord_scale):
-            crop_grid = "output"
-            logger.info(
-                "Refined positions are all on whole exported pixels, so the crops are "
-                "taken to sit there and no sub-pixel gap is invented"
+        if use_native_spk_coords:
+            # Native Relion frame: spk2Relion flips Z about the tomogram centre.
+            tomo_x_bin = size_x / binning
+            tomo_y_bin = size_y / binning
+            tomo_z_bin = size_z / binning
+            relion_x, relion_y, relion_z = spk2Relion(
+                x_pick,
+                y_pick,
+                z_pick,
+                binning,
+                size_x,
+                size_y,
+                thickness=size_z,
+                tomo_x_bin=tomo_x_bin,
+                tomo_y_bin=tomo_y_bin,
+                tomo_z_bin=tomo_z_bin,
             )
         else:
-            crop_grid = "none"
-            logger.info(
-                "Refined positions carry sub-pixel detail, so the crops are taken "
-                "where the picks were steered and the gap is written to the origins"
-            )
-
-    counts = {"updated": 0, "series": set()}
-
-    def transform(block, columns, tokens):
-        series = _series_from_tomo_name(
-            tokens[_star_column_index(columns, "rlnTomoName", star_path)]
+            # Warp frame: no Z flip.
+            relion_x = x_pick * binning
+            relion_y = y_pick * binning
+            relion_z = z_pick * binning
+        cx, cy, cz = _relion5_centered_coords_angst(
+            relion_x,
+            relion_y,
+            relion_z,
+            size_x,
+            size_y,
+            size_z,
+            tilt_angpix,
         )
-        particle_id = tokens[_star_column_index(columns, "rlnTomoParticleId", star_path)]
-        pind = int(float(particle_id)) - 1
-        particle = _lookup_refined_particle(refined, series, pind, star_path)
-        if particle is None:
-            return None
 
-        rot, tilt, psi, dx, dy, dz = cistem2_alignment2Relion(
-            particle.psi,
-            particle.theta,
-            particle.phi,
-            particle.shift_x,
-            particle.shift_y,
-            particle.shift_z,
-        )
-        origin = list(_relion5_origin_angst_from_cistem(dx, dy, dz))
-        if not WARP_EXPORT_MIRROR_TOMO_FRAME:
-            rot, tilt, psi, origin = _native_pose_to_warp_frame(rot, tilt, psi, origin)
-
-        # The pose is relative to the refined position while the crop is centred on
-        # the pick Warp was steered to, so the origin has to carry the difference.
-        # It has two parts: the pick is a whole voxel, and the pick-frame correction
-        # moves the crop by up to an output pixel at the edge of the tomogram.
-        def crop_centre(axis, index):
-            value = (
-                float(
-                    tokens[_star_column_index(columns, f"rlnCoordinate{axis}", star_path)]
-                )
-                / coord_scale
+        rot = tilt = psi = None
+        images = (images_by_series or {}).get(series)
+        image_rows = _image_rows_for_particle(images, pind)
+        if series not in proj_cache and tomograms_star.is_file():
+            proj_cache[series] = _tomogram_proj_matrices(tomograms_star, series)
+        if series not in angle_cache:
+            angle_cache[series] = _warp_xml_tilt_angles(series)
+        proj = proj_cache.get(series) or []
+        if image_rows and proj:
+            series_tilts = (tilts_by_series or {}).get(series)
+            mean_r, spread = _orientation_from_image_rows(
+                image_rows,
+                images,
+                proj,
+                angle_cache[series],
+                series_tilts=series_tilts,
             )
-            centre, scale, offset = pick_frame[index]
-            steered = centre + (value - centre) * scale + offset
-            return _snap_crop_centre(steered, coord_scale, crop_grid)
+            if mean_r is not None and spread <= WARP_ORIENTATION_SPREAD_FAIL_DEG:
+                rot, tilt, psi = relion_angles_from_matrix(mean_r)
+            elif mean_r is not None:
+                counts["spread_fail"] += 1
 
-        if WARP_POSE_PICK_RESIDUAL_SIGN:
-            positions = (particle.x_position_3d, particle.y_position_3d)
-            for index, (axis, position) in enumerate(zip("XY", positions)):
-                residual = (position / binning - crop_centre(axis, index)) * pick_angpix
-                origin[index] += WARP_POSE_PICK_RESIDUAL_SIGN * residual
+        if rot is None:
+            # Fallback: 3D cisTEM pose mapped to Relion, no frame conjugation.
+            rot, tilt, psi, _dx, _dy, _dz = cistem2_alignment2Relion(
+                particle.psi,
+                particle.theta,
+                particle.phi,
+                particle.shift_x,
+                particle.shift_y,
+                particle.shift_z,
+            )
+            counts["fallback"] += 1
 
-        for column, value in zip(
-            ("rlnAngleRot", "rlnAngleTilt", "rlnAnglePsi"), (rot, tilt, psi)
-        ):
-            tokens[_star_column_index(columns, column, star_path)] = "%.6f" % value
-        for column, value in zip(
-            ("rlnOriginXAngst", "rlnOriginYAngst", "rlnOriginZAngst"), origin
-        ):
-            tokens[_star_column_index(columns, column, star_path)] = "%.6f" % value
-
+        if bake_shifts_into_coords:
+            ox = oy = oz = 0.0
+        else:
+            _r, _t, _p, dx, dy, dz = cistem2_alignment2Relion(
+                particle.psi,
+                particle.theta,
+                particle.phi,
+                particle.shift_x,
+                particle.shift_y,
+                particle.shift_z,
+            )
+            ox, oy, oz = _relion5_origin_angst_from_cistem(dx, dy, dz)
+        values = {
+            "rlnCenteredCoordinateXAngst": "%.6f" % cx,
+            "rlnCenteredCoordinateYAngst": "%.6f" % cy,
+            "rlnCenteredCoordinateZAngst": "%.6f" % cz,
+            "rlnAngleRot": "%.6f" % rot,
+            "rlnAngleTilt": "%.6f" % tilt,
+            "rlnAnglePsi": "%.6f" % psi,
+            "rlnOriginXAngst": "%.6f" % ox,
+            "rlnOriginYAngst": "%.6f" % oy,
+            "rlnOriginZAngst": "%.6f" % oz,
+        }
+        out_tokens = []
+        for col in out_columns:
+            if col in values:
+                out_tokens.append(values[col])
+            else:
+                out_tokens.append(tokens[columns.index(col)])
+        out_rows.append(out_tokens)
         counts["updated"] += 1
         counts["series"].add(series)
-        return tokens
 
-    _rewrite_star_loop_rows(star_path, transform, blocks=lambda b: b == "particles")
+    # Rewrite the particles block in place, preserving other blocks.
+    _rewrite_particles_block(star_path, out_columns, out_rows)
 
     logger.info(
-        "Wrote refined poses for %d particles across %d tilt series into %s",
+        "Wrote closed-form poses for %d particles across %d tilt series into %s "
+        "(%d used cisTEM 3D fallback)",
         counts["updated"],
         len(counts["series"]),
         star_path,
+        counts["fallback"],
     )
     if skipped:
         logger.warning(
@@ -1487,79 +1917,252 @@ def _apply_native_poses_to_particles_star(star_path, refined, parameters):
     return counts["updated"]
 
 
-def _wrap_degrees(angle):
-    """Map an angle in degrees onto (-180, 180]."""
-    wrapped = math.fmod(float(angle), 360.0)
-    if wrapped <= -180.0:
-        wrapped += 360.0
-    elif wrapped > 180.0:
-        wrapped -= 360.0
-    return wrapped
-
-
-def _native_pose_to_warp_frame(rot, tilt, psi, origin):
-    """Move a Relion pose from nextpyp's tomogram frame into Warp's.
-
-    The frames differ by D = diag(1, 1, -1). The rotation becomes D R D, which for
-    Relion's ZYZ convention R = Rz(psi) Ry(tilt) Rz(rot) is Rz(psi) Ry(-tilt) Rz(rot),
-    the same rotation as (rot + 180, tilt, psi + 180). The origin is a tomogram-frame
-    vector, so only its z flips. Coordinates need nothing: Warp echoes the picks
-    back in its own frame.
-    """
-    return (
-        _wrap_degrees(rot + 180.0),
-        tilt,
-        _wrap_degrees(psi + 180.0),
-        [origin[0], origin[1], -origin[2]],
-    )
-
-
-def _mirror_warp_tomogram_frame(star_path):
-    """Conjugate Warp's projection matrices by diag(1, 1, -1).
-
-    Puts the exported tilt-series frame in the same handedness as the native
-    export so refined poses can be used as-is (see
-    ``WARP_EXPORT_MIRROR_TOMO_FRAME``).
-    """
+def _rewrite_particles_block(star_path, columns, rows):
+    """Replace the data_particles loop with the given columns/rows."""
     star_path = Path(star_path)
-    tilts = [0]
+    lines = star_path.read_text(encoding="utf-8").splitlines()
+    out = []
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].strip()
+        if stripped in ("data_particles", "data_"):
+            # Only rewrite data_particles (Warp always names it).
+            if stripped == "data_" and i + 1 < len(lines):
+                # Could be an unnamed block; leave alone unless followed by particles cols.
+                out.append(lines[i])
+                i += 1
+                continue
+            if stripped != "data_particles":
+                out.append(lines[i])
+                i += 1
+                continue
+            out.append("data_particles")
+            out.append("")
+            out.append("loop_")
+            for index, col in enumerate(columns, start=1):
+                out.append(f"_{col} #{index}")
+            for tokens in rows:
+                out.append("  " + "  ".join(tokens))
+            out.append("")
+            # Skip the old loop.
+            i += 1
+            # advance past old loop_
+            while i < len(lines) and lines[i].strip() != "loop_":
+                # stop if another data_ block begins
+                if lines[i].strip().startswith("data_"):
+                    break
+                i += 1
+            if i < len(lines) and lines[i].strip() == "loop_":
+                i += 1
+                while i < len(lines) and lines[i].strip().startswith("_"):
+                    i += 1
+                while i < len(lines):
+                    s = lines[i].strip()
+                    if not s:
+                        i += 1
+                        # blank may end the loop or just separate
+                        if i < len(lines) and lines[i].strip().startswith("data_"):
+                            break
+                        # continue consuming trailing blanks belonging to this block
+                        continue
+                    if s.startswith("data_") or s.startswith("loop_"):
+                        break
+                    if s.startswith("_") or s.startswith("#"):
+                        break
+                    i += 1
+            continue
+        out.append(lines[i])
+        i += 1
+    star_path.write_text("\n".join(out) + "\n", encoding="utf-8")
 
-    def transform(block, columns, tokens):
-        if "rlnTomoProjX" not in columns:
+
+
+def _overwrite_tomograms_with_native_matrices(parameters, tomograms_star, tilts_by_series):
+    """Replace Warp rlnTomoProj* with native getRelionMatrix (translations zeroed).
+
+    Puts the tomograms STAR in the same frame as the cisTEM poses so Relion
+    reconstructs in the native pyp frame rather than Warp's Z-mirrored one.
+    """
+    tomograms_star = Path(tomograms_star)
+    imagelist = _read_native_imagelist(parameters)
+    pixel_size = float(parameters.get("scope_pixel") or 0)
+    if pixel_size <= 0:
+        raise ValueError("scope_pixel is required to rebuild projection matrices")
+    binning = _native_pick_binning(parameters)
+    thickness = float(parameters.get("tomo_rec_thickness") or 0)
+
+    rebuilt = 0
+    for micrograph in imagelist:
+        meta = _load_native_tilt_series_metadata(parameters, micrograph)
+        ali = meta.data["ali"]
+        tlt = meta.data["tlt"]
+        if hasattr(ali, "columns"):
+            ali_cols = ["m00", "m01", "m02", "m03", "dx", "dy"]
+            if all(col in ali.columns for col in ali_cols):
+                ali = ali[ali_cols].to_numpy()
+            else:
+                ali = ali.to_numpy()
+        elif hasattr(ali, "to_numpy"):
+            ali = ali.to_numpy()
+        if hasattr(tlt, "columns") and "tilt_angle" in tlt.columns:
+            tlt = tlt["tilt_angle"].to_numpy()
+        elif hasattr(tlt, "to_numpy"):
+            tlt = tlt.to_numpy()
+        ali = np.asarray(ali, dtype=float).copy()
+        tlt = np.asarray(tlt, dtype=float).reshape(-1).copy()
+
+        if "image" in meta.data:
+            row = meta.data["image"].iloc[0]
+            image_xy = [float(row["x"]), float(row["y"])]
+        else:
+            image_xy = [float(ali.shape[0]), float(ali.shape[0])]  # fallback unused
+
+        if "tomo" in meta.data:
+            tomo = np.asarray(meta.data["tomo"]).reshape(-1)
+            full_x = float(tomo[0]) * binning
+            full_y = float(tomo[1]) * binning
+        else:
+            dims = _native_tomo_dimensions(parameters, [micrograph]).split("x")
+            full_x, full_y = float(dims[0]), float(dims[1])
+        if "tomo" in meta.data:
+            # Reconstructed thickness, the frame pyp's picks and crops live in
+            # (tomo_rec_thickness of this block may not match the inherited .rec).
+            thickness = float(np.asarray(meta.data["tomo"]).reshape(-1)[2]) * binning
+
+        scanords = None
+        if "order" in meta.data:
+            scanords = np.asarray(meta.data["order"]).reshape(-1)
+        series_tilts = (tilts_by_series or {}).get(micrograph) or {}
+
+        matrices = []
+        for index in range(min(len(ali), len(tlt))):
+            xf = ali[index].copy()
+            tilt_angle = float(tlt[index])
+            scanord = scanords[index] if scanords is not None else index
+            tilt_obj = _tilt_from_extended(series_tilts, scanord)
+            if tilt_obj is not None:
+                xf[4] -= float(tilt_obj.shift_x) / pixel_size
+                xf[5] -= float(tilt_obj.shift_y) / pixel_size
+                tilt_angle = float(tilt_obj.angle)
+            matrix = getRelionMatrix(
+                tilt_angle, xf, thickness, image_xy, full_x, full_y
+            )
+            matrix = np.asarray(matrix, dtype=float)
+            matrix[:-1, 3] = 0.0
+            matrices.append(matrix)
+            rebuilt += 1
+
+        block = f"{micrograph}.tomostar"
+
+        def transform(blk, columns, tokens, _matrices=matrices, _block=block):
+            if blk != _block and blk != micrograph:
+                return tokens
+            if "rlnTomoProjX" not in columns:
+                return tokens
+            # Row index within this block: count via a side channel.
             return tokens
-        for column, elements in WARP_TOMO_MIRROR_ELEMENTS.items():
-            index = _star_column_index(columns, column, star_path)
-            values = tokens[index].strip().lstrip("[").rstrip("]").split(",")
-            for element in elements:
-                values[element] = _negate_star_number(values[element])
-            tokens[index] = "[" + ",".join(values) + "]"
-        tilts[0] += 1
-        return tokens
 
-    _rewrite_star_loop_rows(star_path, transform)
+        # Rewrite by regenerating the tilt block rows.
+        lines = tomograms_star.read_text(encoding="utf-8").splitlines()
+        out = []
+        i = 0
+        while i < len(lines):
+            stripped = lines[i].strip()
+            if stripped in (f"data_{block}", f"data_{micrograph}"):
+                out.append(f"data_{block}")
+                out.append("")
+                out.append("loop_")
+                # Keep existing non-proj columns from the old header if present.
+                i += 1
+                while i < len(lines) and lines[i].strip() != "loop_":
+                    if lines[i].strip().startswith("data_"):
+                        break
+                    i += 1
+                old_cols = []
+                if i < len(lines) and lines[i].strip() == "loop_":
+                    i += 1
+                    while i < len(lines) and lines[i].strip().startswith("_"):
+                        old_cols.append(lines[i].strip().split()[0][1:])
+                        i += 1
+                    # skip old data rows
+                    while i < len(lines):
+                        s = lines[i].strip()
+                        if not s:
+                            i += 1
+                            if i < len(lines) and lines[i].strip().startswith("data_"):
+                                break
+                            continue
+                        if s.startswith("data_"):
+                            break
+                        i += 1
+                # Prefer Warp's full tilt header when available.
+                cols = old_cols or [
+                    "rlnTomoProjX",
+                    "rlnTomoProjY",
+                    "rlnTomoProjZ",
+                    "rlnTomoProjW",
+                ]
+                for index, col in enumerate(cols, start=1):
+                    out.append(f"_{col} #{index}")
+                # Re-read old data rows from a fresh parse for CTF columns.
+                old_columns, old_rows = _read_star_loop_rows(tomograms_star, block)
+                if not old_rows:
+                    old_columns, old_rows = _read_star_loop_rows(tomograms_star, micrograph)
+                for row_index, matrix in enumerate(matrices):
+                    tokens = list(old_rows[row_index]) if row_index < len(old_rows) else []
+                    values = {
+                        "rlnTomoProjX": f"[{matrix[0,0]:.8f},{matrix[0,1]:.8f},{matrix[0,2]:.8f},{matrix[0,3]:.8f}]",
+                        "rlnTomoProjY": f"[{matrix[1,0]:.8f},{matrix[1,1]:.8f},{matrix[1,2]:.8f},{matrix[1,3]:.8f}]",
+                        "rlnTomoProjZ": f"[{matrix[2,0]:.8f},{matrix[2,1]:.8f},{matrix[2,2]:.8f},{matrix[2,3]:.8f}]",
+                        "rlnTomoProjW": f"[{matrix[3,0]:.8f},{matrix[3,1]:.8f},{matrix[3,2]:.8f},{matrix[3,3]:.8f}]",
+                    }
+                    if old_columns and tokens:
+                        new_tokens = []
+                        for col in cols:
+                            if col in values:
+                                new_tokens.append(values[col])
+                            elif col in old_columns:
+                                new_tokens.append(tokens[old_columns.index(col)])
+                            else:
+                                new_tokens.append("0")
+                        out.append("  " + "  ".join(new_tokens))
+                    else:
+                        out.append(
+                            "  "
+                            + "  ".join(values[c] for c in cols if c in values)
+                        )
+                out.append("")
+                continue
+            out.append(lines[i])
+            i += 1
+        tomograms_star.write_text("\n".join(out) + "\n", encoding="utf-8")
 
     logger.info(
-        "Mirrored the tilt-series frame of %s (%d projection matrices) to match "
-        "the native export",
-        star_path,
-        tilts[0],
+        "Rebuilt %d native Relion projection matrices in %s",
+        rebuilt,
+        tomograms_star,
     )
 
 
 def apply_native_poses_to_warp_export(parameters):
-    """Write refined CSP poses from the parfile into the Warp Relion export.
-
-    Warp only ever sees the placeholder orientations written into the matching
-    STARs by :func:`write_native_picks_to_warp_matching`, so the poses it exports
-    have to be replaced with the refined alignments afterwards.
-    """
+    """Write closed-form CSP poses into the Warp Relion export."""
     data_set = parameters["data_set"]
     particles_star = Path("relion") / f"{data_set}_particles.star"
     tomograms_star = Path("relion") / f"{data_set}_tomograms.star"
 
-    refined = _read_refined_particles(parameters)
+    refined, tilts, images, _unpacked = _read_refined_bundle(parameters)
+    _intersect_visible_frames_with_cistem(particles_star, images, tilts)
+    _reconcile_warp_visible_frames(particles_star)
+    _overwrite_tomograms_with_native_matrices(parameters, tomograms_star, tilts)
+    _write_tomograms_star_hand(tomograms_star, _relion_tomo_hand(parameters))
     updated = _apply_native_poses_to_particles_star(
-        particles_star, refined, parameters
+        particles_star,
+        refined,
+        parameters,
+        tomograms_star=tomograms_star,
+        images_by_series=images,
+        tilts_by_series=tilts,
+        use_native_spk_coords=True,
     )
     if not updated:
         raise ValueError(
@@ -1567,36 +2170,89 @@ def apply_native_poses_to_warp_export(parameters):
             "poses could be written; the Warp export produced an empty STAR"
         )
 
-    if WARP_EXPORT_MIRROR_TOMO_FRAME:
-        _mirror_warp_tomogram_frame(tomograms_star)
 
+def write_native_picks_to_warp_matching(parameters):
+    """Write refined 3D positions into Warp matching STAR files.
 
-def _restore_native_pick_coordinates(star_path, parameters):
-    """Undo the pick-frame correction in the coordinates Warp echoed back.
-
-    The correction only exists to steer where Warp crops, so the STAR should report
-    where the pick actually is; that also keeps the parfile cross-check in the pose
-    pass exact. The crop itself stays where Warp put it, which is why the pose pass
-    has to re-apply this correction when it works out the origins.
+    Warp crops on these coordinates, so they carry the cisTEM shifts and the
+    Relion STAR can leave origins at zero. Box order is preserved so
+    ``rlnTomoParticleId - 1`` stays equal to ``PIND``. Z is mirrored about the
+    tomogram centre because Warp's volume frame is Z-flipped with respect to
+    pyp's reconstruction (see ``_warp_matching_z``).
     """
-    star_path = Path(star_path)
     imagelist = _read_native_imagelist(parameters)
-    correction = _native_pick_frame_correction(parameters, imagelist)
-    # Warp writes the coordinates at the extracted pixel size, not in picks.
-    pick_per_output = _native_pick_coords_angpix(
-        parameters
-    ) / _warp_export_output_angpix(parameters)
+    if not imagelist:
+        raise FileNotFoundError(
+            "Cannot find tilt-series imagelist for native Warp particle export"
+        )
 
-    def transform(block, columns, tokens):
-        for axis, (centre, scale, offset) in zip("XYZ", correction):
-            index = _star_column_index(columns, f"rlnCoordinate{axis}", star_path)
-            value = float(tokens[index]) / pick_per_output
-            tokens[index] = "%.6g" % (
-                (centre + (value - offset - centre) / scale) * pick_per_output
+    refined, _tilts, images, _ = _read_refined_bundle(parameters)
+    binning = _native_pick_binning(parameters)
+    pick_angpix = _native_pick_coords_angpix(parameters)
+    backprojected = _backprojected_positions_by_series(parameters, refined, images)
+    # Z is mirrored about the volume Warp itself will crop in, so the settings
+    # file is the authority; keep it in step with pyp's reconstruction first.
+    tomo_dimensions = _sync_warp_settings_tomo_dimensions(parameters, imagelist)
+
+    matching_dir = WARP_MATCHING_DIR
+    matching_dir.mkdir(parents=True, exist_ok=True)
+
+    suffix = WARP_PICK_SUFFIX
+    particle_count = 0
+    for micrograph in imagelist:
+        box_rows = _load_native_pick_rows(parameters, micrograph)
+        if not box_rows:
+            logger.warning("No native picks for %s; skipping", micrograph)
+            continue
+
+        series_refined = refined.get(micrograph, {})
+        series_backprojected = backprojected.get(micrograph)
+        coords = []
+        for pind, row in enumerate(box_rows):
+            particle = series_refined.get(pind)
+            if particle is None:
+                particle = series_refined.get(float(pind))
+            if particle is not None:
+                x, y, z = _refined_pick_position(
+                    particle,
+                    pind,
+                    series_backprojected,
+                    binning,
+                    pick_angpix,
+                    include_shifts=True,
+                )
+                score = float(particle.score) if particle.score is not None else row["score"]
+            else:
+                x, y, z = row["x"], row["y"], row["z"]
+                score = row["score"]
+            coords.append(
+                {
+                    "x": x,
+                    "y": y,
+                    "z": _warp_matching_z(z, tomo_dimensions, binning),
+                    "rot": 0.0,
+                    "tilt": 90.0,
+                    "psi": 0.0,
+                    "score": score,
+                }
             )
-        return tokens
 
-    _rewrite_star_loop_rows(star_path, transform, blocks=lambda b: b == "particles")
+        star_path = matching_dir / f"{micrograph}_{suffix}.star"
+        _write_warp_matching_star(star_path, coords, f"{micrograph}.tomostar")
+        particle_count += len(coords)
+
+    if particle_count == 0:
+        raise FileNotFoundError(
+            "No native particle coordinates found for Warp ts_export_particles"
+        )
+
+    logger.info(
+        "Wrote %d refined particles across %s for Warp export",
+        particle_count,
+        matching_dir,
+    )
+    return particle_count
+
 
 
 MRC_HEADER_BYTES = 1024
@@ -1610,11 +2266,7 @@ def _mrc_stack_depth(path):
 
 
 def _keep_mrc_slices(path, keep):
-    """Rewrite an MRC stack in place holding only ``keep``, in the given order.
-
-    Slices are copied as raw bytes so the pixel values and the data mode survive
-    untouched; only the slice count and the matching z sampling change.
-    """
+    """Rewrite an MRC stack in place holding only ``keep``, in the given order."""
     path = Path(path)
     with open(path, "rb") as handle:
         header = bytearray(handle.read(MRC_HEADER_BYTES))
@@ -1634,7 +2286,6 @@ def _keep_mrc_slices(path, keep):
     kept = b"".join(payload[index * plane : (index + 1) * plane] for index in keep)
 
     header[8:12] = np.asarray(len(keep), dtype="<i4").tobytes()
-    # A 2D stack samples z once per slice, so mz and the z cell length track nz.
     mz = int(np.frombuffer(bytes(header[36:40]), dtype="<i4", count=1)[0])
     if mz == depth and depth:
         header[36:40] = np.asarray(len(keep), dtype="<i4").tobytes()
@@ -1660,22 +2311,7 @@ def _visible_frame_flags(token):
 
 
 def _reconcile_warp_visible_frames(star_path):
-    """Make each Warp 2D stack hold exactly the frames its mask calls visible.
-
-    Relion walks the frames of a tilt series in order, skips the ones the mask
-    clears, and pairs the images it kept with the stack slices positionally
-    (``ParticleSet::getVisibleFrames`` feeding the ``exp_nr_images`` loop in
-    ``ml_optimiser``). So a stack must hold one slice per visible frame.
-
-    Warp instead writes every frame whatever visibility it records for the
-    particle, and it records a frame as invisible whenever the particle falls
-    outside that tilt image (bounded by its ``--max_missing_tilts``). Left alone,
-    every slice past the first cleared frame is handed the following tilt's
-    projection matrix and CTF. Dropping the cleared slices keeps Warp's own
-    visibility decision and satisfies Relion's pairing; the alternative reading,
-    that the stack is right and the mask should be all ones, would feed Relion the
-    crops Warp took from outside the image.
-    """
+    """Make each Warp 2D stack hold exactly the frames its mask calls visible."""
     star_path = Path(star_path)
     columns, rows = _read_star_loop_rows(star_path, "particles")
     if not columns or "rlnTomoVisibleFrames" not in columns:
@@ -1720,6 +2356,94 @@ def _reconcile_warp_visible_frames(star_path):
     )
 
 
+def _intersect_visible_frames_with_cistem(
+    star_path, images_by_series, tilts_by_series=None
+):
+    """AND Warp's visibility mask with the tilts present in the cisTEM rows.
+
+    cisTEM rows are keyed by TIND (acquisition order); Warp frames are in angle
+    order, so the two are matched by stage angle. Each particle's 2D stack is
+    trimmed in step with its mask so that slice k always corresponds to the k-th
+    visible frame, which is what Relion 5 assumes for 2D stacks.
+    """
+    if not images_by_series:
+        return
+    star_path = Path(star_path)
+    columns, rows = _read_star_loop_rows(star_path, "particles")
+    if not columns or "rlnTomoVisibleFrames" not in columns:
+        return
+    name_at = _star_column_index(columns, "rlnTomoName", star_path)
+    id_at = _star_column_index(columns, "rlnTomoParticleId", star_path)
+    mask_at = _star_column_index(columns, "rlnTomoVisibleFrames", star_path)
+    image_at = _star_column_index(columns, "rlnImageName", star_path)
+    warp_angles_cache = {}
+
+    stats = {"particles": 0, "frames_dropped": 0, "unmatched": 0}
+
+    def transform(block, cols, tokens):
+        series = _series_from_tomo_name(tokens[name_at])
+        images = images_by_series.get(series)
+        if images is None:
+            return tokens
+        pind = int(float(tokens[id_at])) - 1
+        image_rows = _image_rows_for_particle(images, pind)
+        if not image_rows:
+            return tokens
+        flags = _visible_frame_flags(tokens[mask_at])
+        if not flags:
+            return tokens
+        if series not in warp_angles_cache:
+            warp_angles_cache[series] = _warp_xml_tilt_angles(series)
+        series_tilts = (tilts_by_series or {}).get(series) or {}
+        pairs = _warp_frames_for_image_rows(
+            image_rows, images, warp_angles_cache[series], series_tilts, len(flags)
+        )
+        if not pairs:
+            stats["unmatched"] += 1
+            return tokens
+        used = {frame for _row, frame in pairs}
+        new_flags = [flag and index in used for index, flag in enumerate(flags)]
+        if new_flags == flags:
+            return tokens
+
+        old_visible = [index for index, flag in enumerate(flags) if flag]
+        new_visible = [index for index, flag in enumerate(new_flags) if flag]
+        image = tokens[image_at]
+        if "@" in image:
+            raise ValueError(
+                f"{star_path} points at a shared stack ({image}); slices cannot be "
+                "dropped per particle"
+            )
+        stack = (star_path.parent / image).resolve()
+        depth = _mrc_stack_depth(stack)
+        if depth == len(old_visible):
+            # slice k <-> old_visible[k]
+            keep = [k for k, frame in enumerate(old_visible) if new_flags[frame]]
+        elif depth == len(flags):
+            keep = new_visible
+        else:
+            raise ValueError(
+                f"{stack} has {depth} slices, which is neither the "
+                f"{len(old_visible)} frames Warp marked visible nor the "
+                f"{len(flags)} frames of the tilt series"
+            )
+        if len(keep) != depth:
+            _keep_mrc_slices(stack, keep)
+        stats["particles"] += 1
+        stats["frames_dropped"] += len(old_visible) - len(new_visible)
+        tokens[mask_at] = "[" + ",".join("1" if f else "0" for f in new_flags) + "]"
+        return tokens
+
+    _rewrite_star_loop_rows(star_path, transform, blocks=lambda b: b == "particles")
+    logger.info(
+        "Intersected Warp visibility with cisTEM used images: %d particles changed, "
+        "%d frames dropped, %d particles had no matchable tilts",
+        stats["particles"],
+        stats["frames_dropped"],
+        stats["unmatched"],
+    )
+
+
 def _finalize_warp_export_native_outputs(parameters):
     """Rename Warp export STAR files to match native meta2Star layout."""
     data_set = parameters["data_set"]
@@ -1743,7 +2467,6 @@ def _finalize_warp_export_native_outputs(parameters):
     _rewrite_relion_star_warp_paths(particles_native)
     _rewrite_relion_star_warp_paths(tomograms_native)
     _reconcile_warp_visible_frames(particles_native)
-    _restore_native_pick_coordinates(particles_native, parameters)
 
     optimisation_set.write_text(
         "data_\n\n"
@@ -1759,84 +2482,6 @@ def _finalize_warp_export_native_outputs(parameters):
         optimisation_set,
     )
 
-
-def _native_pick_frame_correction(parameters, imagelist):
-    """Per-axis (centre, scale, offset) putting a pick into Warp's pick frame.
-
-    Warp and nextpyp crop the same pick from slightly different places, measured
-    by phase-correlating the two extractions of the same particle. Two terms:
-
-    * one that grows linearly from the tomogram centre and reaches a whole output
-      pixel at the edge, because Warp spreads the pick range over ``N - 1`` output
-      pixels where nextpyp spreads it over ``N``;
-    * a constant fraction of an output pixel (see the module constant).
-
-    Both are undone in the picks rather than in the exported STAR, because the
-    picks are what decide where Warp crops.
-    """
-    dims = [
-        float(value)
-        for value in _native_tomo_dimensions(parameters, imagelist).split("x")
-    ]
-    tilt_angpix = float(parameters["scope_pixel"])
-    pick_size = _native_pick_coords_angpix(parameters) / tilt_angpix
-    output_size = _warp_export_output_angpix(parameters) / tilt_angpix
-
-    correction = []
-    for dim, constant in zip(dims, WARP_PICK_CROP_OFFSET_OUTPUT_PX):
-        span = dim / output_size
-        correction.append(
-            (
-                dim / pick_size / 2.0,
-                (span - 1.0) / span,
-                constant * output_size / pick_size,
-            )
-        )
-    return correction
-
-
-def _apply_native_pick_frame_correction(coords, correction):
-    for coord in coords:
-        for axis, (centre, scale, offset) in zip("xyz", correction):
-            coord[axis] = centre + (coord[axis] - centre) * scale + offset
-
-
-def write_native_picks_to_warp_matching(parameters):
-    """Convert native pkl/box coordinates into Warp matching STAR files."""
-    imagelist = _read_native_imagelist(parameters)
-    if not imagelist:
-        raise FileNotFoundError(
-            "Cannot find tilt-series imagelist for native Warp particle export"
-        )
-
-    matching_dir = WARP_MATCHING_DIR
-    matching_dir.mkdir(parents=True, exist_ok=True)
-
-    correction = _native_pick_frame_correction(parameters, imagelist)
-    suffix = WARP_PICK_SUFFIX
-    particle_count = 0
-    for micrograph in imagelist:
-        coords = _load_native_pick_rows(parameters, micrograph)
-        if not coords:
-            logger.warning("No native picks for %s; skipping", micrograph)
-            continue
-
-        _apply_native_pick_frame_correction(coords, correction)
-        star_path = matching_dir / f"{micrograph}_{suffix}.star"
-        _write_warp_matching_star(star_path, coords, f"{micrograph}.tomostar")
-        particle_count += len(coords)
-
-    if particle_count == 0:
-        raise FileNotFoundError(
-            "No native particle coordinates found for Warp ts_export_particles"
-        )
-
-    logger.info(
-        "Wrote %d native particles across %s for Warp export",
-        particle_count,
-        matching_dir,
-    )
-    return particle_count
 
 
 def _native_alignment_angpix(parameters):
@@ -1929,54 +2574,6 @@ def _warp_export_parfile(parameters):
     )
 
 
-def _read_refined_particles(parameters):
-    """Read refined per-particle poses from the CSP parfile, keyed by tilt series.
-
-    Returns ``{tilt_series: {particle_index: Particle}}`` where ``particle_index``
-    is the ``PIND`` stored in the extended parameter file.
-    """
-    archive = _warp_export_parfile(parameters)
-    decompressed = Path(str(archive)[: -len(".bz2")])
-    threads = int(
-        parameters.get("slurm_warp_tasks") or parameters.get("slurm_tasks") or 1
-    )
-    already_unpacked = decompressed.is_dir() and any(
-        decompressed.glob("*_extended.cistem")
-    )
-
-    refined = {}
-    try:
-        if not already_unpacked:
-            frealign_parfile.Parameters.decompress_parameter_file_and_move(
-                archive, decompressed, threads=threads
-            )
-        for path in sorted(decompressed.glob("*_extended.cistem")):
-            series = re.sub(r"_r\d+_extended\.cistem$", "", path.name)
-            if series == path.name:
-                continue
-            particles = cistem_star_file.ExtendedParameters.from_file(
-                str(path)
-            ).get_particles()
-            if particles:
-                refined[series] = particles
-    finally:
-        shutil.rmtree(decompressed, ignore_errors=True)
-
-    if not refined:
-        raise FileNotFoundError(
-            f"No particle alignments found in {archive}; expected "
-            "*_extended.cistem entries with a particle block"
-        )
-
-    logger.info(
-        "Read refined poses for %d particles across %d tilt series from %s",
-        sum(len(v) for v in refined.values()),
-        len(refined),
-        archive,
-    )
-    return refined
-
-
 def _resolve_native_pkl_path(parameters, micrograph):
     pkl_path = Path(f"pkl/{micrograph}.pkl")
     if not pkl_path.exists():
@@ -2057,14 +2654,24 @@ def _write_imod_alignment_files(xf_path, tlt_path, ali, tlt):
 
 
 def _stage_native_imod_alignments(parameters):
-    """Write native IMOD .xf/.tlt files for Warp ts_import_alignments."""
+    """Write native IMOD .xf/.tlt files for Warp ts_import_alignments.
+
+    CSP-refined tilt angles and shifts from the extended parfile are folded into
+    the staged alignments (same convention as native ``meta2Star``).
+    """
     imagelist = _read_native_imagelist(parameters)
     if not imagelist:
         raise FileNotFoundError(
             "Cannot find tilt-series imagelist for native Warp alignment import"
         )
 
+    _particles, tilts_by_series, _images, _ = _read_refined_bundle(parameters)
+    pixel_size = float(parameters.get("scope_pixel") or 0)
+    if pixel_size <= 0:
+        raise ValueError("scope_pixel is required to stage refined IMOD alignments")
+
     WARP_NATIVE_ALIGNMENTS_DIR.mkdir(parents=True, exist_ok=True)
+    refined_series = 0
     for micrograph in imagelist:
         meta = _load_native_tilt_series_metadata(parameters, micrograph)
         ali = meta.data["ali"]
@@ -2083,6 +2690,28 @@ def _stage_native_imod_alignments(parameters):
             tlt = tlt.to_numpy()
         if hasattr(tlt, "shape") and len(tlt.shape) == 2 and tlt.shape[1] == 1:
             tlt = tlt[:, 0]
+        ali = np.asarray(ali, dtype=float).copy()
+        tlt = np.asarray(tlt, dtype=float).reshape(-1).copy()
+
+        series_tilts = tilts_by_series.get(micrograph) or {}
+        scanords = None
+        if "order" in meta.data:
+            order = meta.data["order"]
+            if hasattr(order, "to_numpy"):
+                scanords = np.asarray(order).reshape(-1)
+            else:
+                scanords = np.asarray(order).reshape(-1)
+
+        if series_tilts:
+            for index in range(min(len(ali), len(tlt))):
+                scanord = scanords[index] if scanords is not None else index
+                tilt_obj = _tilt_from_extended(series_tilts, scanord)
+                if tilt_obj is None:
+                    continue
+                ali[index, 4] -= float(tilt_obj.shift_x) / pixel_size
+                ali[index, 5] -= float(tilt_obj.shift_y) / pixel_size
+                tlt[index] = float(tilt_obj.angle)
+            refined_series += 1
 
         series_dir = WARP_NATIVE_ALIGNMENTS_DIR / micrograph
         _write_imod_alignment_files(
@@ -2093,10 +2722,13 @@ def _stage_native_imod_alignments(parameters):
         )
 
     logger.info(
-        "Staged native IMOD alignments for %d tilt series under %s",
+        "Staged native IMOD alignments for %d tilt series under %s "
+        "(%d with CSP-refined tilt geometry)",
         len(imagelist),
         WARP_NATIVE_ALIGNMENTS_DIR,
+        refined_series,
     )
+
 
 
 def _import_native_alignments_to_warp(parameters):
@@ -2110,6 +2742,114 @@ def _import_native_alignments_to_warp(parameters):
         f" --alignments {WARP_NATIVE_ALIGNMENTS_DIR}"
         f" --alignment_angpix {angpix}"
     )
+
+
+def _native_crop_frame_offset(parameters, image_size):
+    """Offset ``(dx, dy)`` in unbinned pixels from pyp's binned crop frame to the raw image.
+
+    CSP crops from the tilt series downsampled with IMOD ``newstack -ftreduce B``
+    (``extract.extract_particles_mpi`` -> ``downsample_stack``), and the cisTEM
+    ``ORIGINAL_*_POSITION`` / ``*_SHIFT`` describe positions in that binned image
+    as ``B * (binned index)``. IMOD's Fourier reduction keeps the image centre in
+    IMOD's pixel-edge convention, so binned pixel ``j`` holds the raw content at
+    index ``B*j + (B-1)/2``, plus another ``B/2`` when the reduced size is odd
+    (the centre then falls on a pixel centre instead of a pixel edge). Warp
+    resamples and crops in the raw index frame, so its crops have to be moved by
+    this constant for the particle to sit where pyp's refinement put it.
+    Measured on K3 4092x5760 data with ``B=4``: ``(3.5, 1.5)`` px.
+
+    When ``n/B`` is not an integer IMOD also rescales by ``round(n/B)/(n/B)``;
+    that part cannot be expressed as a per-tilt offset and is only logged.
+    """
+    binning = int(round(float(parameters.get("extract_bin") or 1)))
+    if binning <= 1 or image_size is None:
+        return 0.0, 0.0
+    offsets = []
+    for size in image_size[:2]:
+        reduced = int(math.floor(float(size) / binning + 0.5))
+        offset = (binning - 1) / 2.0
+        if reduced % 2 == 1:
+            offset += binning / 2.0
+        offsets.append(offset)
+    return offsets[0], offsets[1]
+
+
+def _shift_warp_axis_offsets(xml_path, dx_angstrom, dy_angstrom):
+    """Add a constant (Å, image frame) to every ``AxisOffsetX/Y`` entry of a Warp XML."""
+    import xml.etree.ElementTree as ET
+
+    tree = ET.parse(xml_path)
+    root = tree.getroot()
+    count = 0
+    for tag, delta in (("AxisOffsetX", dx_angstrom), ("AxisOffsetY", dy_angstrom)):
+        node = root.find(tag)
+        if node is None or not (node.text or "").strip():
+            raise ValueError(f"{xml_path} has no {tag} entries after alignment import")
+        values = [float(v) + delta for v in node.text.split()]
+        node.text = "\n".join(f"{v:.6g}" for v in values)
+        count = len(values)
+    tree.write(xml_path, encoding="utf-8", xml_declaration=True)
+    return count
+
+
+def _apply_native_crop_frame_offset_to_warp(parameters):
+    """Move Warp's per-tilt image offsets into pyp's binned crop frame.
+
+    Must run after :func:`_import_native_alignments_to_warp`, which rewrites the
+    ``AxisOffset`` entries from the staged ``.xf`` every export.
+    """
+    imagelist = _read_native_imagelist(parameters)
+    pixel = float(parameters.get("scope_pixel") or 0) * float(
+        parameters.get("data_bin") or 1
+    )
+    if pixel <= 0:
+        raise ValueError("scope_pixel is required to place Warp crops in pyp's frame")
+    binning = int(round(float(parameters.get("extract_bin") or 1)))
+    applied = {}
+    for micrograph in imagelist:
+        meta = _load_native_tilt_series_metadata(parameters, micrograph)
+        image_size = _native_image_size(parameters, micrograph, meta)
+        if image_size is None:
+            logger.warning(
+                "Cannot determine raw image size for %s; Warp crops stay in the raw index frame",
+                micrograph,
+            )
+            continue
+        dx, dy = _native_crop_frame_offset(parameters, image_size)
+        if dx == 0 and dy == 0:
+            continue
+        if binning > 1:
+            for size in image_size[:2]:
+                if float(size) / binning != math.floor(float(size) / binning + 0.5):
+                    logger.warning(
+                        "%s: %d px is not a multiple of extract_bin=%d; IMOD rescales the "
+                        "binned tilt series and Warp crops will drift by up to %.2f px "
+                        "towards the image edges",
+                        micrograph,
+                        int(size),
+                        binning,
+                        abs(float(size) / binning - math.floor(float(size) / binning + 0.5))
+                        * binning
+                        / 2.0,
+                    )
+        xml_path = WARP_TILTSERIES_DIR / f"{micrograph}.xml"
+        if not xml_path.is_file():
+            raise FileNotFoundError(
+                f"Warp tilt-series XML missing after alignment import: {xml_path}"
+            )
+        _shift_warp_axis_offsets(xml_path, dx * pixel, dy * pixel)
+        applied[(dx, dy)] = applied.get((dx, dy), 0) + 1
+    for (dx, dy), count in sorted(applied.items()):
+        logger.info(
+            "Moved Warp crop positions by (%.2f, %.2f) unbinned px (%.2f, %.2f Å) into pyp's "
+            "extract_bin=%d crop frame for %d tilt series",
+            dx,
+            dy,
+            dx * pixel,
+            dy * pixel,
+            binning,
+            count,
+        )
 
 
 def _inject_native_ctf_into_warp_xml(parameters, micrograph, ctf_values):
@@ -2304,6 +3044,7 @@ def _prepare_native_warp_tiltseries_for_export(parameters):
     _ensure_native_warp_tiltseries_xml(parameters)
     _stage_native_imod_alignments(parameters)
     _import_native_alignments_to_warp(parameters)
+    _apply_native_crop_frame_offset_to_warp(parameters)
     _inject_native_ctf_for_warp_export(parameters)
 
 
@@ -2320,6 +3061,7 @@ def prepare_warp_export_particles(parameters):
             raise FileNotFoundError(
                 "Cannot generate Warp tilt-series assets from native preprocess"
             )
+    _sync_warp_settings_tomo_dimensions(parameters, _read_native_imagelist(parameters))
     _prepare_native_warp_tiltseries_for_export(parameters)
     _maybe_set_warp_defocus_hand_for_export(parameters)
     write_native_picks_to_warp_matching(parameters)
@@ -2715,6 +3457,12 @@ def _native_tomo_dimensions(parameters, imagelist):
     reports as rlnTomoSize*) rather than the raw tilt-image size. The two differ
     whenever the image is not a whole number of binned voxels wide, and half of
     that difference shifts every crop in every tilt.
+
+    The thickness likewise has to be the reconstructed volume's (``tomo[2]`` *
+    binning): pyp's crop model centres Z on that, and ``tomo_rec_thickness`` of
+    the current block can differ from the thickness the inherited ``.rec`` was
+    actually built with. Half of any mismatch becomes a tilt-dependent crop
+    error, so ``tomo_rec_thickness`` is only a fallback.
     """
     thickness = parameters.get("tomo_rec_thickness")
     if imagelist:
@@ -2733,7 +3481,18 @@ def _native_tomo_dimensions(parameters, imagelist):
                 if tomo.size > 2:
                     x = int(round(float(tomo[0]) * binning))
                     y = int(round(float(tomo[1]) * binning))
-                    z = int(thickness) if thickness else int(round(float(tomo[2]) * binning))
+                    z = int(round(float(tomo[2]) * binning))
+                    if thickness and int(thickness) != z:
+                        logger.warning(
+                            "tomo_rec_thickness=%s differs from the reconstructed "
+                            "volume thickness %d (tomo z %s * binning %g) for %s; "
+                            "using the reconstructed value so Warp centres Z like pyp",
+                            thickness,
+                            z,
+                            tomo[2],
+                            binning,
+                            imagelist[0],
+                        )
                     return f"{x}x{y}x{z}"
             # global_ctf[6]=x, [7]=y, [8]=z is the raw tilt-image size, which only
             # matches the reconstruction when it divides evenly by the binning.
@@ -2758,6 +3517,57 @@ def _native_tomo_dimensions(parameters, imagelist):
     if thickness:
         return f"4400x6000x{int(thickness)}"
     return parameters.get("mcore_warp_tomo_dimensions", "4400x6000x1000")
+
+
+def _warp_settings_tomo_dimensions(settings_path=WARP_EXPORT_SETTINGS):
+    """``XxYxZ`` from the Dimensions* params of a Warp settings file, or None."""
+    settings_path = Path(settings_path)
+    if not settings_path.exists():
+        return None
+    text = settings_path.read_text(encoding="utf-8")
+    dims = []
+    for axis in "XYZ":
+        match = re.search(rf'<Param Name="Dimensions{axis}" Value="([^"]*)"', text)
+        if match is None:
+            return None
+        dims.append(match.group(1).strip())
+    return "x".join(dims)
+
+
+def _sync_warp_settings_tomo_dimensions(parameters, imagelist, settings_path=WARP_EXPORT_SETTINGS):
+    """Make the settings' Dimensions* agree with the tomogram pyp's picks live in.
+
+    Warp crops every particle relative to the centre of the volume named in
+    ``warp_tiltseries.settings`` and mirrors Z about it (``_warp_matching_z``).
+    Settings inherited from an older block (or written before the reconstruction
+    thickness was known) can name a different volume, and half of that
+    difference lands in every crop. Rewrite the params in place and return the
+    dimensions Warp will use.
+    """
+    settings_path = Path(settings_path)
+    native = _native_tomo_dimensions(parameters, imagelist)
+    current = _warp_settings_tomo_dimensions(settings_path)
+    if current is None:
+        return native
+    if current.split("x") == native.split("x"):
+        return native
+    logger.warning(
+        "Warp settings %s name a %s tomogram but pyp's picks live in %s; "
+        "rewriting the settings so Warp crops in the same volume",
+        settings_path,
+        current,
+        native,
+    )
+    text = settings_path.read_text(encoding="utf-8")
+    for axis, value in zip("XYZ", native.split("x")):
+        text = re.sub(
+            rf'(<Param Name="Dimensions{axis}" Value=")[^"]*(")',
+            rf"\g<1>{value}\g<2>",
+            text,
+        )
+    settings_path.write_text(text, encoding="utf-8")
+    parameters["mcore_warp_tomo_dimensions"] = native
+    return native
 
 
 _FRAME_MOVIE_SUFFIXES = (".tif", ".tiff", ".mrc", ".mrcs", ".eer")
