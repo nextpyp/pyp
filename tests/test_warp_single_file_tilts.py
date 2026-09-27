@@ -795,3 +795,12 @@ def test_visible_frames_keeps_the_z_sampling_consistent(tmp_path):
     header = stack.read_bytes()[:1024]
     assert int.from_bytes(header[36:40], "little", signed=True) == 3
     assert np.frombuffer(header[48:52], dtype="<f4")[0] == pytest.approx(3.0)
+
+def test_relion_rotation_roundtrip():
+    from pyp.analysis.geometry import relion_rotation_matrix, relion_angles_from_matrix
+
+    for angles in [(0, 0, 0), (37.5, 64.0, -121.0), (-170.0, 12.0, 175.0)]:
+        matrix = relion_rotation_matrix(*angles)
+        got = relion_angles_from_matrix(matrix)
+        # Rebuild and compare matrices (Euler angles are not unique).
+        assert relion_rotation_matrix(*got) == pytest.approx(matrix, abs=1e-8)

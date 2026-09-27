@@ -1215,3 +1215,95 @@ def csp_euler_angles(tilt_angle, tilt_axis_angle, normal, m, cutOffset, csp_matr
 
 
     return [psi, theta, phi, t[0, 3], t[1, 3]], [-ppsi, -ptheta, -pphi, px, py, pz]
+
+
+def relion_rotation_matrix(rot, tilt, psi):
+    """Relion / XMIPP ``Euler_angles2matrix`` (degrees in, 3x3 out).
+
+    Identical to Warp ``Matrix3.Euler``. ``rot``=alpha, ``tilt``=beta, ``psi``=gamma.
+    """
+    ca = math.cos(math.radians(float(rot)))
+    sa = math.sin(math.radians(float(rot)))
+    cb = math.cos(math.radians(float(tilt)))
+    sb = math.sin(math.radians(float(tilt)))
+    cg = math.cos(math.radians(float(psi)))
+    sg = math.sin(math.radians(float(psi)))
+    cc = cb * ca
+    cs = cb * sa
+    sc = sb * ca
+    ss = sb * sa
+    return np.array(
+        [
+            [cg * cc - sg * sa, cg * cs + sg * ca, -cg * sb],
+            [-sg * cc - cg * sa, -sg * cs + cg * ca, sg * sb],
+            [sc, ss, cb],
+        ],
+        dtype=float,
+    )
+
+
+def relion_angles_from_matrix(matrix):
+    """Relion ``Euler_matrix2angles`` (3x3 in, degrees out)."""
+    a = np.asarray(matrix, dtype=float)[:3, :3]
+    abs_sb = math.sqrt(a[0, 2] * a[0, 2] + a[1, 2] * a[1, 2])
+    eps = 16 * np.finfo(float).eps
+    if abs_sb > eps:
+        gamma = math.atan2(a[1, 2], -a[0, 2])
+        alpha = math.atan2(a[2, 1], a[2, 0])
+        if abs(math.sin(gamma)) < np.finfo(float).eps:
+            sign_sb = math.copysign(1.0, -a[0, 2] / math.cos(gamma))
+        else:
+            sign_sb = math.copysign(1.0, a[1, 2]) if math.sin(gamma) > 0 else -math.copysign(1.0, a[1, 2])
+            # Relion: sign_sb = (sin(gamma) > 0) ? SGN(A(1,2)) : -SGN(A(1,2))
+            sign_sb = (1.0 if a[1, 2] >= 0 else -1.0) if math.sin(gamma) > 0 else (
+                -1.0 if a[1, 2] >= 0 else 1.0
+            )
+        beta = math.atan2(sign_sb * abs_sb, a[2, 2])
+    else:
+        if a[2, 2] > 0:
+            alpha = 0.0
+            beta = 0.0
+            gamma = math.atan2(-a[1, 0], a[0, 0])
+        else:
+            alpha = 0.0
+            beta = math.pi
+            gamma = math.atan2(a[1, 0], -a[0, 0])
+    return (
+        math.degrees(alpha),
+        math.degrees(beta),
+        math.degrees(gamma),
+    )
+
+
+def rotation_geodesic_deg(a, b):
+    """Geodesic angle (degrees) between two 3x3 rotation matrices."""
+    r = np.asarray(a, dtype=float)[:3, :3].T @ np.asarray(b, dtype=float)[:3, :3]
+    cos = (np.trace(r) - 1.0) * 0.5
+    return float(np.degrees(np.arccos(np.clip(cos, -1.0, 1.0))))
+
+
+def mean_rotation_matrix(matrices):
+    """SVD mean of a list of rotation matrices."""
+    stacked = np.asarray(list(matrices), dtype=float)
+    if stacked.ndim != 3 or stacked.shape[1:] != (3, 3):
+        raise ValueError(f"expected Nx3x3 rotations, got shape {stacked.shape}")
+    u, _, vt = np.linalg.svd(stacked.sum(axis=0))
+    r = u @ vt
+    if np.linalg.det(r) < 0:
+        u[:, -1] *= -1
+        r = u @ vt
+    return r
+
+
+
+def parse_relion_proj_rows(proj_x, proj_y, proj_z):
+    """3x3 rotation from Relion ``rlnTomoProj{X,Y,Z}`` row tokens."""
+
+    def row(token):
+        inner = token.strip().strip("[]")
+        values = [float(part) for part in inner.split(",")]
+        if len(values) < 3:
+            raise ValueError(f"projection row needs >=3 entries, got {token!r}")
+        return values[:3]
+
+    return np.asarray([row(proj_x), row(proj_y), row(proj_z)], dtype=float)

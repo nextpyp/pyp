@@ -14,6 +14,11 @@ from .core import (
     relion2Spk,
     alignment2Relion,
     cistem2_alignment2Relion,
+    parse_relion_proj_rows,
+    mean_rotation_matrix,
+    rotation_geodesic_deg,
+    relion_angles_from_matrix,
+    relion_rotation_matrix,
     get_tomo_binning,
     get_vir_binning_boxsize,
 )
