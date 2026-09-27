@@ -1,0 +1,5 @@
+#!/bin/bash
+# Consistency check for Warp/Relion particle exports against cisTEM ground truth.
+here=$(cd "$(dirname "$0")" && pwd)
+export PYTHONPATH="${here}/../../src${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m pyp.postprocess.relion_export_check "$@"

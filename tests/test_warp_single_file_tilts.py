@@ -732,6 +732,38 @@ def test_warp_matching_z_mirrors_about_the_tomogram_centre():
     assert z * 12 == pytest.approx(3072 - 1787.67)
 
 
+def test_matching_star_coords_reads_rows_in_pind_order(tmp_path):
+    from pyp.postprocess import relion_export_check
+
+    matching = tmp_path / "warp" / "warp_tiltseries" / "matching"
+    matching.mkdir(parents=True)
+    (matching / "TS_1_native_clean.star").write_text(
+        "\n".join(
+            [
+                "",
+                "data_",
+                "",
+                "loop_",
+                "_rlnCoordinateX #1",
+                "_rlnCoordinateY #2",
+                "_rlnCoordinateZ #3",
+                "_rlnAngleRot #4",
+                "_rlnAngleTilt #5",
+                "_rlnAnglePsi #6",
+                "_rlnMicrographName #7",
+                "_rlnAutopickFigureOfMerit #8",
+                "  343.70142  250.43821  188.105799  0  90  0  TS_1.tomostar  5.72",
+                "  -1.5  262.38938  67.961328  0  90  0  TS_1.tomostar  5.82",
+                "",
+            ]
+        )
+    )
+    coords = relion_export_check._matching_star_coords(tmp_path, "TS_1")
+    assert coords == {
+        0: (343.70142, 250.43821, 188.105799),
+        1: (-1.5, 262.38938, 67.961328),
+    }
+    assert relion_export_check._matching_star_coords(tmp_path, "TS_2") == {}
 
 
 def test_sync_warp_settings_dimensions_rewrites_stale_volume(tmp_path, monkeypatch):
@@ -899,3 +931,21 @@ def test_apply_native_crop_frame_offset_moves_axis_offsets(tmp_path, monkeypatch
     assert [float(v) for v in root.find("AxisOffsetY").text.split()] == pytest.approx([3.0, -97.0])
 
 
+def test_warp_crop_positions_follow_get_position_in_all_tilts():
+    """Untilted frame with a 90° axis: a point +x of the volume centre lands +y in the image."""
+    from pyp.postprocess import relion_export_check as chk
+
+    meta = {
+        "angles": [0.0, 30.0],
+        "axis_angle": [90.0, 90.0],
+        "axis_offset_x": [10.0, 0.0],
+        "axis_offset_y": [0.0, 0.0],
+    }
+    volume = np.array([1000.0, 1000.0, 400.0])
+    image = np.array([2000.0, 3000.0])
+    # Matching-STAR Z is mirrored by Warp: pass the volume centre so Z plays no role.
+    coords = np.array([600.0, 500.0, 200.0])
+    positions = chk._warp_crop_positions_px(meta, coords, volume, image, tilt_pix=2.0)
+    assert positions[0] == pytest.approx([(0 + 10 + 1000) / 2.0, (100 + 1500) / 2.0])
+    # At 30° the x offset shrinks by cos(30°) before the axis rotation.
+    assert positions[1] == pytest.approx([1000 / 2.0, (100 * np.cos(np.radians(30)) + 1500) / 2.0])

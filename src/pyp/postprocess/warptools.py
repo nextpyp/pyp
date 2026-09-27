@@ -3094,6 +3094,14 @@ def export_particles_relion(parameters):
 
     apply_native_poses_to_warp_export(parameters)
 
+    try:
+        from pyp.postprocess.relion_export_check import check_warp_export
+
+        report = check_warp_export(Path("."), parameters=parameters, max_particles_per_series=100)
+        logger.info("Warp export consistency check:\n%s", report.text())
+    except Exception as exc:
+        logger.warning("Warp export consistency check failed: %s", exc, exc_info=True)
+
     from pyp.extract.tomo_extract import finalize_warp_stack_extract, is_stack_extract_block
 
     if is_stack_extract_block(parameters):
