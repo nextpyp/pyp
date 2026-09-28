@@ -298,6 +298,41 @@ def _stage_refined_parfile_for_extract(parameters):
     return staged
 
 
+def _staged_refined_series_parfiles(parameters, name, project_path="."):
+    """Per-series cistem files that _stage_refined_parfile_for_extract unpacked into this block."""
+    from pyp.inout.metadata.core import find_upstream_refinement_parfile
+
+    par = find_upstream_refinement_parfile(parameters)
+    if not par:
+        return None, None
+    staged_name = Path(par).name
+    if staged_name.endswith(".bz2"):
+        staged_name = staged_name[: -len(".bz2")]
+    staged = Path(project_path) / "frealign" / "maps" / staged_name
+    cistem = staged / f"{name}_r01.cistem"
+    extended = staged / f"{name}_r01_extended.cistem"
+    if cistem.is_file() and extended.is_file():
+        return str(cistem), str(extended)
+    return None, None
+
+
+def _seed_refined_series_parfiles(parameters, name, project_path, working_path):
+    """Put the refined rows where csp_extract_coordinates reads them (``{data_set}_r01_01``).
+
+    CSP then crops and writes the STAR from the refined poses and shifts, the
+    same way a refinement block that starts from this parfile would.
+    """
+    cistem, extended = _staged_refined_series_parfiles(parameters, name, project_path)
+    if not cistem:
+        return False
+    dest_dir = Path(working_path) / "frealign" / "maps" / f"{parameters['data_set']}_r01_01"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(cistem, dest_dir / f"{name}_r01.cistem")
+    shutil.copy2(extended, dest_dir / f"{name}_r01_extended.cistem")
+    logger.info("Extracting %s from refined alignments %s", name, cistem)
+    return True
+
+
 def _latest_refined_parfiles(parameters, name):
     data_set = parameters.get("data_set") or ""
     patterns = [
@@ -314,7 +349,7 @@ def _latest_refined_parfiles(parameters, name):
             parameters.get("data_parent"), "frealign", "maps"
         )
         if ancestor:
-            matches.extend(glob.glob(os.path.join(ancestor, f"*/*{name}*_r01.cistem")))
+            matches.extend(glob.glob(os.path.join(ancestor, f"*/{name}_r01.cistem")))
             matches.extend(glob.glob(os.path.join(ancestor, f"{name}_r01.cistem")))
     if not matches:
         return None, None
@@ -734,13 +769,14 @@ def run_stack_split(parameters, name=None):
     os.makedirs(os.path.join(working_path, "frealign", "scratch"), exist_ok=True)
     os.makedirs(os.path.join(working_path, "relion", "stacks"), exist_ok=True)
 
-    volumes = _ensure_stack_extract_volumes(
-        parameters, name, dest_dir=os.path.join(working_path, "frealign")
-    )
-    if not volumes:
-        logger.warning("No particle coordinates available for %s", name)
-        return None
-    parameters["refine_parfile_tomo"] = str(Path(volumes).resolve())
+    if not _seed_refined_series_parfiles(parameters, name, current_path, working_path):
+        volumes = _ensure_stack_extract_volumes(
+            parameters, name, dest_dir=os.path.join(working_path, "frealign")
+        )
+        if not volumes:
+            logger.warning("No particle coordinates available for %s", name)
+            return None
+        parameters["refine_parfile_tomo"] = str(Path(volumes).resolve())
     _write_dummy_csp_reference(parameters, os.path.join(working_path, "frealign", "maps"))
 
     load_csp_results(name, parameters, Path(current_path), Path(working_path))

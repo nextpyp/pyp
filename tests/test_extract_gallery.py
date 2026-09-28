@@ -746,6 +746,77 @@ def test_run_stack_split_uses_csp_extract_path(tmp_path, monkeypatch):
     assert dest.endswith("relion/stacks/tilt1_stack.mrcs")
 
 
+def test_run_stack_split_extracts_from_refined_parfile(tmp_path, monkeypatch):
+    """Below a refinement, the split must crop and write the STAR from the refined
+    rows, not from the picking volumes (which carry the initial orientations)."""
+    from pyp.extract import tomo_extract
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYP_SCRATCH", str(tmp_path / "scratch"))
+    (tmp_path / "mrc").mkdir()
+    (tmp_path / "pkl").mkdir()
+    (tmp_path / "mrc" / "tilt1.mrc").write_bytes(b"mrc")
+    (tmp_path / "pkl" / "tilt1.pkl").write_bytes(b"pkl")
+    (tmp_path / "set.films").write_text("tilt1\n")
+    # What _stage_refined_parfile_for_extract leaves in the block at launch.
+    staged = tmp_path / "frealign" / "maps" / "parent_r01_02"
+    staged.mkdir(parents=True)
+    (staged / "tilt1_r01.cistem").write_bytes(b"refined")
+    (staged / "tilt1_r01_extended.cistem").write_bytes(b"refined-ext")
+    (staged / "tilt10_r01.cistem").write_bytes(b"other series")
+    upstream = str(tmp_path / "parent" / "frealign" / "maps" / "parent_r01_02.bz2")
+    monkeypatch.setattr(
+        "pyp.inout.metadata.core.find_upstream_refinement_parfile", lambda p: upstream
+    )
+
+    seen = {}
+
+    class _Parx:
+        def get_num_rows(self):
+            return 3
+
+    def fake_coords(name, parameters, working_path, *args, **kwargs):
+        seeded = Path(working_path) / "frealign" / "maps" / "set_r01_01"
+        seen["cistem"] = (seeded / "tilt1_r01.cistem").read_bytes()
+        seen["extended"] = (seeded / "tilt1_r01_extended.cistem").read_bytes()
+        seen["refine_parfile_tomo"] = parameters.get("refine_parfile_tomo")
+        return [_Parx()]
+
+    def fake_frames(*args, **kwargs):
+        Path(args[4]).parent.mkdir(parents=True, exist_ok=True)
+        Path(args[4]).write_bytes(b"stack")
+
+    def no_volumes(*args, **kwargs):
+        raise AssertionError("refined parfile available: picking volumes must not be used")
+
+    monkeypatch.setattr(tomo_extract, "extract_micrograph_name_from_argv", lambda: "tilt1")
+    monkeypatch.setattr(tomo_extract, "_upstream_particle_export_root", lambda parameters: None)
+    monkeypatch.setattr(tomo_extract, "_symlink_upstream_tilt_series_assets", lambda *a, **k: None)
+    monkeypatch.setattr(tomo_extract, "_ensure_stack_extract_volumes", no_volumes)
+    monkeypatch.setattr("pyp.system.db_comm.load_csp_results", lambda *a, **k: None)
+    monkeypatch.setattr("pyp.system.db_comm.load_config_files", lambda *a, **k: None)
+    monkeypatch.setattr("pyp.inout.metadata.core.csp_extract_coordinates", fake_coords)
+    monkeypatch.setattr("pyp_main.csp_extract_frames", fake_frames)
+    monkeypatch.setattr(tomo_extract, "write_series_relion_star", lambda *a, **k: None)
+    monkeypatch.setattr(tomo_extract, "_run_csp_particle_extract", lambda *a, **k: None)
+    monkeypatch.setattr(tomo_extract, "_write_dummy_csp_reference", lambda *a, **k: None)
+
+    dest = tomo_extract.run_stack_split(
+        {
+            "micromon_block": "tomo-stack-extract",
+            "data_set": "set",
+            "extract_box": 64,
+            "extract_bin": 4,
+            "scope_pixel": 1.0,
+            "refine_parfile_tomo": upstream,
+        }
+    )
+    assert seen["cistem"] == b"refined"
+    assert seen["extended"] == b"refined-ext"
+    assert seen["refine_parfile_tomo"] == upstream
+    assert dest and dest.endswith("relion/stacks/tilt1_stack.mrcs")
+
+
 def test_write_stack_from_parx_crops_raw_tilt_series(tmp_path, monkeypatch):
     from pyp.extract import tomo_extract
     from pyp.inout.metadata.cistem_star_file import (
