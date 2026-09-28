@@ -1521,14 +1521,14 @@ def merge_all_binary_with_filmid(binary_list, read_extend=False, intact=False, i
             image_para_array = all_parameters.get_data()
 
             image_name = Path(par_binary).name.split("_r0")[0]
+            if imagelist is not None and image_name not in imagelist:
+                logger.warning(
+                    f"Micrograph {image_name} from {par_binary} not in imagelist; skipping"
+                )
+                pbar.update(1)
+                continue
             if imagelist is not None:
-                if image_name not in imagelist:
-                    logger.warning(
-                        f"Micrograph {image_name} from {par_binary} not in imagelist; "
-                        f"assigning sequential film id {film_ind}"
-                    )
-                else:
-                    film_ind = imagelist.index(image_name)
+                film_ind = imagelist.index(image_name)
             
             # set new film number
             image_para_array[:, col_film] = film_ind
@@ -1548,9 +1548,12 @@ def merge_all_binary_with_filmid(binary_list, read_extend=False, intact=False, i
                 ptl_dict = ext_obj.get_particles()
                 particle_dict[image_name] = ptl_dict
 
-            if imagelist is None or image_name not in imagelist:
+            if imagelist is None:
                 film_ind += 1
             pbar.update(1)
+
+    if not dataset_array_list:
+        raise Exception("No cistem parameter files matched the imagelist")
 
     par_data = np.vstack(dataset_array_list)
 
