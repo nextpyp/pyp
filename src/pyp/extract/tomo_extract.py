@@ -641,6 +641,25 @@ def _publish_stack_extract_finals(name, working_path, current_path, stackfile):
     return str(dest) if dest.is_file() else None
 
 
+def _publish_relion_particle_stacks(name, working_path, current_path):
+    """Split this series' stack into per-particle stacks for downstream Relion blocks."""
+    from pyp.refine.relion import relion5
+
+    star = Path(working_path) / "relion" / f"{name}_particles.star"
+    if not star.is_file():
+        return 0
+    project_relion = Path(current_path) / "relion"
+    dest_dir = project_relion / relion5._PARTICLE_STACKS_DIR
+    for stale in dest_dir.glob(f"{name}_s*.mrcs"):
+        stale.unlink()
+    image_map = relion5._split_series_stack_sections(
+        project_relion,
+        relion5._iter_star_loop_rows(star, "data_particles"),
+        source_dir=Path(working_path) / "relion",
+    )
+    return len(image_map)
+
+
 def _has_parx_rows(allparxs):
     if allparxs is None:
         return False
@@ -855,6 +874,7 @@ def run_stack_split(parameters, name=None):
     dest = _publish_stack_extract_finals(name, working_path, current_path, stackfile)
     if dest:
         logger.info("Wrote Relion stack %s", dest)
+        _publish_relion_particle_stacks(name, working_path, current_path)
         return dest
     raise Exception(f"CSP extract produced no stack for {name}")
 

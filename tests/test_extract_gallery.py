@@ -1231,6 +1231,43 @@ def test_relion_particle_stacks_stay_out_of_upstream_folder(tmp_path):
     assert sorted(p.name for p in upstream.iterdir()) == ["old_s000001.mrcs"]
 
 
+def test_stack_extract_presplits_particle_stacks_for_downstream(tmp_path, monkeypatch):
+    import mrcfile
+    from pyp.extract import tomo_extract
+    from pyp.refine.relion import relion5
+
+    working = tmp_path / "scratch"
+    particles = _write_section_range_project(working / "relion")
+    particles.rename(working / "relion" / "tilt8_particles.star")
+    project = tmp_path / "project"
+    stale = project / "relion" / "particle_stacks" / "tilt8_s000009.mrcs"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"stale")
+    (stale.parent / "tilt80_s000001.mrcs").write_bytes(b"other")
+
+    assert tomo_extract._publish_relion_particle_stacks("tilt8", working, project) == 2
+    split = project / "relion" / "particle_stacks"
+    assert sorted(p.name for p in split.iterdir()) == [
+        "tilt80_s000001.mrcs", "tilt8_s000001.mrcs", "tilt8_s000003.mrcs",
+    ]
+    with mrcfile.open(split / "tilt8_s000003.mrcs", permissive=True) as m:
+        assert [float(s[0, 0]) for s in m.data] == [-2.0, -3.0, -4.0]
+
+    downstream = tmp_path / "downstream" / "relion"
+    downstream.mkdir(parents=True)
+    (downstream / "particle_stacks").symlink_to(split)
+    star = _write_section_range_project(downstream)
+    (downstream / "stacks" / "tilt8_stack.mrcs").unlink()
+
+    def no_write(*args, **kwargs):
+        raise AssertionError("downstream re-split particle stacks")
+
+    monkeypatch.setattr(relion5.mrc, "write", no_write)
+    relion5.materialize_relion5_particle_stacks(downstream)
+    assert (downstream / "particle_stacks").is_symlink()
+    assert "particle_stacks/tilt8_s000003.mrcs" in star.read_text()
+
+
 def test_relion_leaves_whole_file_image_names_alone(tmp_path):
     from pyp.refine.relion import relion5
 

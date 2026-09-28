@@ -4281,15 +4281,17 @@ def _writable_local_dir(path):
     return path
 
 
-def _split_series_stack_sections(relion_dir, rows):
+def _split_series_stack_sections(relion_dir, rows, source_dir=None):
     """Write each particle's sections as its own stack; return {old: new ImageName}.
 
     Sections are negated: CSP extraction writes protein dark and Relion
-    expects protein white.
+    expects protein white. Series stacks are read from `source_dir`
+    (default `relion_dir`); particle stacks are written under `relion_dir`.
     """
     import mrcfile
 
     relion_dir = Path(relion_dir)
+    source_dir = Path(source_dir) if source_dir is not None else relion_dir
     image_map = {}
     pending = {}
     for row in rows:
@@ -4309,7 +4311,7 @@ def _split_series_stack_sections(relion_dir, rows):
     if pending:
         _writable_local_dir(relion_dir / _PARTICLE_STACKS_DIR)
     for stack, ranges in pending.items():
-        with mrcfile.mmap(str(relion_dir / stack), mode="r", permissive=True) as src:
+        with mrcfile.mmap(str(source_dir / stack), mode="r", permissive=True) as src:
             data = src.data if src.data.ndim == 3 else src.data[np.newaxis, ...]
             for start, count, dest in ranges:
                 end = start - 1 + count
@@ -4350,6 +4352,8 @@ def materialize_relion5_particle_stacks(relion_dir="relion"):
     section count set by `_rlnTomoVisibleFrames`. Relion 5 reads the whole
     file named by ImageName and `N@` selects a single section, so the ranges
     are split into `particle_stacks/` of this job before relion_refine runs.
+    Particle Stack Extraction pre-splits them into its own `particle_stacks/`,
+    which is linked here, so only the STAR ImageNames are rewritten.
     """
     relion_dir = Path(relion_dir)
     matching = relion_dir / "matching_optimisation_set.star"
