@@ -353,6 +353,13 @@ class Web:
             particle_count=int(particle_count),
         )
 
+    def write_block_summary(self, **fields):
+        """Optional class count, selection, gallery, and plot ids for one finished block."""
+
+        params = dict(fields)
+        params["webid"] = self.webid
+        self._request("write_block_summary", **params)
+
     def write_classes(self, classes_id, metadata):
 
         self._request(

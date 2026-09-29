@@ -2726,6 +2726,227 @@ def publish_particle_count(count):
     return count
 
 
+def publish_class2d_summary(parameters, root=None):
+    """Send class count, split indexes, and the latest class table to the website."""
+    root = Path(root) if root is not None else Path(".")
+    n = class2d_nr_split(parameters)
+    try:
+        k = int(parameters.get("relion_classify_optimize_K") or 0)
+    except (TypeError, ValueError):
+        k = 0
+    fields = {}
+    if k > 0:
+        fields["class_count"] = k
+    if n > 1:
+        fields["split_indexes"] = list(range(1, n + 1))
+    if fields:
+        from pyp.system.db_comm import save_block_summary_to_website
+        save_block_summary_to_website(**fields)
+    _publish_class2d_classes(root)
+
+
+def publish_class_selection_summary(root=None):
+    """Send the classes Class Selection just wrote, without the website rereading them."""
+    root = Path(root) if root is not None else Path(".")
+    select = root / "relion" / "Select"
+    if not select.is_dir():
+        select = root / "Select"
+    selected = _ints_from_lines(select / "selected_classes.txt")
+    by_split = {}
+    if select.is_dir():
+        for path in sorted(select.glob("selected_classes_split*.txt")):
+            digits = "".join(ch for ch in path.stem if ch.isdigit())
+            if not digits:
+                continue
+            by_split[str(int(digits))] = _ints_from_lines(path)
+    scores = {}
+    rank = select / "rank_model.star"
+    if rank.is_file():
+        for index, row in enumerate(_star_loop_rows(rank, "data_model_classes"), start=1):
+            try:
+                score = float(row.get("_rlnClassScore"))
+            except (TypeError, ValueError):
+                continue
+            if score <= -100:
+                continue
+            scores[str(_class_num_from_star_row(row, index))] = score
+    selection = {}
+    if selected:
+        selection["selected_class_nums"] = selected
+    if by_split:
+        selection["selected_by_split"] = by_split
+    if scores:
+        selection["class_scores"] = scores
+    if not selection:
+        return
+    from pyp.system.db_comm import save_block_summary_to_website
+    save_block_summary_to_website(selection=selection)
+
+
+def _publish_class2d_classes(root):
+    class2d = root / "relion" / "Class2D"
+    if not class2d.is_dir():
+        class2d = root / "Class2D"
+    if not class2d.is_dir():
+        return
+    models = []
+    splits = sorted(path for path in class2d.glob("split*") if path.is_dir())
+    if splits:
+        for split in splits:
+            latest = _latest_named(split, "run_it*_model.star")
+            if latest is not None:
+                models.append(latest)
+    else:
+        latest = _latest_named(class2d, "run_it*_model.star")
+        if latest is not None:
+            models.append(latest)
+    from pyp.system.db_comm import save_classes_to_website
+    for model in models:
+        stem = model.name[: -len("_model.star")]
+        webp = model.with_name(f"{stem}_classes.webp")
+        classes, labels = _classes_from_model_star(model)
+        metadata = {"path": str(webp.resolve()) if webp.is_file() else str(webp)}
+        if classes:
+            metadata["classes"] = classes
+            metadata["metadata_labels"] = labels
+        save_classes_to_website(stem, metadata)
+
+
+def _latest_named(directory, pattern):
+    matches = sorted(directory.glob(pattern))
+    return matches[-1] if matches else None
+
+
+def _ints_from_lines(path):
+    path = Path(path)
+    if not path.is_file():
+        return []
+    nums = []
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        text = line.strip()
+        if text.isdigit():
+            nums.append(int(text))
+    return nums
+
+
+def _classes_from_model_star(model):
+    rows = _star_loop_rows(model, "data_model_classes")
+    data_star = model.with_name(model.name.replace("_model.star", "_data.star"))
+    by_class = _particles_by_class(data_star) if data_star.is_file() else {}
+    labels = []
+    classes = []
+    for index, row in enumerate(rows, start=1):
+        metadata = {}
+        for key, value in row.items():
+            if key in ("_rlnReferenceImage", "_rlnClassNumber"):
+                continue
+            try:
+                metadata[key.lstrip("_")] = float(value)
+            except (TypeError, ValueError):
+                continue
+        if not labels:
+            labels = list(metadata.keys())
+        classes.append({
+            "class_num": _class_num_from_star_row(row, index),
+            "num_particles": by_class.get(_class_num_from_star_row(row, index), 0),
+            "metadata": metadata,
+        })
+    return classes, labels
+
+
+def _class_num_from_star_row(row, index):
+    for key in ("_rlnClassNumber", "rlnClassNumber"):
+        raw = row.get(key)
+        if raw is None:
+            continue
+        try:
+            return int(float(raw))
+        except (TypeError, ValueError):
+            continue
+    image = row.get("_rlnReferenceImage") or ""
+    digits = ""
+    for ch in image.split("@", 1)[0]:
+        if ch.isdigit():
+            digits += ch
+        elif digits:
+            break
+    if digits:
+        return int(digits)
+    return index
+
+
+def _particles_by_class(path):
+    counts = {}
+    headers = []
+    in_particles = False
+    in_loop = False
+    class_col = None
+    with open(path) as handle:
+        for line in handle:
+            trimmed = line.strip()
+            if trimmed.startswith("data_"):
+                name = trimmed[5:]
+                in_particles = name in ("particles", "images") or name.endswith("_particles")
+                in_loop = False
+                headers = []
+                class_col = None
+                continue
+            if not in_particles:
+                continue
+            if trimmed == "loop_":
+                in_loop = True
+                headers = []
+                class_col = None
+                continue
+            if in_loop and trimmed.startswith("_"):
+                headers.append(trimmed.split()[0])
+                if headers[-1] in ("_rlnClassNumber", "rlnClassNumber"):
+                    class_col = len(headers) - 1
+                continue
+            if not in_loop or class_col is None or not trimmed or trimmed.startswith("#"):
+                continue
+            parts = trimmed.split()
+            if class_col >= len(parts):
+                continue
+            try:
+                class_num = int(float(parts[class_col]))
+            except ValueError:
+                continue
+            counts[class_num] = counts.get(class_num, 0) + 1
+    return counts
+
+
+def _star_loop_rows(path, data_name):
+    rows = []
+    headers = []
+    in_target = False
+    in_loop = False
+    with open(path) as handle:
+        for line in handle:
+            trimmed = line.strip()
+            if trimmed.startswith("data_"):
+                in_target = trimmed == data_name
+                in_loop = False
+                headers = []
+                continue
+            if not in_target:
+                continue
+            if trimmed == "loop_":
+                in_loop = True
+                headers = []
+                continue
+            if in_loop and trimmed.startswith("_"):
+                headers.append(trimmed.split()[0])
+                continue
+            if not in_loop or not trimmed or trimmed.startswith("#") or not headers:
+                continue
+            parts = trimmed.split()
+            if len(parts) < len(headers):
+                continue
+            rows.append(dict(zip(headers, parts[: len(headers)])))
+    return rows
+
+
 def _star_particle_count(path):
     """Count particle rows in a Relion STAR file (data_particles / data_images)."""
     path = Path(path)
@@ -7418,6 +7639,17 @@ def _publish_spa_polish_plots():
     if tracks.is_dir():
         for eps in sorted(tracks.glob("*_tracks.eps")):
             _rasterize_relion_eps(eps)
+    plots = []
+    if (job / "bfactors.eps").is_file():
+        plots.append("bfactors")
+    if (job / "scalefactors.eps").is_file():
+        plots.append("scalefactors")
+    if tracks.is_dir():
+        for eps in sorted(tracks.glob("*_tracks.eps")):
+            plots.append("track-" + eps.name[: -len("_tracks.eps")])
+    if plots:
+        from pyp.system.db_comm import save_block_summary_to_website
+        save_block_summary_to_website(plots=plots)
 
 
 def ctfrefine_relion(parameters):

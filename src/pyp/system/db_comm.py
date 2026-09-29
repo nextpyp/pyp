@@ -251,6 +251,21 @@ def save_particle_count_to_website(particle_count):
         raise
 
 
+def save_block_summary_to_website(**fields):
+    """Store Relion block facts so the website does not rescan the job directory.
+
+    An older website that does not know write_block_summary must not fail the job.
+    """
+
+    if not Web.exists:
+        return
+    try:
+        Web().write_block_summary(**fields)
+        logger.trace("Block summary entered into database successfully")
+    except Exception:
+        logger.error("Failed to enter block summary into database")
+
+
 def save_classes_to_website(name, metadata):
 
     # if there's no website, don't bother saving anything

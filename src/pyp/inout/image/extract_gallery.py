@@ -307,7 +307,67 @@ def write_extract_gallery(candidates, suffix, projector, keep_existing=False, pr
             logger.warning("Failed to write extract gallery montage %s", montage, exc_info=True)
     elif montage.is_file():
         montage.unlink()
+    _publish_gallery_summary(written, project_dir)
     return written
+
+
+def _publish_gallery_summary(names, project_dir=None):
+    """Send gallery names and per-tile particle counts so project load skips the directory."""
+    root = Path(project_dir) if project_dir else Path(".")
+    counts = [_gallery_particle_count(root, name) for name in names]
+    montage = (root / "webp" / MONTAGE_NAME).is_file()
+    try:
+        from pyp.system.db_comm import save_block_summary_to_website
+        save_block_summary_to_website(gallery={
+            "names": list(names),
+            "particle_counts": counts,
+            "has_montage": montage,
+        })
+    except Exception:
+        logger.warning("Failed to send extract gallery summary to the website", exc_info=True)
+
+
+def _gallery_particle_count(root, name):
+    candidates = [
+        root / "relion" / "Extract" / "Micrographs" / f"{name}_extract.star",
+        root / "relion" / f"{name}_particles.star",
+        root / "Extract" / "Micrographs" / f"{name}_extract.star",
+        root / f"{name}_particles.star",
+    ]
+    for path in candidates:
+        if not path.is_file():
+            continue
+        counted = _count_named_star_rows(path)
+        if counted > 0:
+            return counted
+    return 0
+
+
+def _count_named_star_rows(path):
+    count = 0
+    current = ""
+    in_loop = False
+    headers_done = False
+    with open(path) as handle:
+        for line in handle:
+            trimmed = line.strip()
+            if trimmed.startswith("data_"):
+                current = trimmed[5:]
+                in_loop = False
+                headers_done = False
+                continue
+            if current not in ("particles", "images") and not current.endswith("_particles"):
+                continue
+            if trimmed == "loop_":
+                in_loop = True
+                headers_done = False
+                continue
+            if in_loop and trimmed.startswith("_"):
+                headers_done = True
+                continue
+            if in_loop and headers_done and trimmed and not trimmed.startswith("#"):
+                count += 1
+    return count
 
 
 def write_spa_extract_gallery(keep_existing=False, project_dir=None):

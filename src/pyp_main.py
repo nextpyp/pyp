@@ -6512,6 +6512,7 @@ if __name__ == "__main__":
                             relion5.publish_particle_count(
                                 relion5.class2d_displayed_particle_count(job_root)
                             )
+                            relion5.publish_class2d_summary(parameters, job_root)
                         if (
                             parameters.get("relion_classify_helix_helical_selection_by_dendrogram")
                             or parameters.get("relion_classify_general_helical_selection_by_dendrogram")
@@ -6570,6 +6571,7 @@ if __name__ == "__main__":
                             relion5.publish_particle_count(
                                 relion5.class2d_displayed_particle_count(os.path.abspath(os.getcwd()))
                             )
+                            relion5.publish_class2d_summary(parameters, os.path.abspath(os.getcwd()))
                             logger.info("nextPYP (relion_classify_merge) finished successfully")
                 except:
                     logger.error("nextPYP (relion_classify_merge) failed")
@@ -6593,6 +6595,7 @@ if __name__ == "__main__":
                                 os.path.join(job_root, "Select", "particles.star")
                             )
                         relion5.publish_particle_count(selected)
+                        relion5.publish_class_selection_summary(job_root)
 
                     logger.info("nextPYP (relion_class_ranker) finished successfully")
                 except:
