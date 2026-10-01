@@ -4164,6 +4164,22 @@ def plot_refine2d_reconstructions(output_reconstruction: str, new_name: str, png
     # notify website that a new set of classes is ready to be displayed
     metadata = {}
     metadata["path"] = str(webpfile)
+    if occ_classes:
+        metadata["classes"] = [
+            {"class_num": int(cls), "num_particles": int(occ), "metadata": {}}
+            for cls, occ in occ_classes.items()
+        ]
+        metadata["metadata_labels"] = []
+    model_star = str(webpfile).replace("_classes.webp", "_model.star")
+    if not metadata.get("classes") and os.path.isfile(model_star):
+        try:
+            from pyp.refine.relion.relion5 import _classes_from_model_star
+            classes, labels = _classes_from_model_star(Path(model_star))
+            if classes:
+                metadata["classes"] = classes
+                metadata["metadata_labels"] = labels
+        except Exception:
+            logger.warning("Could not read class table from %s", model_star)
     save_classes_to_website(new_name, metadata)
 
     os.remove(pngfile)
