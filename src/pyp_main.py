@@ -2124,8 +2124,9 @@ def split(parameters):
                         use_gpu=False,
                     )
                     if array_id:
-                        array_id = str(array_id).strip()
-                        merge_dep = array_id if "_" in array_id.split()[0] else f"{array_id}_1"
+                        # Bare id: merge waits for every split task. A trailing _1
+                        # would start the merge when only the first array task ends.
+                        merge_dep = str(array_id).strip()
                 else:
                     parameters["slurm_merge_only"] = False
 
