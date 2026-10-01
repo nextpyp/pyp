@@ -57,8 +57,13 @@ def relion_refine_uses_random_halves(parameters):
 
 
 def class2d_uses_em(parameters):
-    """True when Class2D is using expectation-maximization rather than VDAM."""
-    return parameters.get("relion_classify_optimize_optimizer") == "em"
+    """True when Class2D is using expectation-maximization rather than VDAM.
+
+    EM is the schema default, and nextPYP omits that default from
+    ``pyp_params.toml``. An absent optimizer is therefore EM. Only an explicit
+    ``vdam`` selection opts out, matching ``class2d_nr_split``.
+    """
+    return parameters.get("relion_classify_optimize_optimizer") != "vdam"
 
 
 def class2d_relion_parameters(parameters):

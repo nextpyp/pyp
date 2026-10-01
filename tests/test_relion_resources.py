@@ -155,6 +155,16 @@ def test_class2d_em_does_not_force_odd_gold_standard_ranks():
     assert resources.class2d_refine_mpi_ranks(parameters) == 4
 
 
+def test_class2d_missing_optimizer_honors_relion_nodes():
+    # nextPYP strips the EM default, so the params file has no optimizer key.
+    parameters = _class2d_parameters()
+    del parameters["relion_classify_optimize_optimizer"]
+    allocation = resources.class2d_relion_allocation(parameters)
+    assert allocation["nodes"] == 4
+    assert allocation["ntasks"] == 4
+    assert resources.class2d_uses_em(parameters)
+
+
 def test_class2d_vdam_ignores_relion_nodes():
     parameters = _class2d_parameters(relion_classify_optimize_optimizer="vdam")
     allocation = resources.class2d_relion_allocation(parameters)

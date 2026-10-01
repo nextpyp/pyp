@@ -20,6 +20,7 @@ from pyp.refine.relion.resources import (
     class2d_refine_launcher,
     class2d_refine_mpi_ranks,
     class2d_relion_parameters,
+    class2d_uses_em,
     relion_mpi_command,
     relion_slurm_allocation,
 )
@@ -1814,7 +1815,7 @@ def _class2d_classify_options(parameters):
     opts += f" --K {parameters['relion_classify_optimize_K']}"
     opts += f" --tau2_fudge {parameters['relion_classify_optimize_tau2_fudge']}"
 
-    if parameters.get("relion_classify_optimize_optimizer") == "em":
+    if class2d_uses_em(parameters):
         opts += f" --iter {parameters.get('relion_classify_optimize_em_iterations')}"
     else:
         opts += (
