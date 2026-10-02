@@ -3236,10 +3236,130 @@ def _find_class_averages_star(parameters):
     return None
 
 
-def _write_helix_class_averages_star(parameters, dest):
-    """Build a class-average STAR from selected_classes.txt and the latest Class2D stack."""
-    dest = Path(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
+def _class2d_image_relpath(path):
+    """Class2D image path as seen with cwd=relion/, without resolving symlinks.
+
+    Resolving ``relion/Class2D`` when it points at another block makes
+    ``relative_to`` fail, and the fallback ``Class2D / name`` drops ``splitN``.
+    """
+    path = Path(path)
+    parts = path.parts
+    if "Class2D" in parts:
+        index = len(parts) - 1 - parts[::-1].index("Class2D")
+        return Path(*parts[index:])
+    try:
+        return path.relative_to(Path("relion"))
+    except ValueError:
+        return Path("Class2D") / path.name
+
+
+def _latest_split_class2d_optimiser(parameters, split_index):
+    """Latest Class2D optimiser for one VDAM split, local link first."""
+    pattern = f"relion/Class2D/split{split_index}/run_it*_optimiser.star"
+    matches = project_params.glob_in_nearest_data_ancestor(
+        parameters.get("data_parent"), pattern
+    )
+    if matches:
+        return Path(matches[-1])
+    local = sorted(glob.glob(pattern))
+    if local:
+        return Path(local[-1])
+    cwd = sorted(glob.glob(f"Class2D/split{split_index}/run_it*_optimiser.star"))
+    if cwd:
+        return Path(cwd[-1])
+    return None
+
+
+def _read_split_selected_class_nums(parameters, split_index):
+    """Class numbers for one split. Does not fall back to selected_classes.txt."""
+    filename = f"selected_classes_split{split_index}.txt"
+    candidates = []
+    for local in (
+        _spa_relion_root() / "Select" / filename,
+        Path("relion/Select") / filename,
+        Path("Select") / filename,
+    ):
+        if local.is_file():
+            candidates.append(local)
+    candidates.extend(
+        Path(path)
+        for path in project_params.glob_in_nearest_data_ancestor(
+            parameters.get("data_parent"), f"relion/Select/{filename}"
+        )
+    )
+    seen = set()
+    for path in candidates:
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        nums = _ints_from_lines(path)
+        if nums:
+            return nums
+    return None
+
+
+def _optimiser_for_relion_cwd(optimiser):
+    optimiser = Path(optimiser)
+    try:
+        return optimiser.relative_to(Path("relion"))
+    except ValueError:
+        return _class2d_image_relpath(optimiser)
+
+
+def _ensure_helix_class_mrcs(parameters, optimiser):
+    """Return this split's classes.mrcs, rebuilding from the webp collage if needed."""
+    relion_root = Path("relion")
+    optimiser_rel = _optimiser_for_relion_cwd(optimiser)
+    if not relion_root.is_dir():
+        return _class2d_mrcs_for_optimiser(optimiser_rel)
+    cwd = os.getcwd()
+    os.chdir(relion_root)
+    try:
+        return _ensure_class2d_class_averages(parameters, optimiser_rel)
+    finally:
+        os.chdir(cwd)
+
+
+def _helix_reference_rows(class_nums, mrcs_rel):
+    return [f"{int(class_num):08d}@{mrcs_rel} " for class_num in class_nums]
+
+
+def _write_helix_split_class_average_rows(parameters, split_count):
+    """One STAR row per selected class, pointing at that split's own stack."""
+    rows = []
+    found_optimiser = False
+    missing_selection = []
+    for split_index in range(1, split_count + 1):
+        selected = _read_split_selected_class_nums(parameters, split_index)
+        optimiser = _latest_split_class2d_optimiser(parameters, split_index)
+        if optimiser is not None:
+            found_optimiser = True
+        if not selected:
+            missing_selection.append(split_index)
+            continue
+        if optimiser is None:
+            raise Exception(
+                f"Cannot find Class2D/split{split_index}/run_it*_optimiser.star "
+                "from an upstream 2D classification block"
+            )
+        mrcs = _ensure_helix_class_mrcs(parameters, optimiser)
+        mrcs_rel = _class2d_image_relpath(mrcs)
+        rows.extend(_helix_reference_rows(selected, mrcs_rel))
+    if rows:
+        return rows
+    if not found_optimiser:
+        raise Exception(
+            "Cannot find Class2D run_it*_optimiser.star from an upstream 2D classification block"
+        )
+    names = ", ".join(f"selected_classes_split{index}.txt" for index in missing_selection)
+    raise Exception(
+        "No selected 2D classes for helix inimodel2d. "
+        f"Expected relion/Select/{names}"
+    )
+
+
+def _write_helix_unsplit_class_average_rows(parameters):
     selected = _read_selected_class_nums(parameters)
     optimiser = _find_class2d_optimiser(parameters)
     if optimiser is None:
@@ -3247,11 +3367,7 @@ def _write_helix_class_averages_star(parameters, dest):
             "Cannot find Class2D run_it*_optimiser.star from an upstream 2D classification block"
         )
     mrcs = _class2d_mrcs_for_optimiser(optimiser)
-    relion_root = Path("relion")
-    try:
-        mrcs_rel = Path(mrcs).resolve().relative_to(relion_root.resolve())
-    except ValueError:
-        mrcs_rel = Path("Class2D") / Path(mrcs).name
+    mrcs_rel = _class2d_image_relpath(mrcs)
     if not selected:
         n_classes = _star_scalar(
             optimiser.parent / optimiser.name.replace("_optimiser.star", "_model.star"),
@@ -3266,6 +3382,18 @@ def _write_helix_class_averages_star(parameters, dest):
                 "No selected 2D classes and cannot determine Class2D class count for helix inimodel2d"
             )
         selected = list(range(1, n_classes + 1))
+    return _helix_reference_rows(selected, mrcs_rel)
+
+
+def _write_helix_class_averages_star(parameters, dest):
+    """Build a class-average STAR from selected classes and the latest Class2D stacks."""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    split_count = upstream_class2d_split_count(parameters)
+    if split_count > 1:
+        rows = _write_helix_split_class_average_rows(parameters, split_count)
+    else:
+        rows = _write_helix_unsplit_class_average_rows(parameters)
     lines = [
         "",
         "# version 50001",
@@ -3274,11 +3402,10 @@ def _write_helix_class_averages_star(parameters, dest):
         "",
         "loop_ ",
         "_rlnReferenceImage #1 ",
+        *rows,
     ]
-    for class_num in selected:
-        lines.append(f"{int(class_num):08d}@{mrcs_rel} ")
     dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    logger.info("Wrote %s class average(s) to %s", len(selected), dest)
+    logger.info("Wrote %s class average(s) to %s", len(rows), dest)
     return dest
 
 
