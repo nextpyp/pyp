@@ -1508,12 +1508,13 @@ def csp2_run_refinement(
                     logger.error("Mode %d stops running." % mode)
                     continue
 
-                outputs_pattern = "_region????_??????_??????"
-
                 # if using regions, merge updated parameter files with new regions since csp2 uses the global parfile
                 if np.any(np.array(grids) > 1):
                     alignment_parameters = merge_alignment_parameters(parameter_file, mode, output_pattern="_region????")
                     alignment_parameters.to_binary(output=parameter_file)
+                    outputs_pattern = "_region????"
+                else:
+                    outputs_pattern = "_region????_??????_??????"
 
                 if mode == 5:
                     if use_frames and parameters["csp_frame_refinement"]: 
