@@ -296,6 +296,8 @@ def test_stage_aliases_parent_dataset_to_child(tmp_path, monkeypatch):
     vol = parent_avg / f"{parent_dataset}_volumes_pre_centered_clean.txt"
     vol.write_text("number\tfile\n")
     (parent_avg / f"{parent_dataset}_global_average.mrc").write_bytes(b"mrc")
+    (parent_avg / f"{parent_dataset}_test_metric_filtered.webp").write_bytes(b"webp")
+    (parent_avg / f"{parent_dataset}_test_metric_filtered.mrc").write_bytes(b"filtered")
 
     monkeypatch.setattr(
         "pyp.system.project_params.primary_data_parent",
@@ -325,6 +327,9 @@ def test_stage_aliases_parent_dataset_to_child(tmp_path, monkeypatch):
     assert child_vol.exists()
     assert child_vol.read_text() == "number\tfile\n"
     assert (child_avg / f"{child_dataset}_global_average.mrc").exists()
+    assert (child_avg / f"{child_dataset}_test_metric_filtered.mrc").is_symlink()
+    filtered_webp = child_avg / f"{child_dataset}_test_metric_filtered.webp"
+    assert not filtered_webp.exists() and not filtered_webp.is_symlink()
 
 
 def test_stage_list_files_from_parent(tmp_path, monkeypatch):

@@ -4004,7 +4004,12 @@ def sva_initialize_and_run(parameters,dataset,iter,mode="0"):
     if os.path.exists(filter_map+'.filtered.mrc'):
         os.rename(filter_map+'.filtered.mrc',dataset+'_test_metric_filtered.mrc')
         from pyp.refine.heterogeneity.tomoDRGN import generate_map_thumbnail
-        generate_map_thumbnail(dataset + '_test_metric_filtered.mrc', 0, dataset + '_test_metric_filtered.webp')
+        # Staging may have aliased this preview onto the parent webp. Unlink
+        # the symlink (not its target) so convert writes a regular file here.
+        webp_out = dataset + '_test_metric_filtered.webp'
+        if os.path.lexists(webp_out):
+            os.unlink(webp_out)
+        generate_map_thumbnail(dataset + '_test_metric_filtered.mrc', 0, webp_out)
 
     # cleanup
     try:

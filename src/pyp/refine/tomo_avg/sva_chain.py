@@ -531,12 +531,18 @@ def resolve_volumes_source(avg_dir: Path, dataset: str, iteration, mode):
 
 
 def _alias_dataset_prefix(avg_dir: Path, src_dataset: str, dst_dataset: str):
-    """Expose parent-prefixed 3DAVG files under this job's data_set name."""
+    """Expose parent-prefixed 3DAVG files under this job's data_set name.
+
+    ``*_test_metric_filtered.webp`` is this block's own preview. Aliasing it
+    makes ImageMagick follow the symlink and overwrite the upstream file.
+    """
     if not src_dataset or not dst_dataset or src_dataset == dst_dataset:
         return
     prefix = f"{src_dataset}_"
     for item in list(avg_dir.iterdir()):
         if not item.name.startswith(prefix):
+            continue
+        if item.name.endswith("_test_metric_filtered.webp"):
             continue
         alias = avg_dir / f"{dst_dataset}_{item.name[len(prefix):]}"
         if alias.exists() or alias.is_symlink():
