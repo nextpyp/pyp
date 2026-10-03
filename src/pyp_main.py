@@ -1617,6 +1617,7 @@ def generate_list_of_all_subvolumes(parameters):
         is_csp_first_iter_block,
         is_stack_extract_block,
         is_subvol_extract_block,
+        resolve_initial_orientation,
     )
 
     if (
@@ -1641,18 +1642,30 @@ def generate_list_of_all_subvolumes(parameters):
         # combine projections into one stack if they exist
         proj_stack = []
 
-        if parameters.get("micromon_block") == "tomo-particles-eval":
-            randomize_from_block = parameters.get("detect_nn3d_rand")
-        elif parameters.get("micromon_block") == "tomo-milo":
-            randomize_from_block = parameters.get("detect_milo_rand")
+        subvol_policy = (
+            resolve_initial_orientation(parameters)
+            if is_subvol_extract_block(parameters)
+            else None
+        )
+        if subvol_policy is not None:
+            randomize_in_plane_rotations = (
+                subvol_policy.in_plane
+                and subvol_policy.radius > 0
+                and parameters.get("tomo_pick_method") != "pytom"
+            )
         else:
-            randomize_from_block = parameters.get("tomo_pick_rand")
+            if parameters.get("micromon_block") == "tomo-particles-eval":
+                randomize_from_block = parameters.get("detect_nn3d_rand")
+            elif parameters.get("micromon_block") == "tomo-milo":
+                randomize_from_block = parameters.get("detect_milo_rand")
+            else:
+                randomize_from_block = parameters.get("tomo_pick_rand")
 
-        randomize_in_plane_rotations = (
-            parameters.get("tomo_vir_rad", 0) > 0 and parameters.get("tomo_vir_detect_rand")
-            or parameters.get("tomo_spk_rad", 0) > 0 and parameters.get("tomo_spk_rand")
-            or parameters.get("tomo_pick_rad", 0) > 0 and randomize_from_block
-        ) and parameters.get("tomo_pick_method") != "pytom"
+            randomize_in_plane_rotations = (
+                parameters.get("tomo_vir_rad", 0) > 0 and parameters.get("tomo_vir_detect_rand")
+                or parameters.get("tomo_spk_rad", 0) > 0 and parameters.get("tomo_spk_rand")
+                or parameters.get("tomo_pick_rad", 0) > 0 and randomize_from_block
+            ) and parameters.get("tomo_pick_method") != "pytom"
         if randomize_in_plane_rotations:
             logger.info(f"Randomizing in-plane rotations")
 

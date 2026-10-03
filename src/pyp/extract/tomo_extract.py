@@ -7,6 +7,7 @@ import math
 import os
 import shutil
 from pathlib import Path
+from typing import NamedTuple, Optional
 
 import numpy as np
 
@@ -33,6 +34,130 @@ CSP_FIRST_ITER_BLOCKS = {
     "tomo-reference-refinement",
 }
 SHIM_SUBVOL_FMTS = {"3DAVG", "eman"}
+
+# Initial particle orientation(s) lives on the picking block, not on extraction.
+# Keys are the saved parameter names for mode, segmentation path, vector normals,
+# in-plane randomization, and the radius that gates in-plane randomization.
+_ORIENTATION_SOURCES = {
+    "tomo-particles-eval": {
+        "mode": "detect_nn3d_normals",
+        "segmentation": "detect_nn3d_segmentation_path",
+        "vector": "detect_nn3d_use_vector_normals",
+        "in_plane": "detect_nn3d_rand",
+        "radius": ("detect_nn3d_rad",),
+    },
+    "tomo-milo": {
+        "mode": "detect_milo_normals",
+        "segmentation": "detect_milo_segmentation_path",
+        "vector": "detect_milo_use_vector_normals",
+        "in_plane": "detect_milo_rand",
+        # MiLo has no radius next to the orientation option.
+        "radius": ("particle_rad", "tomo_spk_rad", "tomo_pick_rad"),
+    },
+    "tomo-picking": {
+        "mode": "tomo_pick_normals",
+        "segmentation": "tomo_pick_segmentation_path",
+        "vector": "tomo_pick_use_vector_normals",
+        "in_plane": "tomo_pick_rand",
+        "radius": ("tomo_pick_rad",),
+    },
+}
+
+
+class InitialOrientation(NamedTuple):
+    """Orientation settings taken from a picking ancestor."""
+
+    block: str
+    mode: str
+    segmentation_path: str
+    use_vector_normals: bool
+    in_plane: bool
+    radius: float
+
+
+def _normalize_block_id(block):
+    return (block or "").replace("_", "-")
+
+
+def _positive_radius(parameters, keys):
+    for key in keys:
+        try:
+            value = float(parameters.get(key) or 0)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
+    return 0.0
+
+
+def _iter_parent_parameter_sets(parameters, max_depth=8):
+    """Yield parameter dicts from data_parent upward, skipping this block."""
+    seen = set()
+    queue = list(project_params.resolve_path_list(parameters.get("data_parent") or ""))
+    depth = 0
+    while queue and depth < max_depth:
+        next_queue = []
+        for root in queue:
+            if not root or root in seen:
+                continue
+            seen.add(root)
+            parent_params = project_params.load_parameters(root)
+            if not parent_params or parent_params == 0:
+                continue
+            yield parent_params
+            for nxt in project_params.resolve_path_list(parent_params.get("data_parent") or ""):
+                if nxt not in seen:
+                    next_queue.append(nxt)
+        queue = next_queue
+        depth += 1
+
+
+def resolve_initial_orientation(parameters) -> Optional[InitialOrientation]:
+    """Read Initial particle orientation(s) from the nearest picking ancestor.
+
+    Returns None when no picking block is in the data_parent chain. Callers
+    then keep the legacy spike-randomization path.
+    """
+    for parent in _iter_parent_parameter_sets(parameters):
+        block = _normalize_block_id(parent.get("micromon_block"))
+        spec = _ORIENTATION_SOURCES.get(block)
+        if spec is None:
+            continue
+        mode = parent.get(spec["mode"]) or "none"
+        if mode not in ("none", "random", "surface"):
+            mode = "none"
+        return InitialOrientation(
+            block=block,
+            mode=mode,
+            segmentation_path=str(parent.get(spec["segmentation"]) or ""),
+            use_vector_normals=bool(parent.get(spec["vector"])),
+            in_plane=bool(parent.get(spec["in_plane"])),
+            radius=_positive_radius(parent, spec["radius"]),
+        )
+    return None
+
+
+def _legacy_random_out_of_plane(parameters):
+    """Out-of-plane randomization used when extraction is not fed by a picking block."""
+    return parameters["tomo_spk_rad"] > 0 and parameters["tomo_spk_rand"] or parameters["tomo_pick_rad"] > 0 and (
+        parameters.get("micromon_block") == "tomo-particles-eval"
+        and parameters.get("detect_nn3d_normals") == "random"
+        or parameters.get("micromon_block") != "tomo-particles-eval"
+        and parameters.get("tomo_pick_normals") == "random"
+    )
+
+
+def uses_random_out_of_plane(parameters, policy=None):
+    """Whether normX/normZ should be drawn at random.
+
+    A resolved picking orientation wins over the legacy tomo_spk_rand clause.
+    """
+    if is_subvol_extract_block(parameters):
+        if policy is None:
+            policy = resolve_initial_orientation(parameters)
+        if policy is not None:
+            return policy.mode == "random"
+    return _legacy_random_out_of_plane(parameters)
 
 
 def is_subvol_extract_block(parameters):

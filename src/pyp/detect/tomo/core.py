@@ -2482,6 +2482,7 @@ EOF
 
     # identity matrix to store volume transformations
     m = np.identity(3)
+    subvol_policy = None
 
     with open("%s_vir0000.txt" % name, "w") as f:
 
@@ -2510,7 +2511,26 @@ EOF
         normals_file = f"{name}_normals.txt"
         if os.path.exists(normals_file):
             normals = np.loadtxt(normals_file,ndmin=2)
-        
+
+        from pyp.extract.tomo_extract import (
+            is_subvol_extract_block,
+            resolve_initial_orientation,
+            uses_random_out_of_plane,
+        )
+
+        subvol_policy = (
+            resolve_initial_orientation(parameters)
+            if is_subvol_extract_block(parameters)
+            else None
+        )
+        if subvol_policy is not None:
+            logger.info(
+                "Initial particle orientations from %s: %s",
+                subvol_policy.block,
+                subvol_policy.mode,
+            )
+        draw_random_normals = uses_random_out_of_plane(parameters, subvol_policy)
+
         for spk in range(spikes.shape[0]):
 
             spike = spikes[spk]
@@ -2716,7 +2736,7 @@ EOF
                 m = np.dot(np.dot(mpsi, np.dot(mtilt, mrot)),rotate)
                 normZ = normY = normX = 0
                 
-            elif parameters["tomo_spk_rad"] > 0 and parameters["tomo_spk_rand"] or parameters["tomo_pick_rad"] > 0 and ( parameters.get("micromon_block") == "tomo-particles-eval" and parameters.get("detect_nn3d_normals") == "random" or parameters.get("micromon_block") != "tomo-particles-eval" and parameters.get("tomo_pick_normals") == "random" ):
+            elif draw_random_normals:
                 # random normx normz, normy will be changed during merge
                 normX = 360 * (random.random() - 0.5)
                 normZ = 360 * (random.random() - 0.5)
@@ -2794,7 +2814,13 @@ EOF
 
     # extract normals from segmentation, if needed
     surface_normals = True
-    if parameters.get("micromon_block") == "tomo-particles-eval" and parameters.get('detect_nn3d_normals') == "surface":
+    if subvol_policy is not None:
+        surface_normals = subvol_policy.mode == "surface"
+        if surface_normals:
+            segmentation_dir = project_params.resolve_path(subvol_policy.segmentation_path)
+            assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
+            use_vector_normal = subvol_policy.use_vector_normals
+    elif parameters.get("micromon_block") == "tomo-particles-eval" and parameters.get('detect_nn3d_normals') == "surface":
         segmentation_dir = project_params.resolve_path(parameters.get('detect_nn3d_segmentation_path'))
         assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
         use_vector_normal = parameters.get("detect_nn3d_use_vector_normals")

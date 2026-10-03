@@ -332,3 +332,170 @@ def test_ensure_unbinned_ali_uses_mrc_when_no_frames(tmp_path, monkeypatch):
     assert called.get("squares")
     assert called.get("generate") == ("tilt1", 4096, 4096)
     assert (tmp_path / "tilt1.mrc").exists()
+
+
+def _write_config(path, values):
+    lines = []
+    for key, value in values.items():
+        if isinstance(value, bool):
+            lines.append(f"{key} = {'true' if value else 'false'}")
+        elif isinstance(value, str):
+            lines.append(f"{key} = '{value}'")
+        else:
+            lines.append(f"{key} = {value}")
+    path.write_text("\n".join(lines) + "\n")
+
+
+def _extract_over_parent(tmp_path, parent_name, parent_values):
+    parent = tmp_path / parent_name
+    parent.mkdir()
+    _write_config(parent / ".pyp_config.toml", parent_values)
+    return {
+        "micromon_block": "tomo-subvol-extract",
+        "data_parent": str(parent),
+        "tomo_pick_normals": "none",
+        "detect_nn3d_use_vector_normals": False,
+        "detect_milo_use_vector_normals": False,
+        "tomo_pick_use_vector_normals": False,
+        "tomo_spk_rad": 100,
+        "tomo_spk_rand": True,
+        "tomo_pick_rad": 0,
+    }
+
+
+def test_resolve_orientation_from_nn_parent(tmp_path):
+    params = _extract_over_parent(
+        tmp_path,
+        "eval",
+        {
+            "micromon_block": "tomo-particles-eval",
+            "detect_nn3d_normals": "surface",
+            "detect_nn3d_segmentation_path": "/seg/mrc",
+            "detect_nn3d_use_vector_normals": True,
+            "detect_nn3d_rand": True,
+            "detect_nn3d_rad": 100,
+        },
+    )
+    policy = tomo_extract.resolve_initial_orientation(params)
+    assert policy.block == "tomo-particles-eval"
+    assert policy.mode == "surface"
+    assert policy.segmentation_path == "/seg/mrc"
+    assert policy.use_vector_normals is True
+    assert policy.in_plane is True
+    assert policy.radius == 100
+    assert tomo_extract.uses_random_out_of_plane(params, policy) is False
+
+
+def test_resolve_orientation_from_milo_parent(tmp_path):
+    params = _extract_over_parent(
+        tmp_path,
+        "milo",
+        {
+            "micromon_block": "tomo-milo",
+            "detect_milo_normals": "surface",
+            "detect_milo_segmentation_path": "/milo/mrc",
+            "detect_milo_use_vector_normals": True,
+            "detect_milo_rand": False,
+            "particle_rad": 80,
+        },
+    )
+    policy = tomo_extract.resolve_initial_orientation(params)
+    assert policy.block == "tomo-milo"
+    assert policy.mode == "surface"
+    assert policy.segmentation_path == "/milo/mrc"
+    assert policy.use_vector_normals is True
+    assert policy.in_plane is False
+    assert policy.radius == 80
+
+
+def test_resolve_orientation_from_picking_parent(tmp_path):
+    params = _extract_over_parent(
+        tmp_path,
+        "pick",
+        {
+            "micromon_block": "tomo-picking",
+            "tomo_pick_normals": "random",
+            "tomo_pick_segmentation_path": "/unused",
+            "tomo_pick_use_vector_normals": False,
+            "tomo_pick_rand": True,
+            "tomo_pick_rad": 40,
+        },
+    )
+    policy = tomo_extract.resolve_initial_orientation(params)
+    assert policy.block == "tomo-picking"
+    assert policy.mode == "random"
+    assert policy.use_vector_normals is False
+    assert policy.radius == 40
+    assert tomo_extract.uses_random_out_of_plane(params, policy) is True
+
+
+def test_none_orientation_ignores_legacy_spike_random(tmp_path):
+    params = _extract_over_parent(
+        tmp_path,
+        "eval",
+        {
+            "micromon_block": "tomo-particles-eval",
+            "detect_nn3d_normals": "none",
+            "detect_nn3d_rand": False,
+            "detect_nn3d_rad": 100,
+        },
+    )
+    policy = tomo_extract.resolve_initial_orientation(params)
+    assert policy.mode == "none"
+    assert tomo_extract.uses_random_out_of_plane(params, policy) is False
+
+
+def _vir_line():
+    return (
+        "1\t-60\t60\t64\t64\t64\t128\t128\t128\t0\t0\t0\t"
+        "1\t0\t0\t0\t0\t1\t0\t0\t0\t0\t1\t0\t0\t0\t0\t1\t1\t1\t1\t0\t"
+        "tilt1_spk0000.rec\n"
+    )
+
+
+def _inplane_from_parent(tmp_path, monkeypatch, rand):
+    parent = tmp_path / "eval"
+    parent.mkdir()
+    _write_config(
+        parent / ".pyp_config.toml",
+        {
+            "micromon_block": "tomo-particles-eval",
+            "detect_nn3d_normals": "surface",
+            "detect_nn3d_rand": rand,
+            "detect_nn3d_rad": 100,
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "frealign").mkdir()
+    (tmp_path / "sva").mkdir()
+    (tmp_path / "sva" / "tilt1_vir0000.txt").write_text("number\n" + _vir_line())
+    monkeypatch.setattr("pyp_main.random.random", lambda: 0.75)
+
+    from pyp_main import generate_list_of_all_subvolumes
+
+    written = generate_list_of_all_subvolumes(
+        {
+            "data_set": "extract",
+            "micromon_block": "tomo-subvol-extract",
+            "data_parent": str(parent),
+            "tomo_spk_rad": 0,
+            "tomo_pick_rad": 0,
+            "tomo_pick_method": "none",
+            "tomo_vir_rad": 0,
+            "tomo_spk_rand": True,
+        }
+    )
+    row = [
+        line
+        for line in Path(written).read_text().splitlines()
+        if line and not line.startswith("number")
+    ][0]
+    return float(row.split("\t")[10])
+
+
+def test_subvol_merge_randomizes_in_plane_from_parent(tmp_path, monkeypatch):
+    assert _inplane_from_parent(tmp_path, monkeypatch, True) == 90.0
+
+
+def test_subvol_merge_leaves_in_plane_when_parent_flag_off(tmp_path, monkeypatch):
+    assert _inplane_from_parent(tmp_path, monkeypatch, False) == 0.0
