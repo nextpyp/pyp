@@ -7950,7 +7950,10 @@ if __name__ == "__main__":
                     # convert or transfer tomogram to local scratch and change directory to pyp_scratch/name
                     args, name, project_path, working_path, parameters = tomoswarm_prologue(convert_to_32=False)
 
-                    halves_needed = "n2n_" in os.path.basename(parameters.get("tomo_denoise_isonet2_predict_model", ""))
+                    # Resolve "auto" first. Noise-to-noise checkpoints read half
+                    # tomograms, and that is only visible in the checkpoint name.
+                    model = isonet_tools.resolve_isonet2_predict_model(parameters, project_path)
+                    halves_needed = "n2n_" in os.path.basename(model)
 
                     if halves_needed:
                         # generate half-tomograms and save to train/ folder, if needed

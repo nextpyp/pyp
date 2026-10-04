@@ -509,22 +509,36 @@ def isonet_predict( name, project_dir, parameters ):
     return output
 
 
+def resolve_isonet2_predict_model(parameters, project_dir):
+    """Return the IsoNet2 checkpoint used for prediction.
+
+    ``auto`` selects the last ``*.pt`` in the parent ``train/isonet2`` directory
+    and writes that path back onto ``parameters``. Callers that stage inputs
+    (half tomograms for noise-to-noise models) must use this path, not the
+    unresolved ``auto`` string.
+    """
+    if parameters.get("tomo_denoise_isonet2_predict_model") == "auto":
+        model = sorted(glob.glob(os.path.join(
+            project_params.primary_data_parent(parameters.get("data_parent")),
+            "train", "isonet2", "*.pt",
+        )))[-1]
+        parameters["tomo_denoise_isonet2_predict_model"] = model
+
+    if os.path.exists(project_params.resolve_path(parameters["tomo_denoise_isonet2_predict_model"])):
+        return project_params.resolve_path(parameters["tomo_denoise_isonet2_predict_model"])
+
+    logger.warning("Trying to use the most recent trained model for isonet2 prediction")
+    models = glob.glob(os.path.join(project_dir, "train", "isonet2", "isonet_network*_full.pt"))
+    # get the most recent model
+    return max(models, key=os.path.getmtime)
+
+
 def isonet2_predict( name, project_dir, parameters ):
 
     initial_star = f"{name}_tomograms.star"
     isonet2_generate_star( project_dir, initial_star, parameters, name_list=[name])
 
-    if parameters.get("tomo_denoise_isonet2_predict_model") == "auto":
-        model = sorted(glob.glob( os.path.join( project_params.primary_data_parent(parameters.get("data_parent")), "train", "isonet2", "*.pt" )))[-1]
-        parameters["tomo_denoise_isonet2_predict_model"] = model
-
-    if os.path.exists(project_params.resolve_path(parameters["tomo_denoise_isonet2_predict_model"])):
-        model = project_params.resolve_path(parameters["tomo_denoise_isonet2_predict_model"])
-    else:
-        logger.warning("Trying to use the most recent trained model for isonet2 prediction")
-        models = glob.glob(os.path.join(project_dir, "train", "isonet2", "isonet_network*_full.pt"))
-        # get the most recent model 
-        model = max(models, key=os.path.getmtime)
+    model = resolve_isonet2_predict_model(parameters, project_dir)
 
     model_base = os.path.basename(model)
     if ("n2n_" not in model_base) and parameters["tomo_denoise_isonet2_predict_input_column"] == "rlnDeconvTomoName":
