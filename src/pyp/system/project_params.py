@@ -206,11 +206,19 @@ def check_parameter_consistency(parameters):
 
 
 # toml.dump writes Path values as "PosixPath('/abs/path')". argparse type=Path can
-# then wrap that string into a Path whose name is the literal repr.
+# then wrap that string into a Path whose name is the literal repr. Dumping that
+# Path again nests another repr, and the inner double quotes are not escaped, so
+# the file is no longer valid TOML.
+_PATH_CTORS = r"PosixPath|WindowsPath|PurePosixPath|PureWindowsPath|PurePath|Path"
 _PATHLIB_REPR = re.compile(
-    r"^(?:PosixPath|WindowsPath|PurePosixPath|PureWindowsPath|PurePath|Path)\((['\"])(.*)\1\)$",
+    rf"^(?:{_PATH_CTORS})\((['\"])(.*)\1\)$",
     re.DOTALL,
 )
+_PATHLIB_CALL = re.compile(
+    rf"(?:{_PATH_CTORS})\((['\"])(.*?)\1\)",
+    re.DOTALL,
+)
+_TOML_ASSIGN = re.compile(r"^(\s*[A-Za-z0-9_.-]+\s*=\s*)(.*)$")
 
 
 def resolve_path(parameter):
@@ -218,10 +226,121 @@ def resolve_path(parameter):
     if not parameter:
         return str(parameter)
     text = str(parameter)
-    match = _PATHLIB_REPR.fullmatch(text)
-    if match:
-        return match.group(2)
+    seen = set()
+    while text not in seen:
+        seen.add(text)
+        match = _PATHLIB_REPR.fullmatch(text)
+        if not match:
+            break
+        text = match.group(2)
     return text
+
+
+def _toml_basic_string(value):
+    escaped = (
+        str(value)
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
+    return f'"{escaped}"'
+
+
+def repair_posixpath_toml(text):
+    """Turn pathlib reprs embedded in a TOML document into plain path strings.
+
+    Returns the repaired document and whether any line changed. A document that
+    only quotes a single ``PosixPath('...')`` is left alone, because that form
+    already parses. Nested reprs such as ``PosixPath("PosixPath('/path')")``
+    do not parse, and those lines are rewritten.
+    """
+    lines = []
+    changed = False
+    for line in text.splitlines(keepends=True):
+        ending = ""
+        body = line
+        if body.endswith("\r\n"):
+            ending = "\r\n"
+            body = body[:-2]
+        elif body.endswith("\n"):
+            ending = "\n"
+            body = body[:-1]
+        if "Path(" not in body:
+            lines.append(line)
+            continue
+        match = _TOML_ASSIGN.match(body)
+        if not match or not _PATHLIB_CALL.search(match.group(2)):
+            lines.append(line)
+            continue
+        # A single quoted repr parses. Only rewrite values whose quotes no
+        # longer balance, which is what a second dump produces.
+        value = match.group(2).strip()
+        if value.count('"') <= 2 and value.startswith('"') and value.endswith('"'):
+            lines.append(line)
+            continue
+        unwrapped = value
+        previous = None
+        while unwrapped != previous:
+            previous = unwrapped
+            unwrapped = _PATHLIB_CALL.sub(r"\2", unwrapped)
+        if len(unwrapped) >= 2 and unwrapped[0] == unwrapped[-1] and unwrapped[0] in "\"'":
+            unwrapped = unwrapped[1:-1]
+        previous = None
+        while unwrapped != previous:
+            previous = unwrapped
+            unwrapped = _PATHLIB_CALL.sub(r"\2", unwrapped)
+        rewritten = match.group(1) + _toml_basic_string(unwrapped.strip())
+        if rewritten != body:
+            changed = True
+            body = rewritten
+        lines.append(body + ending)
+    return "".join(lines), changed
+
+
+def value_for_storage(value):
+    """Store paths as plain strings so toml.dump does not write a pathlib repr."""
+    if isinstance(value, (list, tuple)):
+        return [value_for_storage(item) for item in value]
+    if isinstance(value, Path):
+        return resolve_path(value)
+    if isinstance(value, str) and "Path(" in value:
+        parts = [part.strip() for part in value.split(",")]
+        if any(_PATHLIB_REPR.fullmatch(part) for part in parts):
+            return ",".join(
+                resolve_path(part) if _PATHLIB_REPR.fullmatch(part) else part
+                for part in parts
+            )
+    return value
+
+
+def parameters_for_storage(parameters):
+    return {key: value_for_storage(value) for key, value in parameters.items()}
+
+
+def load_toml_document(configuration_file):
+    """Load a TOML file, repairing nested pathlib reprs when the text is invalid."""
+    with open(configuration_file) as handle:
+        text = handle.read()
+    try:
+        return toml.loads(text)
+    except toml.TomlDecodeError as error:
+        repaired, changed = repair_posixpath_toml(text)
+        if not changed:
+            raise
+        try:
+            loaded = toml.loads(repaired)
+        except toml.TomlDecodeError:
+            raise error
+        logger.warning(
+            "Repaired nested pathlib paths in %s", configuration_file
+        )
+        try:
+            with open(configuration_file, "w") as handle:
+                handle.write(repaired)
+        except OSError:
+            logger.warning("Could not rewrite repaired configuration %s", configuration_file)
+        return loaded
 
 
 def resolve_path_list(parameter):
@@ -1709,7 +1828,7 @@ def parse_parameters(my_parameters,block,mode):
 def load_parameters(path=".", param_file_name=".pyp_config.toml"):
     configuration_file = Path(path) / param_file_name
     if os.path.exists(configuration_file):
-        my_namespace = toml.load(configuration_file)
+        my_namespace = load_toml_document(configuration_file)
 
         # add defaults to the parameters, to prevent KeyErrors
         def set_default(key, value):
@@ -1749,7 +1868,7 @@ def inherit_from_parent(parameters,parameter_file):
     clean_parameters = parameters.copy()
     
     # read parameters generated by the website
-    parameters_from_file = toml.load(parameter_file)
+    parameters_from_file = load_toml_document(parameter_file)
 
     # read the specification file
     specifications = toml.load("/opt/pyp/config/pyp_config.toml")
@@ -1772,7 +1891,7 @@ def save_parameters(parameters, path=".", website=True, param_file_name=".pyp_co
     # WARNING - toml.dump does not support saving entries that are None, so those will not be saved
     parameter_file = Path(path) / param_file_name
     with open(parameter_file, "w") as f:
-        toml.dump(parameters, f)
+        toml.dump(parameters_for_storage(parameters), f)
 
     # save parameters to website
     if website:
