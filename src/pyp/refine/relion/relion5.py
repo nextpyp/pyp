@@ -2804,13 +2804,17 @@ def _publish_class2d_classes(root):
     from pyp.system.db_comm import save_classes_to_website
     for model in models:
         stem = model.name[: -len("_model.star")]
+        # Both splits otherwise publish the same run_itNNN id and the second
+        # overwrites the first, so neither split tab can show class averages.
+        parent = model.parent.name
+        classes_id = f"{parent}_{stem}" if parent.startswith("split") and parent[5:].isdigit() else stem
         webp = model.with_name(f"{stem}_classes.webp")
         classes, labels = _classes_from_model_star(model)
         metadata = {"path": str(webp.resolve()) if webp.is_file() else str(webp)}
         if classes:
             metadata["classes"] = classes
             metadata["metadata_labels"] = labels
-        save_classes_to_website(stem, metadata)
+        save_classes_to_website(classes_id, metadata)
 
 
 def _latest_named(directory, pattern):
