@@ -254,8 +254,8 @@ class LocalMetadata:
                 # self.data = pickle.load(filename)
                 self.data = pd.read_pickle(filename)
             except Exception as e:
-                logger.error(f"Cannot read {filename}", e)
-                self.data = {"mode": is_spr}
+                logger.exception("Cannot read metadata pickle %s", filename)
+                raise
         else:
             # create a new one if it doesn't exist
             file = open(filename, "wb")
