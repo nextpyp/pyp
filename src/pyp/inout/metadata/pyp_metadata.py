@@ -9,6 +9,8 @@ import shutil
 import numpy as np
 import pandas as pd
 import pickle
+import stat
+import uuid
 from tqdm import tqdm
 
 from pyp.system import mpi
@@ -257,18 +259,8 @@ class LocalMetadata:
                 logger.exception("Cannot read metadata pickle %s", filename)
                 raise
         else:
-            # create a new one if it doesn't exist
-            file = open(filename, "wb")
-            self.data = {"mode": ""}
-
-            assert ("mode" in self.data), "Input pickle file is invalid"
-
-            # update the mode 
-            if "tomo" not in self.data["mode"] and "spr" not in self.data["mode"]:
-                self.data["mode"] = "spr" if is_spr else "tomo"
-                pickle.dump(self.data, file)
-        
-            file.close()
+            self.data = {"mode": "spr" if is_spr else "tomo"}
+            self.write()
 
         # determine metadata by mode
         self.files = FILES_SPR if "spr" in self.data["mode"] else FILES_TOMO
@@ -584,11 +576,23 @@ class LocalMetadata:
                 self, self.parameters, project_params.resolve_project_dir(),
             )
 
-        if os.path.islink(self.filename):
-            os.remove(self.filename)
-
-        with open(self.filename, "wb") as file:
-            pickle.dump(self.data, file)
+        destination = os.path.abspath(self.filename)
+        temporary = os.path.join(
+            os.path.dirname(destination),
+            f".{os.path.basename(destination)}.{uuid.uuid4().hex}.tmp",
+        )
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        try:
+            with os.fdopen(fd, "wb") as file:
+                if os.path.exists(destination) and not os.path.islink(destination):
+                    os.fchmod(file.fileno(), stat.S_IMODE(os.stat(destination).st_mode))
+                pickle.dump(self.data, file)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, destination)
+        finally:
+            if os.path.lexists(temporary):
+                os.unlink(temporary)
 
     def writeTextFile(self, data, path, output_path=".", template=None, transpose=False):
         """ Produce text file(s) from numpy array
