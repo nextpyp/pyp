@@ -354,7 +354,9 @@ class LocalMetadata:
                 if Path(file_path).exists():
                     files = [file_path]
 
-            multiple_files = True if len(files) > 1 else False
+            multiple_files = len(files) > 1
+            if file_type == "text" and multiple_files:
+                self.data[key] = {}
             for f in files:
                 if file_type == "text":
                     self.loadTextFile(key, f, multiple_files, transpose)
