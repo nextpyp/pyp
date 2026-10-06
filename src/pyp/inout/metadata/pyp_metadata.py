@@ -2469,6 +2469,8 @@ _rlnRandomSubset #14
         with tqdm(desc="Progress", total=len(self.data.keys()), file=TQDMLogger()) as pbar:
             for tomo in self.data.keys():
                 arr = np.asarray(self.data[tomo]["box"])
+                if arr.size == 0:
+                    arr = np.empty((0, len(FILES_TOMO["box"]["header"])), dtype=float)
                 # add dummy radius column, if needed
                 if arr.shape[1] == 3:
                     arr = np.hstack([arr, np.ones([arr.shape[0],1])])
@@ -2839,6 +2841,8 @@ _rlnRandomSubset #14
                     if "frames" in self.data[tomo]:
                         logger.trace(f"Frames = {self.data[tomo]['frames']}")
                 arr = np.asarray(self.data[tomo]["box"])
+                if arr.size == 0:
+                    arr = np.empty((0, len(FILES_TOMO["box"]["header"])), dtype=float)
                 if arr.shape[1] == 3:
                     arr = np.hstack([arr, np.ones([arr.shape[0],1])])
                 self.data[tomo]["box"] = pd.DataFrame(arr, index=FILES_TOMO["box"]["index"], columns=FILES_TOMO["box"]["header"])
