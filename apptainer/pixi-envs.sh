@@ -151,6 +151,20 @@ cp isonet2_environment.yml isonet2_environment.pixi.yml
 # Remove strict pins that conflict with conda-pinned transitive deps under pixi.
 sed -i '/six==/d;/requests==/d;/pytz==/d;/python-dateutil==/d;/pyparsing==/d;/packaging==/d;/markupsafe==/d;/lazy-loader==/d;/kiwisolver==/d;/idna==/d;/fonttools==/d;/contourpy==/d;/charset-normalizer==/d;/certifi==/d' isonet2_environment.pixi.yml
 pixi init --import ./isonet2_environment.pixi.yml
+# The imported env pins conda pytorch 2.1 + CUDA 12.1. Drop that stack and
+# install CUDA 12.8 wheels instead. pixi 0.63 has no `add --index` / `--index-url`
+# (`--pypi` is only valid on `pixi add` / `pixi remove`, not `pixi upgrade`).
+sed -i \
+	-e '/^pytorch = /d' \
+	-e '/^pytorch-cuda = /d' \
+	-e '/^torchvision = /d' \
+	-e '/^torchaudio = /d' \
+	pixi.toml
+sed -i '/^\[pypi-dependencies\]/a\
+torch = { version = ">=2.7.0", index = "https://download.pytorch.org/whl/cu128" }\
+torchvision = { version = "*", index = "https://download.pytorch.org/whl/cu128" }\
+torchaudio = { version = "*", index = "https://download.pytorch.org/whl/cu128" }
+' pixi.toml
 pixi add --pypi "IsoNet2 @ file:///opt/pixi/IsoNet2"
 
 # Install WarpToolsG
