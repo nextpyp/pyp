@@ -2790,27 +2790,28 @@ def _publish_class2d_classes(root):
         class2d = root / "Class2D"
     if not class2d.is_dir():
         return
-    models = []
-    splits = sorted(path for path in class2d.glob("split*") if path.is_dir())
-    if splits:
-        for split in splits:
-            latest = _latest_named(split, "run_it*_model.star")
-            if latest is not None:
-                models.append(latest)
-    else:
-        latest = _latest_named(class2d, "run_it*_model.star")
-        if latest is not None:
-            models.append(latest)
+    dirs = sorted(path for path in class2d.glob("split*") if path.is_dir())
+    if not dirs:
+        dirs = [class2d]
     from pyp.system.db_comm import save_classes_to_website
-    for model in models:
+    for directory in dirs:
+        # One publish per split. Counting particles reads the whole data.star,
+        # so earlier iterations stay on disk for the website to list.
+        models = [
+            path for path in sorted(directory.glob("run_it*_model.star"))
+            if path.with_name(path.name[: -len("_model.star")] + "_classes.webp").is_file()
+        ]
+        if not models:
+            continue
+        model = models[-1]
         stem = model.name[: -len("_model.star")]
+        webp = model.with_name(f"{stem}_classes.webp")
         # Both splits otherwise publish the same run_itNNN id and the second
         # overwrites the first, so neither split tab can show class averages.
         parent = model.parent.name
         classes_id = f"{parent}_{stem}" if parent.startswith("split") and parent[5:].isdigit() else stem
-        webp = model.with_name(f"{stem}_classes.webp")
         classes, labels = _classes_from_model_star(model)
-        metadata = {"path": str(webp.resolve()) if webp.is_file() else str(webp)}
+        metadata = {"path": str(webp.resolve())}
         if classes:
             metadata["classes"] = classes
             metadata["metadata_labels"] = labels
