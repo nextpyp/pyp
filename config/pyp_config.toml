@@ -74,7 +74,7 @@ tabs = [ "extract", "slurm" ]
 [blocks.spr_class_refine]
 name = "SPA Coarse Refinement"
 description = "2D classification (relion)"
-tabs = [ "relion_classify_ctf", "relion_classify_optimize", "relion_classify_sampling", "relion_classify_helix", "relion_gui_compute", "relion_continue", "slurm" ]
+tabs = [ "relion_continue", "relion_classify_ctf", "relion_classify_optimize", "relion_classify_sampling", "relion_classify_helix", "relion_gui_compute", "slurm" ]
 
 
 [blocks.spr_class_select]
@@ -91,20 +91,20 @@ forwarded_tabs = [ "data", "scope", "particle", "extract" ]
 [blocks.spr_initial_refine_relion]
 name = "Relion 3D initial reference"
 description = "De novo 3D initial reference (Relion InitialModel / VDAM)"
-tabs = [ "relion_initial_ctf", "relion_initial_optimize", "relion_initial_compute", "relion_continue", "slurm" ]
+tabs = [ "relion_continue", "relion_initial_ctf", "relion_initial_optimize", "relion_initial_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope", "particle", "extract" ]
 
 [blocks.spr_relion_refine]
 name = "Relion refinement"
 description = "3D refinement (Relion Refine3D)"
-tabs = [ "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_autosampling", "relion_gui_helix", "relion_gui_compute", "relion_continue", "slurm" ]
+tabs = [ "relion_continue", "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_autosampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope", "particle", "extract" ]
 
 
 [blocks.spr_relion_class3d]
 name = "Relion 3D classification"
 description = "3D classification (Relion Class3D)"
-tabs = [ "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_sampling", "relion_gui_helix", "relion_gui_compute", "relion_continue", "slurm" ]
+tabs = [ "relion_continue", "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_sampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope", "particle", "extract" ]
 
 [blocks.spr_relion_ctfrefine]
@@ -328,20 +328,20 @@ tabs = [ "slurm" ]
 [blocks.tomo_relion_refine]
 name = "Relion Refinement"
 description = "3D refinement (relion)"
-tabs = [ "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_autosampling", "relion_gui_helix", "relion_gui_compute", "relion_continue", "slurm" ]
+tabs = [ "relion_continue", "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_autosampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope" ]
 
 
 [blocks.tomo_relion_class3d]
 name = "Relion 3D classification"
 description = "3D classification (Relion Class3D)"
-tabs = [ "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_sampling", "relion_gui_helix", "relion_gui_compute", "relion_continue", "slurm" ]
+tabs = [ "relion_continue", "relion_gui_io", "relion_gui_ref", "relion_gui_ctf", "relion_gui_optim", "relion_gui_sampling", "relion_gui_helix", "relion_gui_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope" ]
 
 [blocks.tomo_initial_refine_relion]
 name = "Relion initial refinement"
 description = "De novo 3D model generation"
-tabs = [ "relion_initial_ctf", "relion_initial_optimize", "relion_initial_compute", "relion_continue", "slurm" ]
+tabs = [ "relion_continue", "relion_initial_ctf", "relion_initial_optimize", "relion_initial_compute", "slurm" ]
 forwarded_tabs = [ "data", "scope" ]
 
 [blocks.tomo_mcore_refine]
