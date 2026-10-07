@@ -670,7 +670,11 @@ def _find_select_particles_star(parameters):
 
 
 def _micrograph_basename(value):
-    """Relion Micrographs/foo.mrc (or a bare name) -> foo."""
+    """Relion Micrographs/foo.mrc (or a bare name) -> foo.
+
+    Only a known image suffix is removed. SerialEM and EPU names contain dots
+    in the timestamp, so Path.stem would treat those as extensions.
+    """
     token = str(value or "").strip()
     if not token:
         return ""
@@ -679,7 +683,7 @@ def _micrograph_basename(value):
     for suffix in _STAR_IMAGE_SUFFIXES:
         if lower.endswith(suffix):
             return name[: -len(suffix)]
-    return Path(name).stem
+    return name
 
 
 def extract_micrograph_name_from_argv():
