@@ -6602,7 +6602,7 @@ if __name__ == "__main__":
                     if parameters != 0:
                         from pyp.refine.relion import relion5
                         job_root = os.path.abspath(os.getcwd())
-                        relion5.class_ranker(parameters)
+                        relion5.run_class_selection(parameters)
                         selected = relion5._star_particle_count(
                             os.path.join(job_root, "relion", "Select", "particles.star")
                         )

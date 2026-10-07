@@ -243,6 +243,49 @@ def test_helical_class2d_is_detected_without_the_dendrogram_checkbox():
     }) is False
 
 
+def test_class_selection_runs_filament_selection_with_the_form_threshold(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    class2d = tmp_path / "relion" / "Class2D"
+    class2d.mkdir(parents=True)
+    (class2d / "run_it025_optimiser.star").write_text("data_\n")
+    commands = []
+
+    def capture(command, *args, **kwargs):
+        commands.append(command)
+        return None
+
+    monkeypatch.setattr(relion5.local_run, "stream_shell_command", capture)
+    monkeypatch.setattr(relion5, "get_relion_path", lambda: "/usr/local/bin")
+    monkeypatch.setattr(relion5, "_link_relion_subfolder", lambda *args, **kwargs: None)
+    monkeypatch.setattr(relion5, "_require_relion_success", lambda proc, command: proc)
+
+    relion5.run_class_selection({
+        "select_filaments_enable": True,
+        "select_ranker_class_ranker": False,
+        "select_filaments_threshold": 0.6,
+        "select_filaments_min_class_size": 1000,
+    })
+    assert len(commands) == 1
+    assert "relion_filament_selection" in commands[0]
+    assert "--threshold 0.6" in commands[0]
+    assert "--classmin 1000" in commands[0]
+    assert "--classmin -1000" not in commands[0]
+    assert "--i Class2D/run_it025_optimiser.star" in commands[0]
+    assert "--o Select/" in commands[0]
+
+
+def test_class_selection_keeps_the_class_ranker_when_that_option_is_on(monkeypatch):
+    calls = []
+    monkeypatch.setattr(relion5, "select_filaments", lambda parameters: calls.append("filaments"))
+    monkeypatch.setattr(relion5, "class_ranker", lambda parameters: calls.append("ranker"))
+    relion5.run_class_selection({
+        "select_filaments_enable": True,
+        "select_ranker_class_ranker": True,
+    })
+    relion5.run_class_selection({"select_filaments_enable": False})
+    assert calls == ["ranker", "ranker"]
+
+
 def test_filament_selection_writes_the_dendrogram_without_subset_stars(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     class2d = tmp_path / "Class2D"

@@ -52,12 +52,35 @@ def class2d_classifies_helical_segments(parameters):
     )
 
 
+def _param_enabled(value):
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def _select_filaments_value(parameters, key, default=None):
+    """Read a Class Selection Filaments-tab parameter."""
+    for candidate in (f"select_filaments_{key}", key):
+        if candidate in parameters and parameters[candidate] is not None:
+            return parameters[candidate]
+    return default
+
+
+def class_ranker_requested(parameters):
+    return _param_enabled(_select_ranker_value(parameters, "class_ranker", False))
+
+
+def select_filaments_requested(parameters):
+    return _param_enabled(_select_filaments_value(parameters, "enable", False))
+
+
 def filament_selection(parameters, threshold=0.85, classmin=-1000):
     """Write the bi-hierarchical dendrogram for a Class2D optimiser.
 
     ``classmin`` stays negative so Relion draws ``Select/logfile.pdf`` and does
-    not write filament subset star files. Choosing filaments belongs on the
-    Class Selection block (``select_filaments``).
+    not write filament subset star files. Choosing filaments, with the form
+    threshold and class size, belongs on the Class Selection block
+    (``select_filaments``).
     """
     try:
         classmin = int(classmin)
@@ -379,6 +402,77 @@ def class_ranker(parameters):
     finally:
         os.chdir(cwd)
     return 0
+
+
+def select_filaments(parameters):
+    """Run relion_filament_selection from Class Selection.
+
+    The threshold and minimum class size come from the Filaments tab. A
+    positive class size writes subset star files; Class2D's own dendrogram
+    pass does not.
+    """
+    threshold = _select_filaments_value(parameters, "threshold", 0.85)
+    classmin = _select_filaments_value(parameters, "min_class_size", -1)
+    try:
+        threshold = float(threshold)
+    except (TypeError, ValueError):
+        threshold = 0.85
+    try:
+        classmin = int(classmin)
+    except (TypeError, ValueError):
+        classmin = -1
+
+    os.makedirs("relion/Select", exist_ok=True)
+    _link_relion_subfolder(parameters, "Class2D")
+
+    jobs = []
+    root_optimisers = sorted(glob.glob("relion/Class2D/run_it*_optimiser.star"))
+    if root_optimisers:
+        jobs.append((Path("Class2D") / Path(root_optimisers[-1]).name, Path("Select")))
+    else:
+        by_split = {}
+        for path in sorted(glob.glob("relion/Class2D/split*/run_it*_optimiser.star")):
+            path = Path(path)
+            by_split[path.parent.name] = path
+        for split_name in sorted(by_split):
+            star = by_split[split_name]
+            jobs.append((Path("Class2D") / split_name / star.name, Path("Select") / split_name))
+    if not jobs:
+        found = _find_class2d_optimiser(parameters)
+        if found is None:
+            raise Exception(
+                "Cannot find Class2D run_it*_optimiser.star from an upstream 2D classification block"
+            )
+        jobs.append((Path("Class2D") / found.name, Path("Select")))
+
+    relion_root = Path("relion")
+    cwd = os.getcwd()
+    os.chdir(relion_root)
+    try:
+        for optimiser, output_dir in jobs:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            command = (
+                f"{get_relion_path()}/relion_filament_selection"
+                f" --threshold {threshold} --classmin {classmin}"
+                f" --i {optimiser} --o {output_dir}/"
+                f" --pipeline_control {output_dir}/"
+            )
+            proc = local_run.stream_shell_command(command)
+            _require_relion_success(proc, command)
+    finally:
+        os.chdir(cwd)
+    return 0
+
+
+def run_class_selection(parameters):
+    """Filament dendrogram when that option is on, otherwise the class ranker.
+
+    An explicit class-ranker request wins when both boxes are checked, matching
+    the order the website uses to label the selection.
+    """
+    if select_filaments_requested(parameters) and not class_ranker_requested(parameters):
+        return select_filaments(parameters)
+    return class_ranker(parameters)
 
 
 def _fill_empty_select_particles(parameters):
