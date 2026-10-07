@@ -338,7 +338,10 @@ def center_mrc_xy(input_file, output_file):
         shift_vector = [0, center[1], center[0]]
         # apply shift
         centered_data = shift(data, shift_vector)
-        # save new MRC
+        # A staged class average is often a symlink into an upstream block.
+        # Replace the link so the shifted map stays in this job.
+        if os.path.islink(output_file):
+            os.unlink(output_file)
         mrc.write(centered_data,output_file)
         logger.warning(f"In-plane shift {shift_vector[1:]} applied to: {output_file}")        
 
@@ -425,26 +428,47 @@ def sva_iterate(mp, sp, iter, submit = True):
 
     if mode == 2:
         from pyp.refine.tomo_avg.ettk_helper import patch_averages_bin_average
-        from pyp.refine.tomo_avg.sva_chain import resolve_sva_class_selection
+        from pyp.refine.tomo_avg.sva_chain import (
+            prepare_mode2_reference,
+            resolve_sva_class_selection,
+        )
         selected = resolve_sva_class_selection(mp)
         if not selected:
             reference_class = 0
         else:
             reference_class = selected[0] - 1
         reference_class_file = f"{dataset}_iteration_{iter:03d}_level_{mp['sva_class_num']}_average_{reference_class:03d}.mrc"
+        bin_file = f"{dataset}_iteration_{iter:03d}_averages.bin"
         overwrite_reference = False
-        if mp.get("sva_reference_mode") == "external":
+        external = mp.get("sva_reference_mode") == "external"
+        center = mp.get("sva_class_center") == True
+        if external or center:
+            # Class maps and averages.bin are staged as symlinks, and not always
+            # into the same block. Copy the classification that actually contains
+            # this class before writing the centered reference.
+            try:
+                reference_class_file, bin_file = prepare_mode2_reference(
+                    ".",
+                    dataset,
+                    iter,
+                    mp["sva_class_num"],
+                    selected,
+                    keep_map=center and not external,
+                )
+            except (OSError, ValueError) as exc:
+                logger.error(str(exc))
+                sys.exit(1)
+        if external:
             external_reference = project_params.resolve_path(mp["sva_external_reference_path"])
             shutil.copy2(external_reference, reference_class_file)
             overwrite_reference = True
-        elif mp["sva_class_center"] == True:
+        elif center:
             # center reference in x-y
             center_mrc_xy(reference_class_file, reference_class_file)
             overwrite_reference = True
-        
+
         if overwrite_reference:
             new_reference = mrc.read(reference_class_file) * -1.0
-            bin_file = f"{dataset}_iteration_{iter:03d}_averages.bin"
             patch_averages_bin_average(
                 bin_file,
                 ref_index=reference_class,
@@ -458,6 +482,11 @@ def sva_iterate(mp, sp, iter, submit = True):
 
     # Apply xml settings to a representative map when it already exists (modes 1–3).
     apply_test_metric_filter(sp, iter, submit=submit)
+
+    # Staged outputs are symlinks into the parent. Drop the links so
+    # MPI_Classification creates this job's files instead of truncating upstream ones.
+    from pyp.refine.tomo_avg.sva_chain import detach_output_symlinks
+    detach_output_symlinks(".", dataset, iter, mode)
 
     # submit job using slurm
     if submit:
