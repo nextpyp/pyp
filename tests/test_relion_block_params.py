@@ -160,12 +160,14 @@ def test_relion_block_tabs_unchanged():
         "relion_initial_ctf",
         "relion_initial_optimize",
         "relion_initial_compute",
+        "relion_continue",
         "slurm",
     ]
     assert blocks["tomo_initial_refine_relion"]["tabs"] == [
         "relion_initial_ctf",
         "relion_initial_optimize",
         "relion_initial_compute",
+        "relion_continue",
         "slurm",
     ]
     assert blocks["spr_relion_refine"]["tabs"] == [
@@ -176,8 +178,10 @@ def test_relion_block_tabs_unchanged():
         "relion_gui_autosampling",
         "relion_gui_helix",
         "relion_gui_compute",
+        "relion_continue",
         "slurm",
     ]
+    assert blocks["tomo_relion_refine"]["tabs"] == blocks["spr_relion_refine"]["tabs"]
     assert blocks["spr_relion_class3d"]["tabs"] == [
         "relion_gui_io",
         "relion_gui_ref",
@@ -186,16 +190,22 @@ def test_relion_block_tabs_unchanged():
         "relion_gui_sampling",
         "relion_gui_helix",
         "relion_gui_compute",
+        "relion_continue",
         "slurm",
     ]
+    assert blocks["tomo_relion_class3d"]["tabs"] == blocks["spr_relion_class3d"]["tabs"]
     assert blocks["spr_class_refine"]["tabs"] == [
         "relion_classify_ctf",
         "relion_classify_optimize",
         "relion_classify_sampling",
         "relion_classify_helix",
         "relion_gui_compute",
+        "relion_continue",
         "slurm",
     ]
+    continue_arg = specs["tabs"]["relion_continue"]["fn_cont"]
+    assert continue_arg["copyToNewBlock"] is False
+    assert continue_arg["input"]["type"] == "starfile"
     tabs = specs["tabs"]
     assert tabs["relion_classify_optimize"]["particle_diameter"]["default"] == 100
     assert tabs["relion_initial_optimize"]["particle_diameter"]["default"] == 200
