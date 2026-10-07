@@ -11270,27 +11270,6 @@ relion_flag = "--helical_rise_initial"
 default = 10.0
 condition = { arg="ignore_helical_symmetry", value="true" }
 
-[tabs.relion_classify_helix.helical_selection_by_dendrogram]
-name = "Select filaments by dendrogram?"
-description = "Select filaments by dendrogram?"
-type = "bool"
-default = false
-condition = { arg="helix", value="true" }
-
-[tabs.relion_classify_helix.helical_selection_threshold]
-name = "Filament selection threshold"
-description = "Threshold for filament selection"
-type = "float"
-default = 0.85
-condition = { arg="helical_selection_by_dendrogram", value="true" }
-
-[tabs.relion_classify_helix.helical_selection_classmin]
-name = "Minimum class size"
-description = "Minimum number of particles per class"
-type = "int"
-default = -1000
-condition = { arg="helical_selection_by_dendrogram", value="true" }
-
 #    ====== Optimization =====
 #                              --K (1) : Number of references to be refined
 #                    --tau2_fudge (-1) : Regularisation parameter (values higher than 1 give more weight to the data)

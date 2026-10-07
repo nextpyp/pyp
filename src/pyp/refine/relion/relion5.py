@@ -44,48 +44,40 @@ def get_relion_path():
     return '/usr/local/bin'
 
 
-def filament_selection(parameters):
+def class2d_classifies_helical_segments(parameters):
+    """True when this Class2D job is classifying 2D helical segments."""
+    return bool(
+        parameters.get("relion_classify_helix_helix")
+        or parameters.get("relion_classify_general_helix")
+    )
+
+
+def filament_selection(parameters, threshold=0.85, classmin=-1000):
+    """Write the bi-hierarchical dendrogram for a Class2D optimiser.
+
+    ``classmin`` stays negative so Relion draws ``Select/logfile.pdf`` and does
+    not write filament subset star files. Choosing filaments belongs on the
+    Class Selection block (``select_filaments``).
     """
-    usage: relion_filament_selection [-h] -i INPUT -o OUTPUT [-t THRESHOLD] [-c CLASSMIN] [--pipeline_control PIPELINE_CONTROL]
-
-    options:
-        -h, --help            show this help message and exit
-        -i INPUT, --input INPUT
-                                Input optimiser.star from 2D classification
-        -o OUTPUT, --output OUTPUT
-                                Output directory
-        -t THRESHOLD, --threshold THRESHOLD
-                                Dendrogram threshold
-        -c CLASSMIN, --classmin CLASSMIN
-                                Minimum number of particles per class; write out star files if positive
-        --pipeline_control PIPELINE_CONTROL
-                                Needed to work together with relion GUI
-
-        relion_filament_selection -i ../Tutorial5.0/Select/job009/rank_optimiser.star -o Select/job001/ -t 0.85 -c -1000  --pipeline_control Select/job001/
-    """
-    
-    apply_relion_gui_aliases(parameters)
-    prefix = "relion_classify_helix_helical_selection"
-    
-    values = [
-        "threshold",
-        "classmin"
-    ]
-    
-    booleans = []
-    
-    strings = []
-
-    opts = build_command_options(parameters, prefix, values, booleans, strings, style="_")
+    try:
+        classmin = int(classmin)
+    except (TypeError, ValueError):
+        classmin = -1000
+    if classmin > 0:
+        classmin = -1000
 
     class2d_dir = parameters.get("_class2d_dir") or "Class2D"
     opts_stars = sorted(glob.glob(f"{class2d_dir}/run_it*_optimiser.star"))
     if not opts_stars:
-        raise Exception(f"Cannot find {class2d_dir}/run_it*_optimiser.star for filament selection")
+        raise Exception(f"Cannot find {class2d_dir}/run_it*_optimiser.star for the helical dendrogram")
     optimiser_star = opts_stars[-1]
     output_dir = "Select/" if class2d_dir == "Class2D" else f"Select/{Path(class2d_dir).name}/"
 
-    command = f"{get_relion_path()}/relion_filament_selection{opts} --i {optimiser_star} --o {output_dir}"
+    command = (
+        f"{get_relion_path()}/relion_filament_selection"
+        f" --threshold {threshold} --classmin {classmin}"
+        f" --i {optimiser_star} --o {output_dir}"
+    )
     local_run.stream_shell_command(command)
     return 0
 

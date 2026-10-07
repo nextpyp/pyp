@@ -203,6 +203,8 @@ def test_relion_block_tabs_unchanged():
         "relion_gui_compute",
         "slurm",
     ]
+    assert "helical_selection_by_dendrogram" not in specs["tabs"]["relion_classify_helix"]
+    assert specs["tabs"]["select_filaments"]["enable"]["name"] == "Select filaments by dendrogram"
     continue_arg = specs["tabs"]["relion_continue"]["fn_cont"]
     assert continue_arg["copyToNewBlock"] is False
     assert continue_arg["input"]["type"] == "starfile"
