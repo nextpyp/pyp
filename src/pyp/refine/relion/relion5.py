@@ -44,48 +44,63 @@ def get_relion_path():
     return '/usr/local/bin'
 
 
-def filament_selection(parameters):
+def class2d_classifies_helical_segments(parameters):
+    """True when this Class2D job is classifying 2D helical segments."""
+    return bool(
+        parameters.get("relion_classify_helix_helix")
+        or parameters.get("relion_classify_general_helix")
+    )
+
+
+def _param_enabled(value):
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def _select_filaments_value(parameters, key, default=None):
+    """Read a Class Selection Filaments-tab parameter."""
+    for candidate in (f"select_filaments_{key}", key):
+        if candidate in parameters and parameters[candidate] is not None:
+            return parameters[candidate]
+    return default
+
+
+def class_ranker_requested(parameters):
+    return _param_enabled(_select_ranker_value(parameters, "class_ranker", False))
+
+
+def select_filaments_requested(parameters):
+    return _param_enabled(_select_filaments_value(parameters, "enable", False))
+
+
+def filament_selection(parameters, threshold=0.85, classmin=-1000):
+    """Write the bi-hierarchical dendrogram for a Class2D optimiser.
+
+    ``classmin`` stays negative so Relion draws ``Select/logfile.pdf`` and does
+    not write filament subset star files. Choosing filaments, with the form
+    threshold and class size, belongs on the Class Selection block
+    (``select_filaments``).
     """
-    usage: relion_filament_selection [-h] -i INPUT -o OUTPUT [-t THRESHOLD] [-c CLASSMIN] [--pipeline_control PIPELINE_CONTROL]
-
-    options:
-        -h, --help            show this help message and exit
-        -i INPUT, --input INPUT
-                                Input optimiser.star from 2D classification
-        -o OUTPUT, --output OUTPUT
-                                Output directory
-        -t THRESHOLD, --threshold THRESHOLD
-                                Dendrogram threshold
-        -c CLASSMIN, --classmin CLASSMIN
-                                Minimum number of particles per class; write out star files if positive
-        --pipeline_control PIPELINE_CONTROL
-                                Needed to work together with relion GUI
-
-        relion_filament_selection -i ../Tutorial5.0/Select/job009/rank_optimiser.star -o Select/job001/ -t 0.85 -c -1000  --pipeline_control Select/job001/
-    """
-    
-    apply_relion_gui_aliases(parameters)
-    prefix = "relion_classify_helix_helical_selection"
-    
-    values = [
-        "threshold",
-        "classmin"
-    ]
-    
-    booleans = []
-    
-    strings = []
-
-    opts = build_command_options(parameters, prefix, values, booleans, strings, style="_")
+    try:
+        classmin = int(classmin)
+    except (TypeError, ValueError):
+        classmin = -1000
+    if classmin > 0:
+        classmin = -1000
 
     class2d_dir = parameters.get("_class2d_dir") or "Class2D"
     opts_stars = sorted(glob.glob(f"{class2d_dir}/run_it*_optimiser.star"))
     if not opts_stars:
-        raise Exception(f"Cannot find {class2d_dir}/run_it*_optimiser.star for filament selection")
+        raise Exception(f"Cannot find {class2d_dir}/run_it*_optimiser.star for the helical dendrogram")
     optimiser_star = opts_stars[-1]
     output_dir = "Select/" if class2d_dir == "Class2D" else f"Select/{Path(class2d_dir).name}/"
 
-    command = f"{get_relion_path()}/relion_filament_selection{opts} --i {optimiser_star} --o {output_dir}"
+    command = (
+        f"{get_relion_path()}/relion_filament_selection"
+        f" --threshold {threshold} --classmin {classmin}"
+        f" --i {optimiser_star} --o {output_dir}"
+    )
     local_run.stream_shell_command(command)
     return 0
 
@@ -389,6 +404,77 @@ def class_ranker(parameters):
     return 0
 
 
+def select_filaments(parameters):
+    """Run relion_filament_selection from Class Selection.
+
+    The threshold and minimum class size come from the Filaments tab. A
+    positive class size writes subset star files; Class2D's own dendrogram
+    pass does not.
+    """
+    threshold = _select_filaments_value(parameters, "threshold", 0.85)
+    classmin = _select_filaments_value(parameters, "min_class_size", -1)
+    try:
+        threshold = float(threshold)
+    except (TypeError, ValueError):
+        threshold = 0.85
+    try:
+        classmin = int(classmin)
+    except (TypeError, ValueError):
+        classmin = -1
+
+    os.makedirs("relion/Select", exist_ok=True)
+    _link_relion_subfolder(parameters, "Class2D")
+
+    jobs = []
+    root_optimisers = sorted(glob.glob("relion/Class2D/run_it*_optimiser.star"))
+    if root_optimisers:
+        jobs.append((Path("Class2D") / Path(root_optimisers[-1]).name, Path("Select")))
+    else:
+        by_split = {}
+        for path in sorted(glob.glob("relion/Class2D/split*/run_it*_optimiser.star")):
+            path = Path(path)
+            by_split[path.parent.name] = path
+        for split_name in sorted(by_split):
+            star = by_split[split_name]
+            jobs.append((Path("Class2D") / split_name / star.name, Path("Select") / split_name))
+    if not jobs:
+        found = _find_class2d_optimiser(parameters)
+        if found is None:
+            raise Exception(
+                "Cannot find Class2D run_it*_optimiser.star from an upstream 2D classification block"
+            )
+        jobs.append((Path("Class2D") / found.name, Path("Select")))
+
+    relion_root = Path("relion")
+    cwd = os.getcwd()
+    os.chdir(relion_root)
+    try:
+        for optimiser, output_dir in jobs:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            command = (
+                f"{get_relion_path()}/relion_filament_selection"
+                f" --threshold {threshold} --classmin {classmin}"
+                f" --i {optimiser} --o {output_dir}/"
+                f" --pipeline_control {output_dir}/"
+            )
+            proc = local_run.stream_shell_command(command)
+            _require_relion_success(proc, command)
+    finally:
+        os.chdir(cwd)
+    return 0
+
+
+def run_class_selection(parameters):
+    """Filament dendrogram when that option is on, otherwise the class ranker.
+
+    An explicit class-ranker request wins when both boxes are checked, matching
+    the order the website uses to label the selection.
+    """
+    if select_filaments_requested(parameters) and not class_ranker_requested(parameters):
+        return select_filaments(parameters)
+    return class_ranker(parameters)
+
+
 def _fill_empty_select_particles(parameters):
     """If class_ranker wrote an empty particles.star, subset Class2D by selected_classes.txt."""
     select_star = Path("Select/particles.star")
@@ -670,7 +756,11 @@ def _find_select_particles_star(parameters):
 
 
 def _micrograph_basename(value):
-    """Relion Micrographs/foo.mrc (or a bare name) -> foo."""
+    """Relion Micrographs/foo.mrc (or a bare name) -> foo.
+
+    Only a known image suffix is removed. SerialEM and EPU names contain dots
+    in the timestamp, so Path.stem would treat those as extensions.
+    """
     token = str(value or "").strip()
     if not token:
         return ""
@@ -679,7 +769,7 @@ def _micrograph_basename(value):
     for suffix in _STAR_IMAGE_SUFFIXES:
         if lower.endswith(suffix):
             return name[: -len(suffix)]
-    return Path(name).stem
+    return name
 
 
 def extract_micrograph_name_from_argv():
@@ -1639,19 +1729,163 @@ def combine_selected_split_particles(parameters, split_count):
         os.chdir(cwd)
 
 
+RELION_CONTINUE_ARG = "relion_continue_fn_cont"
+_CONTINUE_OPTIMISER = re.compile(r"^run_it(\d+)_optimiser\.star$")
+_CONTINUE_LATER = re.compile(r"^run_it(\d+)_")
+_CONTINUE_SIBLINGS = ("_data.star", "_model.star", "_sampling.star")
+_CONTINUE_SKIP = object()
+_CONTINUE_INPUT_FLAG = re.compile(
+    r"\s--(?:i|ref|ios)\s+(?:\"[^\"]*\"|'[^']*'|\S+)"
+)
+
+
+def relion_continue_requested(parameters):
+    """True when Continue from here names a file."""
+    if not parameters:
+        return False
+    raw = parameters.get(RELION_CONTINUE_ARG)
+    return raw is not None and str(raw).strip() != ""
+
+
+def _relion_directory():
+    """Directory that holds Class2D / Refine3D / Class3D / InitialModel."""
+    cwd = Path.cwd()
+    if cwd.name == "relion":
+        return cwd.resolve()
+    nested = cwd / "relion"
+    if nested.is_dir():
+        return nested.resolve()
+    return cwd.resolve()
+
+
+def validate_relion_continue(raw, relion_root=None):
+    """Return a finished iteration's optimiser inside this block's relion directory."""
+    text = str(raw).strip()
+    path = Path(text)
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    try:
+        resolved = path.resolve()
+    except OSError as exc:
+        raise ValueError(f"Cannot resolve Continue from here: {raw}") from exc
+
+    root = Path(relion_root).resolve() if relion_root is not None else _relion_directory()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(
+            "Continue from here must be a STAR file inside this block's relion "
+            f"directory ({root}): {raw}"
+        ) from exc
+
+    match = _CONTINUE_OPTIMISER.match(resolved.name)
+    if match is None:
+        raise ValueError(
+            "Continue from here must be a run_itNNN_optimiser.star file from a "
+            f"finished iteration: {resolved.name}"
+        )
+    iteration = int(match.group(1))
+    stem = resolved.name[: -len("_optimiser.star")]
+    for suffix in _CONTINUE_SIBLINGS:
+        sibling = resolved.parent / f"{stem}{suffix}"
+        if not sibling.is_file() or sibling.stat().st_size <= 0:
+            raise ValueError(
+                f"Iteration {iteration} did not finish; {sibling.name} is missing or empty"
+            )
+    return resolved
+
+
+def drop_later_relion_iterations(optimiser):
+    """Delete run_itMMM_* with MMM greater than the chosen iteration, in that folder only."""
+    match = _CONTINUE_OPTIMISER.match(Path(optimiser).name)
+    if match is None:
+        return
+    chosen = int(match.group(1))
+    folder = Path(optimiser).parent
+    removed = []
+    for child in list(folder.iterdir()):
+        later = _CONTINUE_LATER.match(child.name)
+        if later is None or int(later.group(1)) <= chosen:
+            continue
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+        removed.append(child.name)
+    if removed:
+        logger.info(
+            "Continue from here: removed later iteration files in %s: %s",
+            folder,
+            ", ".join(sorted(removed)),
+        )
+
+
+def prepare_relion_continue(parameters, out_dir):
+    """Validate Continue from here for one Relion output folder.
+
+    Returns the optimiser when this folder should resume, None when the field
+    is empty, or ``_CONTINUE_SKIP`` when a Class2D sibling split owns the file.
+    """
+    if not relion_continue_requested(parameters):
+        return None
+    optimiser = validate_relion_continue(parameters.get(RELION_CONTINUE_ARG))
+    out = Path(out_dir).resolve()
+    if optimiser.parent.resolve() == out:
+        drop_later_relion_iterations(optimiser)
+        return optimiser
+    if out.name.startswith("split") and optimiser.parent.name.startswith("split"):
+        try:
+            optimiser.relative_to(out.parent)
+        except ValueError as exc:
+            raise ValueError(
+                f"Continue from here must be inside {out.parent}: {optimiser}"
+            ) from exc
+        logger.info("Continue from here is %s; leaving %s unchanged", optimiser, out_dir)
+        return _CONTINUE_SKIP
+    raise ValueError(
+        f"Continue from here must be in {out}, not {optimiser.parent}"
+    )
+
+
+def with_relion_continue(command, optimiser):
+    """Add --continue and drop --i, --ref, and --ios. Unchanged when not resuming."""
+    if optimiser is None or optimiser is _CONTINUE_SKIP:
+        return command
+    command = _CONTINUE_INPUT_FLAG.sub("", command)
+    relpath = _relion_cli_relpath(optimiser)
+    if any(ch.isspace() for ch in relpath):
+        relpath = '"' + relpath.replace('"', '\\"') + '"'
+    insertion = f" --continue {relpath}"
+    marker = " --pipeline_control "
+    if marker in command:
+        command = command.replace(marker, insertion + marker, 1)
+    else:
+        command = command.rstrip() + insertion
+    logger.info("Continue from here: %s", relpath)
+    return command
+
+
 def classify(parameters, split_index=None):
     """Run Relion 2D classification."""
 
     os.chdir("relion")
 
     if split_index:
-        particles_file = class2d_split_particles_star(split_index)
         out_dir = f"Class2D/split{split_index}"
         classes_prefix = f"split{split_index}_"
     else:
-        particles_file = _class2d_input_particles(parameters)
         out_dir = "Class2D"
         classes_prefix = ""
+
+    continuing = prepare_relion_continue(parameters, out_dir)
+    if continuing is _CONTINUE_SKIP:
+        return
+
+    if continuing is None:
+        if split_index:
+            particles_file = class2d_split_particles_star(split_index)
+        else:
+            particles_file = _class2d_input_particles(parameters)
 
     # allow_coarser         No 
     # ctf_intact_first_peak        Yes 
@@ -1749,8 +1983,14 @@ def classify(parameters, split_index=None):
     executable = class2d_refine_launcher(parameters, get_relion_path())
 
     os.makedirs(out_dir, exist_ok=True)
-    
-    command = f"{executable} {opts} --o {out_dir}/run --i {particles_file} --pipeline_control {out_dir}/"
+
+    if continuing is None:
+        command = f"{executable} {opts} --o {out_dir}/run --i {particles_file} --pipeline_control {out_dir}/"
+    else:
+        command = with_relion_continue(
+            f"{executable} {opts} --o {out_dir}/run --pipeline_control {out_dir}/",
+            continuing,
+        )
 
     class_counter = 0
     published = set()
@@ -2790,27 +3030,28 @@ def _publish_class2d_classes(root):
         class2d = root / "Class2D"
     if not class2d.is_dir():
         return
-    models = []
-    splits = sorted(path for path in class2d.glob("split*") if path.is_dir())
-    if splits:
-        for split in splits:
-            latest = _latest_named(split, "run_it*_model.star")
-            if latest is not None:
-                models.append(latest)
-    else:
-        latest = _latest_named(class2d, "run_it*_model.star")
-        if latest is not None:
-            models.append(latest)
+    dirs = sorted(path for path in class2d.glob("split*") if path.is_dir())
+    if not dirs:
+        dirs = [class2d]
     from pyp.system.db_comm import save_classes_to_website
-    for model in models:
+    for directory in dirs:
+        # One publish per split. Counting particles reads the whole data.star,
+        # so earlier iterations stay on disk for the website to list.
+        models = [
+            path for path in sorted(directory.glob("run_it*_model.star"))
+            if path.with_name(path.name[: -len("_model.star")] + "_classes.webp").is_file()
+        ]
+        if not models:
+            continue
+        model = models[-1]
         stem = model.name[: -len("_model.star")]
+        webp = model.with_name(f"{stem}_classes.webp")
         # Both splits otherwise publish the same run_itNNN id and the second
         # overwrites the first, so neither split tab can show class averages.
         parent = model.parent.name
         classes_id = f"{parent}_{stem}" if parent.startswith("split") and parent[5:].isdigit() else stem
-        webp = model.with_name(f"{stem}_classes.webp")
         classes, labels = _classes_from_model_star(model)
-        metadata = {"path": str(webp.resolve()) if webp.is_file() else str(webp)}
+        metadata = {"path": str(webp.resolve())}
         if classes:
             metadata["classes"] = classes
             metadata["metadata_labels"] = labels
@@ -5888,11 +6129,15 @@ def _initial_refine_relion_command(parameters, *, spa):
     else:
         command += _relion_gpu_options(parameters)
     command += _relion_blush_options(parameters)
-    return _merge_relion_schema_flags(
+    command = _merge_relion_schema_flags(
         command,
         parameters,
         skip_flags={"--sym", "--gpu", "--blush", "--ref", "--solvent_mask"},
     )
+    prepared = prepare_relion_continue(parameters, "InitialModel/job001")
+    if prepared is _CONTINUE_SKIP:
+        return command
+    return with_relion_continue(command, prepared)
 
 
 def _initial_refine_relion_spa(parameters):
@@ -5901,7 +6146,11 @@ def _initial_refine_relion_spa(parameters):
     class_map = f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc"
     aligned_map = "InitialModel/job001/initial_model.mrc"
     os.makedirs("InitialModel/job001", exist_ok=True)
-    if Path(aligned_map).exists() and Path(class_map).exists():
+    if (
+        not relion_continue_requested(parameters)
+        and Path(aligned_map).exists()
+        and Path(class_map).exists()
+    ):
         logger.info("Initial model already exists: %s", aligned_map)
         return aligned_map
 
@@ -5945,7 +6194,7 @@ def _initial_refine_relion_tomo(parameters):
     initial_model = f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc"
     os.makedirs("InitialModel/job001", exist_ok=True)
 
-    if Path(initial_model).exists():
+    if not relion_continue_requested(parameters) and Path(initial_model).exists():
         logger.info("Initial model already exists: %s", initial_model)
         return initial_model
 
@@ -6509,32 +6758,42 @@ def auto_refine_relion(parameters):
     mpi_n = _relion_refine_mpi_count(parameters)
 
     os.makedirs("Refine3D/job001", exist_ok=True)
+    continuing = prepare_relion_continue(parameters, "Refine3D/job001")
+    if continuing is _CONTINUE_SKIP:
+        return []
 
     refine_outputs = _expected_refine3d_outputs(parameters)
-    if all(Path(path).exists() for path in refine_outputs):
+    if continuing is None and all(Path(path).exists() for path in refine_outputs):
         logger.info("Refine3D outputs already exist; skipping auto-refine")
         return refine_outputs
-
-    initial_model = _relion_reference_map(parameters)
-    if not initial_model or not Path(project_params.resolve_path(initial_model)).exists():
-        raise FileNotFoundError(
-            "Cannot find a reference map for Refine3D auto-refine "
-            "(set the I/O reference or run Relion 3D initial reference first)"
-        )
-    initial_model = project_params.resolve_path(initial_model)
 
     refine_launcher = relion_mpi_command(
         parameters, mpi_n, f"{get_relion_path()}/relion_refine_mpi"
     )
-
-    command = (
-        f"{refine_launcher}"
-        f" --o Refine3D/job001/run"
-        f" --ios {_tomo_relion_ios_arg()}"
-        f" --ref {initial_model}"
-        f"{_gui_auto_refine_options(parameters)}"
-        f" --pipeline_control Refine3D/job001/"
-    )
+    if continuing is None:
+        initial_model = _relion_reference_map(parameters)
+        if not initial_model or not Path(project_params.resolve_path(initial_model)).exists():
+            raise FileNotFoundError(
+                "Cannot find a reference map for Refine3D auto-refine "
+                "(set the I/O reference or run Relion 3D initial reference first)"
+            )
+        initial_model = project_params.resolve_path(initial_model)
+        command = (
+            f"{refine_launcher}"
+            f" --o Refine3D/job001/run"
+            f" --ios {_tomo_relion_ios_arg()}"
+            f" --ref {initial_model}"
+            f"{_gui_auto_refine_options(parameters)}"
+            f" --pipeline_control Refine3D/job001/"
+        )
+    else:
+        command = with_relion_continue(
+            f"{refine_launcher}"
+            f" --o Refine3D/job001/run"
+            f"{_gui_auto_refine_options(parameters)}"
+            f" --pipeline_control Refine3D/job001/",
+            continuing,
+        )
 
     published_iterations = set()
     resolution_tracker = _new_relion_resolution_tracker()
@@ -6575,6 +6834,9 @@ def class3d_relion(parameters):
     _ensure_tomo_relion_runtime_stacks(parameters)
 
     os.makedirs("Class3D/job001", exist_ok=True)
+    continuing = prepare_relion_continue(parameters, "Class3D/job001")
+    if continuing is _CONTINUE_SKIP:
+        return []
     num_classes = _relion_class_count(parameters, default=1)
     if num_classes < 1:
         num_classes = 1
@@ -6607,13 +6869,15 @@ def class3d_relion(parameters):
 
     ini_high = _first_positive_param(parameters, RELION_INI_HIGH_KEYS, 60)
 
-    refine_model = _relion_reference_map(parameters)
-    if not refine_model or not Path(project_params.resolve_path(refine_model)).exists():
-        raise FileNotFoundError(
-            "Cannot find a reference map for Relion 3D classification "
-            "(set the I/O reference or run Relion 3D initial reference first)"
-        )
-    refine_model = project_params.resolve_path(refine_model)
+    refine_model = None
+    if continuing is None:
+        refine_model = _relion_reference_map(parameters)
+        if not refine_model or not Path(project_params.resolve_path(refine_model)).exists():
+            raise FileNotFoundError(
+                "Cannot find a reference map for Relion 3D classification "
+                "(set the I/O reference or run Relion 3D initial reference first)"
+            )
+        refine_model = project_params.resolve_path(refine_model)
     particle_sym = _relion_symmetry(parameters)
     mpi_j = parameters.get("slurm_relion_j") or 4
     if mpi_j <= 0:
@@ -6689,7 +6953,14 @@ def class3d_relion(parameters):
         skip_flags={"--gpu", "--blush", "--ref", "--solvent_mask"},
     )
 
-    if is_spa_relion_refine(parameters):
+    if continuing is not None:
+        command = with_relion_continue(
+            f"{refine_launcher}"
+            f" --o Class3D/job001/run"
+            f"{options} --pipeline_control Class3D/job001/",
+            continuing,
+        )
+    elif is_spa_relion_refine(parameters):
         particles_arg = _spa_particles_arg(parameters)
         command = (
             f"{refine_launcher}"
@@ -6798,18 +7069,13 @@ def relion_refine(parameters):
     parameters["relion_gui_optim_k"] = 1
 
     os.makedirs("Refine3D/job001", exist_ok=True)
+    continuing = prepare_relion_continue(parameters, "Refine3D/job001")
+    if continuing is _CONTINUE_SKIP:
+        return []
     refine_outputs = _expected_refine3d_outputs(parameters)
-    if all(Path(path).exists() for path in refine_outputs):
+    if continuing is None and all(Path(path).exists() for path in refine_outputs):
         logger.info("Refine3D outputs already exist; skipping auto-refine")
         return refine_outputs
-
-    refine_model = _relion_reference_map(parameters)
-    if not refine_model or not Path(project_params.resolve_path(refine_model)).exists():
-        raise FileNotFoundError(
-            "Cannot find a reference map for Relion refinement "
-            "(set the I/O reference or run Relion 3D initial reference first)"
-        )
-    refine_model = project_params.resolve_path(refine_model)
 
     mpi_processes = _relion_refine_mpi_count(parameters)
     refine_launcher = relion_mpi_command(
@@ -6817,19 +7083,34 @@ def relion_refine(parameters):
     )
     options = _gui_auto_refine_options(parameters) + _relion_leftover_cli_options(parameters)
 
-    if is_spa_relion_refine(parameters):
-        particles_arg = _spa_particles_arg(parameters)
-        command = (
+    if continuing is not None:
+        command = with_relion_continue(
             f"{refine_launcher}"
-            f" --o Refine3D/job001/run --i {particles_arg} --ref {refine_model}"
-            f"{options} --pipeline_control Refine3D/job001/"
+            f" --o Refine3D/job001/run"
+            f"{options} --pipeline_control Refine3D/job001/",
+            continuing,
         )
     else:
-        command = (
-            f"{refine_launcher}"
-            f" --o Refine3D/job001/run --ios {_tomo_relion_ios_arg()} --ref {refine_model}"
-            f"{options} --pipeline_control Refine3D/job001/"
-        )
+        refine_model = _relion_reference_map(parameters)
+        if not refine_model or not Path(project_params.resolve_path(refine_model)).exists():
+            raise FileNotFoundError(
+                "Cannot find a reference map for Relion refinement "
+                "(set the I/O reference or run Relion 3D initial reference first)"
+            )
+        refine_model = project_params.resolve_path(refine_model)
+        if is_spa_relion_refine(parameters):
+            particles_arg = _spa_particles_arg(parameters)
+            command = (
+                f"{refine_launcher}"
+                f" --o Refine3D/job001/run --i {particles_arg} --ref {refine_model}"
+                f"{options} --pipeline_control Refine3D/job001/"
+            )
+        else:
+            command = (
+                f"{refine_launcher}"
+                f" --o Refine3D/job001/run --ios {_tomo_relion_ios_arg()} --ref {refine_model}"
+                f"{options} --pipeline_control Refine3D/job001/"
+            )
 
     # define observer to intersect relion standard output
     published_iterations = set()

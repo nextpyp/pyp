@@ -949,6 +949,10 @@ def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
     """
     tilt_angle = None
     frames_set = []
+    # DateTime may appear before SubFramePath (HeLa mitochondria mdocs). Hold it
+    # until the next frame, and drop it at each [ZValue] so a header timestamp
+    # is not applied to the first tilt.
+    pending_datetime = None
 
     DATETIMES = ["%y-%b-%d  %H:%M:%S", "%Y-%b-%d  %H:%M:%S", "%d-%b-%y  %H:%M:%S", "%d-%b-%Y  %H:%M:%S"]
 
@@ -960,7 +964,10 @@ def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
                 # if line.startswith("ImageSize"):
                 #     dims = list(map(int, line.split("=")[-1].strip().split()))
 
-                if line.startswith("SubFramePath"):
+                if line.startswith("[ZValue"):
+                    pending_datetime = None
+
+                elif line.startswith("SubFramePath"):
                     # use the name of mdoc file as the filename of movie instead of the one in mdoc file, if there're multiple mdoc files
                     if "\\" in line:
                         frame = line.strip().split('\\')[-1] if len(mdoc_files) == 1 else str(Path(file).stem).replace(".mdoc", "")
@@ -968,23 +975,30 @@ def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
                         frame = line.strip().split('/')[-1] if len(mdoc_files) == 1 else str(Path(file).stem).replace(".mdoc", "")
 
                     # assert Path(frame).exists(), f"{frame} does not exist. Please check the filename in mdoc files is correct"
-                    frames_set.append([frame, tilt_angle, None]) # append the metadata into the list
+                    frames_set.append([frame, tilt_angle, pending_datetime])
+                    pending_datetime = None
 
                 elif line.startswith("TiltAngle"):
                     tilt_angle = float(line.split("=")[-1].strip())
 
                 elif line.startswith("DateTime"):
                     time = line.split("=")[-1].strip()
+                    data_output = None
 
                     for date_pattern in DATETIMES:
                         try:
                             data_output = datetime.datetime.strptime(time, date_pattern)
-                            frames_set[-1][-1] = data_output
                             break
-                        except:
+                        except ValueError:
                             continue
 
-                    assert frames_set[-1][-1] is not None, f"{time} cannot be matched by the pattern. "
+                    assert data_output is not None, f"{time} cannot be matched by the pattern. "
+                    # SubFramePath then DateTime: fill the open frame. DateTime then
+                    # SubFramePath: hold the timestamp for the next frame.
+                    if frames_set and frames_set[-1][-1] is None:
+                        frames_set[-1][-1] = data_output
+                    else:
+                        pending_datetime = data_output
 
                 elif line.startswith("RotationAngle"):
                     axis_angle = float(line.split("=")[-1].strip())

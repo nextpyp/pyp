@@ -340,6 +340,191 @@ def _ensure_writable_copy(path: Path) -> bool:
     return path.is_file()
 
 
+def _averages_txt_rows(path: Path) -> int:
+    if not path.is_file():
+        return 0
+    count = 0
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        raw = line.strip()
+        if not raw or raw.startswith("number"):
+            continue
+        parts = line.split("\t") if "\t" in line else line.split()
+        if len(parts) >= 2:
+            count += 1
+    return count
+
+
+def _classification_prefix(mrc_name: str) -> str | None:
+    marker = "_level_"
+    if marker not in mrc_name:
+        return None
+    return mrc_name.split(marker, 1)[0]
+
+
+def _bin_holds(path: Path, reference_index: int) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        from pyp.refine.tomo_avg.ettk_helper import averages_bin_count
+
+        return averages_bin_count(path) > reference_index
+    except (OSError, ValueError):
+        return False
+
+
+def _bin_count(path: Path) -> int | None:
+    if not path.is_file():
+        return None
+    try:
+        from pyp.refine.tomo_avg.ettk_helper import averages_bin_count
+
+        return averages_bin_count(path)
+    except (OSError, ValueError):
+        return None
+
+
+def _install_regular_copy(src: Path, dest: Path) -> None:
+    """Replace ``dest`` with a regular-file copy of ``src``."""
+    src_real = Path(src).resolve()
+    dest = Path(dest)
+    if not src_real.is_file():
+        raise FileNotFoundError(src)
+    if dest.is_symlink():
+        same = dest.resolve() == src_real
+        dest.unlink()
+        if same:
+            shutil.copy2(src_real, dest)
+            return
+    elif dest.is_file() and dest.resolve() == src_real:
+        return
+    elif dest.exists():
+        dest.unlink()
+    shutil.copy2(src_real, dest)
+
+
+def prepare_mode2_reference(
+    avg_dir, dataset, iteration, class_num, selected, *, keep_map: bool
+):
+    """Make this job's reference map and averages.bin regular files.
+
+    Staging symlinks the class map into one block and can leave ``averages.bin``
+    pointing at a shorter file from another. Centering then writes through the
+    map link, and the bin patch asks for a class the file does not contain.
+    Copies come from the classification the map actually resolves to.
+    """
+    avg_dir = Path(avg_dir)
+    try:
+        iteration = int(iteration)
+    except (TypeError, ValueError):
+        iteration = 1
+    selected = [int(number) for number in (selected or [])]
+    reference_index = 0 if not selected else selected[0] - 1
+    if reference_index < 0:
+        raise ValueError(f"reference class {selected[0]} is not a positive class number")
+
+    local_mrc = avg_dir / (
+        f"{dataset}_iteration_{iteration:03d}_level_{class_num}_average_{reference_index:03d}.mrc"
+    )
+    local_bin = avg_dir / f"{dataset}_iteration_{iteration:03d}_averages.bin"
+    local_txt = avg_dir / f"{dataset}_iteration_{iteration:03d}_averages.txt"
+    if not local_mrc.exists() and not local_mrc.is_symlink():
+        raise FileNotFoundError(
+            f"Cannot update class {reference_index + 1}: missing {local_mrc.name}"
+        )
+
+    real_mrc = local_mrc.resolve()
+    prefix = _classification_prefix(real_mrc.name)
+    sibling_bin = real_mrc.parent / f"{prefix}_averages.bin" if prefix else None
+    sibling_txt = real_mrc.parent / f"{prefix}_averages.txt" if prefix else None
+
+    if _bin_holds(local_bin, reference_index):
+        source_bin = local_bin
+    elif sibling_bin is not None and _bin_holds(sibling_bin, reference_index):
+        source_bin = sibling_bin
+        logger.info(
+            "SVA refine class %s is outside %s (%s references); using %s",
+            reference_index + 1,
+            local_bin.name,
+            _bin_count(local_bin),
+            sibling_bin,
+        )
+    else:
+        raise ValueError(
+            f"Class {reference_index + 1} is outside {local_bin.name} "
+            f"({_bin_count(local_bin) if local_bin.is_file() else 'missing'} references). "
+            f"{local_mrc.name} resolves to {real_mrc}, whose averages.bin has "
+            f"{_bin_count(sibling_bin) if sibling_bin is not None else 'no'} references."
+        )
+
+    if keep_map:
+        if not _ensure_writable_copy(local_mrc):
+            raise FileNotFoundError(f"Cannot copy reference map {local_mrc.name}")
+    elif local_mrc.is_symlink():
+        local_mrc.unlink()
+
+    _install_regular_copy(source_bin, local_bin)
+
+    needs_txt = source_bin is sibling_bin or _averages_txt_rows(local_txt) <= reference_index
+    if needs_txt:
+        sibling_rows = _averages_txt_rows(sibling_txt) if sibling_txt is not None else 0
+        if sibling_txt is not None and sibling_txt.is_file() and sibling_rows > reference_index:
+            logger.info(
+                "SVA refine using class list %s (%s classes) for reference class %s",
+                sibling_txt,
+                sibling_rows,
+                reference_index + 1,
+            )
+            # Copy first. write_text follows a symlink and would edit the upstream list.
+            _install_regular_copy(sibling_txt, local_txt)
+            _rewrite_averages_flags(
+                local_txt,
+                reference_index,
+                {number - 1 for number in selected[1:]},
+            )
+        elif _averages_txt_rows(local_txt) <= reference_index:
+            raise ValueError(
+                f"{local_txt.name} has {_averages_txt_rows(local_txt)} classes, "
+                f"but the reference is class {reference_index + 1}"
+            )
+
+    return str(local_mrc), str(local_bin)
+
+
+def detach_output_symlinks(avg_dir, dataset, iteration, mode) -> list[str]:
+    """Remove staged symlinks that this mode will overwrite.
+
+    The links stay in the parent block. Mode 2 still reads the class averages
+    and ``averages.bin``, so only its ``refined`` outputs are detached.
+    """
+    avg_dir = Path(avg_dir)
+    try:
+        iteration = int(iteration)
+    except (TypeError, ValueError):
+        iteration = 1
+    mode = str(mode)
+    prefix = f"{dataset}_iteration_{iteration:03d}_"
+    if mode == "1":
+        pattern = prefix + "*"
+    elif mode == "2":
+        pattern = prefix + "refined*"
+    else:
+        return []
+    if not avg_dir.is_dir():
+        return []
+    removed = []
+    for item in list(avg_dir.glob(pattern)):
+        if item.is_symlink():
+            item.unlink()
+            removed.append(item.name)
+    if removed:
+        logger.info(
+            "Detached %s staged output symlink(s) before mode %s",
+            len(removed),
+            mode,
+        )
+    return removed
+
+
 def _filter_refined_particle_list(path: Path, selected_1based: list[int]) -> int:
     """Keep particles whose cutOffset is in the selected compacted classes; remumber 0..K-1."""
     path = Path(path)

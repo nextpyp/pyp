@@ -7,7 +7,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from pyp.refine.tomo_avg.sva_chain import (
     apply_sva_mra_class_selection,
     apply_sva_refine_class_selection,
+    detach_output_symlinks,
     force_sva_mode,
+    prepare_mode2_reference,
     resolve_sva_class_selection,
     resolve_sva_iteration,
     resolve_volumes_source,
@@ -421,3 +423,103 @@ def test_mra_remumbers_refined_subset(tmp_path, monkeypatch):
     ]
     assert cut == ["0", "1", "2", "3", "0", "1", "2", "3"]
     assert (tmp_path / "selected_classes.txt").read_text() == "1\n2\n3\n4\n"
+
+
+def _class_list(prefix, n, level):
+    header = "number\t" + "\t".join(f"c{i}" for i in range(30)) + "\tcutOffset\tfilename\n"
+    rows = "".join(
+        _averages_row(i, 0, f"{prefix}_level_{level}_average_{i:03d}.mrc")
+        for i in range(n)
+    )
+    return header + rows
+
+
+def test_prepare_mode2_reference_uses_the_maps_classification(tmp_path):
+    avg = tmp_path / "3DAVG"
+    avg.mkdir()
+    upstream = tmp_path / "older" / "3DAVG"
+    upstream.mkdir(parents=True)
+    dataset = "childjob"
+    real_prefix = "older_iteration_002"
+    real_mrc = upstream / f"{real_prefix}_level_40_average_033.mrc"
+    real_mrc.write_bytes(b"mrc-bytes")
+    (upstream / f"{real_prefix}_averages.bin").write_text("40\n")
+    (upstream / f"{real_prefix}_averages.txt").write_text(_class_list(real_prefix, 40, 40))
+
+    local_mrc = avg / f"{dataset}_iteration_002_level_40_average_033.mrc"
+    local_mrc.symlink_to(real_mrc)
+    short_bin = tmp_path / "short_averages.bin"
+    short_bin.write_text("20\n")
+    local_bin = avg / f"{dataset}_iteration_002_averages.bin"
+    local_bin.symlink_to(short_bin)
+    (avg / f"{dataset}_iteration_002_averages.txt").write_text(_class_list("short", 20, 40))
+
+    mrc_out, bin_out = prepare_mode2_reference(
+        avg, dataset, 2, 40, [34, 1, 2], keep_map=True
+    )
+
+    assert Path(mrc_out).is_file() and not Path(mrc_out).is_symlink()
+    assert Path(mrc_out).read_bytes() == b"mrc-bytes"
+    assert real_mrc.read_bytes() == b"mrc-bytes"
+    upstream_txt = upstream / f"{real_prefix}_averages.txt"
+    assert "\t-1\t" not in upstream_txt.read_text()
+    assert Path(bin_out).is_file() and not Path(bin_out).is_symlink()
+    assert Path(bin_out).read_text() == "40\n"
+    assert short_bin.read_text() == "20\n"
+    flags = [
+        line.split("\t")[-2]
+        for line in (avg / f"{dataset}_iteration_002_averages.txt").read_text().splitlines()
+        if line and not line.startswith("number")
+    ]
+    assert len(flags) == 40
+    assert flags[33] == "-1"
+    assert flags[0] == "1"
+    assert flags[1] == "1"
+    assert flags[2] == "0"
+
+
+def test_prepare_mode2_reference_rejects_a_short_bin(tmp_path):
+    avg = tmp_path / "3DAVG"
+    avg.mkdir()
+    dataset = "childjob"
+    mrc = avg / f"{dataset}_iteration_002_level_40_average_033.mrc"
+    mrc.write_bytes(b"mrc")
+    (avg / f"{dataset}_iteration_002_averages.bin").write_text("20\n")
+    try:
+        prepare_mode2_reference(avg, dataset, 2, 40, [34], keep_map=True)
+    except ValueError as exc:
+        assert "Class 34" in str(exc)
+        assert "20" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")
+    assert mrc.read_bytes() == b"mrc"
+
+
+def test_detach_output_symlinks_keeps_mode2_inputs(tmp_path):
+    avg = tmp_path / "3DAVG"
+    avg.mkdir()
+    dataset = "childjob"
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    (upstream / "refined.bin").write_text("refined")
+    (upstream / "averages.bin").write_text("40\n")
+    (upstream / "class.mrc").write_bytes(b"mrc")
+    refined = avg / f"{dataset}_iteration_002_refined_averages.bin"
+    averages = avg / f"{dataset}_iteration_002_averages.bin"
+    class_map = avg / f"{dataset}_iteration_002_level_40_average_000.mrc"
+    refined.symlink_to(upstream / "refined.bin")
+    averages.symlink_to(upstream / "averages.bin")
+    class_map.symlink_to(upstream / "class.mrc")
+
+    removed = detach_output_symlinks(avg, dataset, 2, "2")
+    assert refined.name in removed
+    assert not refined.exists() and not refined.is_symlink()
+    assert averages.is_symlink()
+    assert class_map.is_symlink()
+    assert (upstream / "refined.bin").read_text() == "refined"
+
+    removed = detach_output_symlinks(avg, dataset, 2, "1")
+    assert averages.name in removed
+    assert class_map.name in removed
+    assert not averages.exists()
+    assert (upstream / "averages.bin").read_text() == "40\n"
