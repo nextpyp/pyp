@@ -4334,6 +4334,11 @@ def sva_split(parameters):
 
     force_sva_mode(parameters)
     resolve_sva_iteration(parameters)
+    # Classification is the step that advances the iteration. The launch path
+    # saved the form value before this resolve, and modes 0 and 1 never wrote
+    # it back, so every later classification recomputed parent+1 from a stale
+    # parent and stayed at 2. Persist the resolved value before workers reload it.
+    project_params.save_parameters(parameters, path=project_dir)
     stage_sva_parent_3davg(parameters, dest_root=project_dir)
     stage_sva_list_files(parameters, dest_root=project_dir)
     if str(parameters.get("sva_mode") or "0") == "3":

@@ -28,6 +28,7 @@ NEW_BLOCK_MODES = {
     "tomo-sva-classify": "1",
     "tomo_sva_classify": "1",
     "tomo-sva-refine": "2",
+    "tomo-sva-align": "2",
     "tomo_sva_align": "2",
     "tomo-sva-mra": "3",
     "tomo_sva_mra": "3",

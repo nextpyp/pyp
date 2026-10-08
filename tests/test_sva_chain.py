@@ -75,6 +75,33 @@ def test_mode1_after_mode0_is_iter_1(tmp_path, monkeypatch):
     assert resolve_sva_iteration(params) == 1
 
 
+def test_hyphenated_refine_block_is_mode_2():
+    params = {"micromon_block": "tomo-sva-align", "sva_mode": "0"}
+    assert force_sva_mode(params) == "2"
+    assert params["sva_mode"] == "2"
+
+
+def test_mode1_after_iteration_2_alignment_becomes_3(monkeypatch):
+    params = {
+        "micromon_block": "tomo_sva_classify",
+        "sva_mode": "1",
+        "data_parent": "/tmp/parent",
+        "data_set": DATASET,
+        "sva_refine_iter": 2,
+    }
+    monkeypatch.setattr(
+        "pyp.system.project_params.primary_data_parent",
+        lambda value: Path(value) if value else None,
+    )
+    monkeypatch.setattr(
+        "pyp.system.project_params.load_parameters",
+        lambda path: {"sva_mode": "3", "sva_refine_iter": 2, "micromon_block": "tomo-sva-mra"},
+    )
+    monkeypatch.setattr("os.path.isdir", lambda path: True)
+    assert resolve_sva_iteration(params) == 3
+    assert params["sva_refine_iter"] == 3
+
+
 def test_mode1_after_mode3_increments(monkeypatch):
     params = {
         "micromon_block": "tomo_sva_classify",
