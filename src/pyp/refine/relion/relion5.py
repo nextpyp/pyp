@@ -2320,9 +2320,7 @@ RELION_GUI_KEY_ALIASES = {
     "relion_classify_helix_search_range": "relion_classify_general_search_range",
     "relion_classify_helix_ignore_helical_symmetry": "relion_classify_general_ignore_helical_symmetry",
     "relion_classify_helix_helical_rise_initial": "relion_classify_general_helical_rise_initial",
-    "relion_classify_helix_helical_selection_by_dendrogram": "relion_classify_general_helical_selection_by_dendrogram",
-    "relion_classify_helix_helical_selection_threshold": "relion_classify_general_helical_selection_threshold",
-    "relion_classify_helix_helical_selection_classmin": "relion_classify_general_helical_selection_classmin",
+    # Dendrogram picking is select_filaments on Class Selection, not a Class2D Helix field.
     "relion_gui_ctf_ctf": "relion_refine_corrections_ctf",
     "relion_gui_ctf_ctf_intact_first_peak": "relion_refine_corrections_ctf_intact_first_peak",
     "relion_gui_optim_k": "relion_refine_general_k",
