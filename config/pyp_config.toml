@@ -2944,6 +2944,33 @@ description = "Use GPU acceleration"
 type = "bool"
 default = true
 
+[tabs.detect_fulltilt.normals]
+name = "Initial particle orientation(s)"
+description = "Strategy to use for assigning particle orientations"
+type = "enum"
+enum = { none="parallel to z-axis", random="random", surface="from segmentation(s)" }
+default = "none"
+
+[tabs.detect_fulltilt.segmentation_path]
+name = "Path to segmentation(s)"
+description = "Path to *_seg.rec files containing 3D segmentations (must have same dimensions as tomograms)"
+type = "path"
+path = { type="folders" }
+condition = { arg="normals", value="surface" }
+
+[tabs.detect_fulltilt.use_vector_normals]
+name = "Use vector normals"
+description = "Use the difference vector from the closest segmentation vertex rather than the surface normal"
+type = "bool"
+default = false
+condition = { arg="normals", value="surface" }
+
+[tabs.detect_fulltilt.rand]
+name = "Randomize in-plane rotations"
+description = "Randomize in-plane particle orientations to reduce mising wedge effects"
+type = "bool"
+default = true
+
 [tabs.detect_fulltilt.milo_import]
 name = "Coordinates for training"
 description = "Select source for particle coorinates for training"

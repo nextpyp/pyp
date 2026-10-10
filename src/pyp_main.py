@@ -1614,6 +1614,7 @@ def generate_list_of_all_subvolumes(parameters):
         _type_: _description_
     """
     from pyp.extract.tomo_extract import (
+        _fulltilt_radius,
         is_csp_first_iter_block,
         is_stack_extract_block,
         is_subvol_extract_block,
@@ -1658,14 +1659,23 @@ def generate_list_of_all_subvolumes(parameters):
                 randomize_from_block = parameters.get("detect_nn3d_rand")
             elif parameters.get("micromon_block") == "tomo-milo":
                 randomize_from_block = parameters.get("detect_milo_rand")
+            elif parameters.get("micromon_block") == "tomo-fulltilt-eval":
+                randomize_from_block = parameters.get("detect_fulltilt_rand")
             else:
                 randomize_from_block = parameters.get("tomo_pick_rand")
 
-            randomize_in_plane_rotations = (
-                parameters.get("tomo_vir_rad", 0) > 0 and parameters.get("tomo_vir_detect_rand")
-                or parameters.get("tomo_spk_rad", 0) > 0 and parameters.get("tomo_spk_rand")
-                or parameters.get("tomo_pick_rad", 0) > 0 and randomize_from_block
-            ) and parameters.get("tomo_pick_method") != "pytom"
+            if parameters.get("micromon_block") == "tomo-fulltilt-eval":
+                randomize_in_plane_rotations = (
+                    _fulltilt_radius(parameters) > 0
+                    and bool(randomize_from_block)
+                    and parameters.get("tomo_pick_method") != "pytom"
+                )
+            else:
+                randomize_in_plane_rotations = (
+                    parameters.get("tomo_vir_rad", 0) > 0 and parameters.get("tomo_vir_detect_rand")
+                    or parameters.get("tomo_spk_rad", 0) > 0 and parameters.get("tomo_spk_rand")
+                    or parameters.get("tomo_pick_rad", 0) > 0 and randomize_from_block
+                ) and parameters.get("tomo_pick_method") != "pytom"
         if randomize_in_plane_rotations:
             logger.info(f"Randomizing in-plane rotations")
 

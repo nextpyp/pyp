@@ -429,6 +429,51 @@ def test_resolve_orientation_from_picking_parent(tmp_path):
     assert tomo_extract.uses_random_out_of_plane(params, policy) is True
 
 
+def test_resolve_orientation_from_fulltilt_parent(tmp_path):
+    params = _extract_over_parent(
+        tmp_path,
+        "fulltilt",
+        {
+            "micromon_block": "tomo-fulltilt-eval",
+            "detect_fulltilt_normals": "surface",
+            "detect_fulltilt_segmentation_path": "/fulltilt/seg",
+            "detect_fulltilt_use_vector_normals": True,
+            "detect_fulltilt_rand": True,
+            "detect_fulltilt_rad": 90,
+        },
+    )
+    policy = tomo_extract.resolve_initial_orientation(params)
+    assert policy.block == "tomo-fulltilt-eval"
+    assert policy.mode == "surface"
+    assert policy.segmentation_path == "/fulltilt/seg"
+    assert policy.use_vector_normals is True
+    assert policy.in_plane is True
+    assert policy.radius == 90
+    assert tomo_extract.uses_random_out_of_plane(params, policy) is False
+
+
+def test_fulltilt_out_of_plane_follows_normals_not_spike_rand():
+    base = {
+        "micromon_block": "tomo-fulltilt-eval",
+        "detect_fulltilt_rad": 80,
+        "tomo_spk_rad": 80,
+        "tomo_spk_rand": True,
+        "tomo_pick_rad": 80,
+        "tomo_pick_normals": "random",
+    }
+    assert tomo_extract.uses_random_out_of_plane({**base, "detect_fulltilt_normals": "random"}) is True
+    assert tomo_extract.uses_random_out_of_plane({**base, "detect_fulltilt_normals": "none"}) is False
+    assert tomo_extract.uses_random_out_of_plane({**base, "detect_fulltilt_normals": "surface"}) is False
+    zero_radius = {
+        **base,
+        "detect_fulltilt_normals": "random",
+        "detect_fulltilt_rad": 0,
+        "tomo_spk_rad": 0,
+        "tomo_pick_rad": 0,
+    }
+    assert tomo_extract.uses_random_out_of_plane(zero_radius) is False
+
+
 def test_none_orientation_ignores_legacy_spike_random(tmp_path):
     params = _extract_over_parent(
         tmp_path,
@@ -499,3 +544,33 @@ def test_subvol_merge_randomizes_in_plane_from_parent(tmp_path, monkeypatch):
 
 def test_subvol_merge_leaves_in_plane_when_parent_flag_off(tmp_path, monkeypatch):
     assert _inplane_from_parent(tmp_path, monkeypatch, False) == 0.0
+
+
+def test_fulltilt_merge_in_plane_ignores_spike_rand(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "frealign").mkdir()
+    (tmp_path / "sva").mkdir()
+    (tmp_path / "sva" / "tilt1_vir0000.txt").write_text("number\n" + _vir_line())
+    monkeypatch.setattr("pyp_main.random.random", lambda: 0.75)
+
+    from pyp_main import generate_list_of_all_subvolumes
+
+    written = generate_list_of_all_subvolumes(
+        {
+            "data_set": "fulltilt",
+            "micromon_block": "tomo-fulltilt-eval",
+            "detect_fulltilt_rand": False,
+            "detect_fulltilt_rad": 80,
+            "tomo_spk_rad": 80,
+            "tomo_spk_rand": True,
+            "tomo_pick_rad": 80,
+            "tomo_pick_method": "pyp-eval",
+            "tomo_vir_rad": 0,
+        }
+    )
+    row = [
+        line
+        for line in Path(written).read_text().splitlines()
+        if line and not line.startswith("number")
+    ][0]
+    assert float(row.split("\t")[10]) == 0.0

@@ -61,6 +61,13 @@ _ORIENTATION_SOURCES = {
         "in_plane": "tomo_pick_rand",
         "radius": ("tomo_pick_rad",),
     },
+    "tomo-fulltilt-eval": {
+        "mode": "detect_fulltilt_normals",
+        "segmentation": "detect_fulltilt_segmentation_path",
+        "vector": "detect_fulltilt_use_vector_normals",
+        "in_plane": "detect_fulltilt_rand",
+        "radius": ("detect_fulltilt_rad", "tomo_pick_rad", "tomo_spk_rad"),
+    },
 }
 
 
@@ -137,8 +144,27 @@ def resolve_initial_orientation(parameters) -> Optional[InitialOrientation]:
     return None
 
 
+def _fulltilt_radius(parameters):
+    """Particle radius for Fulltilt, which copies detect_fulltilt_rad onto the pick/spike keys."""
+    for key in ("detect_fulltilt_rad", "tomo_pick_rad", "tomo_spk_rad"):
+        try:
+            value = float(parameters.get(key) or 0)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
+    return 0.0
+
+
 def _legacy_random_out_of_plane(parameters):
     """Out-of-plane randomization used when extraction is not fed by a picking block."""
+    # Fulltilt has its own orientation option. tomo_spk_rand is not on that block,
+    # but launch copies the radius onto tomo_spk_rad, so the legacy clause must not win.
+    if parameters.get("micromon_block") == "tomo-fulltilt-eval":
+        return (
+            _fulltilt_radius(parameters) > 0
+            and parameters.get("detect_fulltilt_normals") == "random"
+        )
     return parameters["tomo_spk_rad"] > 0 and parameters["tomo_spk_rand"] or parameters["tomo_pick_rad"] > 0 and (
         parameters.get("micromon_block") == "tomo-particles-eval"
         and parameters.get("detect_nn3d_normals") == "random"
