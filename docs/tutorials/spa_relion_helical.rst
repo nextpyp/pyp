@@ -62,15 +62,41 @@ Step 2: Import raw movies
     .. figure:: ../images/tutorial_spa_helical_import.webp
       :alt: Raw-data import parameters
 
-    * Click :bdg-primary:`Add path` and browse to the directory of TIFF movies
+    .. md-tab-set::
 
-    * Click :bdg-primary:`Choose File Pattern` to add the path
+      .. md-tab-item:: Sources
 
-    * Set ``Gain reference`` on the path to the gain-reference file
+        - Click :bdg-primary:`Add path` and browse to the directory of TIFF movies
 
-    * On the **Gain reference** tab, check ``Flip vertically``. To find the rotation and flips for another dataset, use the **View** tab after the import runs (:ref:`gain-reference-orientation`)
+        - Click :bdg-primary:`Choose File Pattern` to add the path
 
-    * On the **Microscope parameters** tab, set ``Pixel size (A)`` to 1.08 and ``Acceleration voltage (kV)`` to 300
+        - Set ``Gain reference`` on the path to the gain-reference file
+
+        - Click on the **Raw data** tab
+
+      .. md-tab-item:: Raw data
+
+        - Leave ``Binning`` and ``Invert contrast`` at their defaults. Open **Advanced options** to see them
+
+        - Click on the **Gain reference** tab
+
+      .. md-tab-item:: Gain reference
+
+        - Check ``Flip vertically``. To find the rotation and flips for another dataset, use the **View** tab after the import runs (:ref:`gain-reference-orientation`)
+
+        - Click on the **Microscope parameters** tab
+
+      .. md-tab-item:: Microscope parameters
+
+        - Set ``Pixel size (A)`` to 1.08
+
+        - Set ``Acceleration voltage (kV)`` to 300
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Leave ``Split, Nodes`` at its default
 
   * Click :fa:`play` **Run**
 
@@ -84,16 +110,34 @@ Step 3: Pre-processing
   :collapsible: open
 
   * Click on ``Movies`` (output of the :bdg-secondary:`Single Particle (from Raw Data)` block) and select :bdg-primary:`Pre-processing`.
-    Choose the current pre-processing block, not :bdg-secondary:`Pre-processing (legacy)`
+    Choose the current pre-processing block. :bdg-secondary:`Pre-processing (legacy)` combines picking into the same block
 
-  * Open the **Parameters** tab
+  * Open the **Parameters** tab. Go to the **Frame alignment** tab:
 
     .. figure:: ../images/tutorial_spa_helical_preprocess.webp
       :alt: Pre-processing parameters
 
-    * On **Frame alignment**, check ``Save frame averages``
+    .. md-tab-set::
 
-    * On :fa:`cogs` **Resources**, set ``Split, Threads`` to 7
+      .. md-tab-item:: Frame alignment
+
+        - Check ``Save frame averages``
+
+        - Leave the other fields at their defaults
+
+        - Click on the **CTF determination** tab
+
+      .. md-tab-item:: CTF determination
+
+        - Leave the defaults
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Set ``Split, Threads`` to 7
+
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**
 
@@ -108,14 +152,28 @@ Step 4: Particle picking
 
   * Click on ``Micrographs`` and select :bdg-primary:`Particle Picking`
 
-  * Open the **Parameters** tab
+  * Open the **Parameters** tab. Go to the **Particle detection** tab:
 
     .. figure:: ../images/tutorial_spa_helical_picking.webp
       :alt: Particle picking parameters
 
-    * On **Particle detection**, set ``Method`` to ``amyloid (relion)`` and ``Particle radius (A)`` to 50
+    .. md-tab-set::
 
-    * On :fa:`cogs` **Resources**, set ``Split, Threads`` to 16 and ``Merge, Threads`` to 16
+      .. md-tab-item:: Particle detection
+
+        - Set ``Method`` to ``amyloid (relion)``
+
+        - Set ``Particle radius (A)`` to 50
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Set ``Split, Threads`` to 16
+
+        - Set ``Merge, Threads`` to 16
+
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**
 
@@ -133,18 +191,38 @@ Extract helical segments first.
 
   * Click on ``Particles`` and select :bdg-primary:`Particle Extraction`
 
-  * Open the **Parameters** tab. On **Particle extraction**:
+  * Open the **Parameters** tab. Go to the **Particle extraction** tab:
 
     .. figure:: ../images/tutorial_spa_helical_extract.webp
       :alt: Helical particle extraction parameters
 
-    * Set ``Box size (pixels)`` to 256 and ``Image binning`` to 4
+    .. md-tab-set::
 
-    * Check ``Extract helical segments``
+      .. md-tab-item:: Particle extraction
 
-    * Set ``Tube diameter (A)`` to 160, check ``Use bimodal angular priors``, set ``Number of unique asymmetrical units`` to 6, and set ``Helical rise (A)`` to 4.86
+        - Set ``Box size (pixels)`` to 256
 
-    * On :fa:`cogs` **Resources**, set ``Split, Threads`` to 16 and ``Merge, Threads`` to 16
+        - Set ``Image binning`` to 4
+
+        - Check ``Extract helical segments``
+
+        - Set ``Tube diameter (A)`` to 160
+
+        - Check ``Use bimodal angular priors``
+
+        - Set ``Number of unique asymmetrical units`` to 6
+
+        - Set ``Helical rise (A)`` to 4.86
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Set ``Split, Threads`` to 16
+
+        - Set ``Merge, Threads`` to 16
+
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**
 
@@ -159,20 +237,74 @@ Step 6: 2D classification (EM)
 
   * Rename the block to ``Class2D (helical EM)``
 
-  * Open the **Parameters** tab
+  * Open the **Parameters** tab. Go to the **Continue** tab:
 
     .. figure:: ../images/tutorial_spa_helical_class2d_em.webp
       :alt: Helical EM 2D classification parameters
 
-    * On **Optimization**, leave ``Algorithm`` at ``em``, set ``Number of classes`` to 140, ``Regularization parameter T`` to 20, and ``Mask diameter (A)`` to -1
+    .. md-tab-set::
 
-    * On **Sampling**, set ``In-plane angular sampling`` to 12, ``Offset search step (pixels)`` to 2, and check ``Allow coarser sampling?``
+      .. md-tab-item:: Continue
 
-    * On **Helix**, check ``Classify 2D helical segments?``, set ``Tube diameter (A)`` to 160, check ``Restrict helical offset to rise``, and set ``Helical rise (A)`` to 4.86
+        - Leave ``Continue from here`` empty
 
-    * On **Compute**, set ``Number of pooled particles`` to 128, check ``Copy particles to scratch directory``, and check ``Use GPU acceleration?``
+        - Click on the **CTF** tab
 
-    * On :fa:`cogs` **Resources**, set ``Relion, Threads`` to 12
+      .. md-tab-item:: CTF
+
+        - Leave ``Do CTF-correction?`` checked
+
+        - Click on the **Optimization** tab
+
+      .. md-tab-item:: Optimization
+
+        - Leave ``Algorithm`` at ``em``
+
+        - Set ``Number of classes`` to 140
+
+        - Set ``Regularization parameter T`` to 20
+
+        - Set ``Mask diameter (A)`` to -1
+
+        - Click on the **Sampling** tab
+
+      .. md-tab-item:: Sampling
+
+        - Set ``In-plane angular sampling`` to 12
+
+        - Set ``Offset search step (pixels)`` to 2
+
+        - Check ``Allow coarser sampling?``
+
+        - Click on the **Helix** tab
+
+      .. md-tab-item:: Helix
+
+        - Check ``Classify 2D helical segments?``
+
+        - Set ``Tube diameter (A)`` to 160
+
+        - Check ``Restrict helical offset to rise``
+
+        - Set ``Helical rise (A)`` to 4.86
+
+        - Click on the **Compute** tab
+
+      .. md-tab-item:: Compute
+
+        - Set ``Number of pooled particles`` to 128
+
+        - Check ``Copy particles to scratch directory``
+
+        - Check ``Use GPU acceleration?``
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Set ``Relion, Threads`` to 12
+
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**
 
@@ -189,10 +321,40 @@ Step 7: Class selection after EM
 
   * Rename the block to ``Class Selection (2D, after EM)``
 
-  * Open the **Parameters** tab and leave these filters off: ``Automatically select 2D classes``, ``Select based on metadata values``, ``Remove duplicates``, and ``Select filaments by dendrogram``
+  * Open the **Parameters** tab. Go to the **Class ranker** tab:
 
     .. figure:: ../images/tutorial_spa_helical_select_em.webp
       :alt: Class selection after EM classification
+
+    .. md-tab-set::
+
+      .. md-tab-item:: Class ranker
+
+        - Leave ``Automatically select 2D classes`` unchecked
+
+        - Click on the **Metadata** tab
+
+      .. md-tab-item:: Metadata
+
+        - Leave ``Select based on metadata values`` unchecked
+
+        - Click on the **Duplicates** tab
+
+      .. md-tab-item:: Duplicates
+
+        - Leave ``Remove duplicates`` unchecked
+
+        - Click on the **Filaments** tab
+
+      .. md-tab-item:: Filaments
+
+        - Leave ``Select filaments by dendrogram`` unchecked
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Leave the defaults
 
   * On the class gallery, include classes that show a clear helical tube and exclude empty or featureless classes.
     You can invert the selection, restore the automatic selection, or use **Select only this class**
@@ -210,21 +372,74 @@ Step 8: 2D classification (VDAM)
 
   * Rename the block to ``Class2D (helical VDAM)``
 
-  * Open the **Parameters** tab
+  * Open the **Parameters** tab. Go to the **Continue** tab:
 
     .. figure:: ../images/tutorial_spa_helical_class2d_vdam.webp
       :alt: Helical VDAM 2D classification parameters
 
-    * On **Optimization**, set ``Algorithm`` to ``vdam``, ``Number of classes`` to 100, ``Regularization parameter T`` to 20, and ``Mask diameter (A)`` to -1
+    .. md-tab-set::
 
-    * On **Sampling**, set ``In-plane angular sampling`` to 12, ``Offset search step (pixels)`` to 2, and check ``Allow coarser sampling?``
+      .. md-tab-item:: Continue
 
-    * On **Helix**, check ``Classify 2D helical segments?``, set ``Tube diameter (A)`` to 160, check ``Restrict helical offset to rise``, and set ``Helical rise (A)`` to 4.86
+        - Leave ``Continue from here`` empty
 
-    * On **Compute**, set ``Number of pooled particles`` to 32 and check ``Copy particles to scratch directory``.
-      Leave ``Use GPU acceleration?`` off
+        - Click on the **CTF** tab
 
-    * On :fa:`cogs` **Resources**, set ``Relion, Threads`` to 28
+      .. md-tab-item:: CTF
+
+        - Leave ``Do CTF-correction?`` checked
+
+        - Click on the **Optimization** tab
+
+      .. md-tab-item:: Optimization
+
+        - Set ``Algorithm`` to ``vdam``
+
+        - Set ``Number of classes`` to 100
+
+        - Set ``Regularization parameter T`` to 20
+
+        - Set ``Mask diameter (A)`` to -1
+
+        - Click on the **Sampling** tab
+
+      .. md-tab-item:: Sampling
+
+        - Set ``In-plane angular sampling`` to 12
+
+        - Set ``Offset search step (pixels)`` to 2
+
+        - Check ``Allow coarser sampling?``
+
+        - Click on the **Helix** tab
+
+      .. md-tab-item:: Helix
+
+        - Check ``Classify 2D helical segments?``
+
+        - Set ``Tube diameter (A)`` to 160
+
+        - Check ``Restrict helical offset to rise``
+
+        - Set ``Helical rise (A)`` to 4.86
+
+        - Click on the **Compute** tab
+
+      .. md-tab-item:: Compute
+
+        - Set ``Number of pooled particles`` to 32
+
+        - Check ``Copy particles to scratch directory``
+
+        - Leave ``Use GPU acceleration?`` unchecked
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Set ``Relion, Threads`` to 28
+
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**
 
@@ -239,10 +454,40 @@ Step 9: Class selection after VDAM
 
   * Rename the block to ``Class Selection (2D)``
 
-  * Leave ``Automatically select 2D classes``, ``Select based on metadata values``, ``Remove duplicates``, and ``Select filaments by dendrogram`` off
+  * Open the **Parameters** tab. Go to the **Class ranker** tab:
 
     .. figure:: ../images/tutorial_spa_helical_select_vdam.webp
       :alt: Class selection after VDAM classification
+
+    .. md-tab-set::
+
+      .. md-tab-item:: Class ranker
+
+        - Leave ``Automatically select 2D classes`` unchecked
+
+        - Click on the **Metadata** tab
+
+      .. md-tab-item:: Metadata
+
+        - Leave ``Select based on metadata values`` unchecked
+
+        - Click on the **Duplicates** tab
+
+      .. md-tab-item:: Duplicates
+
+        - Leave ``Remove duplicates`` unchecked
+
+        - Click on the **Filaments** tab
+
+      .. md-tab-item:: Filaments
+
+        - Leave ``Select filaments by dendrogram`` unchecked
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Leave the defaults
 
   * Include classes that show a clear helical tube, and exclude the rest
 
@@ -253,17 +498,29 @@ Step 10: Relion helical reconstruction
 --------------------------------------
 
 This block runs Relion ``helix_inimodel2d`` on the selected 2D class averages.
-It is not a Refine3D job.
+It produces the initial helical map used by 3D classification.
 
 .. nextpyp:: Build an initial 3D helical model from the 2D classes
   :collapsible: open
 
   * Click on ``Particles`` and select :bdg-primary:`Relion helical reconstruction`
 
-  * Open the **Parameters** tab. On **Helical reconstruction**, set ``Crossover distance (A)`` to 100
+  * Open the **Parameters** tab. Go to the **Helical reconstruction** tab:
 
     .. figure:: ../images/tutorial_spa_helical_inimodel.webp
       :alt: Relion helical reconstruction parameters
+
+    .. md-tab-set::
+
+      .. md-tab-item:: Helical reconstruction
+
+        - Set ``Crossover distance (A)`` to 100
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Leave the defaults
 
   * Click :fa:`play` **Run**
 
@@ -280,31 +537,104 @@ Step 11: Relion 3D classification
 
   * Rename the block to ``Class3D (helical K=6)``
 
-  * Open the **Parameters** tab
+  * Open the **Parameters** tab. Go to the **Continue** tab:
 
     .. figure:: ../images/tutorial_spa_helical_class3d.webp
       :alt: Helical 3D classification parameters
 
-    * On **I/O**, leave ``Reference map`` at ``auto`` so the job uses the helical initial model
+    .. md-tab-set::
 
-    * On **Reference**, check ``Ref. map is on absolute greyscale?``, set ``Initial low-pass filter (A)`` to 30, and set ``Symmetry`` to ``C1``
+      .. md-tab-item:: Continue
 
-    * On **CTF**, check ``Do CTF-correction?``
+        - Leave ``Continue from here`` empty
 
-    * On **Optimization**, set ``Number of classes`` to 6, ``Regularisation parameter T`` to 4, ``Number of iterations`` to 25, and check ``Use fast subsets (for large data sets)?``.
-      Set ``Mask diameter (A)`` to 200, check ``Mask individual particles with zeros?``, and set ``Limit resolution E-step to (A)`` to 5
+        - Click on the **I/O** tab
 
-    * On **Sampling**, set ``Angular sampling interval`` to 7.5, ``Offset search range (pixels)`` to 8, and ``Initial offset step (pixels)`` to 2
+      .. md-tab-item:: I/O
 
-    * On **Helix**, check ``Do helical reconstruction?``.
-      Set ``Tube diameter - outer (A)`` to 160, ``Number of unique asymmetrical units`` to 6, ``Initial helical twist (degrees)`` to -0.7, ``Initial helical rise (A)`` to 4.86, and ``Central Z length (%)`` to 10.
-      Check ``Do local searches of symmetry?``.
-      Set the twist search from -0.9 to -0.4 with step 0.1 (``Helical twist search (degrees) - Min``, ``Max``, and ``Step``).
-      Keep the rise search fixed at 4.86 (``Helical rise search (A) - Min``, ``Max``, and ``Step``)
+        - Leave ``Reference map`` at ``auto`` so the job uses the helical initial model
 
-    * On **Compute**, set ``Number of pooled particles`` to 128 and check ``Copy particles to scratch directory``
+        - Click on the **Reference** tab
 
-    * On :fa:`cogs` **Resources**, set ``Relion, Threads per rank (J)`` to 1
+      .. md-tab-item:: Reference
+
+        - Check ``Ref. map is on absolute greyscale?``
+
+        - Set ``Initial low-pass filter (A)`` to 30
+
+        - Set ``Symmetry`` to ``C1``
+
+        - Click on the **CTF** tab
+
+      .. md-tab-item:: CTF
+
+        - Check ``Do CTF-correction?``
+
+        - Click on the **Optimization** tab
+
+      .. md-tab-item:: Optimization
+
+        - Set ``Number of classes`` to 6
+
+        - Set ``Regularisation parameter T`` to 4
+
+        - Set ``Number of iterations`` to 25
+
+        - Check ``Use fast subsets (for large data sets)?``
+
+        - Set ``Mask diameter (A)`` to 200
+
+        - Check ``Mask individual particles with zeros?``
+
+        - Set ``Limit resolution E-step to (A)`` to 5
+
+        - Click on the **Sampling** tab
+
+      .. md-tab-item:: Sampling
+
+        - Set ``Angular sampling interval`` to 7.5
+
+        - Set ``Offset search range (pixels)`` to 8
+
+        - Set ``Initial offset step (pixels)`` to 2
+
+        - Click on the **Helix** tab
+
+      .. md-tab-item:: Helix
+
+        - Check ``Do helical reconstruction?``
+
+        - Set ``Tube diameter - outer (A)`` to 160
+
+        - Set ``Number of unique asymmetrical units`` to 6
+
+        - Set ``Initial helical twist (degrees)`` to -0.7
+
+        - Set ``Initial helical rise (A)`` to 4.86
+
+        - Set ``Central Z length (%)`` to 10
+
+        - Check ``Do local searches of symmetry?``
+
+        - Set ``Helical twist search (degrees) - Min`` to -0.9, ``Helical twist search (degrees) - Max`` to -0.4, and ``Helical twist search (degrees) - Step`` to 0.1
+
+        - Set ``Helical rise search (A) - Min`` to 4.86, ``Helical rise search (A) - Max`` to 4.86, and ``Helical rise search (A) - Step`` to 0.1
+
+        - Click on the **Compute** tab
+
+      .. md-tab-item:: Compute
+
+        - Set ``Number of pooled particles`` to 128
+
+        - Check ``Copy particles to scratch directory``
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Set ``Relion, Threads per rank (J)`` to 1
+
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**
 
@@ -321,28 +651,92 @@ Step 12: Relion refinement
 
   * Rename the block to ``Refine3D``
 
-  * Open the **Parameters** tab
+  * Open the **Parameters** tab. Go to the **Continue** tab:
 
     .. figure:: ../images/tutorial_spa_helical_refine.webp
       :alt: First helical refinement parameters
 
-    * On **I/O**, leave ``Reference map`` at ``auto``.
-      Set ``Reference mask (optional)`` to a solvent mask for this filament
+    .. md-tab-set::
 
-    * On **Reference**, set ``Initial low-pass filter (A)`` to 10 and ``Symmetry`` to ``C1``
+      .. md-tab-item:: Continue
 
-    * On **CTF**, check ``Do CTF-correction?``
+        - Leave ``Continue from here`` empty
 
-    * On **Optimization**, set ``Mask diameter (A)`` to 200, check ``Mask individual particles with zeros?``, and check ``Use solvent-flattened FSCs?``
+        - Click on the **I/O** tab
 
-    * On **Auto-sampling**, set ``Initial angular sampling (degrees)`` to 3.7 and ``Offset search step (pixels)`` to 2
+      .. md-tab-item:: I/O
 
-    * On **Helix**, check ``Do helical reconstruction?``.
-      Set ``Tube diameter - outer (A)`` to 160, ``Number of unique asymmetrical units`` to 6, ``Initial helical twist (degrees)`` to -0.75, ``Initial helical rise (A)`` to 4.86, and ``Central Z length (%)`` to 10
+        - Leave ``Reference map`` at ``auto``
 
-    * On **Compute**, set ``Number of pooled particles`` to 128, check ``Copy particles to scratch directory``, and check ``Use GPU acceleration?``
+        - Set ``Reference mask (optional)`` to a solvent mask for this filament
 
-    * On :fa:`cogs` **Resources**, set ``Relion, Threads per rank (J)`` to 1
+        - Click on the **Reference** tab
+
+      .. md-tab-item:: Reference
+
+        - Leave ``Ref. map is on absolute greyscale?`` unchecked
+
+        - Set ``Initial low-pass filter (A)`` to 10
+
+        - Set ``Symmetry`` to ``C1``
+
+        - Click on the **CTF** tab
+
+      .. md-tab-item:: CTF
+
+        - Check ``Do CTF-correction?``
+
+        - Click on the **Optimization** tab
+
+      .. md-tab-item:: Optimization
+
+        - Set ``Mask diameter (A)`` to 200
+
+        - Check ``Mask individual particles with zeros?``
+
+        - Check ``Use solvent-flattened FSCs?``
+
+        - Click on the **Auto-sampling** tab
+
+      .. md-tab-item:: Auto-sampling
+
+        - Set ``Initial angular sampling (degrees)`` to 3.7
+
+        - Set ``Offset search step (pixels)`` to 2
+
+        - Click on the **Helix** tab
+
+      .. md-tab-item:: Helix
+
+        - Check ``Do helical reconstruction?``
+
+        - Set ``Tube diameter - outer (A)`` to 160
+
+        - Set ``Number of unique asymmetrical units`` to 6
+
+        - Set ``Initial helical twist (degrees)`` to -0.75
+
+        - Set ``Initial helical rise (A)`` to 4.86
+
+        - Set ``Central Z length (%)`` to 10
+
+        - Click on the **Compute** tab
+
+      .. md-tab-item:: Compute
+
+        - Set ``Number of pooled particles`` to 128
+
+        - Check ``Copy particles to scratch directory``
+
+        - Check ``Use GPU acceleration?``
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Set ``Relion, Threads per rank (J)`` to 1
+
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**
 
@@ -350,29 +744,61 @@ Step 12: Relion refinement
 Step 13: Relion Bayesian polishing
 ----------------------------------
 
-:bdg-secondary:`Relion Bayesian polishing` is still in the **Preview** section of the add-block menu.
+:bdg-secondary:`Relion Bayesian polishing` is in the **Preview** section of the add-block menu.
 
 .. nextpyp:: Polish particle motion without training new sigmas
   :collapsible: open
 
   * Click on ``Particles`` and, under **Preview**, select :bdg-primary:`Relion Bayesian polishing`
 
-  * Open the **Parameters** tab
+  * Open the **Parameters** tab. Go to the **I/O** tab:
 
     .. figure:: ../images/tutorial_spa_helical_polish.webp
       :alt: Bayesian polishing parameters
 
-    * On **Train**, leave ``Train optimal parameters?`` off
+    .. md-tab-set::
 
-    * On **Polish**, check ``Perform particle polishing?``.
-      Set ``Sigma for velocity (A/dose)`` to 0.4, ``Sigma for divergence (A)`` to 6000, and ``Sigma for acceleration (A/dose)`` to 2.
-      Set ``Minimum resolution for B-factor fit (A)`` to 20 and ``Maximum resolution for B-factor fit (A)`` to -1
+      .. md-tab-item:: I/O
 
-    * On **I/O**, set ``First movie frame`` to 1 and ``Last movie frame`` to -1.
-      Set ``Extraction size (pix in unbinned movie)`` to 256 and ``Re-scaled size (pixels)`` to 256.
-      Check ``Write output in float16?``
+        - Set ``First movie frame`` to 1
 
-    * On :fa:`cogs` **Resources**, set ``Relion, Threads per rank (J)`` to 2
+        - Set ``Last movie frame`` to -1
+
+        - Set ``Extraction size (pix in unbinned movie)`` to 256
+
+        - Set ``Re-scaled size (pixels)`` to 256
+
+        - Check ``Write output in float16?``
+
+        - Click on the **Train** tab
+
+      .. md-tab-item:: Train
+
+        - Leave ``Train optimal parameters?`` unchecked
+
+        - Click on the **Polish** tab
+
+      .. md-tab-item:: Polish
+
+        - Check ``Perform particle polishing?``
+
+        - Set ``Sigma for velocity (A/dose)`` to 0.4
+
+        - Set ``Sigma for divergence (A)`` to 6000
+
+        - Set ``Sigma for acceleration (A/dose)`` to 2
+
+        - Set ``Minimum resolution for B-factor fit (A)`` to 20
+
+        - Set ``Maximum resolution for B-factor fit (A)`` to -1
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Set ``Relion, Threads per rank (J)`` to 2
+
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**
 
@@ -387,28 +813,98 @@ Step 14: Relion refinement after polishing
 
   * Rename the block to ``Refine3D (polished)``
 
-  * Open the **Parameters** tab
+  * Open the **Parameters** tab. Go to the **Continue** tab:
 
     .. figure:: ../images/tutorial_spa_helical_refine_polish.webp
       :alt: Refinement after polishing
 
-    * On **I/O**, leave ``Reference map`` at ``auto`` and set ``Reference mask (optional)`` to the same solvent mask
+    .. md-tab-set::
 
-    * On **Reference**, check ``Ref. map is on absolute greyscale?``, set ``Initial low-pass filter (A)`` to 8, and set ``Symmetry`` to ``C1``
+      .. md-tab-item:: Continue
 
-    * On **CTF**, check ``Do CTF-correction?``
+        - Leave ``Continue from here`` empty
 
-    * On **Optimization**, set ``Mask diameter (A)`` to 200, check ``Mask individual particles with zeros?``, and check ``Use solvent-flattened FSCs?``
+        - Click on the **I/O** tab
 
-    * On **Auto-sampling**, set ``Initial angular sampling (degrees)`` to 1.8, ``Local searches from auto-sampling (degrees)`` to 1.8, ``Initial offset range (pixels)`` to 5, and ``Offset search step (pixels)`` to 2
+      .. md-tab-item:: I/O
 
-    * On **Helix**, check ``Do helical reconstruction?``.
-      Set ``Tube diameter - outer (A)`` to 160, ``Number of unique asymmetrical units`` to 6, ``Initial helical twist (degrees)`` to -0.75, ``Initial helical rise (A)`` to 4.86, and ``Central Z length (%)`` to 10
+        - Leave ``Reference map`` at ``auto``
 
-    * On **Compute**, set ``Number of pooled particles`` to 128, check ``Copy particles to scratch directory``, and leave ``Use GPU acceleration?`` off.
-      Set ``Additional arguments`` to ``--skip_gridding``
+        - Set ``Reference mask (optional)`` to the same solvent mask
 
-    * On :fa:`cogs` **Resources**, set ``Relion, Threads per rank (J)`` to 1
+        - Click on the **Reference** tab
+
+      .. md-tab-item:: Reference
+
+        - Check ``Ref. map is on absolute greyscale?``
+
+        - Set ``Initial low-pass filter (A)`` to 8
+
+        - Set ``Symmetry`` to ``C1``
+
+        - Click on the **CTF** tab
+
+      .. md-tab-item:: CTF
+
+        - Check ``Do CTF-correction?``
+
+        - Click on the **Optimization** tab
+
+      .. md-tab-item:: Optimization
+
+        - Set ``Mask diameter (A)`` to 200
+
+        - Check ``Mask individual particles with zeros?``
+
+        - Check ``Use solvent-flattened FSCs?``
+
+        - Click on the **Auto-sampling** tab
+
+      .. md-tab-item:: Auto-sampling
+
+        - Set ``Initial angular sampling (degrees)`` to 1.8
+
+        - Set ``Local searches from auto-sampling (degrees)`` to 1.8
+
+        - Set ``Initial offset range (pixels)`` to 5
+
+        - Set ``Offset search step (pixels)`` to 2
+
+        - Click on the **Helix** tab
+
+      .. md-tab-item:: Helix
+
+        - Check ``Do helical reconstruction?``
+
+        - Set ``Tube diameter - outer (A)`` to 160
+
+        - Set ``Number of unique asymmetrical units`` to 6
+
+        - Set ``Initial helical twist (degrees)`` to -0.75
+
+        - Set ``Initial helical rise (A)`` to 4.86
+
+        - Set ``Central Z length (%)`` to 10
+
+        - Click on the **Compute** tab
+
+      .. md-tab-item:: Compute
+
+        - Set ``Number of pooled particles`` to 128
+
+        - Check ``Copy particles to scratch directory``
+
+        - Leave ``Use GPU acceleration?`` unchecked
+
+        - Set ``Additional arguments`` to ``--skip_gridding``
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Set ``Relion, Threads per rank (J)`` to 1
+
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**
 
@@ -416,29 +912,45 @@ Step 14: Relion refinement after polishing
 Step 15: Relion CTF refinement
 ------------------------------
 
-:bdg-secondary:`Relion CTF refinement` is still in the **Preview** section of the add-block menu.
+:bdg-secondary:`Relion CTF refinement` is in the **Preview** section of the add-block menu.
 
 .. nextpyp:: Per-particle defocus and per-micrograph phase shift
   :collapsible: open
 
   * Click on ``Particles`` and, under **Preview**, select :bdg-primary:`Relion CTF refinement`
 
-  * Open the **Parameters** tab. On **Fit**:
+  * Open the **Parameters** tab. Go to the **Fit** tab:
 
     .. figure:: ../images/tutorial_spa_helical_ctfrefine.webp
       :alt: CTF refinement parameters
 
-    * Check ``Perform CTF parameter fitting?``
+    .. md-tab-set::
 
-    * Set ``Fit phase-shift?`` to ``Per-micrograph``, ``Fit defocus?`` to ``Per-particle``, ``Fit astigmatism?`` to ``Per-particle``, and ``Fit B-factor?`` to ``Per-micrograph``
+      .. md-tab-item:: Fit
 
-    * Check ``Estimate beamtilt?``
+        - Check ``Perform CTF parameter fitting?``
 
-    * Leave ``Also estimate trefoil?``, ``Estimate 4th order aberrations?``, and ``Estimate (anisotropic) magnification?`` off
+        - Set ``Fit phase-shift?`` to ``Per-micrograph``
 
-    * Set ``Minimum resolution for fits (A)`` to 30
+        - Set ``Fit defocus?`` to ``Per-particle``
 
-    * On :fa:`cogs` **Resources**, set ``Relion, Threads per rank (J)`` to 1
+        - Set ``Fit astigmatism?`` to ``Per-particle``
+
+        - Set ``Fit B-factor?`` to ``Per-micrograph``
+
+        - Check ``Estimate beamtilt?``
+
+        - Leave ``Also estimate trefoil?``, ``Estimate 4th order aberrations?``, and ``Estimate (anisotropic) magnification?`` unchecked
+
+        - Set ``Minimum resolution for fits (A)`` to 30
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Set ``Relion, Threads per rank (J)`` to 1
+
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**
 
@@ -453,31 +965,112 @@ Step 16: Relion refinement after CTF refinement
 
   * Rename the block to ``Refine3D (CTF refined)``
 
-  * Open the **Parameters** tab
+  * Open the **Parameters** tab. Go to the **Continue** tab:
 
     .. figure:: ../images/tutorial_spa_helical_refine_ctf.webp
       :alt: Final helical refinement parameters
 
-    * On **I/O**, leave ``Reference map`` at ``auto`` and set ``Reference mask (optional)`` to the same solvent mask
+    .. md-tab-set::
 
-    * On **Reference**, leave ``Ref. map is on absolute greyscale?`` off, set ``Initial low-pass filter (A)`` to 5, and set ``Symmetry`` to ``C1``
+      .. md-tab-item:: Continue
 
-    * On **CTF**, check ``Do CTF-correction?``
+        - Leave ``Continue from here`` empty
 
-    * On **Optimization**, set ``Mask diameter (A)`` to 200, check ``Mask individual particles with zeros?``, and check ``Use solvent-flattened FSCs?``
+        - Click on the **I/O** tab
 
-    * On **Auto-sampling**, set ``Initial angular sampling (degrees)`` to 1.8, ``Local searches from auto-sampling (degrees)`` to 1.8, ``Initial offset range (pixels)`` to 5, and ``Offset search step (pixels)`` to 2
+      .. md-tab-item:: I/O
 
-    * On **Helix**, check ``Do helical reconstruction?``.
-      Set ``Tube diameter - outer (A)`` to 160, ``Number of unique asymmetrical units`` to 6, ``Initial helical twist (degrees)`` to -0.75, ``Initial helical rise (A)`` to 4.84, and ``Central Z length (%)`` to 10.
-      Check ``Do local searches of symmetry?`` and ``Keep tilt-prior fixed?``.
-      Set the twist search from -0.8 to -0.7 with step 0.1, and keep the rise search fixed at 4.84.
-      Set ``Angular search range - tilt (degrees)`` to 15, ``Angular search range - psi (degrees)`` to 10, and ``Angular search range - rot (degrees)`` to -1
+        - Leave ``Reference map`` at ``auto``
 
-    * On **Compute**, set ``Number of pooled particles`` to 128, check ``Copy particles to scratch directory``, and leave ``Use GPU acceleration?`` off.
-      Set ``Additional arguments`` to ``--skip_gridding``
+        - Set ``Reference mask (optional)`` to the same solvent mask
 
-    * On :fa:`cogs` **Resources**, set ``Relion, Threads per rank (J)`` to 1
+        - Click on the **Reference** tab
+
+      .. md-tab-item:: Reference
+
+        - Leave ``Ref. map is on absolute greyscale?`` unchecked
+
+        - Set ``Initial low-pass filter (A)`` to 5
+
+        - Set ``Symmetry`` to ``C1``
+
+        - Click on the **CTF** tab
+
+      .. md-tab-item:: CTF
+
+        - Check ``Do CTF-correction?``
+
+        - Click on the **Optimization** tab
+
+      .. md-tab-item:: Optimization
+
+        - Set ``Mask diameter (A)`` to 200
+
+        - Check ``Mask individual particles with zeros?``
+
+        - Check ``Use solvent-flattened FSCs?``
+
+        - Click on the **Auto-sampling** tab
+
+      .. md-tab-item:: Auto-sampling
+
+        - Set ``Initial angular sampling (degrees)`` to 1.8
+
+        - Set ``Local searches from auto-sampling (degrees)`` to 1.8
+
+        - Set ``Initial offset range (pixels)`` to 5
+
+        - Set ``Offset search step (pixels)`` to 2
+
+        - Click on the **Helix** tab
+
+      .. md-tab-item:: Helix
+
+        - Check ``Do helical reconstruction?``
+
+        - Set ``Tube diameter - outer (A)`` to 160
+
+        - Set ``Number of unique asymmetrical units`` to 6
+
+        - Set ``Initial helical twist (degrees)`` to -0.75
+
+        - Set ``Initial helical rise (A)`` to 4.84
+
+        - Set ``Central Z length (%)`` to 10
+
+        - Check ``Do local searches of symmetry?``
+
+        - Check ``Keep tilt-prior fixed?``
+
+        - Set ``Helical twist search (degrees) - Min`` to -0.8, ``Helical twist search (degrees) - Max`` to -0.7, and ``Helical twist search (degrees) - Step`` to 0.1
+
+        - Set ``Helical rise search (A) - Min`` to 4.84, ``Helical rise search (A) - Max`` to 4.84, and ``Helical rise search (A) - Step`` to 0.1
+
+        - Set ``Angular search range - tilt (degrees)`` to 15
+
+        - Set ``Angular search range - psi (degrees)`` to 10
+
+        - Set ``Angular search range - rot (degrees)`` to -1
+
+        - Click on the **Compute** tab
+
+      .. md-tab-item:: Compute
+
+        - Set ``Number of pooled particles`` to 128
+
+        - Check ``Copy particles to scratch directory``
+
+        - Leave ``Use GPU acceleration?`` unchecked
+
+        - Set ``Additional arguments`` to ``--skip_gridding``
+
+        - Click on the :fa:`cogs` **Resources** tab
+
+      .. md-tab-item:: :fa:`cogs` Resources
+
+        - Set ``Relion, Threads per rank (J)`` to 1
+
+        - Set other runtime parameters as needed (see :doc:`Computing resources</reference/computing>`)
 
   * Click :fa:`play` **Run**
 
