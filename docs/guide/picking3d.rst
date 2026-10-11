@@ -5,7 +5,8 @@
 ``nextPYP`` offers size-based, geometry-based, template-search, neural-network, and Fulltilt picking for tomograms,
 plus interactive manual picking and import/export of coordinates.
 
-Start from ``Tomograms`` produced by :bdg-secondary:`Pre-processing` (or :bdg-secondary:`Pre-processing (warp)`).
+Start from ``Tomograms`` produced by :bdg-secondary:`Pre-processing`.
+(:bdg-secondary:`Pre-processing (warp)` is currently disabled; when it returns, it will also produce ``Tomograms``.)
 See the :doc:`classification tutorial</tutorials/tomo_empiar_10304>` for a worked example.
 
 
@@ -91,10 +92,6 @@ Fulltilt picking
 #. Click :fa:`play` **Run**
 
 #. Inspect tilt-series views and picks inside :bdg-secondary:`Fulltilt (eval)`
-
-.. note::
-
-    Fulltilt integration is marked preview in the UI. Prefer validating on a small filter before running the full dataset.
 
 
 Geometry-based picking blocks
@@ -182,3 +179,15 @@ Model evaluation
 
     * Re-train with more labels if accuracy is weak
     * Enable ``Fiber mode`` to group neighbors, fit a trajectory, and resample along filaments
+
+
+Tilt exclusion
+==============
+
+On pre-processing **Tilt Series** / **Tomograms** views, use the tilt navigation bar to ignore bad frames before picking:
+
+* **Ignore this image** / **Include this image** for the current tilt
+* **Ignore all before** / **Ignore all after** (or the matching **Include** actions)
+* Apply the same ignore/include by image index or tilt angle across every tilt-series in the block
+
+Excluded tilts stay out of alignment and reconstruction until you include them again.

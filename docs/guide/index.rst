@@ -147,23 +147,23 @@ External packages
    :gutter: 3
    :class-container: nextpyp-cards
 
-   .. grid-item-card:: :fa:`cube` Relion tomography
+   .. grid-item-card:: :fa:`cube` Relion
       :link: /guide/relion
       :link-type: doc
 
-      Relion ab-initio and 3D refinement from inside ``nextPYP``.
+      Relion ab-initio, classification, refinement, CTF, and polishing from inside ``nextPYP``.
 
    .. grid-item-card:: :fa:`layer-group` Warp/M and M-core
       :link: /guide/warp_mcore
       :link-type: doc
 
-      Warp preprocessing and M-core refinement from Relion.
+      Native pre-processing and M-core refinement from Relion.
 
 .. toctree::
    :hidden:
    :maxdepth: 2
 
-   Relion tomography<relion>
+   Relion<relion>
    Warp/M and M-core<warp_mcore>
 
 Data exchange and visualization

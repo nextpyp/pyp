@@ -1,5 +1,5 @@
 ##############################################
-Single-particle reconstruction (T20S)
+Single-particle analysis (T20S)
 ##############################################
 
 This tutorial shows how to convert raw movies from `EMPIAR-10025 (T20S proteasome) <https://www.ebi.ac.uk/empiar/EMPIAR-10025/>`_ into a ~3A resolution structure. 
@@ -9,8 +9,6 @@ This tutorial shows how to convert raw movies from `EMPIAR-10025 (T20S proteasom
   * Total running time required to complete this tutorial: **45 min**.
 
   * Pre-calculated results are available in `the demo instance of nextPYP <https://demo.nextpyp.app/#/project/ab690@duke.edu/EMPIAR-10025-RtQMJrzN90C81PHx>`_.
-
-  * Some screenshots may still show older chrome (for example the former Dashboard label); the steps below match the current UI.
 
 We first use the command line to download and decompress a tbz file containing a subset of 20 movies, the gain reference, and an initial model:
 
@@ -31,7 +29,7 @@ Step 1: Create a new project
 
   * The first time you log into ``nextPYP``, you should see an empty **Projects** page: 
 
-    .. figure:: ../images/dashboard_empty.webp
+    .. figure:: ../images/projects_empty.webp
       :alt: Empty Projects page
 
   * Click on :bdg-primary:`Create new project`, give the project a name, and select :bdg-primary:`Create`.
@@ -85,7 +83,7 @@ Step 2: Import raw movies
 
       .. md-tab-item:: Gain reference
 
-        - Check ``Flip vertically``
+        - Check ``Flip vertically``. To find the rotation and flips for another dataset, use the **View** tab after the import runs (:ref:`gain-reference-orientation`)
 
         - Click on the **Microscope parameters** tab
 
@@ -99,7 +97,7 @@ Step 2: Import raw movies
         - Set ``Acceleration voltage (kV)`` to 300
 
         .. figure:: ../images/tutorial_spa_import_scope.webp
-          :alt: Project dashboard
+          :alt: Empty Projects page
 
   * Click :fa:`play` **Run**
 

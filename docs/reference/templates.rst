@@ -197,7 +197,7 @@ When building your templates, hopefully everything works perfectly the first tim
 and run without issue. For the other times when that's not the case, you can debug the template evaluation step
 by looking at the "Launch" tab of your job.
 
-Any errors during the launch procedure will be shown at the top, in the "LAUNCH INFO" section:
+Any errors during the launch procedure are shown at the top of that tab, under "Success" and "Reason":
 
 .. figure:: ../images/template_failure.webp
   :align: center
@@ -205,7 +205,7 @@ Any errors during the launch procedure will be shown at the top, in the "LAUNCH 
   A failed job launch, with template debugging info shown as the Reason.
 
 And if template generation is successful, the generated shell script, with all conditional logic evaluated and
-all varialbes rendered, will be shown at the bottom of the tab, in the "SCRIPT" section:
+all variables rendered, will be shown at the bottom of the tab, in the "SCRIPT" section:
 
 .. figure:: ../images/template_success.webp
   :align: center

@@ -13,17 +13,19 @@ Import data and pre-processing
 .. nextpyp:: Step 1: Import raw tilt-series
   :collapsible: open
 
-  * Click :bdg-primary:`Import Data` and select :bdg-primary:`Tomography (from Raw Data)`
+  * Click :bdg-primary:`Import Data` and select the **Tomography** tab, then :bdg-primary:`Raw Data`
 
-  * On the **Raw data** tab:
+  * On the **Sources** tab:
 
     - Set the ``Location`` by clicking on the :fa:`search` icon and browsing to */nfs/bartesaghilab2/data/KellyLee/Imm-ADA-Oct18-dataset*
 
     - Type ``Oct18-b4g1-TS-1*.tif`` into the filter box (lower right) and click the :fa:`filter` icon. You should see 1048 matches.
 
-    - Click :bdg-primary:`Choose File Pattern` to save your selection
+    - Click :bdg-primary:`Choose File Pattern` to add the path
 
-    - Set ``Binning`` to 2 (make sure *Show advanced options* is enabled)
+  * On the **Grouping** tab:
+
+    - Leave ``No movie frames`` unchecked
 
   * On the **Microscope parameters** tab:
 
@@ -33,7 +35,7 @@ Import data and pre-processing
 
     - Set ``Tilt-axis angle (degrees)`` to 90
 
-  * Click :bdg-primary:`Save` and :bdg-primary:`Run` the block.
+  * Click :fa:`play` **Run** on the block status bar.
 
 .. nextpyp:: Step 2: Pre-processing
   :collapsible: open
@@ -76,7 +78,7 @@ Import data and pre-processing
 
     - Set ``Split, Bundle size`` to 13
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+  * Click :fa:`play` **Run**. Follow the status of the run in the **Jobs** panel
 
 Tomogram segmentation
 ---------------------
@@ -106,7 +108,7 @@ For segmenting tomograms, we will use a pre-trained `MemBrain-Seg <https://githu
 
     - Set ``Sliding window size`` to 96
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+  * Click :fa:`play` **Run**. Follow the status of the run in the **Jobs** panel
 
 Filtering tomograms
 -------------------
@@ -159,7 +161,7 @@ For denoising tomograms, we will demonstrate the use of `IsoNet2 <https://github
 
     - Set ``B-factor`` to 200
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+  * Click :fa:`play` **Run**. Follow the status of the run in the **Jobs** panel
 
 .. nextpyp:: Step 2: Evaluation
   :collapsible: open
@@ -172,7 +174,7 @@ For denoising tomograms, we will demonstrate the use of `IsoNet2 <https://github
 
     - Set ``Trained model`` to *isonet2/isonet_network_isonet2-n2n_unet-medium_96_full.pt* (if you skipped the previous step, you can use the model */nfs/bartesaghilab2/data/KellyLee/Imm-ADA-Oct18-dataset/isonet_network_isonet2-n2n_unet-medium_96_full.pt*)
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+  * Click :fa:`play` **Run**. Follow the status of the run in the **Jobs** panel
 
 
 Session 2: Molecular pattern mining
@@ -231,7 +233,7 @@ We also use a feature called **iterative exploration**, which is one of the main
 
         - Enable ``Save patches``
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
     .. md-tab-item:: Evaluation
 
@@ -245,7 +247,7 @@ We also use a feature called **iterative exploration**, which is one of the main
 
         - Set ``Read patches`` to the location of the ``train/3d_patch_info_train.npz`` file in the first training block.
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
 .. nextpyp:: Iteration 2
   :collapsible: open
@@ -286,7 +288,7 @@ We also use a feature called **iterative exploration**, which is one of the main
 
         - Clear ``Read patches``
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
     .. md-tab-item:: Evaluation
 
@@ -344,7 +346,7 @@ Refinement phase also uses the segmentations to constrain particle picking to su
 
         - Set ``Split, Gres`` to *gpu:4*
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
       Step 2: Evaluation
 
@@ -366,7 +368,7 @@ Refinement phase also uses the segmentations to constrain particle picking to su
 
         - Clear ``Split, Gres``
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
     .. md-tab-item:: Using a pre-trained model
 
@@ -388,7 +390,7 @@ Refinement phase also uses the segmentations to constrain particle picking to su
 
         - Clear ``Split, Gres``
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
 Session 3: Sub-tomogram averaging
 ==================================
@@ -422,147 +424,63 @@ For this session, we will use the particles we obtained yesterday for the **SARS
 
       - Set ``Radial filtering`` to *fakeSIRT (mimic SIRT reconstruction)*
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+  * Click :fa:`play` **Run**.
 
-After generating the sub-volumes, we will create and configure the :bdg-secondary:`Sub-tomogram averaging` block by clicking on ``Particles`` (output of the :bdg-secondary:`Particle picking (eval)` block), then choosing :bdg-primary:`Sub-tomogram averaging`
-
-The sub-volume averaging pipeline in ``nextPYP`` consists of an iterative procedure that alternates between four runnning modes:
-
-#. **Mode 0** - Global averaging and iterative centering
-
-#. **Mode 1** - 3D classification
-
-#. **Mode 2** - Alignment of class averages
-
-#. **Mode 3** - Alignment of raw sub-volumes to reference
+After generating the sub-volumes, add the four STA blocks in order (each block is one mode; iteration numbers come from the parent block — you do not type them). See :doc:`/guide/subtomogramaveraging`.
 
 .. nextpyp:: Iteration 1
   :collapsible: open
 
   .. md-tab-set::
 
-    .. md-tab-item:: Mode 0
+    .. md-tab-item:: STA centering
 
-      * On the **Sub-volume averaging** tab
+      * Click ``Particles`` on :bdg-secondary:`Particle picking (eval)` and choose :bdg-primary:`STA centering`
 
-        * Set ``Alignments from sub-volume averaging (*.txt)`` by navigating to the ``frealign`` directory from the upstream block and selecting the file ``*_original_volumes.txt``
-        * Set ``Apply offset (binned voxels)`` to 10
-        * Set ``Centering iterations`` to 1
-        * Set ``Translation tolerance (binned voxels)`` to 15
-        * Set ``Mask radius (binned voxels)`` to 16,16,24
-        * Set ``Mask apodization (binned voxels)`` to 0
-        * Set ``Low-pass filter (cutoff, decay)`` to 0.2,0.05
+      * Set ``Alignments from sub-volume averaging (*.txt)`` by navigating to the ``frealign`` directory from the upstream block and selecting the file ``*_original_volumes.txt``
+      * Set ``Apply offset (binned voxels)`` to 10
+      * Set ``Centering iterations`` to 1
+      * Set ``Translation tolerance (binned voxels)`` to 15
+      * Set ``Mask radius (binned voxels)`` to 16,16,24
+      * Set ``Mask apodization (binned voxels)`` to 0
+      * Set ``Low-pass filter (cutoff, decay)`` to 0.2,0.05
 
-      * On the **Resources** tab
+      * On the :fa:`cogs` **Resources** tab
 
-        - Set ``Split, Threads`` to 128
+        - Set ``Launch, Threads`` to 128
 
-        * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
-      
-      * Review results in the **Centering** tab within the :bdg-secondary:`Sub-tomogram averaging` block.
+      * Click :fa:`play` **Run**.
 
-    .. md-tab-item:: Mode 1
+      * Review results on **View** of the :bdg-secondary:`STA centering` block.
 
-      * On the **Sub-volume averaging** tab
+    .. md-tab-item:: STA classification
 
-        * Set ``Refinement mode`` to *mode 1 - classification*
-        * Set ``Apply offset (binned voxels)`` to 0
-        * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
-      
-      * Review the results in the **Classification** tab of the :bdg-secondary:`Sub-tomogram averaging` block.
+      * Click ``Particles`` on :bdg-secondary:`STA centering` and choose :bdg-primary:`STA classification`
+      * Click :fa:`play` **Run**.
+      * On **View**, include or exclude classes and pick the reference class.
 
-    .. md-tab-item:: Mode 2
+    .. md-tab-item:: STA refinement
 
-      * On the **Sub-volume averaging** tab
+      * Click ``Particles`` on :bdg-secondary:`STA classification` and choose :bdg-primary:`STA refinement`
+      * Select ``Center reference`` if it appears
+      * Click :fa:`play` **Run**.
+      * Review aligned class averages on **View**.
 
-        * Set ``Refinement mode`` to *mode 2 - alignment of averages*
-        * Set ``Class selection`` to a comma separated list of good classes, listing the reference class first (e.g., `5,1,3,4` aligns classes 1, 3, and 4 to class 5).
-        * Select ``Center reference``
-        * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
-        
-      * Review aligned classes in the **Aligned classes** tab of the :bdg-secondary:`Sub-tomogram averaging` block.
+    .. md-tab-item:: STA alignment
 
-    .. md-tab-item:: Mode 3
+      * Click ``Particles`` on :bdg-secondary:`STA refinement` and choose :bdg-primary:`STA alignment`
+      * Click :fa:`play` **Run**.
+      * Review the aligned reference on **View**.
 
-      * On the **Sub-volume averaging** tab
-
-        * Set ``Refinement mode`` to *mode 3 - alignment to reference*
-        * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
-
-      * Review the results in the **References** tab of the :bdg-secondary:`Sub-tomogram averaging` block.
-
-.. nextpyp:: Iteration 2
+.. nextpyp:: Iterations 2–4
   :collapsible: closed
 
-  * Set ``Iteration number`` to 2
+  Add another :bdg-secondary:`STA classification` after :bdg-secondary:`STA alignment` to start the next round (classification → refinement → alignment). Repeat through iteration 4.
 
-  .. md-tab-set::
-
-    .. md-tab-item:: Mode 1
-
-      * Set ``Refinement mode`` to *mode 1 - classification*
-      * Set ``Mask radius (binned voxels)`` to 20,20,24
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
-
-    .. md-tab-item:: Mode 2
-
-      * Set ``Refinement mode`` to mode 2 - alignment of averages*
-      * Set ``Class selection`` to a comma separated list of good classes, listing the reference class first
-      * Unelect ``Center reference``
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
-      
-    .. md-tab-item:: Mode 3
-
-      * Set ``Refinement mode`` to *mode 3 - alignment to reference*
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.      
-
-.. nextpyp:: Iteration 3
-  :collapsible: closed
-
-  * Set ``Iteration number`` to 3
-
-  .. md-tab-set::
-
-    .. md-tab-item:: Mode 1
-
-      * Set ``Refinement mode`` to *mode 1 - classification*
-      * Set ``Low-pass filter (cutoff, decay)`` to 0.25,0.05
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
-
-    .. md-tab-item:: Mode 2
-
-      * Set ``Refinement mode`` to *mode 2 - alignment of averages*
-      * Set ``Class selection`` to a comma separated list of good classes, listing the reference class first
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
-
-    .. md-tab-item:: Mode 3
-
-      * Set ``Refinement mode`` to *mode 3 - alignment to reference*
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
-
-.. nextpyp:: Iteration 4
-  :collapsible: closed
-
-  * Set ``Iteration number`` to 4
-
-  .. md-tab-set::
-
-    .. md-tab-item:: Mode 1
-
-      * Set ``Refinement mode`` to *mode 1 - classification*
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
-
-    .. md-tab-item:: Mode 2
-
-      * Set ``C symmetry order`` to 3
-      * Set ``Refinement mode`` to *mode 2 - alignment of averages*
-      * Set ``Class selection`` to a comma separated list of good classes, listing the reference class first
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
-      
-    .. md-tab-item:: Mode 3
-
-      * Set ``Refinement mode`` to *mode 3 - alignment to reference*
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`.
+  * Iteration 2 classification: set ``Mask radius (binned voxels)`` to 20,20,24
+  * Iteration 2 refinement: do not center the reference
+  * Iteration 3 classification: set ``Low-pass filter (cutoff, decay)`` to 0.25,0.05
+  * Iteration 4 refinement: set ``C symmetry order`` to 3
 
 If everything went well, you should have a good low-resolution model of the spike.
 
@@ -579,7 +497,7 @@ In this session, we will use 2D projections extracted from the the raw tilt-seri
 .. nextpyp:: Step 1: Calculate reconstruction
   :collapsible: open
   
-  * Click on ``Particles`` (output of the :bdg-secondary:`Sub-tomogram averaging` block) and select :bdg-primary:`Calculate reconstruction`
+  * Click on ``Particles`` (output of the :bdg-secondary:`STA alignment` block) and select :bdg-primary:`Calculate reconstruction`
 
   * On the **Sample** tab 
     
@@ -605,7 +523,7 @@ In this session, we will use 2D projections extracted from the the raw tilt-seri
 
     - Set ``Split, Threads`` to 16
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
 .. nextpyp:: Step 2: Particle translation and rotation refinement
   :collapsible: open
@@ -632,7 +550,7 @@ In this session, we will use 2D projections extracted from the the raw tilt-seri
 
     - Set ``Optimizer exhaustive search points`` to 10000
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
 .. nextpyp:: Step 3: Particle filtering
   :collapsible: open
@@ -649,7 +567,7 @@ In this session, we will use 2D projections extracted from the the raw tilt-seri
 
     - Enable ``Permanently remove particles``
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
 .. nextpyp:: Step 4: Masking (optional)
   :collapsible: open
@@ -662,7 +580,7 @@ In this session, we will use 2D projections extracted from the the raw tilt-seri
 
     - Set ``Threshold for binarization`` to 0.5
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
 .. nextpyp:: Step 5: Region-based refinement and tilt-geometry refinement (advanced)
   :collapsible: open
@@ -697,7 +615,7 @@ In this session, we will use 2D projections extracted from the the raw tilt-seri
 
     - Set ``Number of regions`` to 8,8,2 
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
     .. figure:: ../images/workshop/regionbased.webp
       
@@ -722,7 +640,7 @@ In this session, we will use 2D projections extracted from the the raw tilt-seri
 
     - Set ``Time sigma`` to 16
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
     .. figure:: ../images/workshop/movie_refinement.webp
       
@@ -739,4 +657,4 @@ In this session, we will use 2D projections extracted from the the raw tilt-seri
 
     - Uncheck ``Estimate local resolution``
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**

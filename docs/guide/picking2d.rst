@@ -112,6 +112,14 @@ Evaluation
 #. Inspect picks on the **Micrographs** tab
 
 
+Class Selection
+===============
+
+After :bdg-secondary:`2D Classification`, add :bdg-secondary:`Class Selection` to include or exclude 2D classes interactively.
+Tiles show class and particle counts; invert the selection, restore the automatic selection, or use **Select only this class**.
+Selected classes can feed another :bdg-secondary:`2D Classification`, Relion 3D blocks, or :bdg-secondary:`Relion helical reconstruction`. See :doc:`/guide/relion`.
+
+
 Legacy note
 ===========
 

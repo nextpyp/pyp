@@ -7,7 +7,7 @@ This tutorial shows how to import and export single-particle and tomography proj
 1. Import single-particle projects
 ==================================
 
-* Create or navigate to an existing single-particle project, click :bdg-primary:`Import Data` and select :bdg-primary:`Single-particle (from Star)`
+* Create or navigate to an existing single-particle project, click :bdg-primary:`Import Data` and select the **Single Particle** tab, then :bdg-primary:`From Relion`
 
 * Go to the **Import parameters** tab:
 
@@ -21,9 +21,9 @@ This tutorial shows how to import and export single-particle and tomography proj
 
       - Set the location of the ``Relion project path`` by clicking on the icon :fa:`search` and browsing to the corresponding directory
 
-      * Go to the **Raw data** tab:
+      * On the **Sources** tab:
 
-    .. md-tab-item:: Raw data
+    .. md-tab-item:: Sources
 
       - Set the ``Location`` of the raw data by clicking on the icon :fa:`search` and browsing to the corresponding directory
 
@@ -37,9 +37,9 @@ This tutorial shows how to import and export single-particle and tomography proj
 
       * (optional) Set parameters in other tabs
 
-* Click :bdg-primary:`Save` and the new block will appear on the project page
+* The block appears on the Graph immediately. Open **Parameters** (edits autosave)
 
-* Click :bdg-primary:`Run` followed by :bdg-primary:`Start Run for 1 block` to launch the import process
+* Click :fa:`play` **Run** on the block status bar
 
 * Click inside the block to inspect the results
 
@@ -47,7 +47,7 @@ This tutorial shows how to import and export single-particle and tomography proj
 2. Import tomography projects
 =============================
 
-* Create or navigate to an existing tomography project, click :bdg-primary:`Import Data` and select :bdg-primary:`Tomography (from Star)`
+* Create or navigate to an existing tomography project, click :bdg-primary:`Import Data` and select the **Tomography** tab, then :bdg-primary:`From Relion`
 
 * Go to the **Import parameters** tab:
 
@@ -61,9 +61,9 @@ This tutorial shows how to import and export single-particle and tomography proj
 
       - Set the location of the ``Relion project path`` by clicking on the icon :fa:`search` and browsing to the corresponding directory
 
-      * Go to the **Raw data** tab:
+      * On the **Sources** tab:
 
-    .. md-tab-item:: Raw data
+    .. md-tab-item:: Sources
 
       - Set the ``Location`` of the raw data by clicking on the icon :fa:`search` and browsing to the corresponding directory
 
@@ -79,9 +79,9 @@ This tutorial shows how to import and export single-particle and tomography proj
 
       * (optional) Set parameters in other tabs
 
-* Click :bdg-primary:`Save` and the new block will appear on the project page
+* The block appears on the Graph immediately. Open **Parameters** (edits autosave)
 
-* Click :bdg-primary:`Run` followed by :bdg-primary:`Start Run for 1 block` to launch the import process
+* Click :fa:`play` **Run** on the block status bar
 
 * Click inside the block to inspect the results
 
@@ -89,19 +89,11 @@ This tutorial shows how to import and export single-particle and tomography proj
 3. Export single-particle/tomography projects
 =============================================
 
-* Choose an existing :bdg-primary:`Particle refinement` block, click on the menu icon :fa:`bars, text-primary` and select the :fa:`edit, text-primary` Edit option
+* After picking or a refinement block, add :bdg-secondary:`Particle Extraction` (SPA) or :bdg-secondary:`Particle Stack Extraction` (tomography)
 
-* Go to the **Export** tab:
+* Click :fa:`play` **Run** on the block status bar
 
-  - Check ``Export metadata``
-
-  - Set the location of the ``Input parfile`` you want to export by clicking on the icon :fa:`search` and browsing to the corresponding directory
-
-* Click :bdg-primary:`Save`
-
-* Click :bdg-primary:`Run` followed by :bdg-primary:`Start Run for 1 block` to launch the export process
-
-Once the job ends, the results will appear in the specified folder and will be ready to import into other packages. For a tomography project example, you can use `Relion's Import Coordinates <https://relion.readthedocs.io/en/release-4.0/STA_tutorial/ImportCoords.html>`_ procedure
+Once the job ends, particle stacks and Relion STAR files appear in the extraction block folder and are ready to import into other packages. For a tomography project example, you can use `Relion's Import Coordinates <https://relion.readthedocs.io/en/release-4.0/STA_tutorial/ImportCoords.html>`_ procedure
 
 .. seealso::
 

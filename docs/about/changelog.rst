@@ -10,9 +10,19 @@ v0.7.4
 
    :fa:`star` **New features**
 
+   - New single-particle :bdg-secondary:`Particle Extraction` block (one job per micrograph). It writes Relion STAR files and can feed 2D classification. With the VDAM optimizer, :bdg-secondary:`2D Classification` can split the particles and run one classification job per subset.
+
+   - New tomography :bdg-secondary:`Particle Stack Extraction` and :bdg-secondary:`Sub-volume Extraction` blocks (one job per tilt-series). Particle stacks feed Relion directly. Older workflows that connected picking straight to 2D classification gain a particle extraction block.
+
+   - Resume a Relion block from a finished iteration with **Continue from here** (an optimiser STAR file in that block's ``relion`` folder). An empty value starts a new run.
+
+   - Select filaments from the bi-hierarchical dendrogram in :bdg-secondary:`Class Selection` (**Select filaments by dendrogram**) and write subset STAR files for the chosen branches.
+
+   - Assign initial particle orientations during tomography picking (Fulltilt, size-based, 3D neural-network, and MiLoPYP): parallel to the z-axis, random, or from 3D segmentations. Segmentations can use the vector to the nearest surface point, and in-plane rotations can be randomized.
+
    - Split sub-tomogram averaging into four STA blocks (:bdg-secondary:`STA centering`, :bdg-secondary:`STA classification`, :bdg-secondary:`STA refinement`, :bdg-secondary:`STA alignment`). See :doc:`/guide/subtomogramaveraging`.
 
-   - New :bdg-secondary:`STA class selection` block for choosing classes after sub-tomogram averaging classification (including after the legacy STA block), with an option to select the current class only.
+   - New :bdg-secondary:`Class Selection` block for choosing classes after sub-tomogram averaging classification (including after the legacy STA block), with **Select only this class**. The same display name is used after SPA :bdg-secondary:`2D Classification`.
 
    - Add option to control saving of intermediate frame averages to optimize storage usage (off by default).
 
@@ -22,7 +32,7 @@ v0.7.4
 
    - Tomography :bdg-primary:`Raw Data` import: **Grouping** tab for ``No movie frames``, filename annotation / tilt scheme, and optional mdoc-based movie metadata; **Microscope parameters** can apply values parsed from mdoc headers.
 
-   - New Relion-based blocks for ab-initio reconstruction, 3D refinement, and 3D classification (SPA and STA), including multi-class (K>1) refinement and helical processing. Exposed parameters now match Relion's GUI, and GPU resources are used when appropriate.
+   - New Relion-based blocks for ab-initio reconstruction, 3D refinement, and 3D classification (SPA and STA), including multi-class (K>1) refinement and helical processing. Exposed parameters now match Relion's GUI, and GPU resources are used when appropriate. SPA also adds :bdg-secondary:`Relion CTF refinement` and :bdg-secondary:`Relion Bayesian polishing`.
 
    - New Warp/M refinement pipeline and MCore blocks for Relion/Warp/M workflows.
 
@@ -36,7 +46,7 @@ v0.7.4
 
    - New CSP2 refinement pipeline with parameters to select and control CSP version and modes.
 
-   - Save and edit custom workflows from selected blocks, organized by type.
+   - Save and edit custom workflows from selected blocks, organized by type. Toolbar :bdg-primary:`Import Workflow` lists standalone templates; output-port **Workflows** lists attachable templates. Manage user templates from **Your Account** → **My Workflows**.
 
    - Integrated Block view combining parameters, results, and logs in one place (with similar updates to Projects and Sessions).
 
@@ -69,6 +79,44 @@ v0.7.4
    - Highlight blocks that are missing required parameters in red across the Graph, List, and Gallery project views.
 
    :fa:`plus-square` **Improvements**
+
+   - Accelerate contamination-mask dilation in size-based tomography picking with a KD-tree (on by default), and optionally export picked coordinates in IMOD format (``sva/*.spk``).
+
+   - Run IsoNet2 on CUDA 12.8 so it supports NVIDIA Blackwell GPUs. **auto** for the evaluation model uses the latest checkpoint from the upstream training block.
+
+   - M-core refinement passes Relion point-group symmetry into species creation, builds a species mask when **Auto mask** is on, and converts Relion 5 centered Ångstrom coordinates into the pixel positions MTools expects.
+
+   - Add a **Display name** column to Admin → Users. Show the live cluster queue on **Your Account** → **Cluster Queue** and on the Admin **Slurm** tab.
+
+   - Paginate Table views of micrographs and tilt-series, with page controls and a jump to a row.
+
+   - Annotate signed tilt angles wrapped in brackets or parentheses (for example ``Position_1_002[-7.00]_EER.eer``) as ``[ANGLE]`` or ``(ANGLE)`` in filename patterns.
+
+   - Relion 3D initial reference, Relion refinement, Relion 3D classification, Relion helical reconstruction, M-core refinement, and Fulltilt (eval) are standard blocks.
+
+   - Show **Nodes** on Relion jobs that can use more than one node. 2D classification uses that setting with the EM optimizer.
+
+   - Pass class labels from upstream class selection into MiLoPYP (train), and number MiLoPYP (eval) clusters from zero. After STA class selection, the chosen class averages are renumbered into a contiguous set for the next iteration.
+
+   - Show bi-hierarchical clustering controls only when that option is enabled. Speed up 2D class selection and class-average loading, and format particle counts with thousands separators.
+
+   - Publish Relion class summaries, galleries, and particle counts so opening a project does not rescan STAR files. Show particle-average previews on extraction blocks.
+
+   - When a downstream job uses a filtered micrograph or tilt-series list, link only the images in that list. Re-run particle picking only when re-picking is requested.
+
+   - Extract more than 10,000 sub-tomograms in one block.
+
+   - Run amyloid picking when frame averages are unavailable, with optional GPU acceleration. Show the carbon-detection threshold only when carbon detection is on.
+
+   - Fulltilt cross-instance inference uses the prompt tomogram's dimensions.
+
+   - Ignore progress-bar lines when marking warnings in the Logs panel.
+
+   - Remove a project card as soon as it is deleted, and finish file cleanup in the background. Load sessions faster.
+
+   - Add wrapper scripts for Relion and Warp tools, using the same pattern as the other standalone commands.
+
+   - Particle extraction blocks cannot follow class selection.
 
    - Synchronize all tomogram sliders to the same slice values across different views.
 
@@ -165,6 +213,56 @@ v0.7.4
    - Tighten connection rules for Relion and STA blocks, and improve backwards compatibility and parameter visibility.
 
    :fa:`bug` **Bug fixes**
+
+   - Tomography :bdg-secondary:`Particle Stack Extraction` with ``Particle export method = Warp`` now maps CSP poses to Warp/Relion in closed form (positions, orientations, per-tilt defocus and handedness) and centres each crop on the same tilt-series frame as nextPYP (IMOD's Fourier-reduced images), which previously offset every particle image by a few pixels and blurred the resulting Relion maps. A consistency report comparing the export against the refined parameters is written to the block log.
+
+   - Tomography :bdg-secondary:`Particle Stack Extraction` with ``Particle export method = nextPYP`` now extracts particles using the refined poses from the upstream refinement instead of the initial picking orientations, and writes per-particle Relion stacks during extraction so downstream Relion blocks no longer copy every particle stack at launch.
+
+   - Accept tilt-series with no particles when importing STAR files.
+
+   - Read an mdoc ``DateTime`` whether it comes before or after ``SubFramePath``.
+
+   - Keep dots inside timestamps when matching micrograph names for Relion.
+
+   - Apply the gain reference that belongs to the input movie.
+
+   - Read MRC mode 12 volumes as 16-bit floats.
+
+   - Use the correct frame count when reconstructing half tomograms.
+
+   - Write the updated pixel size when resizing an initial model.
+
+   - Advance the sub-tomogram averaging iteration on each classification. Later classifications were staying on iteration 2.
+
+   - Keep class averages from split Relion models from overwriting one another on the website.
+
+   - Build helical initial models when VDAM classification uses more than one particle split.
+
+   - Write the expected CSP2 files during region refinement.
+
+   - Replace an existing filtered-image symlink instead of writing through it.
+
+   - Request the GPUs and cores configured for Relion 2D classification.
+
+   - Mark the block failed when a Relion command exits with an error, and leave unfinished iterations out of the Class3D optimisation set.
+
+   - Honor an explicit Relion reference-map path. **auto** still uses the latest map from the upstream Relion block, and auto-refine omits options that do not apply.
+
+   - Round IMOD ``point2model`` sphere radii to a positive integer.
+
+   - Import single-frame non-MRC movies in the single-particle pipeline.
+
+   - Read initial-orientation settings from the parent block during particle extraction.
+
+   - Keep Fulltilt's raw image size when reading metadata.
+
+   - Publish metadata files atomically, report the underlying error when a metadata file is corrupt, and rebuild metadata when a reload finds more than one text file.
+
+   - Use the extraction binning as the Warp export pixel size, and fix the pixel size of Relion helical initial models.
+
+   - Use the binned tilt-series already in the Frealign folder as the CSP2 input, and unpack compressed Frealign parameter archives before entering scratch.
+
+   - Use ``PYP_SCRATCH`` as the Relion scratch directory.
 
    - Fix bug when specifying GPU resources for running template matching using `pytom-match-pick <https://sbc-utrecht.github.io/pytom-match-pick/>`_.
 

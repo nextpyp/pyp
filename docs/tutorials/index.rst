@@ -15,17 +15,17 @@ End-to-end, step-by-step procedures
    :gutter: 3
    :class-container: nextpyp-cards
 
-   .. grid-item-card:: :fa:`atom` Single-particle reconstruction
+   .. grid-item-card:: :fa:`atom` Single-particle analysis
       :link: /tutorials/spa_empiar_10025
       :link-type: doc
 
       End-to-end single-particle analysis using EMPIAR-10025 (T20S).
 
-   .. grid-item-card:: :fa:`cubes` Sub-tomogram averaging
+   .. grid-item-card:: :fa:`cubes` Single-particle tomography
       :link: /tutorials/tomo_empiar_10164
       :link-type: doc
 
-      Sub-tomogram averaging using EMPIAR-10164 (HIV-1 Gag).
+      Single-particle tomography using EMPIAR-10164 (HIV-1 Gag).
 
    .. grid-item-card:: :fa:`th-large` 3D classification
       :link: /tutorials/tomo_empiar_10304
@@ -39,14 +39,21 @@ End-to-end, step-by-step procedures
 
       Ribosomes from cellular lamellae using EMPIAR-11306.
 
+   .. grid-item-card:: :fa:`dna` Relion helical reconstruction
+      :link: /tutorials/spa_relion_helical
+      :link-type: doc
+
+      Filament movies through Relion helical classification and refinement. Dataset package to be announced.
+
 .. toctree::
    :hidden:
    :maxdepth: 2
 
-   Single-particle reconstruction<spa_empiar_10025>
-   Sub-tomogram averaging<tomo_empiar_10164>
+   Single-particle analysis<spa_empiar_10025>
+   Single-particle tomography<tomo_empiar_10164>
    3D classification<tomo_empiar_10304>
    Lamellae ribosome<tomo_empiar_11306>
+   Relion helical reconstruction<spa_relion_helical>
 
 Streaming sessions
 ==================

@@ -46,7 +46,8 @@ When in ``login`` mode, the application will require some first-time setup to cr
 the first administrator account.
 
 Open the application website in your browser. Then change the url in the address bar
-by replacing the ``/#/dashboard`` part with ``/#/admin``. This will load the hidden administration page.
+by replacing the ``/#/dashboard`` part (the **Projects** homepage; the route is still ``/dashboard``)
+with ``/#/admin``. This will load the hidden administration page.
 
 For example, if you access the website at the url ``https://nextpyp.myorganization.org``, then the URL
 for the administrator page will be ``https://nextpyp.myorganization.org/#/admin``.

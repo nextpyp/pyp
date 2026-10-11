@@ -1,41 +1,69 @@
-====================
-Relion tomography
-====================
+======
+Relion
+======
 
-``nextPYP`` wraps Relion's tomography ab-initio and 3D refinement tools as first-class blocks.
-Use them when you want Relion's InitialModel / Refine3D-style stages inside a ``nextPYP`` project,
-including multi-class (``K > 1``) refinement and helical options exposed on the Relion forms.
+``nextPYP`` wraps Relion's ab-initio, classification, and 3D refinement tools as first-class blocks
+for both **single-particle** and **tomography** projects.
+Use them when you want Relion's InitialModel / Class3D / Refine3D-style stages (and, for SPA,
+CtfRefine and Bayesian polishing) inside a ``nextPYP`` project.
 
-These blocks are marked as preview in the UI while the integration matures; parameters follow Relion's usual naming where possible.
+:bdg-secondary:`Relion CTF refinement` and :bdg-secondary:`Relion Bayesian polishing` are still marked **preview** in the UI.
+The other Relion blocks on this page are in the regular catalog.
+Parameters follow Relion's usual naming where possible, and GPU resources are used when appropriate.
+
+Exact block labels (copy these in other docs):
+
+* :bdg-secondary:`Relion 3D initial reference`
+* :bdg-secondary:`Relion 3D classification`
+* :bdg-secondary:`Relion refinement`
+* :bdg-secondary:`Relion CTF refinement` (SPA only)
+* :bdg-secondary:`Relion Bayesian polishing` (SPA only)
+* :bdg-secondary:`Relion helical reconstruction` (SPA only; after 2D classes)
 
 
 When to use
 -----------
 
-* You already have particles and a reconstruction path in ``nextPYP`` (picking → :bdg-secondary:`Calculate reconstruction` or similar).
-* You want Relion ab-initio and/or high-resolution refinement without leaving the web UI.
-* You plan to continue into :doc:`Warp/M M-core refinement</guide/warp_mcore>` after Relion Refine3D-style outputs are ready.
+* You already have particles in ``nextPYP`` (picking, 2D class selection, or a native reconstruction that Relion is allowed to consume).
+* You want Relion ab-initio, classification, and/or high-resolution refinement without leaving the web UI.
+* For tomography, you plan to continue into :doc:`Warp/M M-core refinement</guide/warp_mcore>` after :bdg-secondary:`Relion refinement` outputs are ready.
 
 
-Typical path
-------------
+Typical paths
+-------------
 
-A common sequence (see also the integrated EMPIAR-10491 workflow shipped with ``nextPYP``) is:
+.. md-tab-set::
 
-1. :bdg-secondary:`Tomography (from Raw Data)` → :bdg-secondary:`Pre-processing` → :bdg-secondary:`Particle picking`
-2. :bdg-secondary:`Calculate reconstruction` (or another native block that yields particles suitable for Relion)
-3. :bdg-secondary:`Relion initial refinement`
-4. :bdg-secondary:`Relion refinement`
-5. Optionally :bdg-secondary:`M-core refinement` (:doc:`/guide/warp_mcore`)
+  .. md-tab-item:: Tomography
+
+    A common sequence (see also the integrated EMPIAR-10491 workflow shipped with ``nextPYP``) is:
+
+    1. :bdg-secondary:`Tomography (from Raw Data)` → :bdg-secondary:`Pre-processing` → :bdg-secondary:`Particle picking`
+    2. :bdg-secondary:`Calculate reconstruction` or :bdg-secondary:`3D refinement`
+    3. :bdg-secondary:`Relion 3D initial reference`
+    4. :bdg-secondary:`Relion refinement` (optionally :bdg-secondary:`Relion 3D classification` on the Relion particles path)
+    5. Optionally :bdg-secondary:`M-core refinement` (:doc:`/guide/warp_mcore`)
+
+  .. md-tab-item:: Single-particle
+
+    A common sequence after picking is:
+
+    1. :bdg-secondary:`2D Classification` → :bdg-secondary:`Class Selection`
+    2. :bdg-secondary:`Relion 3D initial reference` and/or :bdg-secondary:`Relion helical reconstruction`
+    3. :bdg-secondary:`Relion refinement` (and optionally :bdg-secondary:`Relion 3D classification`)
+    4. :bdg-secondary:`Relion CTF refinement` → :bdg-secondary:`Relion Bayesian polishing`
+
+    Native :bdg-secondary:`Particle refinement`, :bdg-secondary:`Particle filtering`, and :bdg-secondary:`Movie refinement`
+    **cannot** feed Relion or :bdg-secondary:`2D Classification`. Stay on the Relion / Class2D path, or stay on the native refinement path.
 
 
-Relion initial refinement
--------------------------
+Relion 3D initial reference
+---------------------------
 
 .. nextpyp:: Ab-initio / InitialModel-style Relion stage
   :collapsible: open
 
-  #. Click ``Particles`` on a compatible upstream block and choose :bdg-primary:`Relion initial refinement`
+  #. Click ``Particles`` on a compatible upstream block and choose :bdg-primary:`Relion 3D initial reference`
 
   #. Set particle geometry (``Particle radius (A)``, ``Symmetry``, and related fields) to match your sample
 
@@ -45,7 +73,26 @@ Relion initial refinement
 
   #. Click :fa:`play` **Run**
 
-  #. Open the :bdg-secondary:`Relion initial refinement` block to inspect maps and logs
+  #. Open the :bdg-secondary:`Relion 3D initial reference` block to inspect maps and logs
+
+
+Relion 3D classification
+---------------------------
+
+.. nextpyp:: Class3D-style Relion stage (SPA and tomography)
+  :collapsible: open
+
+  #. Click ``Particles`` on a compatible Relion or native reconstruction block and choose :bdg-primary:`Relion 3D classification`
+
+  #. Set ``K`` and related Relion classification options
+
+  #. Click :fa:`play` **Run**
+
+  #. Review class maps and occupancies on **View**
+
+Tomography :bdg-secondary:`Relion 3D classification` follows the same upstream rules as :bdg-secondary:`Relion refinement`
+(native :bdg-secondary:`Calculate reconstruction` / :bdg-secondary:`3D refinement`, or another Relion particles block).
+It cannot feed :bdg-secondary:`M-core refinement`.
 
 
 Relion refinement
@@ -54,7 +101,7 @@ Relion refinement
 .. nextpyp:: Refine3D-style Relion stage (including multi-class and helical options)
   :collapsible: open
 
-  #. Click ``Particles`` on :bdg-secondary:`Relion initial refinement` (or another compatible Relion particles output) and choose :bdg-primary:`Relion refinement`
+  #. Click ``Particles`` on :bdg-secondary:`Relion 3D initial reference` (or another compatible Relion particles output) and choose :bdg-primary:`Relion refinement`
 
   #. Confirm radius, symmetry, class count (``K``), and helical settings if you are processing filaments
 
@@ -67,13 +114,78 @@ Relion refinement
 .. tip::
 
   Relion refinement outputs are the intended upstream for :bdg-secondary:`M-core refinement`.
-  :bdg-secondary:`Relion initial refinement` cannot connect directly to M-core.
+  :bdg-secondary:`Relion 3D initial reference` and :bdg-secondary:`Relion 3D classification` cannot connect directly to M-core.
+
+
+Relion CTF refinement and Bayesian polishing (SPA)
+----------------------------------------------------
+
+These SPA preview blocks run only after Relion Refine3D-style products:
+
+* :bdg-secondary:`Relion CTF refinement` — Relion CtfRefine
+* :bdg-secondary:`Relion Bayesian polishing` — Relion Bayesian polishing
+
+You can chain them after :bdg-secondary:`Relion refinement`, and from one into the other (or back).
+They do not accept native nextPYP refinement particles.
+
+
+Relion helical reconstruction (SPA)
+------------------------------------
+
+:bdg-secondary:`Relion helical reconstruction` is available only after :bdg-secondary:`2D Classification` or :bdg-secondary:`Class Selection`.
+Use it when you want Relion's helical InitialModel2D-style reconstruction from selected 2D classes.
+The :doc:`helical tutorial</tutorials/spa_relion_helical>` walks the full path: amyloid picking, helical extraction, two 2D classifications, this initial model, Class3D, Refine3D, Bayesian polishing, and CTF refinement.
+
+
+Class Selection
+---------------
+
+The block label is :bdg-secondary:`Class Selection` in both single-particle and tomography projects (the Graph distinguishes them by context).
+
+**Single-particle.** After :bdg-secondary:`2D Classification`, add :bdg-secondary:`Class Selection` to include or exclude 2D classes interactively.
+Tiles show class and particle counts; you can invert the selection, restore the automatic selection, and use **Select only this class** on a class tile.
+Optional bi-hierarchical clustering plots appear when the upstream job produced them.
+Selected classes can feed another :bdg-secondary:`2D Classification`, Relion 3D blocks, or :bdg-secondary:`Relion helical reconstruction`.
+You cannot nest Class Selection after Class Selection.
+
+**Tomography.** After the legacy combined :bdg-secondary:`Sub-tomogram averaging (legacy)` block, :bdg-secondary:`Class Selection` subsets classes (including **Select only this class**) before reconstruction.
+The current four STA blocks do class include/exclude on :bdg-secondary:`STA classification` itself — you do not add a separate Class Selection step there. See :doc:`/guide/subtomogramaveraging`.
+
+
+Connection rules
+----------------
+
+.. list-table::
+  :header-rows: 1
+  :widths: 40 40 20
+
+  * - From
+    - To
+    - Allowed?
+  * - Native :bdg-secondary:`Calculate reconstruction` / :bdg-secondary:`3D refinement`
+    - Tomography :bdg-secondary:`Relion refinement` / :bdg-secondary:`Relion 3D classification`
+    - Yes
+  * - :bdg-secondary:`Relion 3D initial reference` / :bdg-secondary:`Relion refinement` / :bdg-secondary:`Relion 3D classification`
+    - Tomography :bdg-secondary:`Relion refinement` / :bdg-secondary:`Relion 3D classification`
+    - Yes
+  * - :bdg-secondary:`Relion refinement`
+    - :bdg-secondary:`M-core refinement` (tomo) or SPA :bdg-secondary:`Relion CTF refinement` / :bdg-secondary:`Relion Bayesian polishing`
+    - Yes
+  * - :bdg-secondary:`Relion 3D initial reference` or :bdg-secondary:`Relion 3D classification`
+    - :bdg-secondary:`M-core refinement`
+    - No
+  * - Native SPA :bdg-secondary:`Particle refinement` / :bdg-secondary:`Particle filtering` / :bdg-secondary:`Movie refinement`
+    - :bdg-secondary:`2D Classification`, :bdg-secondary:`Class Selection`, or Relion
+    - No
+  * - :bdg-secondary:`Sub-tomogram averaging (legacy)`
+    - Relion
+    - No
 
 
 Importing Relion projects
 -------------------------
 
-To bring an existing Relion 4/5 tomography project into ``nextPYP``, use :bdg-secondary:`Tomography (from Star)` as described in :doc:`/guide/import_export`.
+To bring an existing Relion 4/5 project into ``nextPYP``, use :bdg-secondary:`Single Particle (from Star)` or :bdg-secondary:`Tomography (from Star)` as described in :doc:`/guide/import_export`.
 
 
 Tips

@@ -24,7 +24,7 @@ Create a new project
   
   * Click on :bdg-primary:`Create new project`, give the project a name, and select :bdg-primary:`Create`
 
-  * Select the new project from the **Dashboard** and click :bdg-primary:`Open`
+  * Select the new project from the **Projects** page and click :bdg-primary:`Open`
 
   * The newly created project will be empty and a **Jobs** panel will appear on the right
 
@@ -34,17 +34,22 @@ Dataset 1: Immature Gag protein from HIV-1 VLPs
 .. nextpyp:: Step 1: Import raw tilt-series
   :collapsible: open
 
-  * Go to :bdg-primary:`Import Data` and select :bdg-primary:`Tomography (from Raw Data)`  
+  * Go to :bdg-primary:`Import Data` and select the **Tomography** tab, then :bdg-primary:`Raw Data`  
 
   * A form to enter parameters will appear:
 
-  * Go to the **Raw data** tab:
+  * On the **Sources** tab:
 
     - Set the ``path to raw data`` by clicking on the :fa:`search` icon and browse to ``/nfs/bartesaghilab/nextpyp/workshop/10164/``
     
-    - Type ``*.tif`` into the filter box (lower right) and click the :fa:`filter` icon
-       
-  * Go the the **Microscope Parameters** tab: 
+    - Click :bdg-primary:`Choose File Pattern` to add the path
+
+  * On the **Grouping** tab:
+
+    - Leave ``No movie frames`` unchecked (this dataset has movie frames)
+    - Under **Annotate a filename**, keep the default pattern if it matches ``TILTSERIES_SCANORD_ANGLE`` names
+
+  * On the **Microscope Parameters** tab: 
 
     - Set ``Pixel size (A)`` to 1.35
 
@@ -52,11 +57,9 @@ Dataset 1: Immature Gag protein from HIV-1 VLPs
 
     - Set ``Tilt-axis angle (degrees)`` to 85.3    
 
-  * Click :bdg-primary:`Save` and the new block will appear on the project page. The block is in the modified state (indicated by the :fa:`asterisk` sign) and is ready to be executed
+  * The block appears on the Graph immediately. Open **Parameters** (edits autosave). The block is in the modified state (indicated by the :fa:`asterisk` sign) and is ready to run
 
-  * Clicking the :bdg-primary:`Run` button will show another dialog where you can select which blocks to run:
-
-  * Click :bdg-primary:`Start Run for 1 block`. This will launch a process that reads one tilt at random and displays the resulting image inside the block
+  * Click :fa:`play` **Run** on the block status bar. This reads one tilt at random and displays the resulting image inside the block
 
   * Click on the thumbnail inside the block to see a larger version of the projection image
 
@@ -67,9 +70,7 @@ Dataset 1: Immature Gag protein from HIV-1 VLPs
 
   * Go to the **Frame alignment** tab:
 
-    - ``nextPYP`` uses the ``Frame pattern`` to extract metadata form the file names. EMPIAR-10164 follows the default file naming scheme and ``.tif`` extension, so we will leave the default setting. 
-
-    - We will use ``unblur`` for frame alignment. 
+    - Grouping (whether there are movie frames, and how filenames map to tilt-series) was set on the import **Grouping** tab. Choose ``unblur`` for ``Alignment method`` if needed. 
 
   * Go to the **CTF determination** tab
 
@@ -87,7 +88,7 @@ Dataset 1: Immature Gag protein from HIV-1 VLPs
 
     - Set ``Split, Threads`` to 41
   
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+  * Click :fa:`play` **Run**. Follow the status of the run in the **Jobs** panel
 
   * When the block finishes running, examine the **Tilt-series**, **Plots**, **Table**, and **Gallery** tabs. We will measure our virions in this block as well.  
 
@@ -98,7 +99,7 @@ Dataset 1: Immature Gag protein from HIV-1 VLPs
   
   * Block 1: Virion selection
   
-    * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle-Picking`
+    * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle picking`
 
     * Go to the **Particle detection** tab:
       
@@ -110,13 +111,13 @@ Dataset 1: Immature Gag protein from HIV-1 VLPs
 
   * Block 2: Virion segmentation
 
-    * Click on ``Particles`` (output of the :bdg-secondary:`Particle-Picking` block) and select :bdg-primary:`Segmentation (closed surfaces)`
+    * Click on ``Particles`` (output of the :bdg-secondary:`Particle picking` block) and select :bdg-primary:`Segmentation (closed surfaces)`
 
     * Click :bdg-primary:`Save`
 
   * Block 3: Spike (Gag) detection
   
-    * Click on ``Segmentation (closed)`` (output of the :bdg-secondary:`Segmentation (closed surfaces)` block) and select :bdg-primary:`Particle-Picking (closed surfaces)`
+    * Click on ``Segmentation (closed)`` (output of the :bdg-secondary:`Segmentation (closed surfaces)` block) and select :bdg-primary:`Particle picking (closed surfaces)`
     
     * Go to the **Particle detection** tab:
       
@@ -126,7 +127,7 @@ Dataset 1: Immature Gag protein from HIV-1 VLPs
 
       - Set ``Size of equatorial band to restrict spike picking (A)`` to 800
       
-    * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 3 blocks`. Follow the status of the run in the **Jobs** panel
+    * Open the **Run** tab and click :bdg-primary:`Start Run for 3 blocks`. Follow the status of the run on the **Jobs** tab
 
 Dataset 2: Ribosomes (whole *Mycoplasma* cells)
 -----------------------------------------------
@@ -143,18 +144,18 @@ Dataset 2: Ribosomes (whole *Mycoplasma* cells)
 .. nextpyp:: Step 2: Edit particle picking parameters
   :collapsible: open
   
-  * Click into the settings of the :bdg-secondary:`Particle-Picking` block
+  * Click into the settings of the :bdg-secondary:`Particle picking` block
 
     - Set ``Particle radius (A)`` to 80
 
     - Change ``Detection method`` from none to size-based using the dropdown menu
   
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 3 blocks`. Follow the status of the run in the **Jobs** panel
+  * Open the **Run** tab and click :bdg-primary:`Start Run for 3 blocks`. Follow the status of the run on the **Jobs** tab
 
 .. nextpyp:: Step 3: Copy particles and manually edit
   :collapsible: open
   
-  * Click on the menu for the :bdg-secondary:`Particle-Picking` block
+  * Click on the menu for the :bdg-secondary:`Particle picking` block
 
   * Select **Copy** 
 
@@ -162,7 +163,7 @@ Dataset 2: Ribosomes (whole *Mycoplasma* cells)
 
   * Click :bdg-primary:`Next`
 
-  * Click into the new :bdg-secondary:`Particle-Picking` block. 
+  * Click into the new :bdg-secondary:`Particle picking` block. 
 
   * Ensure you are on the **Particles** tab. Here, you can right click to remove particles and left click to add particles. 
 
@@ -183,7 +184,7 @@ Dataset 3: Ribosomes (lamellae from mouse epithelial cells)
 .. nextpyp:: Step 2: Edit particle picking parameters
   :collapsible: open
   
-  * Click into the settings of the :bdg-secondary:`Particle-Picking (eval)` block
+  * Click into the settings of the :bdg-secondary:`Particle picking (eval)` block
 
     - Click the :fa:`search` icon. Browse to ``/nfs/bartesaghilab/nextpyp/workshop/10987/model_last_contrastive.pth``
 
@@ -193,7 +194,7 @@ Dataset 3: Ribosomes (lamellae from mouse epithelial cells)
 
     - Set ``Max number of particles`` to 700
   
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 3 blocks`. Follow the status of the run in the **Jobs** panel
+  * Open the **Run** tab and click :bdg-primary:`Start Run for 3 blocks`. Follow the status of the run on the **Jobs** tab
 
 Session 2: 3D reconstruction and refinement
 ===========================================
@@ -203,7 +204,7 @@ In this session we will import 19,972 HIV-Gag protein particles, import initial 
 .. nextpyp:: Step 1: Import particles
   :collapsible: open
   
-  * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle-Picking`
+  * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle picking`
 
   * Set ``Detection method`` to import
 
@@ -211,12 +212,12 @@ In this session we will import 19,972 HIV-Gag protein particles, import initial 
 
   * Click :fa:`search` and browse to ``/nfs/bartesaghilab/nextpyp/workshop/10164/particles``. Select :bdg-primary:`Choose Folder`
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
 .. nextpyp:: Step 2: Import alignments
   :collapsible: open
   
-  * Click on ``Particles`` (output of the :bdg-secondary:`Particle-Pickng` block) and select :bdg-primary:`Calculate reconstruction`
+  * Click on ``Particles`` (output of the :bdg-secondary:`Particle picking` block) and select :bdg-primary:`Calculate reconstruction`
 
   * Go to the **Sample** tab 
     
@@ -254,7 +255,7 @@ In this session we will import 19,972 HIV-Gag protein particles, import initial 
 
         - Set ``Split, Threads`` to 70
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
     .. figure:: ../images/workshop/cspt.webp
       
@@ -275,7 +276,7 @@ In this session we will import 19,972 HIV-Gag protein particles, import initial 
 
     - Check the box next to ``Permanently remove particles``
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
 .. nextpyp:: Step 4: Region-based refinement, tilt-geometry refinement, further particle refinement
   :collapsible: open
@@ -314,7 +315,7 @@ In this session we will import 19,972 HIV-Gag protein particles, import initial 
 
     - Check ``Apply dose weighting`` (It may already be checked)
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
     .. figure:: ../images/workshop/regionbased.webp
       
@@ -343,7 +344,7 @@ In this session we will import 19,972 HIV-Gag protein particles, import initial 
 
     - Check ``Apply dose weighting``
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
     .. figure:: ../images/workshop/movie_refinement.webp
       
@@ -412,7 +413,7 @@ While the :bdg-secondary:`Movie refinement` block is running, we will demonstrat
 
     - Set the ``Adhoc value (A^2)`` to -25 
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
 .. nextpyp:: Map and model assessment in ChimeraX
   :collapsible: open

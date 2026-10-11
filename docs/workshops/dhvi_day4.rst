@@ -27,7 +27,7 @@ Map post-processing
 
     - Disable ``Estimate local resolution``
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`
+  * Click :fa:`play` **Run**
 
 .. nextpyp:: Step 2: Orientation distribution plots
   :collapsible: open
@@ -120,7 +120,7 @@ Starting from **raw data** obtained at the microscope, we'll build an **automati
 .. nextpyp:: Step 1: Creating/starting new sessions
   :collapsible: open
 
-  * On your Dashboard, select the :bdg-primary:`Go to Sessions` button.
+  * On **Projects**, select the :bdg-primary:`Go to Sessions` button.
 
   * Click the :bdg-primary:`+ Start Tomography` button.
 
@@ -132,7 +132,7 @@ Starting from **raw data** obtained at the microscope, we'll build an **automati
 
     * Select the ``Workshop`` group.
 
-  * On the **Raw data** tab.
+  * On the **Sources** tab:
 
     * Set ``Path to raw data`` to *"/nfs/bartesaghilab/nextpyp/workshop/10164/TS_*.tif"*
   
@@ -164,7 +164,7 @@ Starting from **raw data** obtained at the microscope, we'll build an **automati
 
     - Select the option ``Erase fiducials``
 
-    - Select the option ``Generate half tomograms``
+    - Select the option ``Generate half-tomograms``
 
   * On the **Virion detection** tab.
 
@@ -204,7 +204,7 @@ Starting from **raw data** obtained at the microscope, we'll build an **automati
 
     - Set ``2D classification, Threads`` to 124 (we suggest using a number that matches the maximum allowed by your environment to see results more quickly)
 
-  * Click :bdg-primary:`Save`, which will automatically take you to the :bdg-primary:`Operations` page.
+  * Click :bdg-primary:`Save`, then stay on the session **Parameters** tab.
 
   * Click :bdg-primary:`Start` to launch the session.
 
@@ -213,7 +213,7 @@ Starting from **raw data** obtained at the microscope, we'll build an **automati
 
   *  :bdg-primary:`Restart` is a "smart" method of re-running only what is necessary after changing pre-processing parameters.
 
-  * Workflow: Change a parameter → :bdg-primary:`Save` settings changes → :bdg-primary:`Restart` pre-processing daemon.
+  * Workflow: Change a parameter (autosave) → on **Daemons** → **Data pre-processing**, click :bdg-info:`Restart`.
 
   * Example: Adding on-the-fly tomogram denoising using IsoNet2
 
@@ -229,7 +229,7 @@ Starting from **raw data** obtained at the microscope, we'll build an **automati
 
     * Click :bdg-primary:`Save`
 
-    * Navigate to the :bdg-primary:`Operation` tab
+    * Open the **Daemons** panel
 
     * Click :bdg-primary:`Restart` on the ``Data pre-processing`` daemon section
 
@@ -252,7 +252,7 @@ Starting from **raw data** obtained at the microscope, we'll build an **automati
 
     * Click :bdg-primary:`Save`
       
-    * Navigate to the :bdg-primary:`Operation` tab
+    * Open the **Daemons** panel
 
     * Click :bdg-primary:`Clear` on the ``2D classification`` daemon section
 
@@ -272,7 +272,7 @@ Starting from **raw data** obtained at the microscope, we'll build an **automati
 
   Sessions can be exported in ``.star`` format for downstream processing and refinement in other software.
 
-  * Navigate to the :bdg-Secondary:`Table` tab.
+  * On **View**, open the **Table** tab.
 
   * In the **Filters** box, type a name for your exported session.
 
@@ -283,7 +283,7 @@ Starting from **raw data** obtained at the microscope, we'll build an **automati
 
   Since Sessions also perform pre-processing, we can import a finished Session into a project to kick-start the process of structure determination.
 
-  * Click the :bdg-secondary:`Dashboard` link to go back to nextPYP's homepage.
+  * Return to **Projects** (breadcrumb or :fa:`folder-open`).
 
   * Click the :bdg-primary:`Create New Project` button and give your project a name.
 

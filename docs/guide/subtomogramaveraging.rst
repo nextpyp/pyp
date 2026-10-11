@@ -39,7 +39,7 @@ Ab-initio and reference-based reconstruction can follow centering only.
 .. note::
 
     Existing projects may still have a single :bdg-secondary:`Sub-tomogram averaging (legacy)` block that switches modes with ``Refinement mode``.
-    New projects should use the four STA blocks. The legacy :bdg-secondary:`Class Selection` block remains available after that combined block only.
+    New projects should use the four STA blocks. After that combined legacy block, :bdg-secondary:`Class Selection` remains available to subset classes (including **Select only this class**) before reconstruction. The current STA path does class include/exclude on :bdg-secondary:`STA classification` itself.
 
 
 Masks and filters for alignment and classification
