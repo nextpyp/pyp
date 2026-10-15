@@ -5579,6 +5579,32 @@ type = "bool"
 default = true
 condition = { arg="detect_method", value=["template","mesh"] }
 
+# Closed-surface picking only. Open surfaces keep their own in-plane control.
+# A missing value means the direction from the virion center to the particle.
+[tabs.tomo_srf.normals]
+name = "Initial particle orientation(s)"
+description = "Strategy to use for assigning orientations of particles picked on virions"
+type = "enum"
+enum = { virion="from virion center", none="parallel to z-axis", random="random", surface="from segmentation(s)" }
+default = "virion"
+hidden = [ "tomo_par_open" ]
+
+[tabs.tomo_srf.segmentation_path]
+name = "Path to segmentation(s)"
+description = "Path to *_seg.rec files containing 3D segmentations (must have same dimensions as tomograms)"
+type = "path"
+path = { type="folders" }
+condition = { arg="normals", value="surface" }
+hidden = [ "tomo_par_open" ]
+
+[tabs.tomo_srf.use_vector_normals]
+name = "Use vector normals"
+description = "Use the difference vector from the closest segmentation vertex rather than the surface normal"
+type = "bool"
+default = false
+condition = { arg="normals", value="surface" }
+hidden = [ "tomo_par_open" ]
+
 [tabs.tomo_srf.detect_offset]
 name = "Height offset (A)"
 description = "Move particle positions along membrane direction by this amount"

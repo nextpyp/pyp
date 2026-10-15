@@ -20,6 +20,9 @@ SPLIT_REFINE_BLOCKS = ("tomo-sva-align", "tomo_sva_align")
 SPLIT_MRA_BLOCKS = ("tomo-sva-mra", "tomo_sva_mra")
 _AVERAGE_NAME = re.compile(r"_level_(\d+)_average_(\d{3})(\.[^.]+)?$")
 _REFINED_LEVEL = re.compile(r"_refined_level_(\d+)_average_000\.mrc$")
+_SPIKE_SERIES = re.compile(r"^(?P<series>.+?)(?:_vir\d+)?_spk\d+\.[^.]+$")
+# Printed by MPI_Classification after the reference maps are written, before volumes are aligned.
+_MRA_REFERENCE_READY = re.compile(r"Aligning \d+ volumes to \d+ references:")
 
 
 NEW_BLOCK_MODES = {
@@ -526,41 +529,22 @@ def detach_output_symlinks(avg_dir, dataset, iteration, mode) -> list[str]:
     return removed
 
 
-def _filter_refined_particle_list(path: Path, selected_1based: list[int]) -> int:
-    """Keep particles whose cutOffset is in the selected compacted classes; remumber 0..K-1."""
-    path = Path(path)
-    if not _ensure_writable_copy(path):
-        return 0
-    old_to_new = {old - 1: new for new, old in enumerate(selected_1based)}
-    text = path.read_text(encoding="utf-8", errors="ignore")
-    lines = text.splitlines(keepends=True)
-    if not lines:
-        return 0
-    rewritten = []
-    kept = 0
-    for line in lines:
-        raw = line.rstrip("\n")
-        ending = "\n" if line.endswith("\n") else ""
-        if not raw.strip() or raw.startswith("number"):
-            rewritten.append(line)
-            continue
-        parts = raw.split("\t") if "\t" in raw else raw.split()
-        if len(parts) < 2:
-            continue
-        try:
-            old_class = int(float(parts[-2]))
-        except (TypeError, ValueError):
-            continue
-        if old_class not in old_to_new:
-            continue
-        parts = list(parts)
-        kept += 1
-        parts[0] = str(kept)
-        parts[-2] = str(old_to_new[old_class])
-        delim = "\t" if "\t" in raw else " "
-        rewritten.append(delim.join(parts) + ending)
-    path.write_text("".join(rewritten), encoding="utf-8")
-    return kept
+def tilt_series_name_from_particle(filename: str) -> str:
+    """Tilt-series id from a sub-volume filename.
+
+    Extraction writes ``{series}_spk####.rec`` and, for virions,
+    ``{series}_vir####_spk####.ext``. Cutting a fixed 13 or 21 characters
+    turns ``TS_03_spk0000.rec`` into ``TS_0``, so mode 3 skips every particle.
+    """
+    name = Path(str(filename)).name
+    match = _SPIKE_SERIES.match(name)
+    if match:
+        return match.group("series")
+    if len(name) >= 21 and name[-21:-17] == "_vir":
+        return name[:-21]
+    if len(name) > 13:
+        return name[:-13]
+    return name
 
 
 def _reorder_refined_averages_bin(path: Path, selected_1based: list[int]):
@@ -587,7 +571,11 @@ def _reorder_refined_averages_bin(path: Path, selected_1based: list[int]):
 
 
 def apply_sva_mra_class_selection(parameters, avg_dir, dataset, iteration):
-    """Remumber refined class averages / particles to the refine-block include set."""
+    """Build the mode-3 reference from the refine-block class selection.
+
+    Selected classes are the maps merged into the reference. Every particle
+    stays in the volume list so the alignment is not limited to those classes.
+    """
     parameters = parameters or {}
     avg_dir = Path(avg_dir)
     selected = resolve_sva_class_selection(
@@ -634,20 +622,13 @@ def apply_sva_mra_class_selection(parameters, avg_dir, dataset, iteration):
         "\n".join(str(index + 1) for index in range(new_n)) + "\n",
         encoding="utf-8",
     )
-    kept = 0
-    for name in (
-        f"{dataset}_iteration_{iteration:03d}_refined_classes.txt",
-        f"{dataset}_iteration_{iteration:03d}_refined_volumes.txt",
-    ):
-        kept = max(kept, _filter_refined_particle_list(avg_dir / name, selected))
     _reorder_refined_averages_bin(
         avg_dir / f"{dataset}_iteration_{iteration:03d}_refined_averages.bin",
         selected,
     )
     logger.info(
-        f"SVA MRA using {new_n} of {file_level or original_n} refined classes "
-        f"{selected}"
-        + (f" ({kept:,} particles)" if kept else "")
+        f"SVA MRA reference uses {new_n} of {file_level or original_n} classes {selected}; "
+        f"all particles are aligned"
     )
     return selected
 
@@ -991,6 +972,87 @@ def stage_sva_parent_3davg(parameters, dest_root="."):
         iteration,
     )
     return child_avg
+
+
+def mra_reference_is_ready(line):
+    """True when MPI_Classification has finished writing the reference and started aligning."""
+    return _MRA_REFERENCE_READY.search(line or "") is not None
+
+
+def mra_reference_mrc_names(dataset, iteration):
+    """Unfiltered and filtered reference maps written at the start of mode 3."""
+    stem = f"{dataset}_iteration_{int(iteration):03d}_refined_selected_average_0"
+    return (f"{stem}.mrc", f"{stem}_filtered.mrc")
+
+
+def _same_finished_file(src, dest):
+    try:
+        src_stat = src.stat()
+        dest_stat = dest.stat()
+    except OSError:
+        return False
+    return (
+        dest.is_file()
+        and not dest.is_symlink()
+        and dest_stat.st_size == src_stat.st_size
+        and dest_stat.st_mtime + 1 >= src_stat.st_mtime
+    )
+
+
+def publish_mra_reference(src_dir, dest_dir, dataset, iteration, make_thumbnail=None):
+    """Copy the mode-3 reference into the project.
+
+    Call this when MPI_Classification logs that alignment has started. Those maps
+    are already closed, and the alignments do not change them.
+    Returns ``published`` or ``already``.
+    """
+    if make_thumbnail is None:
+        make_thumbnail = _mra_reference_thumbnail
+    src_dir = Path(src_dir)
+    dest_dir = Path(dest_dir)
+    names = mra_reference_mrc_names(dataset, iteration)
+    srcs = [src_dir / name for name in names]
+    missing = [path.name for path in srcs if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(
+            "MPI_Classification reported the reference was ready, but missing " + ", ".join(missing)
+        )
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dests = [dest_dir / name for name in names]
+    webps = [path.with_suffix(".webp") for path in dests]
+    if all(_same_finished_file(src, dest) for src, dest in zip(srcs, dests)) and all(
+        path.is_file() for path in webps
+    ):
+        return "already"
+
+    lock = dest_dir / f".{names[0]}.publishing"
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return "already"
+    os.close(fd)
+    try:
+        for src in srcs:
+            webp = src.with_suffix(".webp")
+            if not webp.is_file() or webp.stat().st_mtime < src.stat().st_mtime:
+                make_thumbnail(str(src), str(webp))
+            if not _copy_into(src, dest_dir / src.name):
+                raise OSError(f"Could not copy {src.name}")
+            if not _copy_into(webp, dest_dir / webp.name):
+                raise OSError(f"Could not copy {webp.name}")
+        return "published"
+    finally:
+        try:
+            lock.unlink()
+        except OSError:
+            pass
+
+
+def _mra_reference_thumbnail(mrc_path, webp_path):
+    from pyp.refine.heterogeneity.tomoDRGN import generate_map_thumbnail
+
+    generate_map_thumbnail(mrc_path, 0, webp_path)
 
 
 def link_mode0_parfile(parameters, dest_root="."):

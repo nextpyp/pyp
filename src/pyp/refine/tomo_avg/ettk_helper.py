@@ -99,6 +99,13 @@ class _Scan:
         self.i = k
         return v
 
+    def read_float_token(self) -> str:
+        """Same span as :meth:`read_float`, returned as the original text."""
+        self._ws()
+        start = self.i
+        self.read_float()
+        return self.s[start : self.i]
+
     def expect_char(self, ch: str) -> None:
         self._ws()
         if self.eof() or self.s[self.i] != ch:
@@ -390,6 +397,140 @@ def read_average(src_path: str | Path, ref_index: int) -> np.ndarray:
         _skip_blitz_array(scan, 2)
         _skip_blitz_array(scan, 3)
     raise AssertionError("unreachable")
+
+
+def _read_blitz_tokens(scan: _Scan, rank: int) -> tuple[tuple[tuple[int, int], ...], list[str]]:
+    bounds = _read_blitz_extents(scan, rank)
+    n = _count_from_bounds(bounds)
+    scan.expect_char("[")
+    tokens = [scan.read_float_token() for _ in range(n)]
+    scan.expect_char("]")
+    return bounds, tokens
+
+
+def _emit_blitz(bounds: tuple[tuple[int, int], ...], tokens: list[str]) -> str:
+    """Rewrite a Blitz array. ``operator>>`` only cares about extents and values."""
+    sizes = [0 if hi < lo else hi - lo + 1 for lo, hi in bounds]
+    extent = _extent_line(bounds)
+    if any(size <= 0 for size in sizes):
+        return extent + "\n[ ]"
+    inner = sizes[-1]
+    n_lines = 1
+    for size in sizes[:-1]:
+        n_lines *= size
+    parts = ["[ "]
+    idx = 0
+    for line_i in range(n_lines):
+        parts.append(" ".join(tokens[idx : idx + inner]))
+        parts.append(" ")
+        idx += inner
+        if line_i != n_lines - 1:
+            parts.append("\n  ")
+    parts.append("]")
+    return extent + "\n" + "".join(parts)
+
+
+def _subset_blitz_rows(
+    bounds: tuple[tuple[int, int], ...],
+    tokens: list[str],
+    keep_rows: list[int],
+) -> tuple[tuple[tuple[int, int], ...], list[str]]:
+    sizes = [0 if hi < lo else hi - lo + 1 for lo, hi in bounds]
+    if not sizes or sizes[0] == 0 or any(size <= 0 for size in sizes[1:]):
+        return bounds, tokens
+    rest = 1
+    for size in sizes[1:]:
+        rest *= size
+    if len(tokens) != sizes[0] * rest:
+        raise ValueError(
+            f"Blitz array has {len(tokens)} values, expected {sizes[0] * rest} from {bounds}"
+        )
+    kept: list[str] = []
+    for row in keep_rows:
+        if row < 0 or row >= sizes[0]:
+            raise ValueError(f"particle row {row} outside 0..{sizes[0] - 1}")
+        start = row * rest
+        kept.extend(tokens[start : start + rest])
+    if not keep_rows:
+        new_bounds = ((0, -1),) + tuple(bounds[1:])
+        return new_bounds, []
+    new_bounds = ((0, len(keep_rows) - 1),) + tuple(bounds[1:])
+    return new_bounds, kept
+
+
+def _read_volume_line(scan: _Scan) -> str:
+    scan._ws()
+    start = scan.i
+    while scan.i < scan.n and scan.s[scan.i] != "\n":
+        scan.i += 1
+    line = scan.s[start : scan.i]
+    if scan.i < scan.n and scan.s[scan.i] == "\n":
+        scan.i += 1
+    return line
+
+
+def subset_averages_bin_particles(
+    src_path: str | Path,
+    keep_rows: list[int],
+    keep_refs: int | None = None,
+) -> None:
+    """Keep one row per selected particle in ``*_averages.bin``.
+
+    Mode 3 checks ``weights.rows()`` against the volume list. Classification
+    stores one weight (and one embedded volume) per input particle, so a
+    class subset has to trim that axis or 3DAVG reports
+    ``volume list and reference memberships have different sizes``.
+    ``keep_refs`` drops references past the remapped include set.
+    """
+    src_path = Path(src_path)
+    text = src_path.read_text(encoding="utf-8", errors="replace")
+    scan = _Scan(text)
+    n_refs = scan.read_int()
+    n_out = n_refs if keep_refs is None else max(0, min(int(keep_refs), n_refs))
+    chunks = [str(n_out)]
+    for ref_index in range(n_refs):
+        body_start = scan.i
+        scan.read_float()
+        scan.read_float()
+        for _ in range(5):
+            scan.read_int()
+        for rank in (3, 3, 3, 3, 2, 2):
+            _skip_blitz_array(scan, rank)
+        body_end = scan.i
+        n_volumes = scan.read_int()
+        volume_lines = [_read_volume_line(scan) for _ in range(n_volumes)]
+        weight_bounds, weight_tokens = _read_blitz_tokens(scan, 2)
+        align_bounds, align_tokens = _read_blitz_tokens(scan, 3)
+        if ref_index >= n_out:
+            continue
+        chunks.append(text[body_start:body_end])
+        kept_volumes = []
+        for row in keep_rows:
+            if row < 0 or row >= n_volumes:
+                raise ValueError(f"particle row {row} outside 0..{n_volumes - 1}")
+            kept_volumes.append(volume_lines[row])
+        chunks.append(str(len(kept_volumes)) + "\n")
+        chunks.append("".join(line + "\n" for line in kept_volumes))
+        new_weights = _subset_blitz_rows(weight_bounds, weight_tokens, keep_rows)
+        chunks.append(_emit_blitz(*new_weights))
+        chunks.append("\n")
+        new_align = _subset_blitz_rows(align_bounds, align_tokens, keep_rows)
+        chunks.append(_emit_blitz(*new_align))
+        chunks.append("\n")
+    out = "".join(chunks)
+    parent = src_path.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    fd, tmppath = tempfile.mkstemp(prefix=".averages_bin_", suffix=".tmp", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(out)
+        os.replace(tmppath, src_path)
+    except BaseException:
+        try:
+            os.unlink(tmppath)
+        except OSError:
+            pass
+        raise
 
 
 def iter_average_sums(src_path: str | Path) -> Iterator[tuple[int, float]]:

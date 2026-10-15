@@ -400,7 +400,7 @@ def apply_test_metric_filter(sp, iter, submit=False):
         return False
 
 
-def sva_iterate(mp, sp, iter, submit = True):
+def sva_iterate(mp, sp, iter, submit = True, observer=None):
     """Iterate 3DAVG job; mode 0 - recenter; mode 1 - classification;
     mode 2 - refine; mode 3 - mra.
 
@@ -519,7 +519,11 @@ def sva_iterate(mp, sp, iter, submit = True):
         )
     else:
         launcher = mpi_classification_launcher(mp, int(sp["slurm_tasks"]), executable)
-        proc = local_run.stream_shell_command(f"{launcher} {xmlexe}")
+        # observer sees MPI_Classification stdout/stderr. Return True so alignment continues.
+        proc = local_run.stream_shell_command(
+            f"{launcher} {xmlexe}",
+            observer=observer or (lambda line: True),
+        )
         assert proc.returncode == 0, f"{proc.stdout.read()}Try increasing the Split, Memory per thread (GB)"
         # Mode 0 produces the global average during this run; apply the filter now.
         apply_test_metric_filter(sp, iter, submit=False)

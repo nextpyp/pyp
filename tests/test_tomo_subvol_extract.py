@@ -574,3 +574,191 @@ def test_fulltilt_merge_in_plane_ignores_spike_rand(tmp_path, monkeypatch):
         if line and not line.startswith("number")
     ][0]
     assert float(row.split("\t")[10]) == 0.0
+
+
+def test_closed_surface_defaults_to_virion_center(tmp_path):
+    params = _extract_over_parent(
+        tmp_path,
+        "closed",
+        {
+            "micromon_block": "tomo-picking-closed",
+            "tomo_srf_detect_rad": 40,
+        },
+    )
+    policy = tomo_extract.resolve_initial_orientation(params)
+    assert policy.block == "tomo-picking-closed"
+    assert policy.mode == "virion"
+    assert tomo_extract.virion_coordinates_use_radial(policy) is True
+    assert tomo_extract.uses_random_out_of_plane(params, policy) is False
+
+
+def test_virion_detection_does_not_override_radial_orientation(tmp_path):
+    params = _extract_over_parent(
+        tmp_path,
+        "pick",
+        {
+            "micromon_block": "tomo-picking",
+            "tomo_pick_method": "virions",
+            "tomo_pick_normals": "none",
+            "tomo_pick_rad": 0,
+        },
+    )
+    policy = tomo_extract.resolve_initial_orientation(params)
+    assert policy.block == "tomo-picking"
+    assert policy.mode == "none"
+    assert tomo_extract.virion_coordinates_use_radial(policy) is True
+
+
+def test_closed_surface_honors_explicit_orientation(tmp_path):
+    base = {
+        "micromon_block": "tomo-picking-closed",
+        "tomo_srf_detect_rad": 40,
+    }
+    parallel = _extract_over_parent(
+        tmp_path, "closedz", {**base, "tomo_srf_normals": "none"}
+    )
+    policy = tomo_extract.resolve_initial_orientation(parallel)
+    assert policy.mode == "none"
+    assert tomo_extract.virion_coordinates_use_radial(policy) is False
+    assert tomo_extract.uses_random_out_of_plane(parallel, policy) is False
+
+    random = _extract_over_parent(
+        tmp_path, "closedr", {**base, "tomo_srf_normals": "random"}
+    )
+    policy = tomo_extract.resolve_initial_orientation(random)
+    assert policy.mode == "random"
+    assert tomo_extract.virion_coordinates_use_radial(policy) is False
+    assert tomo_extract.uses_random_out_of_plane(random, policy) is True
+
+    surface = _extract_over_parent(
+        tmp_path,
+        "closeds",
+        {
+            **base,
+            "tomo_srf_normals": "surface",
+            "tomo_srf_segmentation_path": "/vir/seg",
+            "tomo_srf_use_vector_normals": True,
+        },
+    )
+    policy = tomo_extract.resolve_initial_orientation(surface)
+    assert policy.mode == "surface"
+    assert policy.segmentation_path == "/vir/seg"
+    assert policy.use_vector_normals is True
+    assert tomo_extract.virion_coordinates_use_radial(policy) is True
+
+
+def _parent_volume_line(number, particle, normal_y):
+    return (
+        f"{number}\t-60\t60\t10\t20\t30\t128\t128\t128\t1.5\t{normal_y}\t-2.5\t"
+        f"1\t0\t0\t0\t0\t1\t0\t0\t0\t0\t1\t0\t0\t0\t0\t1\t1\t1\t1\t0\t"
+        f"/parent/sva/{particle}\n"
+    )
+
+
+def test_subvol_volumes_keep_parent_rows_for_extracted_particles(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    parent = tmp_path / "picking"
+    (parent / "frealign").mkdir(parents=True)
+    (parent / "frealign" / "pick_original_volumes.txt").write_text(
+        "number\tlwedge\tuwedge\tfilename\n"
+        + _parent_volume_line(4, "tilt1_spk0000.rec", "12.5")
+        + _parent_volume_line(9, "tilt2_spk0000.rec", "99")
+    )
+    (tmp_path / "sva").mkdir()
+    (tmp_path / "sva" / "tilt1_spk0000.rec").write_bytes(b"rec")
+    (tmp_path / "sva" / "tilt1_vir0000.txt").write_text("keep me\n")
+
+    dest = tomo_extract.write_subvol_volumes_from_parent(
+        {
+            "data_set": "extract",
+            "data_parent": str(parent),
+            "micromon_block": "tomo-subvol-extract",
+        }
+    )
+    text = Path(dest).read_text()
+    assert Path(dest).name == "extract_original_volumes.txt"
+    assert "tilt1_spk0000.rec" in text
+    assert "tilt2_spk0000.rec" not in text
+    assert "12.5" in text
+    assert "99" not in text
+    row = [line for line in text.splitlines() if "tilt1_spk0000.rec" in line][0]
+    assert row.split("\t")[0] == "1"
+    assert row.split("\t")[-1] == str((tmp_path / "sva" / "tilt1_spk0000.rec").resolve())
+    assert (tmp_path / "sva" / "tilt1_vir0000.txt").is_file()
+
+
+def test_subvol_volumes_copy_parent_orientations_for_virion_names(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    parent = tmp_path / "picking"
+    (parent / "frealign").mkdir(parents=True)
+    (parent / "frealign" / "pick_original_volumes.txt").write_text(
+        "number\tlwedge\tuwedge\tfilename\n"
+        + _parent_volume_line(1, "TS_03_vir0000_spk0000.mrc", "132.4966")
+        + _parent_volume_line(2, "TS_03_vir0000_spk0001.mrc", "26.7666")
+        + _parent_volume_line(3, "TS_01_vir0000_spk0000.mrc", "9")
+    )
+    (tmp_path / "sva").mkdir()
+    (tmp_path / "sva" / "TS_03_spk0000.rec").write_bytes(b"rec")
+    (tmp_path / "sva" / "TS_03_spk0001.rec").write_bytes(b"rec")
+    (tmp_path / "sva" / "TS_03_vir0000.txt").write_text(
+        "1\t-60\t59.95\t32\t32\t32\t64\t64\t64\t0\t0\t0\t"
+        "1\t0\t0\t0\t0\t1\t0\t0\t0\t0\t1\t0\t0\t0\t0\t1\t1\t1\t1\t0\tTS_03_spk0000.rec\n"
+        "2\t-60\t59.95\t32\t32\t32\t64\t64\t64\t0\t-17.1434\t0\t"
+        "1\t0\t0\t0\t0\t1\t0\t0\t0\t0\t1\t0\t0\t0\t0\t1\t1\t1\t1\t0\tTS_03_spk0001.rec\n"
+    )
+    (tmp_path / "extract.films").write_text("TS_03\n")
+
+    dest = tomo_extract.write_subvol_volumes_from_parent(
+        {
+            "data_set": "extract",
+            "data_parent": str(parent),
+            "micromon_block": "tomo-subvol-extract",
+        }
+    )
+    rows = [line.split("\t") for line in Path(dest).read_text().splitlines() if line and not line.lower().startswith("number")]
+    assert [row[-1].endswith("TS_03_spk0000.rec") for row in rows] == [True, False]
+    assert len(rows) == 2
+    assert rows[0][3] == "32"
+    assert rows[0][9] == "1.5"
+    assert rows[0][10] == "132.4966"
+    assert rows[0][11] == "-2.5"
+    assert rows[1][10] == "26.7666"
+    assert rows[1][-1].endswith("TS_03_spk0001.rec")
+    assert "TS_01" not in Path(dest).read_text()
+    assert (tmp_path / "sva" / "TS_03_vir0000.txt").is_file()
+
+
+def test_merge_subvol_extract_does_not_rebuild_volumes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    parent = tmp_path / "picking"
+    (parent / "frealign").mkdir(parents=True)
+    (parent / "frealign" / "pick_original_volumes.txt").write_text(
+        "number\tlwedge\tuwedge\tfilename\n"
+        + _parent_volume_line(1, "tilt1_spk0000.rec", "12.5")
+    )
+    (tmp_path / "sva").mkdir()
+    (tmp_path / "sva" / "tilt1_spk0000.rec").write_bytes(b"rec")
+    (tmp_path / "extract.films").write_text("tilt1\n")
+
+    def fail_rebuild(parameters):
+        raise AssertionError("sub-volume extraction rebuilt volumes from scratch")
+
+    monkeypatch.setattr(
+        "pyp_main.generate_list_of_all_subvolumes", fail_rebuild
+    )
+    monkeypatch.setattr(tomo_extract, "missing_names", lambda names, ready: [])
+    monkeypatch.setattr(tomo_extract, "write_subvol_gallery", lambda **kwargs: None)
+
+    assert (
+        tomo_extract.merge_subvol_extract(
+            {
+                "data_set": "extract",
+                "data_parent": str(parent),
+                "micromon_block": "tomo-subvol-extract",
+            }
+        )
+        is None
+    )
+    text = (tmp_path / "frealign" / "extract_original_volumes.txt").read_text()
+    assert "12.5" in text
+    assert "tilt1_spk0000.rec" in text

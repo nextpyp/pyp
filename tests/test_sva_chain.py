@@ -4,8 +4,11 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
+from pyp.refine.tomo_avg.ettk_helper import subset_averages_bin_particles
 from pyp.refine.tomo_avg.sva_chain import (
     apply_sva_mra_class_selection,
+    mra_reference_is_ready,
+    publish_mra_reference,
     apply_sva_refine_class_selection,
     detach_output_symlinks,
     force_sva_mode,
@@ -16,6 +19,7 @@ from pyp.refine.tomo_avg.sva_chain import (
     stage_sva_list_files,
     stage_sva_parent_3davg,
     sva_filter_map_name,
+    tilt_series_name_from_particle,
 )
 
 
@@ -443,13 +447,157 @@ def test_mra_remumbers_refined_subset(tmp_path, monkeypatch):
     assert "_refined_level_4_average_000.mrc" in averages
     assert "_refined_level_4_average_003.mrc" in averages
     classes = (avg / f"{DATASET}_iteration_001_refined_classes.txt").read_text()
-    cut = [
-        line.split("\t")[-2]
-        for line in classes.splitlines()
-        if line and not line.startswith("number")
-    ]
-    assert cut == ["0", "1", "2", "3", "0", "1", "2", "3"]
+    assert classes == particles
+    volumes = (avg / f"{DATASET}_iteration_001_refined_volumes.txt").read_text()
+    assert volumes == particles
     assert (tmp_path / "selected_classes.txt").read_text() == "1\n2\n3\n4\n"
+
+
+def test_mra_aligns_every_volume_not_only_selected_classes(tmp_path, monkeypatch):
+    avg = tmp_path / "3DAVG"
+    avg.mkdir()
+    header = "number\t" + "\t".join(f"c{i}" for i in range(30)) + "\tcutOffset\tfilename\n"
+    classes = header + "".join(
+        _particle_row(i + 1, i % 6, f"TS_03_spk{i:04d}.rec") for i in range(12)
+    )
+    volumes = header + "".join(
+        _particle_row(i + 1, 0, f"TS_03_spk{i:04d}.rec") for i in range(12)
+    )
+    averages = "".join(
+        _averages_row(
+            i,
+            -1 if i == 0 else 1,
+            f"{DATASET}_iteration_001_refined_level_10_average_{i:03d}.mrc",
+        )
+        for i in range(6)
+    )
+    (avg / f"{DATASET}_iteration_001_refined_classes.txt").write_text(classes)
+    (avg / f"{DATASET}_iteration_001_refined_volumes.txt").write_text(volumes)
+    (avg / f"{DATASET}_iteration_001_refined_averages.txt").write_text(header + averages)
+    for i in range(6):
+        (avg / f"{DATASET}_iteration_001_refined_level_10_average_{i:03d}.mrc").write_bytes(b"mrc")
+
+    params = {
+        "micromon_block": "tomo_sva_mra",
+        "sva_mode": "3",
+        "sva_class_num": 10,
+        "sva_class_selection": "1,2,3,5",
+        "data_parent": str(tmp_path / "parent"),
+    }
+    monkeypatch.setattr(
+        "pyp.system.project_params.primary_data_parent",
+        lambda value: tmp_path / "parent",
+    )
+    apply_sva_mra_class_selection(params, avg, DATASET, 1)
+
+    volume_text = (avg / f"{DATASET}_iteration_001_refined_volumes.txt").read_text()
+    assert volume_text == volumes
+    class_text = (avg / f"{DATASET}_iteration_001_refined_classes.txt").read_text()
+    assert class_text == classes
+    averages_text = (avg / f"{DATASET}_iteration_001_refined_averages.txt").read_text()
+    assert averages_text.count("\n") == 5
+    assert "_refined_level_4_average_000.mrc" in averages_text
+
+
+def _empty_blitz(rank):
+    one = "(0,-1)"
+    return " x ".join([one] * rank) + "\n[ ]"
+
+
+def _weights(values):
+    n = len(values)
+    if n == 0:
+        return "(0,-1) x (0,0)\n[ ]"
+    body = "\n  ".join(str(v) for v in values)
+    return f"(0,{n - 1}) x (0,0)\n[ {body} ]"
+
+
+def _alignments(values):
+    n = len(values)
+    if n == 0:
+        return "(0,-1) x (0,0) x (0,0)\n[ ]"
+    body = "\n  ".join(str(v) for v in values)
+    return f"(0,{n - 1}) x (0,0) x (0,0)\n[ {body} ]"
+
+
+def _reference(lwedge, volumes, weights, alignments):
+    header = (
+        f"{lwedge}\n60\n1\n0\n1\n1\n0\n"
+        + "\n".join(_empty_blitz(3) for _ in range(4))
+        + "\n"
+        + "\n".join(_empty_blitz(2) for _ in range(2))
+        + "\n"
+    )
+    vol_text = str(len(volumes)) + "\n" + "".join(line + "\n" for line in volumes)
+    return header + vol_text + weights + "\n" + alignments + "\n"
+
+
+def test_subset_averages_bin_matches_selected_particles(tmp_path):
+    volumes = [f"vol{i}\tTS_03_spk{i:04d}.rec" for i in range(4)]
+    text = "2" + _reference(-60, volumes, _weights([0, 1, 0, 1]), _alignments([10, 11, 12, 13]))
+    text += _reference(-60, volumes, _weights([1, 0, 1, 0]), _alignments([20, 21, 22, 23]))
+    path = tmp_path / "refined_averages.bin"
+    path.write_text(text)
+
+    subset_averages_bin_particles(path, [1, 3], keep_refs=1)
+
+    out = path.read_text()
+    assert out.startswith("1-60\n")
+    assert "vol1\tTS_03_spk0001.rec" in out
+    assert "vol3\tTS_03_spk0003.rec" in out
+    assert "vol0\t" not in out
+    assert "vol2\t" not in out
+    assert "(0,1) x (0,0)\n[ 1 \n  1 ]" in out
+    assert "(0,1) x (0,0) x (0,0)\n[ 11 \n  13 ]" in out
+    assert "\n20\n" not in out and out.count("-60\n") == 1
+
+
+def test_mra_reference_ready_line_is_mpi_classification():
+    assert mra_reference_is_ready("Aligning 2088 volumes to 1 references:")
+    assert not mra_reference_is_ready("### Aligning all volumes to new reference ###")
+    assert not mra_reference_is_ready("Refining 2,088 particles from TS_03")
+
+
+def test_mra_reference_publishes_when_mpi_says_alignment_started(tmp_path):
+    src = tmp_path / "scratch"
+    dest = tmp_path / "project" / "3DAVG"
+    src.mkdir()
+    dataset = "job"
+    iteration = 1
+    unfiltered, filtered = (
+        src / f"{dataset}_iteration_001_refined_selected_average_0.mrc",
+        src / f"{dataset}_iteration_001_refined_selected_average_0_filtered.mrc",
+    )
+    unfiltered.write_bytes(b"u" * 2048)
+    filtered.write_bytes(b"f" * 4096)
+    made = []
+
+    def thumbnail(mrc_path, webp_path):
+        made.append(Path(mrc_path).name)
+        Path(webp_path).write_bytes(b"webp-" + Path(mrc_path).name.encode())
+
+    assert not mra_reference_is_ready("writing reference")
+    assert publish_mra_reference(
+        src, dest, dataset, iteration, make_thumbnail=thumbnail
+    ) == "published"
+    assert made == [unfiltered.name, filtered.name]
+    assert (dest / unfiltered.name).read_bytes() == unfiltered.read_bytes()
+    assert (dest / filtered.name).read_bytes() == filtered.read_bytes()
+    assert (dest / unfiltered.with_suffix(".webp").name).is_file()
+    assert (dest / filtered.with_suffix(".webp").name).is_file()
+
+    assert publish_mra_reference(
+        src, dest, dataset, iteration, make_thumbnail=thumbnail
+    ) == "already"
+    assert made == [unfiltered.name, filtered.name]
+
+
+def test_tilt_series_name_from_particle_suffix():
+    assert tilt_series_name_from_particle("TS_03_spk0000.rec") == "TS_03"
+    assert tilt_series_name_from_particle(
+        "/data/sva/TS_001_vir0002_spk0010.mrc"
+    ) == "TS_001"
+    assert tilt_series_name_from_particle("TS_03_spk0000.mrcs") == "TS_03"
 
 
 def _class_list(prefix, n, level):

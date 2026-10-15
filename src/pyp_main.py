@@ -27,6 +27,7 @@ import shutil
 import socket
 import sys
 import time
+import threading
 import logging
 import pickle
 import re
@@ -4001,7 +4002,7 @@ def csp_extract_frames(
             return particles
 
 
-def sva_initialize_and_run(parameters,dataset,iter,mode="0"):
+def sva_initialize_and_run(parameters,dataset,iter,mode="0", observer=None):
     
     # Create directories if needed
     prepare_3davg_dir()
@@ -4022,7 +4023,7 @@ def sva_initialize_and_run(parameters,dataset,iter,mode="0"):
     
     sva_parameters['slurm_tasks'] = parameters['slurm_tasks']
     
-    sub_tomo_avg.sva_iterate(parameters, sva_parameters, iter, submit = False)
+    sub_tomo_avg.sva_iterate(parameters, sva_parameters, iter, submit = False, observer=observer)
     
     if os.path.exists(filter_map+'.filtered.mrc'):
         os.rename(filter_map+'.filtered.mrc',dataset+'_test_metric_filtered.mrc')
@@ -4147,14 +4148,11 @@ def sva_swarm(filename, parameters, iteration):
     with open(input_file_name) as input:
         with open(output_file_name,'w') as output:
             particle_counter = 1
+            from pyp.refine.tomo_avg.sva_chain import tilt_series_name_from_particle
             for line in input.readlines():
                 # parse spike file name
                 spike_file_name = Path(line.split('\t')[-1]).name
-                # distinghuish between virion/spike and particle files
-                if spike_file_name[-21:-17] == "_vir":
-                    ts_name = spike_file_name[:-21]
-                else:
-                    ts_name = spike_file_name[:-13]
+                ts_name = tilt_series_name_from_particle(spike_file_name)
                 if line.startswith('number'):
                     output.write(line)
                 elif ts_name == filename:
@@ -4198,11 +4196,53 @@ def sva_swarm(filename, parameters, iteration):
             shutil.copy2(xml_src, os.path.join(avg_directory, "protocol", xml_file))
         logger.info(f"### Aligning all volumes to new reference ###")
 
+        # MPI_Classification writes the reference, then logs
+        # "Aligning N volumes to M references:" before the search. Publish on
+        # that line so the block view updates while alignment is still running.
+        from pyp.refine.tomo_avg.sva_chain import mra_reference_is_ready, publish_mra_reference
+        reference_published = {"done": False}
+
+        def _observe_mpi_classification(line):
+            if reference_published["done"] or not mra_reference_is_ready(line):
+                return True
+            reference_published["done"] = True
+
+            def _publish():
+                try:
+                    status = publish_mra_reference(
+                        avg_directory,
+                        Path(project_dir) / "3DAVG",
+                        dataset,
+                        iteration,
+                    )
+                except Exception:
+                    logger.warning(
+                        "Could not publish the STA alignment reference",
+                        exc_info=True,
+                    )
+                    return
+                if status != "published":
+                    return
+                logger.info(
+                    "Published the STA alignment reference; volume alignment is still running"
+                )
+                try:
+                    _refresh_mra_reference_view(parameters)
+                except Exception:
+                    logger.warning(
+                        "STA alignment reference was saved, but the block view could not be refreshed yet",
+                        exc_info=True,
+                    )
+
+            threading.Thread(target=_publish, name="mra-reference", daemon=True).start()
+            return True
+
         sva_initialize_and_run(
             parameters=parameters,
             dataset=dataset,
             iter=iteration,
-            mode="3"
+            mode="3",
+            observer=_observe_mpi_classification,
             )
 
         # convert current averages to webp
@@ -4238,6 +4278,15 @@ def sva_swarm(filename, parameters, iteration):
 
     else:
         logger.warning(f"No particles to process for {filename}")
+
+def _refresh_mra_reference_view(parameters):
+    """Tell the website the mode-3 reference is on disk so the open view reloads."""
+    from pyp.system.db_comm import save_parameters_to_website
+    from pyp.system.project_params import sanitize_parameters
+
+    save_parameters_to_website(sanitize_parameters(dict(parameters)))
+    logger.info("STA alignment reference is ready; refreshing the block view")
+
 
 def sva_merge(parameters):
     """Merge function that uses sub-volumes.
