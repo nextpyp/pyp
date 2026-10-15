@@ -459,9 +459,28 @@ def select_filaments(parameters):
             )
             proc = local_run.stream_shell_command(command)
             _require_relion_success(proc, command)
+            _publish_filament_particles_star(output_dir)
     finally:
         os.chdir(cwd)
     return 0
+
+
+def _publish_filament_particles_star(output_dir):
+    """Expose filament selection's run_data.star as Select/particles.star.
+
+    relion_filament_selection writes run_data.star. Re-extract and the other
+    SPA Relion blocks look for particles.star.
+    """
+    output_dir = Path(output_dir)
+    run_data = output_dir / "run_data.star"
+    particles = output_dir / "particles.star"
+    if not run_data.is_file() or _star_particle_count(run_data) <= 0:
+        return
+    if particles.is_file() and _star_particle_count(particles) > 0:
+        return
+    if particles.exists() or particles.is_symlink():
+        particles.unlink()
+    particles.symlink_to(run_data.name)
 
 
 def run_class_selection(parameters):
@@ -471,8 +490,46 @@ def run_class_selection(parameters):
     the order the website uses to label the selection.
     """
     if select_filaments_requested(parameters) and not class_ranker_requested(parameters):
-        return select_filaments(parameters)
-    return class_ranker(parameters)
+        result = select_filaments(parameters)
+    else:
+        result = class_ranker(parameters)
+    _restrict_select_particles_to_selected_classes(parameters)
+    return result
+
+
+def _restrict_select_particles_to_selected_classes(parameters):
+    """Rewrite Select/particles.star to the classes in selected_classes.txt.
+
+    Filament selection writes every class into run_data.star. The UI selection
+    is the subset that should be counted and re-extracted. run_data.star stays
+    intact so a later, wider selection can be filtered from the full set.
+    """
+    selected = _read_selected_class_nums(parameters)
+    if not selected:
+        return None
+    root = _spa_relion_root()
+    select_dir = root / "Select"
+    if not select_dir.is_dir():
+        select_dir = Path("Select")
+    run_data = select_dir / "run_data.star"
+    particles = select_dir / "particles.star"
+    if run_data.is_file() and _star_particle_count(run_data) > 0:
+        source = run_data
+    elif particles.is_file() and not particles.is_symlink() and _star_particle_count(particles) > 0:
+        source = particles
+    else:
+        source = _find_class2d_data_star(parameters)
+    if source is None:
+        return None
+    tmp = select_dir / ".particles.star.tmp"
+    kept = _filter_star_by_class_numbers(source, tmp, selected)
+    if kept <= 0:
+        tmp.unlink(missing_ok=True)
+        return None
+    if particles.is_symlink() or particles.exists():
+        particles.unlink()
+    tmp.replace(particles)
+    return kept
 
 
 def _fill_empty_select_particles(parameters):
@@ -740,19 +797,54 @@ def _extract_bg_radius(parameters):
     return int(box / 2 * 0.75)
 
 
-def _find_select_particles_star(parameters):
-    candidates = [Path("Select/particles.star"), Path("relion/Select/particles.star")]
-    for path in candidates:
+def _select_particle_star_candidates():
+    """Class Selection particle STARs, ranker name before filament output.
+
+    relion_class_ranker writes particles.star. relion_filament_selection writes
+    run_data.star. An explicit particles.star wins when both are present.
+    """
+    roots = []
+    for root in (_spa_relion_root(), Path("relion"), Path(".")):
+        if root not in roots:
+            roots.append(root)
+    for name in ("particles.star", "run_data.star"):
+        for root in roots:
+            yield root / "Select" / name
+            yield root / "Select" / "job001" / name
+
+
+def _first_nonempty_particle_star(paths):
+    for path in paths:
+        path = Path(path)
         if path.is_file() and _star_particle_count(path) > 0:
             return path
-    matches = [
-        Path(path)
-        for path in project_params.glob_in_data_ancestors(
-            parameters.get("data_parent"), "relion/Select/particles.star"
-        )
-        if _star_particle_count(path) > 0
-    ]
-    return matches[0] if matches else None
+    return None
+
+
+def _find_select_particles_star(parameters):
+    found = _first_nonempty_particle_star(_select_particle_star_candidates())
+    if found is not None:
+        return found
+    for name in ("particles.star", "run_data.star"):
+        matches = [
+            Path(path)
+            for path in project_params.glob_in_data_ancestors(
+                parameters.get("data_parent"), f"relion/Select/{name}"
+            )
+            if _star_particle_count(path) > 0
+        ]
+        if matches:
+            return matches[0]
+        matches = [
+            Path(path)
+            for path in project_params.glob_in_data_ancestors(
+                parameters.get("data_parent"), f"relion/Select/job001/{name}"
+            )
+            if _star_particle_count(path) > 0
+        ]
+        if matches:
+            return matches[0]
+    return None
 
 
 def _micrograph_basename(value):
@@ -1106,7 +1198,8 @@ def extract(parameters, micrograph=None):
         select_star = _find_select_particles_star(parameters)
         if select_star is None:
             raise Exception(
-                "Cannot find Select/particles.star from Class Selection for re-extract"
+                "Cannot find Select/particles.star or Select/run_data.star "
+                "from Class Selection for re-extract"
             )
         rel_select = os.path.relpath(select_star, Path.cwd())
         select_dest = Path(f"Extract/tmp/{micrograph}_select.star")
@@ -3942,24 +4035,7 @@ def helix_inimodel2d(parameters):
 
 
 def _find_nonempty_select_particles(parameters):
-    root = _spa_relion_root()
-    patterns = (
-        root / "Select" / "particles.star",
-        root / "Select" / "job001" / "particles.star",
-        Path("relion/Select/particles.star"),
-        Path("Select/particles.star"),
-    )
-    for path in patterns:
-        if path.is_file() and _star_particle_count(path) > 0:
-            return path
-    matches = project_params.glob_in_data_ancestors(
-        parameters.get("data_parent"), "relion/Select/particles.star"
-    )
-    for path in matches:
-        path = Path(path)
-        if _star_particle_count(path) > 0:
-            return path
-    return None
+    return _find_select_particles_star(parameters)
 
 
 def _find_spa_particles_star(parameters):

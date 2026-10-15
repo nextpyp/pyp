@@ -413,3 +413,49 @@ _rlnImageName #1
     assert relion5.publish_particle_count(3) == 3
     assert sent["count"] == 3
     assert relion5.publish_particle_count(0) == 0
+
+
+def test_find_select_particles_star_accepts_filament_run_data(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _particle_star("relion/Select/run_data.star", [("micA", 1), ("micB", 2)])
+    found = relion5._find_select_particles_star({})
+    assert found == Path("relion/Select/run_data.star")
+    assert relion5._star_particle_count(found) == 2
+
+
+def test_find_select_particles_star_prefers_particles_star(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _particle_star("relion/Select/particles.star", [("micA", 1)])
+    _particle_star("relion/Select/run_data.star", [("micA", 1), ("micB", 2)])
+    found = relion5._find_select_particles_star({})
+    assert found == Path("relion/Select/particles.star")
+
+
+def test_restrict_select_particles_keeps_chosen_classes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _particle_star(
+        "relion/Select/run_data.star",
+        [("micA", 1), ("micB", 2), ("micC", 3), ("micD", 4), ("micE", 5)],
+    )
+    Path("relion/Select/particles.star").symlink_to("run_data.star")
+    Path("relion/Select/selected_classes.txt").write_text("1\n2\n3\n", encoding="utf-8")
+    kept = relion5._restrict_select_particles_to_selected_classes({})
+    particles = Path("relion/Select/particles.star")
+    assert kept == 3
+    assert not particles.is_symlink()
+    assert relion5._star_particle_count(particles) == 3
+    assert relion5._star_particle_count("relion/Select/run_data.star") == 5
+    text = particles.read_text(encoding="utf-8")
+    assert "micD.mrc" not in text
+    assert "micE.mrc" not in text
+    assert "micA.mrc" in text
+
+
+def test_publish_filament_particles_star_links_run_data(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _particle_star("Select/run_data.star", [("micA", 1)])
+    relion5._publish_filament_particles_star(Path("Select"))
+    particles = Path("Select/particles.star")
+    assert particles.is_symlink()
+    assert particles.resolve() == Path("Select/run_data.star").resolve()
+    assert relion5._star_particle_count(particles) == 1
