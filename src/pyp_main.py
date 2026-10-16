@@ -4061,11 +4061,38 @@ def sva_run(parameters,threed_avg_dir):
         logger.info(f"### Aligning class averages (mode 2) ###")
 
     # initial global average and centering if this is the first iteration (mode 0)
+    # Mode 1 prints "Class N(count):" and then "Generating new references...".
+    # Tell the website at that point so the gallery particle counts update
+    # while the class maps are still being written.
+    occupancy_published = {"done": False}
+
+    def _observe_class_occupancy(line):
+        if occupancy_published["done"] or "Generating new references" not in line:
+            return True
+        occupancy_published["done"] = True
+
+        def _publish():
+            try:
+                from pyp.system.db_comm import save_parameters_to_website
+                from pyp.system.project_params import sanitize_parameters
+
+                save_parameters_to_website(sanitize_parameters(dict(parameters)))
+                logger.info("Published STA classification particle counts")
+            except Exception:
+                logger.warning(
+                    "Could not publish STA classification particle counts",
+                    exc_info=True,
+                )
+
+        threading.Thread(target=_publish, name="sva-class-counts", daemon=True).start()
+        return True
+
     sva_initialize_and_run(
         parameters=parameters,
         dataset=dataset,
         iter=iteration,
-        mode=sva_mode
+        mode=sva_mode,
+        observer=_observe_class_occupancy if sva_mode == "1" else None,
         )
 
     pixel_size = parameters['scope_pixel'] * parameters.get('data_bin') * parameters.get('tomo_ext_binn')
