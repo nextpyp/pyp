@@ -1319,8 +1319,25 @@ def subvol_artifact_ready(name):
     return any(sva.glob(f"{name}_spk*.rec"))
 
 
+def _split_log_text(name):
+    path = Path("log") / f"{name}.log"
+    if not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8", errors="ignore")
+
+
 def subvol_ready(name):
-    return extract_split_succeeded(name) and subvol_artifact_ready(name)
+    """True when this tilt series does not need another extract attempt.
+
+    A series with picks is ready once its sub-volumes exist. A series that
+    finished with no picks writes no volumes; retrying cannot create them.
+    A success log with neither volumes nor that warning is still a failure.
+    """
+    if not extract_split_succeeded(name):
+        return False
+    if subvol_artifact_ready(name):
+        return True
+    return "No particle coordinates available" in _split_log_text(name)
 
 
 def missing_names(names, ready):

@@ -126,6 +126,27 @@ def test_subvol_ready_requires_spk_rec(tmp_path, monkeypatch):
     assert tomo_extract.subvol_ready("tilt7") is False
 
 
+def test_subvol_ready_accepts_tilt_series_with_no_picks(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    log = tmp_path / "log"
+    log.mkdir()
+    (log / "tilt7.log").write_text(
+        "No particle coordinates available for tilt7\n"
+        "nextPYP (tomo_subvol_extract) finished successfully\n"
+    )
+    assert tomo_extract.subvol_ready("tilt7") is True
+    (log / "tilt7.log").write_text(
+        "Sub-volume extraction produced no tilt7_spk????.rec files\n"
+        "nextPYP (tomo_subvol_extract) finished successfully\n"
+    )
+    assert tomo_extract.subvol_ready("tilt7") is False
+    (log / "tilt7.log").write_text(
+        "No particle coordinates available for tilt7\n"
+        "nextPYP (tomo_subvol_extract) failed\n"
+    )
+    assert tomo_extract.subvol_ready("tilt7") is False
+
+
 def test_find_upstream_mrc_accepts_path_glob(tmp_path):
     src = tmp_path / "class" / "tilt1.mrc"
     src.parent.mkdir()
