@@ -2516,6 +2516,7 @@ EOF
             is_subvol_extract_block,
             resolve_initial_orientation,
             uses_random_out_of_plane,
+            virion_coordinates_use_radial,
         )
 
         subvol_policy = (
@@ -2678,7 +2679,9 @@ EOF
             # three Euler angles transforming spike norms vertically
             normX = normY = normZ = 0
 
-            if os.path.isfile("%s.txt" % name):
+            # Virion coordinates carry the center, so the radial orientation is the
+            # default. Parallel to z and random replace it.
+            if os.path.isfile("%s.txt" % name) and virion_coordinates_use_radial(subvol_policy):
                 # norm comes directly from txt
                 # [ normX, normY, normZ ] = list(map(float, spikes[spk][7:10]))
                 logger.info(
@@ -2712,7 +2715,12 @@ EOF
                     # result should be ( 0,0,1 )
                     logger.info("Vector after normZ & normX rotation is " + result)
 
-            elif 'normals' in locals():
+            elif 'normals' in locals() and not (
+                os.path.isfile("%s.txt" % name)
+                and subvol_policy is not None
+                and subvol_policy.block == "tomo-picking-closed"
+                and subvol_policy.mode in ("none", "random")
+            ):
                 
                 # pytom convention
                 # -----------------
