@@ -247,6 +247,55 @@ _MICROMON_TO_PYP_BLOCK = {
 }
 
 
+# Block identity. These differ on every downstream block and are not pipeline edits.
+_PIPELINE_IDENTITY_KEYS = frozenset({
+    "micromon_block",
+    "data_parent",
+    "data_set",
+    "refine_dataset",
+    "data_import",
+})
+
+
+def primary_block_tabs(config: Optional["ParamsConfig"], block_id: Optional[str]) -> set:
+    """Tabs listed on the block itself, not forwarded tabs."""
+    if config is None or not block_id:
+        return set()
+    resolved = resolve_pyp_block_id(block_id, config.blocks())
+    if not resolved:
+        return set()
+    block = config.blocks().get(resolved) or {}
+    return set(block.get("tabs") or [])
+
+
+def inherit_unspecified_parent_parameters(parameters, parent_parameters, explicit_keys, config):
+    """Copy parent values for settings this block did not set.
+
+    Parsing a website parameter file fills schema defaults for every missing
+    key. On a downstream block those defaults are not edits, but the force
+    check treats them as changes and re-runs movie alignment, tilt-series
+    alignment, CTF, and tomogram reconstruction. Keys written in the website
+    file still win. Keys on tabs this block owns keep the parsed value, so
+    resetting one of those controls to its schema default is preserved.
+    """
+    if not isinstance(parameters, dict) or not isinstance(parent_parameters, dict):
+        return parameters
+    if not parameters.get("data_parent") or parameters.get("data_import"):
+        return parameters
+    if str(parent_parameters.get("micromon_block") or "").endswith("-session"):
+        return parameters
+
+    owned_tabs = primary_block_tabs(config, parameters.get("micromon_block"))
+    for key, value in parent_parameters.items():
+        if key in explicit_keys or key in _PIPELINE_IDENTITY_KEYS:
+            continue
+        arg = config.arg(key) if config is not None else None
+        if arg is not None and arg.tab_id in owned_tabs:
+            continue
+        parameters[key] = value
+    return parameters
+
+
 def resolve_pyp_block_id(block_id: Optional[str], blocks: Optional[Dict[str, Any]] = None) -> Optional[str]:
     if not block_id:
         return None

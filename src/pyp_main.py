@@ -73,7 +73,12 @@ from pyp.refine.eman import eman
 from pyp.refine.frealign import frealign
 from pyp.refine.relion import relion
 from pyp.stream import pyp_daemon
-from pyp.streampyp.params import get_params_file_path, parse_params_from_file, ParamsConfig
+from pyp.streampyp.params import (
+    get_params_file_path,
+    parse_params_from_file,
+    ParamsConfig,
+    inherit_unspecified_parent_parameters,
+)
 from pyp.streampyp.web import Web
 from pyp.streampyp.logging import TQDMLogger
 from pyp.system import local_run, mpi, project_params, set_up, slurm
@@ -1007,7 +1012,6 @@ def parse_arguments(block):
             if parameters_existing:
 
                 # read specification file
-                import toml
                 specifications = toml.load("/opt/pyp/config/pyp_config.toml")
 
                 # figure out which parameters need to be reset to their default values
@@ -1131,6 +1135,10 @@ def parse_arguments(block):
                 project_params.merge_parent_gain_reference_maps(
                     data_parent_parts, dataset, stem_map, parameters,
                 )
+                if parameters.get("data_mode") == "tomo":
+                    project_params.merge_parent_movie_parameters(
+                        data_parent_parts, dataset, stem_map,
+                    )
                 using_all_parent_micrographs = os.path.isfile(micrographs)
                 if using_all_parent_micrographs and not os.path.exists(dataset + extensions[1]):
                     shutil.copy2(micrographs, dataset + extensions[1])
@@ -1326,9 +1334,29 @@ def parse_arguments(block):
     if "class_num" in parameters.keys() and parameters["class_num"] > 1 or parameters.get("data_mode") and "tomo" in parameters["data_mode"]:
         parameters["refine_metric"] = "new"
 
+    # Schema defaults for settings this block does not own are not edits.
+    # Keep the upstream values so the force check does not re-align tilt
+    # series or rebuild tomograms after an import. Do this before
+    # sync_parameters, which copies tomo_pick_* onto tomo_spk_*.
+    if params_file_path is not None and isinstance(parameters, dict):
+        explicit_keys = set(toml.load(params_file_path).keys())
+        upstream = None
+        if parameters.get("data_parent") and not parameters.get("data_import"):
+            parent_dir = project_params.primary_data_parent(parameters.get("data_parent"))
+            if parent_dir and os.path.exists(parent_dir):
+                loaded = project_params.load_parameters(parent_dir)
+                if isinstance(loaded, dict) and loaded:
+                    upstream = loaded
+        if upstream is not None:
+            inherit_unspecified_parent_parameters(parameters, upstream, explicit_keys, config)
+            if isinstance(parameters_existing, dict) and parameters_existing is not upstream:
+                inherit_unspecified_parent_parameters(
+                    parameters_existing, upstream, explicit_keys, config,
+                )
+
     # ensure backwards compatibility                
     parameters = sync_parameters(parameters=parameters)
-                
+
     # enable _force depending on parameter changes
     if parameters_existing != 0 and block == "pre_process":
         if parameters.get('micromon_block') == "tomo-import-pure":
@@ -2911,9 +2939,13 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
     os.chdir(project_path)
 
     parameters = project_params.load_pyp_parameters()
- 
+
     # get file name
     name = os.path.basename(filename)
+    # Per-series movie file settings, before a combined stack forces no frames.
+    project_params.apply_movie_parameters_for_series(
+        name, parameters, project_dir=project_path,
+    )
 
     # set-up working area
     current_path = Path.cwd()

@@ -190,6 +190,14 @@ def read_tilt_series(
     project_raw_path = Path(filename).parent
 
     name = Path(filename).stem.split('*')[0]
+    # Keep a caller-forced no-frames read (combined stack already exists). The
+    # overlay still supplies this series' pattern and EER settings.
+    caller_forced_no_frames = parameters.get("movie_no_frames") is True
+    project_params.apply_movie_parameters_for_series(
+        name, parameters, project_dir=current_path,
+    )
+    if caller_forced_no_frames:
+        parameters["movie_no_frames"] = True
     mdoc_pattern = "*.mdoc"
 
     mdocs = []
@@ -1048,6 +1056,11 @@ def regenerate_average_quick(
     aligned_tilts = []
 
     name = os.path.basename(filename)
+    # Merged projects keep one global movie_eer_frames (the first parent). The
+    # sidecar on the import block has this series' own pattern and EER grouping.
+    project_params.apply_movie_parameters_for_series(
+        Path(filename).stem, parameters, project_dir=project_dir,
+    )
 
     # generate frame averages, if needed
     if not os.path.exists( os.path.join( Path(frame_list[0]).stem + '.avg') ):
