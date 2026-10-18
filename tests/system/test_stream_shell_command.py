@@ -1,5 +1,6 @@
 
 import logging
+import shlex
 
 from pyp.system.local_run import stream_shell_command
 
@@ -190,3 +191,31 @@ def test_tqdm_stderr_is_not_a_warning(caplog):
 
     assert proc.returncode == 0
     assert messages(caplog, logging.WARNING) == []
+
+
+def test_relion_progress_read_in_two_chunks_is_one_line(caplog):
+    """
+    Relion reprints its bar with a carriage return and no newline. A non-blocking read returns the
+    time prefix as soon as it arrives and the mouse on the next read. Those are one line.
+    """
+
+    mouse = '~~(,_,">'
+    script = (
+        "import sys, time\n"
+        "sys.stdout.write('8/ 8 sec ..........')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(0.6)\n"
+        "sys.stdout.write(%r)\n"
+        "sys.stdout.flush()\n"
+    ) % ("..............." + mouse + "oo]\r")
+    command = "python -c " + shlex.quote(script)
+
+    with caplog.at_level(logging.INFO):
+        proc = stream_shell_command(command)
+
+    assert proc.returncode == 0
+    info = messages(caplog, logging.INFO)
+    assert len(info) == 1
+    assert "8/ 8 sec" in info[0]
+    assert mouse in info[0]
+    assert info[0].endswith("oo]")

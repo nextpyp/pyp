@@ -250,6 +250,13 @@ def stream_shell_command(command, log=None, observer=lambda line: True, report_f
     os.set_blocking(proc.stderr.fileno(), False)
     os.set_blocking(proc.stdout.fileno(), False)
 
+    # readline() on a non-blocking pipe returns whatever has arrived, even when the line has not
+    # ended. Relion reprints its bar with a carriage return and no newline, so that partial read is
+    # the time prefix on one call and the mouse on the next. Hold the unfinished piece until a real
+    # line ending shows up, then log them as the one line they are.
+    stdout_pending = [""]
+    stderr_pending = [""]
+
     def _skip_shell_line(line):
         return (
             len(line) <= 0
@@ -270,23 +277,43 @@ def stream_shell_command(command, log=None, observer=lambda line: True, report_f
         emit(level_of(line), line)
         return observer(line) is not False
 
-    def read_available(pipe, level_of):
-        """Read and emit every complete line currently buffered on pipe."""
+    def read_available(pipe, level_of, pending):
+        """Read and emit every complete line currently buffered on pipe.
+
+        A read with no line ending yet is kept in pending and prefixed onto the next one.
+        """
         keep_going = True
         while not pipe.closed:
-            line = pipe.readline()
-            if len(line) <= 0:
+            try:
+                line = pipe.readline()
+            except BlockingIOError:
                 break
+            if not line:
+                break
+            if not line.endswith("\n"):
+                pending[0] += line
+                break
+            if pending[0]:
+                line = pending[0] + line
+                pending[0] = ""
             if not _emit_shell_line(level_of, line):
                 keep_going = False
                 break
         return keep_going
 
+    def flush_pending(level_of, pending):
+        """Log a bar that was still being redrawn when the process exited."""
+        if not pending[0]:
+            return
+        line = pending[0]
+        pending[0] = ""
+        _emit_shell_line(level_of, line)
+
     def read_stderr():
-        return read_available(proc.stderr, _shell_stderr_level)
+        return read_available(proc.stderr, _shell_stderr_level, stderr_pending)
 
     def read_stdout():
-        return read_available(proc.stdout, lambda line: logging.INFO)
+        return read_available(proc.stdout, lambda line: logging.INFO, stdout_pending)
 
     # whether we stopped the command on purpose, in which case however it ended is not a failure
     aborted = False
@@ -319,6 +346,10 @@ def stream_shell_command(command, log=None, observer=lambda line: True, report_f
         time.sleep(0.2)
         # NOTE: Python may have some kind of select/await mechanism we could use here to get rid of the sleep,
         #       but that's probably more complication than we need right now =)
+
+    # a last redraw may have no trailing newline. It is still one line, and the log should say so.
+    flush_pending(_shell_stderr_level, stderr_pending)
+    flush_pending(lambda line: logging.INFO, stdout_pending)
 
     # finally, wait on the process to grab the return code
     proc.wait()
