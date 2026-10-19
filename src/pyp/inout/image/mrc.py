@@ -976,6 +976,24 @@ def readHeaderFromFile(filename):
     return h
 
 
+def mark_as_single_image(filename):
+    """Label a one-section MRC as a 2D image.
+
+    Space group 1 is a volume. mrcfile then keeps a leading size-1 axis, and
+    relion_python_trace_amyloids unpacks the micrograph as height, width.
+    Space group 0 with one section is the 2D image those readers expect.
+    Zero is the same bytes in either endian, at the ispg field (offset 88).
+    """
+    header = readHeaderFromFile(filename)
+    if int(header["nz"]) != 1 or int(header["mz"]) != 1:
+        return
+    if int(header["ispg"]) == 0:
+        return
+    with open(filename, "r+b") as handle:
+        handle.seek(88)
+        handle.write(b"\x00\x00\x00\x00")
+
+
 def testHeader():
     infilename = sys.argv[1]
     f = open(infilename, "rb")

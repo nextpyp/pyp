@@ -714,6 +714,9 @@ EOF
         pixel,
     )
     local_run.run_shell_command(command)
+    # Float16 averages are written as a one-slice volume. Carbon detection
+    # reads that file with mrcfile and expects a 2D image.
+    mrc.mark_as_single_image(f"{name}.mrc")
 
     logger.debug(f"{star_file}")
     with open("micrographs_ctf.star", "w") as f:
