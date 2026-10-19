@@ -2282,7 +2282,9 @@ def split(parameters):
 
         elif relion_class_ranker:
 
-            # Class Selection only needs relion_class_ranker after launch (no split/merge)
+            # One node. Threads is a total, so request Threads / Nodes cores.
+            from pyp.refine.relion.resources import class_selection_relion_reservation
+            reservation = class_selection_relion_reservation(parameters)
             slurm.submit_jobs(
                 ".",
                 run_pyp(command="pyp", script=True),
@@ -2290,10 +2292,10 @@ def split(parameters):
                 jobname="Class ranker",
                 queue=parameters.get("slurm_relion_queue", ""),
                 scratch=0,
-                threads=parameters["slurm_relion_tasks"],
+                threads=reservation["threads"],
                 gres=parameters["slurm_relion_gres"],
                 account=parameters.get("slurm_relion_account"),
-                memory=parameters["slurm_relion_tasks"]*parameters["slurm_relion_memory_per_task"],
+                memory=reservation["memory"],
                 walltime=parameters["slurm_relion_walltime"],
                 dependencies="",
                 csp_no_stacks=parameters["csp_no_stacks"],
@@ -6652,7 +6654,7 @@ if __name__ == "__main__":
                         relion5.classify(parameters, split_index=split_index)
                         if not split_index:
                             relion5.publish_particle_count(
-                                relion5.class2d_displayed_particle_count(job_root)
+                                relion5.class2d_displayed_particle_count(job_root, parameters)
                             )
                             relion5.publish_class2d_summary(parameters, job_root)
                         if relion5.class2d_classifies_helical_segments(parameters):
@@ -6708,7 +6710,9 @@ if __name__ == "__main__":
                                 os.remove(retry_flag)
                             relion5.write_class2d_splits_manifest(parameters)
                             relion5.publish_particle_count(
-                                relion5.class2d_displayed_particle_count(os.path.abspath(os.getcwd()))
+                                relion5.class2d_displayed_particle_count(
+                                    os.path.abspath(os.getcwd()), parameters
+                                )
                             )
                             relion5.publish_class2d_summary(parameters, os.path.abspath(os.getcwd()))
                             logger.info("nextPYP (relion_classify_merge) finished successfully")
@@ -6734,7 +6738,10 @@ if __name__ == "__main__":
                                 os.path.join(job_root, "Select", "particles.star")
                             )
                         relion5.publish_particle_count(selected)
-                        relion5.publish_class_selection_summary(job_root)
+                        relion5.publish_class_selection_summary(
+                            job_root,
+                            include_scores=relion5.class_ranker_requested(parameters),
+                        )
 
                     logger.info("nextPYP (relion_class_ranker) finished successfully")
                 except:

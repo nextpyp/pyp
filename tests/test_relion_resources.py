@@ -165,6 +165,28 @@ def test_class2d_missing_optimizer_honors_relion_nodes():
     assert resources.class2d_uses_em(parameters)
 
 
+def test_class_selection_takes_one_node_share_of_the_thread_total():
+    parameters = {
+        "slurm_relion_tasks": 350,
+        "slurm_relion_nodes": 5,
+        "slurm_relion_memory_per_task": 6,
+    }
+    reservation = resources.class_selection_relion_reservation(parameters)
+    assert reservation["threads"] == 70
+    assert reservation["memory"] == 420
+    assert "nodes" not in reservation
+
+
+def test_class_selection_without_nodes_uses_threads_as_set():
+    parameters = {
+        "slurm_relion_tasks": 8,
+        "slurm_relion_memory_per_task": 6,
+    }
+    reservation = resources.class_selection_relion_reservation(parameters)
+    assert reservation["threads"] == 8
+    assert reservation["memory"] == 48
+
+
 def test_class2d_vdam_ignores_relion_nodes():
     parameters = _class2d_parameters(relion_classify_optimize_optimizer="vdam")
     allocation = resources.class2d_relion_allocation(parameters)

@@ -484,17 +484,72 @@ def _publish_filament_particles_star(output_dir):
 
 
 def run_class_selection(parameters):
-    """Filament dendrogram when that option is on, otherwise the class ranker.
+    """Ranker, filament dendrogram, or the classes chosen in the UI.
 
-    An explicit class-ranker request wins when both boxes are checked, matching
-    the order the website uses to label the selection.
+    An explicit class-ranker request wins when both the ranker and filaments
+    are checked. With both off, write the particle subset from
+    selected_classes.txt and do not run relion_class_ranker. Metadata
+    selection is not a Relion job and must not fall through to the ranker.
     """
-    if select_filaments_requested(parameters) and not class_ranker_requested(parameters):
+    if class_ranker_requested(parameters):
+        result = class_ranker(parameters)
+    elif select_filaments_requested(parameters):
         result = select_filaments(parameters)
     else:
-        result = class_ranker(parameters)
+        return _materialize_manual_class_selection(parameters)
     _restrict_select_particles_to_selected_classes(parameters)
     return result
+
+
+def _manual_selected_classes_file():
+    """Class list written by the website on this block, not an ancestor."""
+    for path in (Path("relion/Select/selected_classes.txt"), Path("Select/selected_classes.txt")):
+        if path.is_file():
+            return path
+    return None
+
+
+def _materialize_manual_class_selection(parameters):
+    """Write Select/particles.star from the classes saved in the UI.
+
+    The website writes selected_classes.txt before this run. Rebuild from the
+    upstream Class2D data star so a previous ranker particles.star cannot
+    drop classes the user kept.
+    """
+    selected_file = _manual_selected_classes_file()
+    selected = _ints_from_lines(selected_file) if selected_file is not None else []
+    if not selected:
+        raise Exception(
+            "No selected 2D classes. Choose classes in Class Selection before running the block."
+        )
+    split_count = upstream_class2d_split_count(parameters)
+    if split_count > 1:
+        combine_selected_split_particles(parameters, split_count)
+        return 0
+
+    os.makedirs("relion/Select", exist_ok=True)
+    _link_relion_subfolder(parameters, "Class2D")
+    source = _find_class2d_data_star(parameters)
+    if source is None:
+        raise Exception(
+            "Cannot find Class2D run_it*_data.star from an upstream 2D classification block"
+        )
+    dest = Path("relion/Select/particles.star")
+    if dest.is_symlink() or dest.exists():
+        dest.unlink()
+    kept = _filter_star_by_class_numbers(source, dest, selected)
+    if kept <= 0:
+        dest.unlink(missing_ok=True)
+        raise Exception(
+            "selected_classes.txt did not match any particles in the upstream 2D classification"
+        )
+    logger.info(
+        "Wrote %s particles from %s using %s selected 2D class(es)",
+        f"{kept:,}",
+        source,
+        len(selected),
+    )
+    return kept
 
 
 def _restrict_select_particles_to_selected_classes(parameters):
@@ -3009,21 +3064,19 @@ def _spa_relion_root():
     return Path(".")
 
 
-def class2d_displayed_particle_count(root=None):
-    """Row count the website shows on a 2D Classification block.
+def _class2d_directory(root):
+    root = Path(root)
+    nested = root / "relion" / "Class2D"
+    if nested.is_dir():
+        return nested
+    flat = root / "Class2D"
+    return flat if flat.is_dir() else nested
 
-    Prefer Extract/particles.star. Otherwise sum the latest data.star in each
-    split, then a single Class2D data.star, then Select/particles.star.
-    """
-    root = Path(root) if root is not None else Path(".")
-    extract = _star_particle_count(root / "relion" / "Extract" / "particles.star")
-    if extract <= 0:
-        extract = _star_particle_count(root / "Extract" / "particles.star")
-    if extract > 0:
-        return extract
 
+def _class2d_output_particle_count(root):
+    """Particles this Class2D run wrote: one data.star per split, else the latest iteration."""
+    class2d = _class2d_directory(root)
     split_total = 0
-    class2d = root / "relion" / "Class2D"
     split_dirs = sorted(path for path in class2d.glob("split*") if path.is_dir())
     for split_dir in split_dirs:
         stars = sorted(split_dir.glob("*_data.star"))
@@ -3031,17 +3084,46 @@ def class2d_displayed_particle_count(root=None):
             split_total += _star_particle_count(stars[-1])
     if split_total > 0:
         return split_total
-
     data_stars = sorted(class2d.glob("run_it*_data.star"))
     if data_stars:
-        from_class2d = _star_particle_count(data_stars[-1])
-        if from_class2d > 0:
-            return from_class2d
+        return _star_particle_count(data_stars[-1])
+    return 0
 
+
+def _class2d_select_particle_count(root):
+    root = Path(root)
     selected = _star_particle_count(root / "relion" / "Select" / "particles.star")
     if selected <= 0:
         selected = _star_particle_count(root / "Select" / "particles.star")
     return selected
+
+
+def class2d_displayed_particle_count(root=None, parameters=None):
+    """Row count the website shows on a 2D Classification block.
+
+    After Class Selection, Extract/particles.star is still the pre-selection
+    extraction. Count the particles this run classified. Otherwise prefer
+    Extract/particles.star, then the Class2D data stars, then Select/particles.star.
+    """
+    root = Path(root) if root is not None else Path(".")
+    if parameters is not None and _class2d_has_class_selection(parameters):
+        classified = _class2d_output_particle_count(root)
+        if classified > 0:
+            return classified
+        selected = _class2d_select_particle_count(root)
+        if selected > 0:
+            return selected
+
+    extract = _star_particle_count(root / "relion" / "Extract" / "particles.star")
+    if extract <= 0:
+        extract = _star_particle_count(root / "Extract" / "particles.star")
+    if extract > 0:
+        return extract
+
+    classified = _class2d_output_particle_count(root)
+    if classified > 0:
+        return classified
+    return _class2d_select_particle_count(root)
 
 
 def publish_particle_count(count):
@@ -3077,8 +3159,12 @@ def publish_class2d_summary(parameters, root=None):
     _publish_class2d_classes(root)
 
 
-def publish_class_selection_summary(root=None):
-    """Send the classes Class Selection just wrote, without the website rereading them."""
+def publish_class_selection_summary(root=None, include_scores=True):
+    """Send the classes Class Selection just wrote, without the website rereading them.
+
+    ``include_scores`` is false when the ranker did not run. A leftover
+    rank_model.star would otherwise label the saved manual selection as the ranker.
+    """
     root = Path(root) if root is not None else Path(".")
     select = root / "relion" / "Select"
     if not select.is_dir():
@@ -3093,7 +3179,7 @@ def publish_class_selection_summary(root=None):
             by_split[str(int(digits))] = _ints_from_lines(path)
     scores = {}
     rank = select / "rank_model.star"
-    if rank.is_file():
+    if include_scores and rank.is_file():
         for index, row in enumerate(_star_loop_rows(rank, "data_model_classes"), start=1):
             try:
                 score = float(row.get("_rlnClassScore"))

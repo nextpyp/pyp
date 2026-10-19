@@ -401,6 +401,54 @@ _rlnImageName #1
         encoding="utf-8",
     )
     assert relion5.class2d_displayed_particle_count(tmp_path) == 3
+
+
+def test_class2d_displayed_particle_count_after_class_selection_skips_extract(tmp_path, monkeypatch):
+    os.chdir(tmp_path)
+    extract = tmp_path / "relion" / "Extract"
+    extract.mkdir(parents=True)
+    (extract / "particles.star").write_text(
+        """
+data_particles
+
+loop_
+_rlnImageName #1
+1@a.mrcs
+2@b.mrcs
+3@c.mrcs
+4@d.mrcs
+5@e.mrcs
+""",
+        encoding="utf-8",
+    )
+    select = tmp_path / "relion" / "Select"
+    select.mkdir(parents=True)
+    (select / "particles.star").write_text(
+        """
+data_particles
+
+loop_
+_rlnImageName #1
+1@a.mrcs
+2@b.mrcs
+""",
+        encoding="utf-8",
+    )
+    class2d = tmp_path / "relion" / "Class2D"
+    class2d.mkdir(parents=True)
+    (class2d / "run_it002_data.star").write_text(
+        """
+data_particles
+
+loop_
+_rlnImageName #1
+1@a.mrcs
+2@b.mrcs
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(relion5, "_class2d_has_class_selection", lambda parameters: True)
+    assert relion5.class2d_displayed_particle_count(tmp_path, {"data_parent": "/parent"}) == 2
     sent = {}
 
     def _capture(count):
