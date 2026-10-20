@@ -249,6 +249,12 @@ _MICROMON_TO_PYP_BLOCK = {
     "spr_relion_ctfrefine": "spr_relion_ctfrefine",
     "sp-relion-polish": "spr_relion_polish",
     "spr_relion_polish": "spr_relion_polish",
+    "sp-coarse-refinement": "spr_coarse_refine",
+    "sp_coarse_refinement": "spr_coarse_refine",
+    "sp-fine-refinement": "spr_fine_refine",
+    "sp_fine_refinement": "spr_fine_refine",
+    "sp-flexible-refinement": "spr_flexible_refine",
+    "sp_flexible_refinement": "spr_flexible_refine",
 }
 
 
@@ -259,6 +265,11 @@ _PIPELINE_IDENTITY_KEYS = frozenset({
     "data_set",
     "refine_dataset",
     "data_import",
+})
+
+# pyp_csp.sh passes -csp_no_stacks. A parent project must not turn that off.
+_LAUNCH_SWITCH_KEYS = frozenset({
+    "csp_no_stacks",
 })
 
 
@@ -292,7 +303,7 @@ def inherit_unspecified_parent_parameters(parameters, parent_parameters, explici
 
     owned_tabs = primary_block_tabs(config, parameters.get("micromon_block"))
     for key, value in parent_parameters.items():
-        if key in explicit_keys or key in _PIPELINE_IDENTITY_KEYS:
+        if key in explicit_keys or key in _PIPELINE_IDENTITY_KEYS or key in _LAUNCH_SWITCH_KEYS:
             continue
         arg = config.arg(key) if config is not None else None
         if arg is not None and (

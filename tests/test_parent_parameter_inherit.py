@@ -120,6 +120,51 @@ def test_import_block_does_not_inherit():
     assert parameters["tomo_rec_binning"] == 8.0
 
 
+def test_csp_wrapper_flag_is_not_replaced_by_parent():
+    config = ParamsConfig.from_file(_pyp_config_path())
+    parent = {
+        "micromon_block": "sp-preprocessing",
+        "csp_no_stacks": False,
+        "movie_pattern": "parent.tif",
+        "csp_refine_ctf": True,
+    }
+    parameters = {
+        "micromon_block": "sp-coarse-refinement",
+        "data_parent": "/proj/preprocess",
+        "data_mode": "spr",
+        "data_import": False,
+        "data_set": "coarse",
+        "csp_no_stacks": True,
+        "movie_pattern": "child.tif",
+        "csp_refine_ctf": False,
+    }
+    inherit_unspecified_parent_parameters(
+        parameters,
+        parent,
+        {"micromon_block", "data_parent", "data_mode"},
+        config,
+    )
+    assert parameters["csp_no_stacks"] is True
+    assert parameters["csp_refine_ctf"] is False
+    assert parameters["movie_pattern"] == "parent.tif"
+
+
+def test_fine_refinement_keeps_csp_wrapper_flag():
+    config = ParamsConfig.from_file(_pyp_config_path())
+    parameters = {
+        "micromon_block": "sp-fine-refinement",
+        "data_parent": "/proj/coarse",
+        "data_mode": "spr",
+        "data_import": False,
+        "csp_no_stacks": True,
+    }
+    parent = {"micromon_block": "sp-coarse-refinement", "csp_no_stacks": False}
+    inherit_unspecified_parent_parameters(
+        parameters, parent, {"micromon_block", "data_parent", "data_mode"}, config,
+    )
+    assert parameters["csp_no_stacks"] is True
+
+
 def test_session_parent_does_not_inherit():
     config = ParamsConfig.from_file(_pyp_config_path())
     parameters = _picking_with_schema_defaults()
