@@ -483,6 +483,56 @@ def _publish_filament_particles_star(output_dir):
     particles.symlink_to(run_data.name)
 
 
+_KEEP_SELECT_FILE = re.compile(r"^selected_classes.*\.txt$")
+
+
+def _nonempty_star(path):
+    path = Path(path)
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _clear_incomplete_select_dir(output_dir):
+    """Drop a partial Select job so Relion can write it again.
+
+    A non-empty particles.star or run_data.star with no failure marker stays.
+    selected_classes*.txt is the website's class list and is always kept.
+    """
+    output_dir = Path(output_dir)
+    if not output_dir.is_dir() or output_dir.is_symlink():
+        return False
+    failed = (output_dir / "RELION_JOB_EXIT_FAILURE").is_file()
+    if not failed and (
+        _nonempty_star(output_dir / "particles.star")
+        or _nonempty_star(output_dir / "run_data.star")
+    ):
+        return False
+    removed = False
+    for child in list(output_dir.iterdir()):
+        if _KEEP_SELECT_FILE.match(child.name):
+            continue
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+        removed = True
+    if removed:
+        logger.info("Removed incomplete Relion output in %s", output_dir)
+    return removed
+
+
+def _clear_incomplete_class_selection():
+    for root in (Path("relion/Select"), Path("Select")):
+        if not root.is_dir() or root.is_symlink():
+            continue
+        _clear_incomplete_select_dir(root)
+        for child in list(root.iterdir()):
+            if child.is_dir() and not child.is_symlink() and child.name.startswith("split"):
+                _clear_incomplete_select_dir(child)
+
+
 def run_class_selection(parameters):
     """Ranker, filament dendrogram, or the classes chosen in the UI.
 
@@ -491,6 +541,7 @@ def run_class_selection(parameters):
     selected_classes.txt and do not run relion_class_ranker. Metadata
     selection is not a Relion job and must not fall through to the ranker.
     """
+    _clear_incomplete_class_selection()
     if class_ranker_requested(parameters):
         result = class_ranker(parameters)
     elif select_filaments_requested(parameters):
