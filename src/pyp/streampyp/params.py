@@ -28,6 +28,9 @@ class ParamsArg:
     def type(self) -> str:
         return self._arg_config()['type']
 
+    def copy_to_new_block(self) -> bool:
+        return self._arg_config().get('copyToNewBlock', True)
+
     def default_arg(self) -> Optional[ParamsArg]:
 
         try:
@@ -224,6 +227,8 @@ RELION_GUI_TABS = frozenset(
 
 # micromon_block (hyphen or underscore) → pyp_config block id
 _MICROMON_TO_PYP_BLOCK = {
+    "tomo-new-coarse-refinement": "tomo_new_coarse_refine",
+    "tomo_new_coarse_refinement": "tomo_new_coarse_refine",
     "sp-initial-refine-relion": "spr_initial_refine_relion",
     "spr_initial_refine_relion": "spr_initial_refine_relion",
     "tomo-initial-refine-relion": "tomo_initial_refine_relion",
@@ -290,7 +295,9 @@ def inherit_unspecified_parent_parameters(parameters, parent_parameters, explici
         if key in explicit_keys or key in _PIPELINE_IDENTITY_KEYS:
             continue
         arg = config.arg(key) if config is not None else None
-        if arg is not None and arg.tab_id in owned_tabs:
+        if arg is not None and (
+            arg.tab_id in owned_tabs or not arg.copy_to_new_block()
+        ):
             continue
         parameters[key] = value
     return parameters
