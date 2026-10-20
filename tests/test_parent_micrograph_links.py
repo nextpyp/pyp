@@ -114,6 +114,109 @@ def test_raw_filter_keeps_series_and_tilts_from_micrographs():
     assert not pm.raw_file_allowed_for_micrographs("drop.xml", stems)
 
 
+def _link(path, target):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to(target)
+
+
+def test_films_rewritten_from_real_micrographs_without_touching_raw(tmp_path, monkeypatch):
+    child = tmp_path / "child"
+    raw = child / "raw"
+    raw.mkdir(parents=True)
+    sentinel = tmp_path / "sentinel"
+    _touch(sentinel)
+    _link(raw / "keep.mrc", sentinel)
+    _link(raw / "drop.mrc", sentinel)
+    before = {name: os.readlink(raw / name) for name in ("keep.mrc", "drop.mrc")}
+    _write_list(child / "child.micrographs", ["keep"])
+    _write_list(child / "child.films", ["keep", "drop"])
+    monkeypatch.chdir(child)
+
+    assert pm.sync_films_to_local_micrographs("child") is True
+    assert Path("child.films").read_text().split() == ["keep"]
+    assert {name: os.readlink(raw / name) for name in before} == before
+
+
+def test_shorter_list_leaves_extra_raw_links(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    (parent / "raw").mkdir(parents=True)
+    _touch(parent / "raw" / "keep.mrc")
+    _touch(parent / "raw" / "drop.mrc")
+    child = tmp_path / "child"
+    raw = child / "raw"
+    raw.mkdir(parents=True)
+    sentinel = tmp_path / "already"
+    _touch(sentinel)
+    _link(raw / "keep.mrc", sentinel)
+    _link(raw / "drop.mrc", sentinel)
+    _write_list(child / "child.micrographs", ["keep"])
+    _write_list(child / "child.films", ["keep", "drop"])
+    monkeypatch.chdir(child)
+
+    created = pm.finish_incomplete_parent_links(
+        [str(parent)], {"data_set": "child"},
+    )
+    assert created == 0
+    assert Path("child.films").read_text().split() == ["keep"]
+    assert (raw / "drop.mrc").is_symlink()
+    assert os.readlink(raw / "keep.mrc") == os.readlink(raw / "drop.mrc")
+
+
+def test_partial_raw_creates_only_missing_links(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    (parent / "raw").mkdir(parents=True)
+    _touch(parent / "raw" / "keep.mrc")
+    _touch(parent / "raw" / "other.mrc")
+    child = tmp_path / "child"
+    raw = child / "raw"
+    raw.mkdir(parents=True)
+    sentinel = tmp_path / "sentinel"
+    _touch(sentinel)
+    _link(raw / "keep.mrc", sentinel)
+    before = os.readlink(raw / "keep.mrc")
+    monkeypatch.chdir(child)
+
+    created = pm.fill_missing_symlinks(parent / "raw", raw)
+    assert created == 1
+    assert os.readlink(raw / "keep.mrc") == before
+    assert (raw / "other.mrc").is_symlink()
+    assert Path(os.path.realpath(raw / "other.mrc")) == (parent / "raw" / "other.mrc").resolve()
+
+
+def test_complete_raw_creates_no_links(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    (parent / "raw").mkdir(parents=True)
+    _touch(parent / "raw" / "keep.mrc")
+    child = tmp_path / "child"
+    raw = child / "raw"
+    raw.mkdir(parents=True)
+    _link(raw / "keep.mrc", parent / "raw" / "keep.mrc")
+    monkeypatch.chdir(child)
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("complete raw/ must not create links")
+
+    monkeypatch.setattr(pm.os, "symlink", boom)
+    assert pm.fill_missing_symlinks(parent / "raw", raw) == 0
+
+
+def test_symlink_micrographs_list_is_not_rewritten(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    parent_list = parent / "parent.micrographs"
+    _write_list(parent_list, ["keep", "drop"])
+    child = tmp_path / "child"
+    child.mkdir()
+    (child / "child.micrographs").symlink_to(parent_list)
+    _write_list(child / "child.films", ["keep"])
+    monkeypatch.chdir(child)
+
+    assert pm.sync_films_to_local_micrographs("child") is False
+    assert Path("child.films").read_text().split() == ["keep"]
+    assert Path("child.micrographs").is_symlink()
+
+
 def test_multi_parent_local_list_matches_renamed_series(tmp_path, monkeypatch):
     parent_a = tmp_path / "parent_a"
     parent_b = tmp_path / "parent_b"

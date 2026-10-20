@@ -87,6 +87,7 @@ from pyp.system.parent_micrographs import (
     apply_micrograph_rename_to_basename,
     associated_file_allowed_for_micrographs,
     build_cross_parent_micrograph_rename_map,
+    finish_incomplete_parent_links,
     is_raw_metadata_file,
     merge_parent_list_files,
     part_allowed_micrograph_stems,
@@ -1330,7 +1331,23 @@ def parse_arguments(block):
                     or "auto" in str(parameters["scope_mag"]).lower()
                 ):
                     parameters["scope_mag"] = str(ctf[11])
-    
+
+        # raw/ already has links, so the bulk initializer did not run. Sync the
+        # subset lists and create only symlink names that are still missing.
+        if (
+            not need_parent_data_link
+            and parameters.get("data_parent") not in (None, ".")
+            and "-preprocessing" not in (parameters.get("micromon_block") or "")
+        ):
+            block_id = parameters.get("micromon_block") or ""
+            if block_id:
+                link_folders = list(dict.fromkeys(
+                    associated_data_folders(parameters) + parent_auxiliary_folders(parameters)
+                ))
+            else:
+                link_folders = ["mrc", "webp"]
+            finish_incomplete_parent_links(data_parent_parts, parameters, link_folders)
+
     if "class_num" in parameters.keys() and parameters["class_num"] > 1 or parameters.get("data_mode") and "tomo" in parameters["data_mode"]:
         parameters["refine_metric"] = "new"
 

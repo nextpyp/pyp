@@ -211,9 +211,7 @@ def merge_parent_list_files(
         logger.info(
             f"Keeping existing {target} with {len(names):,} tilt-series entries"
         )
-        target_films = dataset + ".films"
-        if not os.path.exists(target_films):
-            shutil.copy2(target, target_films)
+        sync_films_to_local_micrographs(dataset)
         return
 
     micrograph_rename_by_parent = micrograph_rename_by_parent or {}
@@ -258,7 +256,140 @@ def merge_parent_list_files(
         f"Merged {len(names):,} tilt-series entries into {dataset}{extensions[0]} from pkl files"
     )
 
-    target_films = dataset + ".films"
-    if os.path.lexists(target_films):
-        os.remove(target_films)
-    shutil.copy2(dataset + extensions[0], target_films)
+    sync_films_to_local_micrographs(dataset)
+
+
+def sync_films_to_local_micrographs(dataset):
+    """Rewrite .films from a real .micrographs list when the names differ.
+
+    A symlink .micrographs is the full parent list and is left alone.
+    Existing raw/ links are not touched. Extra links are harmless because
+    processing follows these two lists.
+    """
+    micrographs = f"{dataset}.micrographs"
+    if not is_real_micrograph_list_file(micrographs):
+        return False
+    films = f"{dataset}.films"
+    micro_stems = read_micrograph_list_stems(micrographs)
+    if os.path.isfile(films) and not os.path.islink(films):
+        if read_micrograph_list_stems(films) == micro_stems:
+            return False
+    if os.path.lexists(films):
+        os.remove(films)
+    shutil.copy2(micrographs, films)
+    logger.info(
+        f"Updated {films} to match {micrographs} ({len(micro_stems):,} entries)"
+    )
+    return True
+
+
+def fill_missing_symlinks(src_dir, dest_dir, include_name=None, rename_name=None):
+    """Symlink source files whose destination names are not already present.
+
+    Lists each directory once. Does not stat every expected file, and does not
+    replace or delete names that are already there.
+    """
+    src_dir = Path(src_dir)
+    dest_dir = Path(dest_dir)
+    if dest_dir.is_symlink() or not src_dir.is_dir():
+        return 0
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    with os.scandir(dest_dir) as entries:
+        present = {entry.name for entry in entries}
+    missing = []
+    with os.scandir(src_dir) as entries:
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            name = entry.name
+            if "Gain" in name:
+                continue
+            if include_name is not None and not include_name(name):
+                continue
+            dest_name = rename_name(name) if rename_name is not None else name
+            if dest_name in present:
+                continue
+            missing.append((entry.path, dest_name))
+    if not missing:
+        return 0
+    for src_path, dest_name in missing:
+        dest = dest_dir / dest_name
+        target = Path(src_path)
+        if target.exists():
+            target = target.resolve()
+        os.symlink(os.path.relpath(target, dest_dir), dest)
+        present.add(dest_name)
+    return len(missing)
+
+
+def copy_missing_parent_config(data_parent_parts):
+    """Copy .pyp_config.toml from the first parent when this block has none."""
+    local = Path(".pyp_config.toml")
+    if local.exists() or not data_parent_parts:
+        return False
+    src = Path(data_parent_parts[0].strip()) / ".pyp_config.toml"
+    if not src.is_file():
+        return False
+    shutil.copy2(src, local)
+    logger.info(f"Copied missing .pyp_config.toml from {src}")
+    return True
+
+
+def finish_incomplete_parent_links(data_parent_parts, parameters, extra_folders=None):
+    """Create parent links that a canceled init never wrote, and sync list files.
+
+    Called when raw/ already has entries, so the full bulk link is skipped.
+    Only names absent from one directory listing are created.
+    """
+    dataset = (parameters or {}).get("data_set") or os.path.split(os.getcwd())[-1]
+    sync_films_to_local_micrographs(dataset)
+    copy_missing_parent_config(data_parent_parts)
+    raw = Path("raw")
+    if raw.is_symlink() or not raw.is_dir():
+        return 0
+    allowed = resolve_allowed_micrograph_stems_by_part(data_parent_parts, parameters)
+    if not allowed or not any(allowed.values()):
+        allowed = None
+    rename_by_parent = None
+    if len(data_parent_parts) > 1:
+        rename_by_parent = build_cross_parent_micrograph_rename_map(data_parent_parts)
+    created = 0
+    for part in data_parent_parts:
+        part = part.strip()
+        if Path(part).suffix != "":
+            continue
+        parent = Path(part)
+        try:
+            parent_key = str(parent.resolve())
+        except OSError:
+            parent_key = str(parent)
+        stems = None if allowed is None else allowed.get(parent_key)
+        if stems is not None and not stems:
+            continue
+        parent_map = (rename_by_parent or {}).get(parent_key) or {}
+
+        def include_raw(name, stems=stems):
+            if stems is None:
+                return True
+            return raw_file_allowed_for_micrographs(name, stems)
+
+        def include_associated(name, stems=stems):
+            if stems is None:
+                return True
+            return associated_file_allowed_for_micrographs(name, stems)
+
+        def rename(name, parent_map=parent_map):
+            return apply_micrograph_rename_to_basename(name, parent_map)
+
+        rename_name = rename if parent_map else None
+        created += fill_missing_symlinks(parent / "raw", raw, include_raw, rename_name)
+        for folder in extra_folders or []:
+            created += fill_missing_symlinks(
+                parent / folder, Path(folder), include_associated, rename_name,
+            )
+    if created:
+        logger.info(f"Created {created:,} missing link(s) from parent data")
+    return created
