@@ -1,9 +1,16 @@
 import os
 import sys
 
+import pytest
+import toml
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from pyp.streampyp.params import ParamsConfig, inherit_unspecified_parent_parameters
+from pyp.streampyp.params import (
+    ParamsConfig,
+    inherit_unspecified_parent_parameters,
+    parse_params_from_str,
+)
 
 
 def _pyp_config_path():
@@ -120,3 +127,72 @@ def test_session_parent_does_not_inherit():
     parent["micromon_block"] = "tomo-session"
     inherit_unspecified_parent_parameters(parameters, parent, _explicit(), config)
     assert parameters["tomo_ali_method"] == "imod_gold"
+
+
+@pytest.mark.parametrize("resume", [True, False])
+@pytest.mark.parametrize("local_iteration", [None, 3, 5])
+@pytest.mark.parametrize("local_maxiter", [None, 5])
+@pytest.mark.parametrize("parent_iteration", [4, 7])
+def test_coarse_refinement_keeps_local_progress_and_last_iteration(
+    resume, local_iteration, local_maxiter, parent_iteration
+):
+    config = ParamsConfig.from_file(_pyp_config_path())
+    explicit = {
+        "micromon_block": "tomo-new-coarse-refinement",
+        "data_parent": "/proj/parent",
+        "csp_tomo_coarse_resume": resume,
+        "reconstruct_denoise_method": "noise2map",
+    }
+    if local_maxiter is not None:
+        explicit["csp_tomo_coarse_maxiter"] = local_maxiter
+        explicit["refine_maxiter"] = local_maxiter
+
+    parameters = parse_params_from_str(config, toml.dumps(explicit))
+    if local_iteration is not None:
+        parameters["refine_iter"] = local_iteration
+
+    parent = {
+        **_parent(),
+        "micromon_block": "tomo-new-coarse-refinement",
+        "refine_iter": parent_iteration,
+        "refine_maxiter": parent_iteration - 1,
+        "csp_tomo_coarse_maxiter": parent_iteration - 1,
+        "csp_tomo_coarse_resume": True,
+        "reconstruct_denoise_method": "bm4d",
+        "csp_tomo_coarse_refine_ctf": True,
+        "metric_rhref": "6:5:4.5",
+    }
+
+    inherit_unspecified_parent_parameters(parameters, parent, set(explicit), config)
+
+    expected = {
+        "refine_iter": 2 if local_iteration is None else local_iteration,
+        "refine_maxiter": 2 if local_maxiter is None else local_maxiter,
+        "csp_tomo_coarse_maxiter": 2 if local_maxiter is None else local_maxiter,
+        "csp_tomo_coarse_resume": resume,
+        "reconstruct_denoise_method": "noise2map",
+        "csp_tomo_coarse_refine_ctf": False,
+        "metric_rhref": config.arg("metric_rhref").default_value(),
+        "tomo_ali_method": "imod_patch",
+    }
+    assert {key: parameters[key] for key in expected} == expected
+
+
+def test_inheritance_respects_copy_to_new_block_outside_owned_tabs():
+    config = ParamsConfig.from_str("""
+[blocks.child]
+tabs = ["child"]
+[tabs.upstream.progress]
+type = "int"
+default = 2
+copyToNewBlock = false
+""")
+    parameters = {
+        "micromon_block": "child",
+        "data_parent": "/proj/parent",
+        "upstream_progress": 4,
+    }
+    inherit_unspecified_parent_parameters(
+        parameters, {"upstream_progress": 7}, set(), config,
+    )
+    assert parameters["upstream_progress"] == 4
