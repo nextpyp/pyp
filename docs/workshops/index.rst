@@ -6,6 +6,7 @@ Walk-throughs written for specific in-person workshops. Each one assumes a parti
 a particular filesystem location, so the parameter values and paths will not apply to your own
 data. They are preserved here as worked examples of complete protocols.
 
+Steps below match the current ``nextPYP`` UI (**Projects**, **Jobs/Run**, **Daemons**, four STA blocks, import **Sources** / **Grouping**).
 For general instructions, use the :doc:`tutorials</tutorials/index>` instead.
 
 .. grid:: 1 2 2 2

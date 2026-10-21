@@ -1,6 +1,8 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from pyp.refine.relion import relion5
@@ -278,12 +280,102 @@ def test_class_selection_keeps_the_class_ranker_when_that_option_is_on(monkeypat
     calls = []
     monkeypatch.setattr(relion5, "select_filaments", lambda parameters: calls.append("filaments"))
     monkeypatch.setattr(relion5, "class_ranker", lambda parameters: calls.append("ranker"))
+    monkeypatch.setattr(
+        relion5, "_materialize_manual_class_selection", lambda parameters: calls.append("manual")
+    )
     relion5.run_class_selection({
         "select_filaments_enable": True,
         "select_ranker_class_ranker": True,
     })
-    relion5.run_class_selection({"select_filaments_enable": False})
-    assert calls == ["ranker", "ranker"]
+    relion5.run_class_selection({
+        "select_ranker_class_ranker": False,
+        "select_filaments_enable": False,
+        "select_metadata_enable": False,
+    })
+    relion5.run_class_selection({
+        "select_ranker_class_ranker": False,
+        "select_filaments_enable": False,
+        "select_metadata_enable": True,
+    })
+    assert calls == ["ranker", "manual", "manual"]
+
+
+def _class2d_particle_star(rows):
+    lines = [
+        "data_particles",
+        "",
+        "loop_",
+        "_rlnImageName #1",
+        "_rlnClassNumber #2",
+        *rows,
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def test_class_selection_without_automatic_options_keeps_the_manual_classes(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    class2d = tmp_path / "relion" / "Class2D"
+    class2d.mkdir(parents=True)
+    (class2d / "run_it003_data.star").write_text(
+        _class2d_particle_star([
+            "1@particles.mrcs 1",
+            "2@particles.mrcs 2",
+            "3@particles.mrcs 1",
+        ])
+    )
+    select = tmp_path / "relion" / "Select"
+    select.mkdir()
+    (select / "selected_classes.txt").write_text("1\n")
+    (select / "particles.star").write_text(_class2d_particle_star(["2@particles.mrcs 2"]))
+
+    def fail(parameters):
+        raise AssertionError("automatic class selection must not run")
+
+    monkeypatch.setattr(relion5, "class_ranker", fail)
+    monkeypatch.setattr(relion5, "select_filaments", fail)
+    relion5.run_class_selection({
+        "select_ranker_class_ranker": False,
+        "select_filaments_enable": False,
+        "select_metadata_enable": False,
+    })
+    text = (select / "particles.star").read_text()
+    assert "1@particles.mrcs 1" in text
+    assert "3@particles.mrcs 1" in text
+    assert "2@particles.mrcs" not in text
+
+
+def test_class_selection_without_a_saved_class_list_fails(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "relion" / "Class2D").mkdir(parents=True)
+    with pytest.raises(Exception, match="No selected 2D classes"):
+        relion5.run_class_selection({})
+
+
+def test_class_selection_summary_skips_ranker_scores_for_a_manual_run(monkeypatch, tmp_path):
+    select = tmp_path / "relion" / "Select"
+    select.mkdir(parents=True)
+    (select / "selected_classes.txt").write_text("1\n3\n")
+    (select / "rank_model.star").write_text(
+        "\n".join([
+            "data_model_classes",
+            "",
+            "loop_",
+            "_rlnClassNumber #1",
+            "_rlnClassScore #2",
+            "2 0.9",
+            "",
+        ])
+    )
+    published = {}
+
+    def capture(**fields):
+        published.update(fields)
+
+    monkeypatch.setattr("pyp.system.db_comm.save_block_summary_to_website", capture)
+    relion5.publish_class_selection_summary(tmp_path, include_scores=False)
+    assert published["selection"]["selected_class_nums"] == [1, 3]
+    assert "class_scores" not in published["selection"]
 
 
 def test_filament_selection_writes_the_dendrogram_without_subset_stars(monkeypatch, tmp_path):

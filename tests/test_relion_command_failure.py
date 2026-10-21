@@ -37,6 +37,29 @@ def test_require_relion_success_raises_on_exit_failure_file(tmp_path, monkeypatc
         )
 
 
+def test_incomplete_select_dir_is_cleared_but_finished_output_stays(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    select = Path("relion/Select")
+    select.mkdir(parents=True)
+    (select / "selected_classes.txt").write_text("1\n2\n")
+    (select / "note.txt").write_text("partial")
+    (select / "RELION_JOB_EXIT_FAILURE").write_text("")
+    (select / "particles.star").write_text("data_\n")
+
+    relion5._clear_incomplete_class_selection()
+
+    assert (select / "selected_classes.txt").read_text() == "1\n2\n"
+    assert not (select / "note.txt").exists()
+    assert not (select / "RELION_JOB_EXIT_FAILURE").exists()
+    assert not (select / "particles.star").exists()
+
+    (select / "particles.star").write_text("data_\n")
+    (select / "rank.txt").write_text("keep")
+    relion5._clear_incomplete_class_selection()
+    assert (select / "particles.star").read_text() == "data_\n"
+    assert (select / "rank.txt").read_text() == "keep"
+
+
 def test_require_relion_success_ok_without_failure_file(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     Path("Refine3D/job001").mkdir(parents=True)

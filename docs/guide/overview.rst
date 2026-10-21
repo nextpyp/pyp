@@ -5,22 +5,16 @@ Overview of UI
 This page introduces the main pieces of the ``nextPYP`` web interface: the **Projects** page, project views, blocks, the **Jobs/Run** panel, and **Sessions**.
 If you are new to ``nextPYP``, skim this page once, then follow a :doc:`tutorial</tutorials/spa_empiar_10025>` end to end.
 
-.. note::
-
-  Some screenshots on this page may still show older chrome (for example the former "Dashboard" label).
-  The text below matches the current application. Screenshots will be refreshed in a later pass.
-
-
 Projects
 ========
 
 * The **Projects** page :fa:`folder-open` is the top-level home of ``nextPYP``. From here you create, open, star, search, and share projects, and jump to streaming **Sessions**.
 
-  .. figure:: ../images/dashboard_empty.webp
+  .. figure:: ../images/projects_empty.webp
     :alt: Empty Projects page
 
 * Primary actions include :bdg-primary:`Create new project` and :bdg-primary:`Go to Sessions`. Search uses the ``Search projects…`` box. Filter with ``My Projects`` / ``Shared Projects`` / ``All Projects``, and toggle **Starred only**.
-* Double-click a project to open it, or use the actions menu (:fa:`ellipsis-v`) → :fa:`eye` **Open**. The same menu also has **Sharing**, **Get location**, and **Delete**. Each project has a star control.
+* Double-click a project to open it, or use the actions menu (:fa:`ellipsis-v`) → :fa:`eye` **Open**. The same menu also has :fa:`i-cursor` **Rename**, **Sharing**, **Get location**, and **Delete**. Each project has a star control. You can also **Rename** the open project from its toolbar menu.
 * A **Running Jobs** summary on the right shows work across projects.
 * Switch between **Grid** and **List** layouts when you need denser browsing.
 
@@ -81,7 +75,10 @@ Use :fa:`play` **Run** / :fa:`stop` **Stop** (which becomes **Stopping…**) on 
   - Drag a selected block to move the whole selection together
   - Use the **Selection** menu for **Select All**, **Deselect All**, and bulk actions on the current selection
   - A zoom **minimap** helps navigate large graphs
-  - You can create any compatible block type from the Block page; new blocks are not opened automatically
+  - ``Find block`` (toolbar search, shortcut ``/``) locates a block by name or number and zooms the Graph onto it
+  - Blocks missing required parameters are highlighted in red on Graph, List, and Gallery views (tooltip: “This block is missing required parameters”)
+  - You can create any compatible block type from the Block page; new blocks are not opened automatically. Choosing a type from **Import Data** or a socket menu creates the block immediately with defaults — open **Parameters** to configure it (autosave). There is no Save / Save and Run
+  - :fa:`clone` **Copy** on a block (or **Copy selected**) duplicates the block with the same inputs and parameters and opens **Parameters** on the copy
 
 
 Sessions
@@ -157,7 +154,17 @@ Names below match the labels shown in the app (use these exact strings in other 
 
       **Description**: Particle alignment, 2D classification, and related refinement.
 
-      Blocks: :bdg-secondary:`Particle refinement`, :bdg-secondary:`2D Classification`, :bdg-secondary:`Continuous Heterogeneity`.
+      Blocks: :bdg-secondary:`Particle refinement`, :bdg-secondary:`2D Classification`, :bdg-secondary:`Class Selection`, :bdg-secondary:`Continuous Heterogeneity`.
+
+    .. nextpyp:: :fa:`cube` Relion
+
+      **Description**: Relion ab-initio, 3D classification, Refine3D, CTF refinement, Bayesian polishing, and helical reconstruction. See :doc:`/guide/relion`.
+
+      Blocks: :bdg-secondary:`Relion 3D initial reference`, :bdg-secondary:`Relion 3D classification`, :bdg-secondary:`Relion refinement`, :bdg-secondary:`Relion CTF refinement`, :bdg-secondary:`Relion Bayesian polishing`, :bdg-secondary:`Relion helical reconstruction`.
+
+      :bdg-secondary:`Relion CTF refinement` and :bdg-secondary:`Relion Bayesian polishing` are still in the **Preview** menu. The other Relion blocks are in the regular catalog.
+
+      Native :bdg-secondary:`Particle refinement` cannot feed Relion or :bdg-secondary:`2D Classification`.
 
       **Input**: ``Particles``
 
@@ -201,7 +208,7 @@ Names below match the labels shown in the app (use these exact strings in other 
 
       **Description**: Frame and tilt-series alignment, tomogram reconstruction, and CTF estimation.
 
-      Blocks: :bdg-secondary:`Pre-processing` (current), :bdg-secondary:`Pre-processing (legacy)` (combined older path including picking), :bdg-secondary:`Pre-processing (warp)` (Warp/M preprocessing).
+      Blocks: :bdg-secondary:`Pre-processing` (current), :bdg-secondary:`Pre-processing (legacy)` (combined older path including picking). :bdg-secondary:`Pre-processing (warp)` is in the catalog but **disabled** until the WarpTools path is complete — it is not offered in menus.
 
       **Input**: ``Tilt-series``
 
@@ -241,7 +248,7 @@ Names below match the labels shown in the app (use these exact strings in other 
 
       **Description**: Ab-initio, reconstruction, reference-based and 3D refinement/classification, plus legacy particle refinement.
 
-      Blocks: :bdg-secondary:`Ab-initio reconstruction`, :bdg-secondary:`Calculate reconstruction`, :bdg-secondary:`Reference-based refinement`, :bdg-secondary:`3D refinement`, :bdg-secondary:`3D classification`, :bdg-secondary:`Particle refinement (legacy)`, :bdg-secondary:`Particle filtering`, :bdg-secondary:`STA centering`, :bdg-secondary:`STA classification`, :bdg-secondary:`STA refinement`, :bdg-secondary:`STA alignment`
+      Blocks: :bdg-secondary:`Ab-initio reconstruction`, :bdg-secondary:`Calculate reconstruction`, :bdg-secondary:`Reference-based refinement`, :bdg-secondary:`3D refinement`, :bdg-secondary:`3D classification`, :bdg-secondary:`Particle refinement (legacy)`, :bdg-secondary:`Particle filtering`, :bdg-secondary:`STA centering`, :bdg-secondary:`STA classification`, :bdg-secondary:`STA refinement`, :bdg-secondary:`STA alignment`, and (after legacy STA only) :bdg-secondary:`Class Selection`
 
       **Input** / **Output**: ``Particles`` (typical)
 
@@ -251,15 +258,15 @@ Names below match the labels shown in the app (use these exact strings in other 
 
     .. nextpyp:: :fa:`cube` Relion / :fa:`layer-group` M-core
 
-      **Description**: Relion ab-initio and 3D refinement, and Warp/M **M-core** refinement chained from compatible Relion outputs.
+      **Description**: Relion ab-initio, classification, and 3D refinement, and Warp/M **M-core** refinement chained from compatible Relion outputs.
 
-      Blocks: :bdg-secondary:`Relion initial refinement`, :bdg-secondary:`Relion refinement`, :bdg-secondary:`M-core refinement`
+      Blocks: :bdg-secondary:`Relion 3D initial reference`, :bdg-secondary:`Relion 3D classification`, :bdg-secondary:`Relion refinement`, :bdg-secondary:`M-core refinement`
 
       See :doc:`/guide/relion` and :doc:`/guide/warp_mcore` for step-by-step guidance.
 
       .. note::
 
-        ``M-core refinement`` consumes Relion refinement particles (not Relion initial refinement).
+        ``M-core refinement`` consumes Relion refinement particles (not Relion 3D initial reference or Relion 3D classification).
         M-core cannot feed back into Relion refinement.
 
     .. nextpyp:: :fa:`dragon` tomoDRGN
@@ -290,7 +297,9 @@ Open block-level operations from the menu icon :fa:`ellipsis-v` on the block (to
 * :fa:`eraser` **Delete files and data**
 * :fa:`trash` **Delete** the block (cannot be undone; downstream connected blocks may be removed after confirmation)
 
-Select blocks on the Graph (click titles, **right-drag** a box on empty canvas, or **Select All** in the **Selection** menu) and use that menu for :bdg-primary:`Export as workflow …` (see :doc:`/guide/workflows`).
+Select blocks on the Graph (click titles, **right-drag** a box on empty canvas, or **Select All** in the **Selection** menu) and use that menu for :bdg-primary:`Export as workflow …` (see :doc:`/guide/workflows`). A selection that does not include an import block saves an **attachable** template; click an output port and open the **Workflows** section to attach it downstream of an existing block.
+
+On **Tilt Series** / **Tomograms** views, a tilt navigation bar lets you **Ignore this image** / **Include this image**, **Ignore all before** / **Ignore all after**, and apply the same ignore/include by tilt index or tilt angle across every tilt-series in the block.
 
 
 Status
@@ -333,10 +342,11 @@ Use the **Run** tab when you need to start several blocks at once — select or 
 A **Running Jobs** summary across projects also appears on the **Projects** page.
 
 To read cluster output, click the :fa:`file-alt` / :bdg-primary:`Logs` control next to a job on the **Jobs** tab.
-Log windows open docked at the bottom, with phase tabs such as **Launch**, **Split**, and **Merge**.
+Log windows open docked at the bottom (you can split the dock into two panes), with phase tabs such as **Launch**, **Split**, and **Merge**.
+The **Output** tab streams live output (including progress bars for every element of a job array), with search, a verbosity selector (``Info`` / ``Debug`` / ``Trace`` — only the levels that log recorded), and minimaps to jump between warnings and errors.
 Maximize a docked log panel with :fa:`chevron-up` and restore it to the dock with :fa:`chevron-down`.
 Docked logs support adjustable font size and highlight the latest run.
-A :fa:`filter` control chooses how much of a log to show — ``Info``, ``Debug``, or ``Trace`` — offering only the levels that log recorded; see :ref:`Logging<logging>`.
+See :ref:`Logging<logging>`.
 From a block, :fa:`external-link-alt` **Navigate to latest logs** also jumps to the matching entry on the **Jobs** tab.
 
 Job status icons:

@@ -13,6 +13,7 @@ from pyp.system.utils import get_gpu_ids, get_imod_path
 from pyp.system.db_comm import save_tiltseries_to_website
 
 from pyp.system.logging import logger
+from pyp.utils.cuda_info import get_compute_capability
 
 def get_isonet_path():
     isonet_path = "/opt/pixi/IsoNet"
@@ -23,8 +24,14 @@ def get_isonet_path():
 isonet_command = get_isonet_path()
 
 def get_isonet2_path():
-    isonet2_path = "/opt/pixi/IsoNet2"
-    isonet2_env = f"{isonet2_path}/.pixi/envs/default"
+    # cuDNN 9.11+ dropped sm_70, so Volta (and anything older) uses the CUDA 12.1
+    # environment. Ampere and newer, including Blackwell, use CUDA 12.8.
+    capability = get_compute_capability()
+    if capability is not None and capability < (8, 0):
+        isonet2_env = "/opt/pixi/IsoNet2-volta/.pixi/envs/default"
+    else:
+        isonet2_env = "/opt/pixi/IsoNet2/.pixi/envs/default"
+    logger.info("Using IsoNet2 environment %s for compute capability %s", isonet2_env, capability)
     command_base = f"export PATH={isonet2_env}/bin:$PATH; export LD_LIBRARY_PATH={isonet2_env}/lib:$LD_LIBRARY_PATH; export PYTHONPATH=/opt/pixi/IsoNet2:{isonet2_env}/lib/python3.10/site-packages:$PYTHONPATH; "
     return command_base
 

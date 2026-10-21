@@ -7,7 +7,6 @@ This tutorial shows how to convert raw tilt-series from `EMPIAR-10164 <https://w
 .. admonition::
 
   * Total running time required to complete this tutorial: **~20 hrs**.
-  * Some screenshots may still show older chrome (for example the former Dashboard label or the old Import **Raw data** tab); follow the written steps (**Sources**, current block names).
 
   * Pre-calculated results are available in `the demo instance of nextPYP <https://demo.nextpyp.app/#/project/ab690@duke.edu/EMPIAR-10164-RtQMJrzN90C81gbU>`_.
 
@@ -32,7 +31,7 @@ Step 1: Create a new project
 
   * The first time you log into ``nextPYP``, you should see an empty **Projects** page:
 
-    .. figure:: ../images/dashboard_empty.webp
+    .. figure:: ../images/projects_empty.webp
       :alt: Create new project
 
   * Click on :bdg-primary:`Create new project`, give the project a name, and select :bdg-primary:`Create`.
@@ -105,17 +104,17 @@ Step 2: Import raw tilt-series
         - Set ``Tilt-axis angle (degrees)`` to 85.3
 
         .. figure:: ../images/tutorial_tomo_microscope_params.webp
-          :alt: Project dashboard
+          :alt: Microscope parameters
 
   * Click :fa:`play` **Run**
 
   * After the run finishes, the **View** tab is populated and a thumbnail is displayed inside the block on the project page. Later runs update the **View** tab and block thumbnail the same way
 
     .. figure:: ../images/tutorial_tomo_import_modified.webp
-      :alt: Project dashboard
+      :alt: Import Parameters tab after a successful run
 
     .. figure:: ../images/tutorial_tomo_import_done.webp
-      :alt: Gain thumbnail
+      :alt: Import View tab showing the frame-average projection
 
   * Open the block's **View** tab to see a larger version of the projection image
 
@@ -210,6 +209,7 @@ Step 3: Pre-processing
 
       While on the **Tilt Series** tab, use the navigation controls to inspect other tilt-series.
       Nested tabs under each series include ``Tilts``, ``Alignment``, ``CTF``, and ``Tomogram`` (plus ``Half 1`` / ``Half 2`` / ``Denoised`` / ``Segmentation`` when available).
+      Use the tilt bar to **Ignore this image** / **Include this image**, **Ignore all before** / **Ignore all after**, or apply the same ignore/include by index or tilt angle across every tilt-series.
 
 Step 4: Virion selection
 ------------------------

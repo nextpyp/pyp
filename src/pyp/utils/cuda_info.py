@@ -26,6 +26,8 @@ CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT = 16
 CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR = 39
 CU_DEVICE_ATTRIBUTE_CLOCK_RATE = 13
 CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE = 36
+CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = 75
+CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR = 76
 
 
 def ConvertSMVer2Cores(major, minor):
@@ -81,6 +83,27 @@ def get_cuda():
             return cuda
     except:
         return None
+
+def get_compute_capability(device_index=0):
+    """Return ``(major, minor)`` for a CUDA device, or None when it cannot be read."""
+    cuda = get_cuda()
+    if cuda is None:
+        return None
+    device = ctypes.c_int()
+    major = ctypes.c_int()
+    minor = ctypes.c_int()
+    if cuda.cuDeviceGet(ctypes.byref(device), device_index) != CUDA_SUCCESS:
+        return None
+    if cuda.cuDeviceGetAttribute(
+        ctypes.byref(major), CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, device
+    ) != CUDA_SUCCESS:
+        return None
+    if cuda.cuDeviceGetAttribute(
+        ctypes.byref(minor), CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, device
+    ) != CUDA_SUCCESS:
+        return None
+    return (major.value, minor.value)
+
 
 def is_gpu_available():
     cuda = get_cuda()

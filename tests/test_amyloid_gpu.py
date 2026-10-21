@@ -1,7 +1,11 @@
 import os
 import sys
 
+import numpy as np
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+
+from pyp.inout.image import mrc
 
 from pyp.detect.isonet_tools import build_command_options
 from pyp.streampyp.params import ParamsConfig
@@ -10,6 +14,23 @@ from pyp.system.utils import _spr_amyloid_wants_gpu, needs_gpu
 
 def _pyp_config_path():
     return os.path.join(os.path.dirname(__file__), "..", "config", "pyp_config.toml")
+
+
+def test_one_slice_volume_is_marked_as_a_2d_image(tmp_path):
+    path = tmp_path / "mic.mrc"
+    mrc.write(np.zeros((4, 6), np.float32), str(path))
+    with open(path, "r+b") as handle:
+        handle.seek(88)
+        handle.write((1).to_bytes(4, sys.byteorder))
+    assert int(mrc.readHeaderFromFile(str(path))["ispg"]) == 1
+
+    mrc.mark_as_single_image(str(path))
+
+    header = mrc.readHeaderFromFile(str(path))
+    assert int(header["ispg"]) == 0
+    assert int(header["nz"]) == 1
+    assert int(header["nx"]) == 6
+    assert int(header["ny"]) == 4
 
 
 def test_picking_block_has_amyloid_gpu_field():

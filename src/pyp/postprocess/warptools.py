@@ -5866,6 +5866,148 @@ def _mcore_species_symmetry(parameters):
     return particle or "C1"
 
 
+def _centered_angst_to_tomo_pixels(centered, size, pixel_size):
+    """Inverse of _relion5_centered_coords_angst.
+
+    Relion 5 stores rlnCenteredCoordinate*Angst as
+    (pixel - size/2) * tiltSeriesPixelSize. MTools still wants the pixel.
+    """
+    return float(centered) / float(pixel_size) + float(size) / 2.0
+
+
+def _mtools_particles_star(parameters, particles_path):
+    """STAR MTools create_species can read.
+
+    Relion 5 particles use rlnCenteredCoordinate*Angst. This MTools build
+    requires rlnCoordinateX/Y/Z in unbinned tomogram pixels and refuses the
+    table otherwise. The Relion file is left untouched (it is often hardlinked
+    to the refinement job); the pixel columns are written to a sidecar.
+    """
+    particles_path = Path(particles_path)
+    columns, rows = _read_star_loop_rows(particles_path, "particles")
+    if not columns:
+        raise RuntimeError(f"{particles_path} has no data_particles loop")
+    if "rlnCoordinateX" in columns and "rlnCoordinateY" in columns:
+        return str(particles_path)
+
+    needed = (
+        "rlnCenteredCoordinateXAngst",
+        "rlnCenteredCoordinateYAngst",
+        "rlnCenteredCoordinateZAngst",
+        "rlnTomoName",
+    )
+    missing = [name for name in needed if name not in columns]
+    if missing:
+        raise RuntimeError(
+            f"{particles_path} has no rlnCoordinateX/rlnCoordinateY and is also "
+            f"missing {', '.join(missing)}, so MTools pixel coordinates cannot be recovered"
+        )
+
+    tomograms = _find_mcore_tomograms_star(parameters)
+    if tomograms is None:
+        raise RuntimeError(
+            f"{particles_path} stores Relion 5 centered coordinates. MTools needs "
+            "rlnCoordinateX/Y/Z in tomogram pixels, and no relion/*tomograms.star "
+            "was found to supply the tomogram size"
+        )
+    sizes = _global_tomo_sizes(tomograms)
+    name_at = columns.index("rlnTomoName")
+    cx_at = columns.index("rlnCenteredCoordinateXAngst")
+    cy_at = columns.index("rlnCenteredCoordinateYAngst")
+    cz_at = columns.index("rlnCenteredCoordinateZAngst")
+
+    out_columns = list(columns)
+    insert_at = out_columns.index("rlnTomoName") + 1
+    for name in ("rlnCoordinateX", "rlnCoordinateY", "rlnCoordinateZ"):
+        if name not in out_columns:
+            out_columns.insert(insert_at, name)
+            insert_at += 1
+
+    out_rows = []
+    for tokens in rows:
+        series = _series_from_tomo_name(tokens[name_at])
+        if series not in sizes:
+            raise RuntimeError(
+                f"{tomograms} has no tomogram size for {series}, which is referenced by {particles_path}"
+            )
+        size_x, size_y, size_z, pixel_size, _hand = sizes[series]
+        if not pixel_size:
+            raise RuntimeError(f"{tomograms} has no tilt-series pixel size for {series}")
+        values = {
+            "rlnCoordinateX": "%.6f" % _centered_angst_to_tomo_pixels(tokens[cx_at], size_x, pixel_size),
+            "rlnCoordinateY": "%.6f" % _centered_angst_to_tomo_pixels(tokens[cy_at], size_y, pixel_size),
+            "rlnCoordinateZ": "%.6f" % _centered_angst_to_tomo_pixels(tokens[cz_at], size_z, pixel_size),
+        }
+        out_rows.append(
+            [
+                values[col] if col in values else tokens[columns.index(col)]
+                for col in out_columns
+            ]
+        )
+
+    dest = Path("m") / "particles_mtools.star"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() or dest.is_symlink():
+        dest.unlink()
+    shutil.copy2(particles_path, dest)
+    _rewrite_particles_block(dest, out_columns, out_rows)
+    logger.info(
+        "Wrote MTools pixel coordinates for %d particles to %s",
+        len(out_rows),
+        dest,
+    )
+    return str(dest)
+
+
+def _mtools_coords_angpix(parameters, particles_path):
+    """Pixel size of the rlnCoordinateX/Y/Z that _mtools_particles_star writes.
+
+    The sidecar converts Relion 5 centered angstroms into unbinned tilt-series
+    pixels. Without --angpix_coords MTools would scale those by
+    rlnImagePixelSize (the binned subtomogram pixel) and misplace every
+    particle. Returns None when the pixel size cannot be determined.
+
+    Only use this for the sidecar. Tables that already carry rlnCoordinateX
+    (Warp exports, Relion 4 style) store them in rlnImagePixelSize pixels,
+    which is exactly MTools' default; overriding with the tilt-series pixel
+    size shrinks those coordinates by the subtomogram binning.
+    """
+    columns, rows = _read_star_loop_rows(Path(particles_path), "optics")
+    if columns and "rlnTomoTiltSeriesPixelSize" in columns:
+        at = columns.index("rlnTomoTiltSeriesPixelSize")
+        values = set()
+        for tokens in rows:
+            try:
+                values.add(round(float(tokens[at]), 6))
+            except (IndexError, ValueError):
+                continue
+        if len(values) == 1:
+            return values.pop()
+        if len(values) > 1:
+            logger.warning(
+                "%s has several tilt-series pixel sizes (%s); not passing --angpix_coords",
+                particles_path,
+                ", ".join("%g" % v for v in sorted(values)),
+            )
+            return None
+    scope_pixel = parameters.get("scope_pixel")
+    if scope_pixel:
+        return float(scope_pixel)
+    return None
+
+
+def _mtools_particle_inputs(parameters, particles_path):
+    """``(star_path, angpix_coords)`` for MTools create_species.
+
+    ``angpix_coords`` is None when the table already has rlnCoordinateX/Y/Z
+    so MTools keeps its rlnImagePixelSize scaling.
+    """
+    star_path = _mtools_particles_star(parameters, particles_path)
+    if Path(star_path).resolve() == Path(particles_path).resolve():
+        return star_path, None
+    return star_path, _mtools_coords_angpix(parameters, star_path)
+
+
 def create_species(parameters):
     
     """
@@ -5901,6 +6043,8 @@ def create_species(parameters):
     half1 = parameters.get('mcore_relion_half1') or _relion_refine3d_path(parameters, 'run_half1_class001_unfil.mrc')
     half2 = parameters.get('mcore_relion_half2') or _relion_refine3d_path(parameters, 'run_half2_class001_unfil.mrc')
     particles = parameters.get('mcore_relion_particles') or _relion_refine3d_path(parameters, 'run_data.star')
+    particles, angpix_coords = _mtools_particle_inputs(parameters, particles)
+    sidecar = Path(particles).name == "particles_mtools.star"
     species_name = _ensure_mcore_species_name(parameters)
     diameter = _mtools_cli_number(
         parameters.get('mcore_species_diameter') or 2 * parameters.get('particle_rad', 65)
@@ -5924,6 +6068,12 @@ def create_species(parameters):
         f" --lowpass {lowpass}"
         f" --ignore_unmatched"
     )
+    if angpix_coords:
+        command += f" --angpix_coords {_mtools_cli_number(angpix_coords)}"
+    elif sidecar:
+        logger.warning(
+            "Tilt-series pixel size unknown; MTools will scale the converted coordinates by rlnImagePixelSize"
+        )
     if Path('m/mask.mrc').is_file():
         command += " --mask m/mask.mrc"
     if parameters.get('mcore_species_disable_denoiser', False):

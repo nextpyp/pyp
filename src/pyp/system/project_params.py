@@ -1,5 +1,6 @@
 import argparse
 import glob
+import json
 import math
 import multiprocessing
 import os
@@ -453,6 +454,17 @@ def primary_gain_reference(parameter):
 
 def gain_references_filename(data_set):
     return f"{data_set}.gain_references"
+
+
+# File settings that can differ between merged tomography datasets. Alignment
+# choices stay on the merged project's single parameter set.
+MOVIE_SOURCE_KEYS = (
+    "movie_pattern",
+    "movie_source",
+    "movie_no_frames",
+    "movie_eer_frames",
+    "movie_eer_reduce",
+)
 
 
 def gain_source_stems_filename(data_set):
@@ -1041,6 +1053,11 @@ def gain_reference_for_source_file(file_path, parameters, project_dir=None):
     gain_list = gain_reference_list_for_data_paths(parameters)
     multi_source = has_multiple_data_sources(parameters)
 
+    ancestor = gain_maps_from_data_parents(parameters, project_root)
+    ancestor_path = lookup_gain_path_in_mapping(stem, ancestor, project_root, gain_list)
+    if ancestor_path:
+        return ancestor_path
+
     mapping, data_set = load_gain_reference_map_for_project(parameters, project_root)
     if not mapping and multi_source and data_set:
         mapping = build_gain_reference_map_from_raw(
@@ -1153,6 +1170,46 @@ def build_gain_reference_map_from_raw(parameters, source_roots=None, project_dir
     return mapping
 
 
+def gain_maps_from_data_parents(parameters, project_dir=None):
+    """Per-stem gain paths recorded on data_parent projects, nearest first.
+
+    A stem kept by a nearer block is not replaced by an older ancestor. Stems
+    that the nearer block does not mention are filled from further parents, so a
+    merge map that only kept the first dataset still yields the others.
+    """
+    merged = {}
+    if not parameters or parameters == 0:
+        return merged
+    project_root = resolve_project_dir(project_dir)
+    try:
+        project_real = os.path.realpath(project_root)
+    except OSError:
+        project_real = project_root
+    for root in iter_data_ancestor_roots(
+        parameters.get("data_parent") or "", start=project_root,
+    ):
+        try:
+            if os.path.realpath(str(root)) == project_real:
+                continue
+        except OSError:
+            continue
+        parent_params = load_parameters(root)
+        if not parent_params or parent_params == 0:
+            parent_params = {}
+        mapping, _ = load_gain_reference_map_for_project(parent_params, root)
+        for stem, gain_path in mapping.items():
+            if stem and gain_path:
+                merged.setdefault(stem, gain_path)
+    return merged
+
+
+def _overlay_parent_gain_map(mapping, parent_map):
+    for stem, gain_path in parent_map.items():
+        if stem and gain_path:
+            mapping[stem] = gain_path
+    return mapping
+
+
 def sync_gain_reference_map(
     parameters,
     extra_mapping=None,
@@ -1162,21 +1219,24 @@ def sync_gain_reference_map(
 ):
     """Persist the per-micrograph gain map.
 
-    ``extra_mapping`` (stem -> absolute gain path) is built authoritatively at
-    link time, where the source index of every file is known. We only merge it
-    in. For single-source projects, every micrograph in ``micrograph_list`` that
-    is not already mapped inherits the single configured gain reference. We do
-    NOT try to re-infer sources here (that was the cause of repeated regressions).
-    The ``source_roots`` and ``source_stems_by_idx`` arguments are accepted for
-    backwards compatibility and ignored.
+    ``extra_mapping`` (stem -> absolute gain path) is built at link time from
+    the gain_reference list. Parent project maps win over that list: a merge
+    copies one gain_reference string from the first parent, and a later block
+    with a single data_parent must not paint that string onto every series.
+    The single configured gain fills stems no parent map mentions.
+
+    For a multi-path raw import with no parent maps, the raw/ symlink rebuild
+    stays authoritative. The ``source_roots`` and ``source_stems_by_idx``
+    arguments are accepted for backwards compatibility and ignored.
     """
     data_set = parameters.get("data_set")
     if not data_set or not parameters.get("gain_reference"):
         return
     project_dir = resolve_project_dir()
     gain_list = gain_reference_list_for_data_paths(parameters)
+    parent_map = gain_maps_from_data_parents(parameters, project_dir)
 
-    if has_multiple_data_sources(parameters):
+    if has_multiple_data_sources(parameters) and not parent_map:
         # rebuild authoritatively from raw/ symlink targets every time, so the
         # map is correct even when linking did not run during this invocation
         # (e.g. raw/ was already populated by a previous run).
@@ -1188,16 +1248,24 @@ def sync_gain_reference_map(
         save_gain_reference_map(data_set, mapping, project_dir)
         return
 
-    # single source: the one configured gain applies to every micrograph
     mapping = load_gain_reference_map(data_set, project_dir)
+    if has_multiple_data_sources(parameters):
+        # Keep parent-map entries. The raw rebuild only knows sources that have
+        # a slot in the single inherited gain_reference string.
+        rebuilt = build_gain_reference_map_from_raw(parameters, project_dir=project_dir)
+        for stem, gain_path in rebuilt.items():
+            if gain_path:
+                mapping.setdefault(stem, gain_path)
     if extra_mapping:
         for stem, gain_path in extra_mapping.items():
-            if gain_path:
+            if gain_path and stem not in parent_map:
                 mapping[stem] = gain_path
+    _overlay_parent_gain_map(mapping, parent_map)
     primary = primary_configured_gain(gain_list)
     if primary and micrograph_list:
         for stem in micrograph_list:
-            mapping.setdefault(stem, primary)
+            if stem not in parent_map:
+                mapping.setdefault(stem, primary)
     save_gain_reference_map(data_set, mapping, project_dir)
 
 
@@ -1247,6 +1315,221 @@ def remap_gain_reference_map(data_set, stem_map, project_dir=None):
     save_gain_reference_map(data_set, remapped, project_dir)
 
 
+def movie_parameters_filename(data_set):
+    return f"{data_set}.movie_parameters"
+
+
+def snapshot_movie_source_parameters(parameters):
+    """Copy the per-dataset movie file settings present on a parameter dict."""
+    if not parameters or parameters == 0:
+        return {}
+    return {
+        key: parameters[key]
+        for key in MOVIE_SOURCE_KEYS
+        if key in parameters and parameters[key] is not None
+    }
+
+
+def _read_movie_parameter_map(path):
+    """Load stem -> movie file settings from a sidecar path."""
+    mapping = {}
+    path = Path(path)
+    if not path.is_file():
+        return mapping
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t", 1)
+        if len(parts) != 2:
+            continue
+        stem, payload = parts[0].strip(), parts[1].strip()
+        if not stem or not payload:
+            continue
+        try:
+            bundle = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(bundle, dict):
+            continue
+        stored = {
+            key: bundle[key]
+            for key in MOVIE_SOURCE_KEYS
+            if key in bundle
+        }
+        if stored:
+            mapping[stem] = stored
+    return mapping
+
+
+def load_movie_parameter_map(data_set, project_dir=None):
+    """Load tilt-series stem -> movie file settings from the project sidecar."""
+    if not data_set:
+        return {}
+    path = Path(resolve_project_dir(project_dir)) / movie_parameters_filename(data_set)
+    return _read_movie_parameter_map(path)
+
+
+def save_movie_parameter_map(data_set, mapping, project_dir=None):
+    path = Path(resolve_project_dir(project_dir)) / movie_parameters_filename(data_set)
+    lines = []
+    for stem in sorted(mapping):
+        bundle = mapping[stem] or {}
+        stored = {
+            key: bundle[key]
+            for key in MOVIE_SOURCE_KEYS
+            if key in bundle and bundle[key] is not None
+        }
+        if stem and stored:
+            lines.append(stem + "\t" + json.dumps(stored, separators=(",", ":")))
+    path.write_text("\n".join(lines) + ("\n" if lines else ""))
+
+
+def remap_series_stem(stem, stem_map):
+    """Apply a raw-file stem rename, matching the gain-reference map."""
+    if not stem_map or not stem:
+        return stem
+    new_stem = stem
+    for src_stem, dest_stem in sorted(stem_map.items(), key=lambda item: -len(item[0])):
+        if stem == src_stem or stem.startswith(src_stem + "_"):
+            new_stem = dest_stem + stem[len(src_stem):]
+            break
+    return new_stem
+
+
+def _movie_parameter_map_in_dir(parameters, project_dir):
+    """Load the one movie-parameter sidecar in a project directory."""
+    tried = set()
+    names = []
+    if parameters and parameters != 0:
+        for key in ("data_set", "stream_session_name", "refine_dataset"):
+            value = parameters.get(key)
+            if value:
+                names.append(value)
+    names.append(Path(project_dir).name)
+    for data_set in names:
+        if not data_set or data_set in tried:
+            continue
+        tried.add(data_set)
+        mapping = load_movie_parameter_map(data_set, project_dir)
+        if mapping:
+            return mapping
+    matches = sorted(Path(project_dir).glob("*.movie_parameters"))
+    if len(matches) == 1:
+        return _read_movie_parameter_map(matches[0])
+    return {}
+
+
+def load_movie_parameter_map_for_project(parameters, project_dir=None):
+    """Load the movie-parameter map from this project or a data_parent ancestor."""
+    project_root = resolve_project_dir(project_dir)
+    mapping = _movie_parameter_map_in_dir(parameters, project_root)
+    if mapping:
+        return mapping
+    data_parent = ""
+    if parameters and parameters != 0:
+        data_parent = parameters.get("data_parent") or ""
+    project_real = os.path.realpath(project_root)
+    for root in iter_data_ancestor_roots(data_parent, start=project_root):
+        if os.path.realpath(root) == project_real:
+            continue
+        parent_params = load_parameters(root)
+        mapping = _movie_parameter_map_in_dir(
+            parent_params if parent_params else {},
+            root,
+        )
+        if mapping:
+            return mapping
+    return {}
+
+
+def movie_parameters_for_series(name, parameters, project_dir=None):
+    """Movie file settings recorded for one tilt series, or an empty dict."""
+    if not name:
+        return {}
+    mapping = load_movie_parameter_map_for_project(parameters, project_dir)
+    if not mapping:
+        return {}
+    for stem in micrograph_stems_for_lookup(name):
+        if stem in mapping:
+            return dict(mapping[stem])
+    return {}
+
+
+def apply_movie_parameters_for_series(name, parameters, project_dir=None):
+    """Overlay one tilt series' movie file settings onto ``parameters``.
+
+    A missing sidecar, or a series with no entry, leaves the global values alone.
+    """
+    if not parameters or parameters == 0 or not name:
+        return parameters
+    bundle = movie_parameters_for_series(name, parameters, project_dir)
+    for key, value in bundle.items():
+        parameters[key] = value
+    return parameters
+
+
+def _parent_tilt_series_names(parent_root):
+    """Tilt-series names from a parent's .micrographs list, else pkl stems."""
+    from pyp.system.parent_micrographs import (
+        find_parent_list_file,
+        load_parent_pkl_stems,
+        read_micrograph_list_stems,
+    )
+
+    source = find_parent_list_file(parent_root, ".micrographs")
+    stems = read_micrograph_list_stems(source) if source else set()
+    if stems:
+        return stems
+    parent_key = str(Path(parent_root).resolve())
+    return load_parent_pkl_stems([str(parent_root)]).get(parent_key, set())
+
+
+def _parent_movie_parameter_map(parent_root):
+    """A parent's existing per-series map, when that parent was itself a merge."""
+    parent_params = load_parameters(parent_root)
+    parent_dataset = (
+        parent_params.get("data_set") if parent_params else None
+    ) or Path(parent_root).name
+    mapping = load_movie_parameter_map(parent_dataset, parent_root)
+    if mapping:
+        return mapping
+    if parent_dataset != Path(parent_root).name:
+        mapping = load_movie_parameter_map(Path(parent_root).name, parent_root)
+        if mapping:
+            return mapping
+    matches = sorted(Path(parent_root).glob("*.movie_parameters"))
+    if len(matches) == 1:
+        return _read_movie_parameter_map(matches[0])
+    return {}
+
+
+def merge_parent_movie_parameters(data_parent_parts, dataset, stem_map):
+    """Union per-series movie file settings from parent tomography projects.
+
+    A parent that already has a sidecar keeps those entries (with stem renames).
+    Otherwise each of its tilt series inherits that parent's movie file settings.
+    """
+    merged = {}
+    for parent_root in resolve_path_list(data_parent_parts):
+        parent_map = _parent_movie_parameter_map(parent_root)
+        if not parent_map:
+            snapshot = snapshot_movie_source_parameters(load_parameters(parent_root))
+            if not snapshot:
+                continue
+            parent_map = {
+                stem: dict(snapshot)
+                for stem in _parent_tilt_series_names(parent_root)
+            }
+        for stem, bundle in parent_map.items():
+            if not bundle:
+                continue
+            merged[remap_series_stem(stem, stem_map)] = dict(bundle)
+    if merged and dataset:
+        save_movie_parameter_map(dataset, merged)
+    return merged
+
+
 def gain_reference_for_micrograph(name, parameters, project_dir=None):
     """Absolute gain reference path for a micrograph, or None.
 
@@ -1257,6 +1540,11 @@ def gain_reference_for_micrograph(name, parameters, project_dir=None):
     project_root = resolve_project_dir(project_dir)
     multi_source = has_multiple_data_sources(parameters)
     gain_list = gain_reference_list_for_data_paths(parameters)
+
+    ancestor = gain_maps_from_data_parents(parameters, project_root)
+    ancestor_path = lookup_gain_path_in_mapping(name, ancestor, project_root, gain_list)
+    if ancestor_path:
+        return ancestor_path
 
     mapping, data_set = load_gain_reference_map_for_project(parameters, project_root)
     if not mapping and multi_source and data_set:

@@ -135,6 +135,20 @@ def relion_slurm_allocation(parameters):
     return allocation
 
 
+def class_selection_relion_reservation(parameters):
+    """Cores and memory for the one-node Class ranker.
+
+    Relion Threads is a total across Nodes. This block does not reserve those
+    nodes, so the ranker takes one node's share: Threads / Nodes cores, and
+    that many times memory per thread.
+    """
+    allocation = slurm_node_allocation(parameters, prefix=RELION_SLURM_PREFIX)
+    return {
+        "threads": allocation["cpus_per_task"],
+        "memory": allocation["mem_gb"],
+    }
+
+
 @functools.lru_cache(maxsize=None)
 def _container_mpi_has_pmi2():
     """True when the container's Open MPI carries SLURM's PMI2 client.

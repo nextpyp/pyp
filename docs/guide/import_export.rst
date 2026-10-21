@@ -89,13 +89,13 @@ Use this when movies or tilt-series live on a shared filesystem.
 
       - When Sources include mdoc paths, ``Movie metadata`` appears: choose ``infer based on filenames`` or ``read from *.mdoc files``
 
-      - With filename mode (default when there are no mdocs, or when you choose filenames), use **Annotate a filename** to mark tilt-series / order / angle segments, optionally set **Order and angles** when the pattern omits ``SCANORD`` or ``ANGLE``, then check **Totals** and **Preview**
+      - With filename mode (default when there are no mdocs, or when you choose filenames), use **Annotate a filename** to mark tilt-series / order / angle segments, optionally set **Order and angles** when the pattern omits ``SCANORD`` or ``ANGLE``, then check **Totals** and **Preview**. Signed tilt angles wrapped in brackets or parentheses (for example ``Position_1_002[-7.00]_EER.eer``) annotate as ``[ANGLE]`` / ``(ANGLE)`` in the pattern.
 
       - With mdoc mode, use **Combine with mdoc name** if movie filenames need the mdoc basename as a prefix, then check **Totals** and **Preview**
 
   * Fill **Microscope parameters** (and other tabs as needed). When Sources list mdoc paths, a **From mdoc files** banner appears above the microscope fields with parsed values (or ``missing`` / ``conflict``); use per-field :bdg-primary:`Apply` to copy them into the form. Import blocks also have a :fa:`cogs` **Resources** tab for SLURM settings on the import job itself
 
-  * Click :fa:`play` **Run**
+  * Click :fa:`play` **Run**. After the run finishes, match the gain reference on the **View** tab. See :ref:`gain-reference-orientation` below.
 
 .. tip::
 
@@ -105,12 +105,33 @@ Use this when movies or tilt-series live on a shared filesystem.
 
 .. note::
 
-  **Pre-processing and Grouping.** Tomography :bdg-secondary:`Pre-processing`, :bdg-secondary:`Pre-processing (legacy)`, and :bdg-secondary:`Pre-processing (warp)` inherit movie-frame / grouping settings from the connected import block.
+  **Pre-processing and Grouping.** Tomography :bdg-secondary:`Pre-processing` and :bdg-secondary:`Pre-processing (legacy)` inherit movie-frame / grouping settings from the connected import block. (:bdg-secondary:`Pre-processing (warp)` would inherit the same settings when that block is re-enabled.)
 
   * If import has ``No movie frames`` enabled, the **Frame alignment** tab is omitted on pre-processing
   * If the dataset has frames, **Frame alignment** shows alignment options only (for example ``Alignment method``); it no longer asks for ``No movie frames``, ``Movie metadata``, or ``Frame pattern``
 
   Opening an older import that never stored grouping may offer to load ``No movie frames`` from a connected pre-processing block—save the import once to keep import as the source of truth.
+
+
+.. _gain-reference-orientation:
+
+Gain reference orientation
+--------------------------
+
+After a raw-data import finishes with a gain reference set, open the block's **View** tab. Two panels there, filled in by ``pypgain``, show whether the gain reference lines up with the movies.
+
+**Gain Reference Orientation** puts an uncorrected frame average next to the gain reference:
+
+* :bdg-primary:`Side by side` shows the two images apart. :bdg-primary:`Overlay` stacks them; its layers are ``Average``, ``Blend``, ``Difference``, and ``Gain ref``. ``Difference`` goes dark where the two images agree.
+* Turn the gain reference with :fa:`undo` rotate counter-clockwise, :fa:`redo` rotate clockwise, :fa:`arrows-alt-h` flip horizontally, and :fa:`arrows-alt-v` flip vertically. :bdg-primary:`Reset` clears every transform.
+* **Along x** and **Along y** add each column and each row. The frame-average and gain-reference traces should follow each other once the orientation is right.
+* The line under the plots reads ``rotation N, flip H yes/no, flip V yes/no``. ``N`` is a number of quarter turns, from 0 to 3.
+* :bdg-primary:`Apply to parameters` writes that line into the **Gain reference** tab: ``Clockwise rotation (multiple of 90 degrees)``, ``Flip horizontally``, and ``Flip vertically``.
+
+.. figure:: ../images/guide_gain_orientation.webp
+  :alt: Gain Reference Orientation panel comparing a frame average with the gain reference
+
+**Gain Correction** shows the correction that orientation would produce beside the corrected image from the last run. Use the same :bdg-primary:`Side by side` and :bdg-primary:`Overlay` controls. :bdg-primary:`Exaggerate` stretches the gain's variation about its average so the detector pattern is easier to see. The prediction is a binned preview: the geometry is exact, and the fine structure is approximate. If it does not match the last run, run the import again so the written orientation is the one that gets applied.
 
 
 From nextPYP
@@ -266,27 +287,21 @@ These create the legacy-named blocks listed in the table above. New projects sho
 Export (to \*.star)
 ===================
 
-.. nextpyp:: Export refinement metadata to STAR
+.. nextpyp:: Export particle stacks and Relion STAR
   :collapsible: open
 
-  * Open a refinement block, click :fa:`ellipsis-v`, and choose :fa:`edit` Edit
+  * After picking or a refinement block, add :bdg-secondary:`Particle Extraction` (SPA) or :bdg-secondary:`Particle Stack Extraction` (tomography)
 
-  * Enable ``Show advanced options``
-
-  * On the **Reconstruction** tab, enable ``Export metadata (*.star)``
-
-  * Optionally review particle stack / export-related options on the extraction tabs when present (for example ``Particle export method``)
-
+  * For tomography, optionally set ``Particle export method`` to ``native`` or ``Warp``
 
   * Click :fa:`play` **Run**
 
+  The extraction block writes particle stacks and Relion STAR metadata (including refined poses when the parent is a refinement). Use that folder as the handoff to Relion.
+
+  .. tip::
+
+    ``native`` writes one stack per particle from nextPYP's own crops. ``Warp`` re-crops the particles from the raw tilt series with Warp's ``ts_export_particles`` (CTF-premultiplied, exposure-weighted particle series) using the refined CSP geometry, and writes a Relion 5 tomography project. Both carry the same poses; ``Warp`` is the path to follow when you plan to continue into Relion 5 or :doc:`M-core refinement</guide/warp_mcore>`. The Warp export ends with a consistency report in the block log (per tilt-series position, orientation, defocus-hand and crop-frame agreement with the refined parameters); a ``note:`` line there means the export should not be trusted.
+
   .. note::
 
-    Export runs as part of reconstruction. To avoid extra orientation search, turn off refinement options on the **Refinement** tab before running when you only need the STAR export.
-
-    For :bdg-secondary:`Reference-based refinement`, :bdg-secondary:`Ab-initio reconstruction`, or :bdg-secondary:`Calculate reconstruction`, either:
-
-    - Re-run that block after enabling ``Export metadata (*.star)``, or
-    - Add a downstream :bdg-secondary:`3D refinement` block, enable export, and disable refinement settings on the **Refinement** tab
-
-  Exported files appear under the block’s project folder for use in other packages (for tomography, see Relion’s import-coordinates procedures).
+    Older projects could enable ``Export metadata (*.star)`` on a refinement block. That option is no longer shown; add an extraction block instead. The CLI flag ``csp -export_enable`` still works in a refinement directory.

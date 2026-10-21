@@ -2516,6 +2516,7 @@ EOF
             is_subvol_extract_block,
             resolve_initial_orientation,
             uses_random_out_of_plane,
+            virion_coordinates_use_radial,
         )
 
         subvol_policy = (
@@ -2678,7 +2679,9 @@ EOF
             # three Euler angles transforming spike norms vertically
             normX = normY = normZ = 0
 
-            if os.path.isfile("%s.txt" % name):
+            # Virion coordinates carry the center, so the radial orientation is the
+            # default. Parallel to z and random replace it.
+            if os.path.isfile("%s.txt" % name) and virion_coordinates_use_radial(subvol_policy):
                 # norm comes directly from txt
                 # [ normX, normY, normZ ] = list(map(float, spikes[spk][7:10]))
                 logger.info(
@@ -2712,7 +2715,12 @@ EOF
                     # result should be ( 0,0,1 )
                     logger.info("Vector after normZ & normX rotation is " + result)
 
-            elif 'normals' in locals():
+            elif 'normals' in locals() and not (
+                os.path.isfile("%s.txt" % name)
+                and subvol_policy is not None
+                and subvol_policy.block == "tomo-picking-closed"
+                and subvol_policy.mode in ("none", "random")
+            ):
                 
                 # pytom convention
                 # -----------------
@@ -2828,7 +2836,11 @@ EOF
         segmentation_dir = project_params.resolve_path(parameters.get('detect_milo_segmentation_path'))
         assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
         use_vector_normal = parameters.get("detect_milo_use_vector_normals")
-    elif parameters.get("micromon_block") != "tomo-particles-eval" and parameters.get('tomo_pick_normals') == "surface":
+    elif parameters.get("micromon_block") == "tomo-fulltilt-eval" and parameters.get('detect_fulltilt_normals') == "surface":
+        segmentation_dir = project_params.resolve_path(parameters.get('detect_fulltilt_segmentation_path'))
+        assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
+        use_vector_normal = parameters.get("detect_fulltilt_use_vector_normals")
+    elif parameters.get("micromon_block") not in ("tomo-particles-eval", "tomo-fulltilt-eval") and parameters.get('tomo_pick_normals') == "surface":
         segmentation_dir = project_params.resolve_path(parameters.get('tomo_pick_segmentation_path'))
         assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
         use_vector_normal = parameters.get("tomo_pick_use_vector_normals")

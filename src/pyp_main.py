@@ -27,6 +27,7 @@ import shutil
 import socket
 import sys
 import time
+import threading
 import logging
 import pickle
 import re
@@ -72,7 +73,12 @@ from pyp.refine.eman import eman
 from pyp.refine.frealign import frealign
 from pyp.refine.relion import relion
 from pyp.stream import pyp_daemon
-from pyp.streampyp.params import get_params_file_path, parse_params_from_file, ParamsConfig
+from pyp.streampyp.params import (
+    get_params_file_path,
+    parse_params_from_file,
+    ParamsConfig,
+    inherit_unspecified_parent_parameters,
+)
 from pyp.streampyp.web import Web
 from pyp.streampyp.logging import TQDMLogger
 from pyp.system import local_run, mpi, project_params, set_up, slurm
@@ -81,6 +87,7 @@ from pyp.system.parent_micrographs import (
     apply_micrograph_rename_to_basename,
     associated_file_allowed_for_micrographs,
     build_cross_parent_micrograph_rename_map,
+    finish_incomplete_parent_links,
     is_raw_metadata_file,
     merge_parent_list_files,
     part_allowed_micrograph_stems,
@@ -1006,7 +1013,6 @@ def parse_arguments(block):
             if parameters_existing:
 
                 # read specification file
-                import toml
                 specifications = toml.load("/opt/pyp/config/pyp_config.toml")
 
                 # figure out which parameters need to be reset to their default values
@@ -1130,6 +1136,10 @@ def parse_arguments(block):
                 project_params.merge_parent_gain_reference_maps(
                     data_parent_parts, dataset, stem_map, parameters,
                 )
+                if parameters.get("data_mode") == "tomo":
+                    project_params.merge_parent_movie_parameters(
+                        data_parent_parts, dataset, stem_map,
+                    )
                 using_all_parent_micrographs = os.path.isfile(micrographs)
                 if using_all_parent_micrographs and not os.path.exists(dataset + extensions[1]):
                     shutil.copy2(micrographs, dataset + extensions[1])
@@ -1321,13 +1331,49 @@ def parse_arguments(block):
                     or "auto" in str(parameters["scope_mag"]).lower()
                 ):
                     parameters["scope_mag"] = str(ctf[11])
-    
+
+        # raw/ already has links, so the bulk initializer did not run. Sync the
+        # subset lists and create only symlink names that are still missing.
+        if (
+            not need_parent_data_link
+            and parameters.get("data_parent") not in (None, ".")
+            and "-preprocessing" not in (parameters.get("micromon_block") or "")
+        ):
+            block_id = parameters.get("micromon_block") or ""
+            if block_id:
+                link_folders = list(dict.fromkeys(
+                    associated_data_folders(parameters) + parent_auxiliary_folders(parameters)
+                ))
+            else:
+                link_folders = ["mrc", "webp"]
+            finish_incomplete_parent_links(data_parent_parts, parameters, link_folders)
+
     if "class_num" in parameters.keys() and parameters["class_num"] > 1 or parameters.get("data_mode") and "tomo" in parameters["data_mode"]:
         parameters["refine_metric"] = "new"
 
+    # Schema defaults for settings this block does not own are not edits.
+    # Keep the upstream values so the force check does not re-align tilt
+    # series or rebuild tomograms after an import. Do this before
+    # sync_parameters, which copies tomo_pick_* onto tomo_spk_*.
+    if params_file_path is not None and isinstance(parameters, dict):
+        explicit_keys = set(toml.load(params_file_path).keys())
+        upstream = None
+        if parameters.get("data_parent") and not parameters.get("data_import"):
+            parent_dir = project_params.primary_data_parent(parameters.get("data_parent"))
+            if parent_dir and os.path.exists(parent_dir):
+                loaded = project_params.load_parameters(parent_dir)
+                if isinstance(loaded, dict) and loaded:
+                    upstream = loaded
+        if upstream is not None:
+            inherit_unspecified_parent_parameters(parameters, upstream, explicit_keys, config)
+            if isinstance(parameters_existing, dict) and parameters_existing is not upstream:
+                inherit_unspecified_parent_parameters(
+                    parameters_existing, upstream, explicit_keys, config,
+                )
+
     # ensure backwards compatibility                
     parameters = sync_parameters(parameters=parameters)
-                
+
     # enable _force depending on parameter changes
     if parameters_existing != 0 and block == "pre_process":
         if parameters.get('micromon_block') == "tomo-import-pure":
@@ -1614,6 +1660,7 @@ def generate_list_of_all_subvolumes(parameters):
         _type_: _description_
     """
     from pyp.extract.tomo_extract import (
+        _fulltilt_radius,
         is_csp_first_iter_block,
         is_stack_extract_block,
         is_subvol_extract_block,
@@ -1658,14 +1705,23 @@ def generate_list_of_all_subvolumes(parameters):
                 randomize_from_block = parameters.get("detect_nn3d_rand")
             elif parameters.get("micromon_block") == "tomo-milo":
                 randomize_from_block = parameters.get("detect_milo_rand")
+            elif parameters.get("micromon_block") == "tomo-fulltilt-eval":
+                randomize_from_block = parameters.get("detect_fulltilt_rand")
             else:
                 randomize_from_block = parameters.get("tomo_pick_rand")
 
-            randomize_in_plane_rotations = (
-                parameters.get("tomo_vir_rad", 0) > 0 and parameters.get("tomo_vir_detect_rand")
-                or parameters.get("tomo_spk_rad", 0) > 0 and parameters.get("tomo_spk_rand")
-                or parameters.get("tomo_pick_rad", 0) > 0 and randomize_from_block
-            ) and parameters.get("tomo_pick_method") != "pytom"
+            if parameters.get("micromon_block") == "tomo-fulltilt-eval":
+                randomize_in_plane_rotations = (
+                    _fulltilt_radius(parameters) > 0
+                    and bool(randomize_from_block)
+                    and parameters.get("tomo_pick_method") != "pytom"
+                )
+            else:
+                randomize_in_plane_rotations = (
+                    parameters.get("tomo_vir_rad", 0) > 0 and parameters.get("tomo_vir_detect_rand")
+                    or parameters.get("tomo_spk_rad", 0) > 0 and parameters.get("tomo_spk_rand")
+                    or parameters.get("tomo_pick_rad", 0) > 0 and randomize_from_block
+                ) and parameters.get("tomo_pick_method") != "pytom"
         if randomize_in_plane_rotations:
             logger.info(f"Randomizing in-plane rotations")
 
@@ -2243,7 +2299,9 @@ def split(parameters):
 
         elif relion_class_ranker:
 
-            # Class Selection only needs relion_class_ranker after launch (no split/merge)
+            # One node. Threads is a total, so request Threads / Nodes cores.
+            from pyp.refine.relion.resources import class_selection_relion_reservation
+            reservation = class_selection_relion_reservation(parameters)
             slurm.submit_jobs(
                 ".",
                 run_pyp(command="pyp", script=True),
@@ -2251,10 +2309,10 @@ def split(parameters):
                 jobname="Class ranker",
                 queue=parameters.get("slurm_relion_queue", ""),
                 scratch=0,
-                threads=parameters["slurm_relion_tasks"],
+                threads=reservation["threads"],
                 gres=parameters["slurm_relion_gres"],
                 account=parameters.get("slurm_relion_account"),
-                memory=parameters["slurm_relion_tasks"]*parameters["slurm_relion_memory_per_task"],
+                memory=reservation["memory"],
                 walltime=parameters["slurm_relion_walltime"],
                 dependencies="",
                 csp_no_stacks=parameters["csp_no_stacks"],
@@ -2900,9 +2958,13 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
     os.chdir(project_path)
 
     parameters = project_params.load_pyp_parameters()
- 
+
     # get file name
     name = os.path.basename(filename)
+    # Per-series movie file settings, before a combined stack forces no frames.
+    project_params.apply_movie_parameters_for_series(
+        name, parameters, project_dir=project_path,
+    )
 
     # set-up working area
     current_path = Path.cwd()
@@ -3991,7 +4053,7 @@ def csp_extract_frames(
             return particles
 
 
-def sva_initialize_and_run(parameters,dataset,iter,mode="0"):
+def sva_initialize_and_run(parameters,dataset,iter,mode="0", observer=None):
     
     # Create directories if needed
     prepare_3davg_dir()
@@ -4012,7 +4074,7 @@ def sva_initialize_and_run(parameters,dataset,iter,mode="0"):
     
     sva_parameters['slurm_tasks'] = parameters['slurm_tasks']
     
-    sub_tomo_avg.sva_iterate(parameters, sva_parameters, iter, submit = False)
+    sub_tomo_avg.sva_iterate(parameters, sva_parameters, iter, submit = False, observer=observer)
     
     if os.path.exists(filter_map+'.filtered.mrc'):
         os.rename(filter_map+'.filtered.mrc',dataset+'_test_metric_filtered.mrc')
@@ -4050,11 +4112,38 @@ def sva_run(parameters,threed_avg_dir):
         logger.info(f"### Aligning class averages (mode 2) ###")
 
     # initial global average and centering if this is the first iteration (mode 0)
+    # Mode 1 prints "Class N(count):" and then "Generating new references...".
+    # Tell the website at that point so the gallery particle counts update
+    # while the class maps are still being written.
+    occupancy_published = {"done": False}
+
+    def _observe_class_occupancy(line):
+        if occupancy_published["done"] or "Generating new references" not in line:
+            return True
+        occupancy_published["done"] = True
+
+        def _publish():
+            try:
+                from pyp.system.db_comm import save_parameters_to_website
+                from pyp.system.project_params import sanitize_parameters
+
+                save_parameters_to_website(sanitize_parameters(dict(parameters)))
+                logger.info("Published STA classification particle counts")
+            except Exception:
+                logger.warning(
+                    "Could not publish STA classification particle counts",
+                    exc_info=True,
+                )
+
+        threading.Thread(target=_publish, name="sva-class-counts", daemon=True).start()
+        return True
+
     sva_initialize_and_run(
         parameters=parameters,
         dataset=dataset,
         iter=iteration,
-        mode=sva_mode
+        mode=sva_mode,
+        observer=_observe_class_occupancy if sva_mode == "1" else None,
         )
 
     pixel_size = parameters['scope_pixel'] * parameters.get('data_bin') * parameters.get('tomo_ext_binn')
@@ -4137,14 +4226,11 @@ def sva_swarm(filename, parameters, iteration):
     with open(input_file_name) as input:
         with open(output_file_name,'w') as output:
             particle_counter = 1
+            from pyp.refine.tomo_avg.sva_chain import tilt_series_name_from_particle
             for line in input.readlines():
                 # parse spike file name
                 spike_file_name = Path(line.split('\t')[-1]).name
-                # distinghuish between virion/spike and particle files
-                if spike_file_name[-21:-17] == "_vir":
-                    ts_name = spike_file_name[:-21]
-                else:
-                    ts_name = spike_file_name[:-13]
+                ts_name = tilt_series_name_from_particle(spike_file_name)
                 if line.startswith('number'):
                     output.write(line)
                 elif ts_name == filename:
@@ -4188,11 +4274,53 @@ def sva_swarm(filename, parameters, iteration):
             shutil.copy2(xml_src, os.path.join(avg_directory, "protocol", xml_file))
         logger.info(f"### Aligning all volumes to new reference ###")
 
+        # MPI_Classification writes the reference, then logs
+        # "Aligning N volumes to M references:" before the search. Publish on
+        # that line so the block view updates while alignment is still running.
+        from pyp.refine.tomo_avg.sva_chain import mra_reference_is_ready, publish_mra_reference
+        reference_published = {"done": False}
+
+        def _observe_mpi_classification(line):
+            if reference_published["done"] or not mra_reference_is_ready(line):
+                return True
+            reference_published["done"] = True
+
+            def _publish():
+                try:
+                    status = publish_mra_reference(
+                        avg_directory,
+                        Path(project_dir) / "3DAVG",
+                        dataset,
+                        iteration,
+                    )
+                except Exception:
+                    logger.warning(
+                        "Could not publish the STA alignment reference",
+                        exc_info=True,
+                    )
+                    return
+                if status != "published":
+                    return
+                logger.info(
+                    "Published the STA alignment reference; volume alignment is still running"
+                )
+                try:
+                    _refresh_mra_reference_view(parameters)
+                except Exception:
+                    logger.warning(
+                        "STA alignment reference was saved, but the block view could not be refreshed yet",
+                        exc_info=True,
+                    )
+
+            threading.Thread(target=_publish, name="mra-reference", daemon=True).start()
+            return True
+
         sva_initialize_and_run(
             parameters=parameters,
             dataset=dataset,
             iter=iteration,
-            mode="3"
+            mode="3",
+            observer=_observe_mpi_classification,
             )
 
         # convert current averages to webp
@@ -4228,6 +4356,15 @@ def sva_swarm(filename, parameters, iteration):
 
     else:
         logger.warning(f"No particles to process for {filename}")
+
+def _refresh_mra_reference_view(parameters):
+    """Tell the website the mode-3 reference is on disk so the open view reloads."""
+    from pyp.system.db_comm import save_parameters_to_website
+    from pyp.system.project_params import sanitize_parameters
+
+    save_parameters_to_website(sanitize_parameters(dict(parameters)))
+    logger.info("STA alignment reference is ready; refreshing the block view")
+
 
 def sva_merge(parameters):
     """Merge function that uses sub-volumes.
@@ -4334,6 +4471,11 @@ def sva_split(parameters):
 
     force_sva_mode(parameters)
     resolve_sva_iteration(parameters)
+    # Classification is the step that advances the iteration. The launch path
+    # saved the form value before this resolve, and modes 0 and 1 never wrote
+    # it back, so every later classification recomputed parent+1 from a stale
+    # parent and stayed at 2. Persist the resolved value before workers reload it.
+    project_params.save_parameters(parameters, path=project_dir)
     stage_sva_parent_3davg(parameters, dest_root=project_dir)
     stage_sva_list_files(parameters, dest_root=project_dir)
     if str(parameters.get("sva_mode") or "0") == "3":
@@ -6529,7 +6671,7 @@ if __name__ == "__main__":
                         relion5.classify(parameters, split_index=split_index)
                         if not split_index:
                             relion5.publish_particle_count(
-                                relion5.class2d_displayed_particle_count(job_root)
+                                relion5.class2d_displayed_particle_count(job_root, parameters)
                             )
                             relion5.publish_class2d_summary(parameters, job_root)
                         if relion5.class2d_classifies_helical_segments(parameters):
@@ -6585,7 +6727,9 @@ if __name__ == "__main__":
                                 os.remove(retry_flag)
                             relion5.write_class2d_splits_manifest(parameters)
                             relion5.publish_particle_count(
-                                relion5.class2d_displayed_particle_count(os.path.abspath(os.getcwd()))
+                                relion5.class2d_displayed_particle_count(
+                                    os.path.abspath(os.getcwd()), parameters
+                                )
                             )
                             relion5.publish_class2d_summary(parameters, os.path.abspath(os.getcwd()))
                             logger.info("nextPYP (relion_classify_merge) finished successfully")
@@ -6611,7 +6755,10 @@ if __name__ == "__main__":
                                 os.path.join(job_root, "Select", "particles.star")
                             )
                         relion5.publish_particle_count(selected)
-                        relion5.publish_class_selection_summary(job_root)
+                        relion5.publish_class_selection_summary(
+                            job_root,
+                            include_scores=relion5.class_ranker_requested(parameters),
+                        )
 
                     logger.info("nextPYP (relion_class_ranker) finished successfully")
                 except:

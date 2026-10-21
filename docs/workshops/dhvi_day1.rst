@@ -19,23 +19,27 @@ For this session, we will use the **HIV-1 dataset** that was collected on a 300k
 
   * Click on :bdg-primary:`Create new project`, give the project a name, and select :bdg-primary:`Create`
 
-  * Select the new project from the **Dashboard** and click :bdg-primary:`Open`
+  * Select the new project from the **Projects** page and click :bdg-primary:`Open`
 
   * The newly created project will be empty and a **Jobs** panel will appear on the right
 
 .. nextpyp:: Step 2: Import raw tilt-series
   :collapsible: open
 
-  * Go to :bdg-primary:`Import Data` and select :bdg-primary:`Tomography (from Raw Data)`  
+  * Go to :bdg-primary:`Import Data` and select the **Tomography** tab, then :bdg-primary:`Raw Data`  
 
-  * On the **Raw data** tab:
+  * On the **Sources** tab:
 
     - Set the ``Location`` of the raw data by clicking on the :fa:`search` icon and browse to */nfs/bartesaghilab/nextpyp/workshop/10164/*
     
     - Type ``*.tif`` into the filter box (lower right) and click the :fa:`filter` icon. You should see 123 matches.
 
-    - Click :bdg-primary:`Choose File Pattern` to save your selection
-       
+    - Click :bdg-primary:`Choose File Pattern` to add the path
+
+  * On the **Grouping** tab:
+
+    - Leave ``No movie frames`` unchecked (this dataset has movie frames)
+
   * On the **Microscope Parameters** tab: 
 
     - Set ``Pixel size (A)`` to 1.35
@@ -44,13 +48,11 @@ For this session, we will use the **HIV-1 dataset** that was collected on a 300k
 
     - Set ``Tilt-axis angle (degrees)`` to 85.3    
 
-  * Click :bdg-primary:`Save` and the new block will appear on the project page. The block is in the modified state (indicated by the :fa:`asterisk` sign) and is ready to be executed
+  * The block appears on the Graph immediately. Open **Parameters** (edits autosave). The block is in the modified state (indicated by the :fa:`asterisk` sign) and is ready to run
 
-  * Clicking the :bdg-primary:`Run` button will show another dialog where you can select which blocks to run
-
-  * Click :bdg-primary:`Start Run for 1 block` to launch the job
+  * Click :fa:`play` **Run** on the block status bar to launch the job
   
-  You can follow its progress by clicking on the blue icon to the right of the *Split (cpu)* line in the **Jobs** panel.
+  You can follow its progress from the **Jobs** tab of the **Jobs/Run** panel.
   
   Once the job finishes, click on the image inside the block to see a larger version of the result.
 
@@ -61,9 +63,7 @@ For this session, we will use the **HIV-1 dataset** that was collected on a 300k
 
   * On the **Frame alignment** tab:
 
-    - ``nextPYP`` uses the ``Frame pattern`` to extract metadata form the file names. EMPIAR-10164 follows the default file naming scheme and ``.tif`` extension, so we will leave the default setting. 
-
-    - We will use ``unblur`` for frame alignment which is also the default.
+    - Grouping was set on the import **Grouping** tab. Use ``unblur`` for ``Alignment method`` (the default).
 
   * On the **Tilt-series alignment** tab
 
@@ -81,7 +81,7 @@ For this session, we will use the **HIV-1 dataset** that was collected on a 300k
 
     - Set ``Split, Threads`` to 11
   
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+  * Click :fa:`play` **Run**. Follow the status of the run in the **Jobs** panel
 
   * When the block finishes running, examine the **Tilt-series**, **Plots**, **Table**, and **Gallery** tabs inside the block.
 
@@ -97,15 +97,19 @@ Import data and pre-processing
 .. nextpyp:: Step 1: Import raw tilt-series
   :collapsible: open
 
-  * Click :bdg-primary:`Import Data` and select :bdg-primary:`Tomography (from Raw Data)`
+  * Click :bdg-primary:`Import Data` and select the **Tomography** tab, then :bdg-primary:`Raw Data`
 
-  * On the **Raw data** tab:
+  * On the **Sources** tab:
 
     - Set the ``Location`` by clicking on the :fa:`search` icon and browsing to */nfs/bartesaghilab/nextpyp/workshop_dhvi/10453/*
 
     - Type ``*.mrc`` into the filter box (lower right) and click the :fa:`filter` icon. You should see 10 matches.
 
-    - Click :bdg-primary:`Choose File Pattern` to save your selection
+    - Click :bdg-primary:`Choose File Pattern` to add the path
+
+  * On the **Grouping** tab:
+
+    - Enable ``No movie frames`` (these are already single-image tilts)
 
   * On the **Microscope parameters** tab:
 
@@ -115,16 +119,14 @@ Import data and pre-processing
 
     - Set ``Tilt-axis angle (degrees)`` to 84.8
 
-  * Click :bdg-primary:`Save` and :bdg-primary:`Run` the block.
+  * Click :fa:`play` **Run** on the block status bar.
 
 .. nextpyp:: Step 2: Pre-processing
   :collapsible: open
 
   * Click on ``Tilt-series`` (output of the :bdg-secondary:`Tomography (from Raw Data)` block) and select :bdg-primary:`Pre-processing`
 
-  * On the **Frame alignment** tab:
-
-    - Enable ``No movie frames``
+  * There is no **Frame alignment** tab because import enabled ``No movie frames``.
 
   * On the **Tilt-series alignment** tab:
 
@@ -148,7 +150,7 @@ Import data and pre-processing
 
     - Set ``Split, Threads`` to 11
 
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+  * Click :fa:`play` **Run**. Follow the status of the run in the **Jobs** panel
 
 Tomogram segmentation
 ---------------------
@@ -184,7 +186,7 @@ For segmenting tomograms, we will use a pre-trained `MemBrain-Seg <https://githu
 
     - Set ``Split, Bundle size`` to 10
     
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+  * Click :fa:`play` **Run**. Follow the status of the run in the **Jobs** panel
 
 nextPYP can also use the `TARDIS <https://github.com/SMLC-NYSBC/TARDIS>`_ package for tomogram segmentation. The workflow is similar, with the exception that some of the parameters are different.
 
@@ -212,7 +214,7 @@ For denoising tomograms, we will demonstrate the use of `IsoNet2 <https://github
 
         - Set ``Split, Bundle size`` to 10
 
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+      * Click :fa:`play` **Run**. Follow the status of the run in the **Jobs** panel
 
   .. md-tab-item:: Training a new model
 
@@ -243,7 +245,7 @@ For denoising tomograms, we will demonstrate the use of `IsoNet2 <https://github
 
         - Set ``B-factor`` to 200
 
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+      * Click :fa:`play` **Run**. Follow the status of the run in the **Jobs** panel
 
     .. nextpyp:: Step 2: Evaluation
       :collapsible: open
@@ -260,7 +262,7 @@ For denoising tomograms, we will demonstrate the use of `IsoNet2 <https://github
 
         - Set ``Split, Bundle size`` to 10
 
-      * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 1 block`. Follow the status of the run in the **Jobs** panel
+      * Click :fa:`play` **Run**. Follow the status of the run in the **Jobs** panel
 
 nextPYP also supports other denoising algorithms, including `Topaz-Denoise <https://github.com/tbepler/topaz>`_, `IsoNet <https://github.com/IsoNet-cryoET/IsoNet>`_, `Noise2Map <https://warpem.github.io/warp/reference/noise2map/noise2map/?h=noise>`_, and `cryoCARE <https://github.com/juglab/cryoCARE_pip>`_. The workflow for these algorithms follows a similar sequence of steps to the ones we saw here.
 

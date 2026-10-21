@@ -7,7 +7,6 @@ This tutorial shows how to convert raw tilt-series from `EMPIAR-10304 (E. coli. 
 .. admonition::
 
   * Total running time required to complete this tutorial: **20 hrs**.
-  * Some screenshots may still show older chrome (for example the former Dashboard label or the old Import **Raw data** tab); follow the written steps (**Sources**, current block names).
 
   * Pre-calculated results are available in `the demo instance of nextPYP <https://demo.nextpyp.app/#/project/ab690@duke.edu/EMPIAR-10304-RtQMJrzN90C82EIm>`_.
 
@@ -35,7 +34,7 @@ Step 1: Create a new project
 
   * The first time you log into ``nextPYP``, you should see an empty **Projects** page:
 
-    .. figure:: ../images/dashboard_empty.webp
+    .. figure:: ../images/projects_empty.webp
       :alt: Create new project
 
   * Click on :bdg-primary:`Create new project`, give the project a name, and select :bdg-primary:`Create`.
@@ -115,7 +114,7 @@ Step 3: Pre-processing
 
       .. md-tab-item:: Tilt-series alignment
 
-        - Uncheck ``Resize squares to closest multiple of 512``
+        - Uncheck ``Reshape tilt-images into squares``
 
         - Click on the **Tomogram reconstruction** tab
 

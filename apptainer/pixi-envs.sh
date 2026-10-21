@@ -142,18 +142,27 @@ pixi add --pypi mrcfile==1.5.4 scipy==1.13.1 fire==0.7.1 tqdm==4.67.3 PyQt5==5.1
 rm -rf .git
 
 # Install IsoNet2
+# One source checkout, two pixi environments selected at runtime from the GPU:
+#   /opt/pixi/IsoNet2        sm_80 and newer, including Blackwell (torch 2.10, CUDA 12.8, cuDNN 9.16)
+#   /opt/pixi/IsoNet2-volta  below sm_80 (pytorch 2.1.1, CUDA 12.1). cuDNN 9.11+ dropped sm_70.
 cd /opt/pixi
 git clone --depth=1 https://github.com/IsoNet-cryoET/IsoNet2.git
 cd IsoNet2
 rm -rf .git
 
-cp isonet2_environment.yml isonet2_environment.pixi.yml
-# Remove strict pins that conflict with conda-pinned transitive deps under pixi.
-sed -i '/six==/d;/requests==/d;/pytz==/d;/python-dateutil==/d;/pyparsing==/d;/packaging==/d;/markupsafe==/d;/lazy-loader==/d;/kiwisolver==/d;/idna==/d;/fonttools==/d;/contourpy==/d;/charset-normalizer==/d;/certifi==/d' isonet2_environment.pixi.yml
+prepare_isonet2_yml() {
+	cp /opt/pixi/IsoNet2/isonet2_environment.yml "$1/isonet2_environment.pixi.yml"
+	# Remove strict pins that conflict with conda-pinned transitive deps under pixi.
+	sed -i '/six==/d;/requests==/d;/pytz==/d;/python-dateutil==/d;/pyparsing==/d;/packaging==/d;/markupsafe==/d;/lazy-loader==/d;/kiwisolver==/d;/idna==/d;/fonttools==/d;/contourpy==/d;/charset-normalizer==/d;/certifi==/d' "$1/isonet2_environment.pixi.yml"
+}
+
+prepare_isonet2_yml /opt/pixi/IsoNet2
 pixi init --import ./isonet2_environment.pixi.yml
 # The imported env pins conda pytorch 2.1 + CUDA 12.1. Drop that stack and
 # install CUDA 12.8 wheels instead. pixi 0.63 has no `add --index` / `--index-url`
 # (`--pypi` is only valid on `pixi add` / `pixi remove`, not `pixi upgrade`).
+# Torch 2.10 with cuDNN 9.16 restores mixed-precision conv3d on architectures
+# newer than Volta. cuDNN 9.11+ no longer ships sm_70 kernels.
 sed -i \
 	-e '/^pytorch = /d' \
 	-e '/^pytorch-cuda = /d' \
@@ -161,10 +170,20 @@ sed -i \
 	-e '/^torchaudio = /d' \
 	pixi.toml
 sed -i '/^\[pypi-dependencies\]/a\
-torch = { version = ">=2.7.0", index = "https://download.pytorch.org/whl/cu128" }\
+torch = { version = "==2.10.*", index = "https://download.pytorch.org/whl/cu128" }\
 torchvision = { version = "*", index = "https://download.pytorch.org/whl/cu128" }\
-torchaudio = { version = "*", index = "https://download.pytorch.org/whl/cu128" }
+torchaudio = { version = "*", index = "https://download.pytorch.org/whl/cu128" }\
+nvidia-cudnn-cu12 = "==9.16.0.29"
 ' pixi.toml
+pixi add --pypi "IsoNet2 @ file:///opt/pixi/IsoNet2"
+
+# Volta keeps the imported pytorch 2.1.1 + pytorch-cuda 12.1 pins. That cuDNN 8
+# build still has an FP16 3D convolution for sm_70.
+ISONET2_VOLTA=/opt/pixi/IsoNet2-volta
+mkdir -p "$ISONET2_VOLTA"
+prepare_isonet2_yml "$ISONET2_VOLTA"
+cd "$ISONET2_VOLTA"
+pixi init --import ./isonet2_environment.pixi.yml
 pixi add --pypi "IsoNet2 @ file:///opt/pixi/IsoNet2"
 
 # Install WarpToolsG

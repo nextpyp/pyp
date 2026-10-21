@@ -20,7 +20,7 @@ Creating/starting new sessions
 .. nextpyp:: Sessions allow pre-processing of tilt-series on-the-fly
   :collapsible: open
 
-  * On your Dashboard, select the :bdg-primary:`Go to Sessions` button.
+  * On **Projects**, select the :bdg-primary:`Go to Sessions` button.
 
   * Click the :bdg-primary:`+ Start Tomography` button.
 
@@ -32,7 +32,7 @@ Creating/starting new sessions
 
     * Select the ``Workshop`` group.
 
-  * Click on the **Raw data** tab.
+  * On the **Sources** tab:
 
     * Set ``Path to raw data`` to ``/nfs/bartesaghilab/nextpyp/workshop/10164/TS_*.tif``
   
@@ -86,7 +86,7 @@ Creating/starting new sessions
 
       - In general, the more threads you use, the more tilts that can be processed at the same time, and the faster you see pre-processing results.
 
-  * Click :bdg-primary:`Save`, which will automatically take you to the :bdg-primary:`Operations` page.
+  * Click :bdg-primary:`Save`, then stay on the session **Parameters** tab.
 
   * Click :bdg-primary:`Start` to launch the session.
 
@@ -98,7 +98,7 @@ Restarting sessions
 
   *  :bdg-primary:`Restart` is a "smart" method of re-running only what is necessary after changing pre-processing parameters.
 
-  * Workflow: Change a parameter → :bdg-primary:`Save` settings changes → :bdg-primary:`Restart` pre-processing daemon.
+  * Workflow: Change a parameter (autosave) → on **Daemons** → **Data pre-processing**, click :bdg-info:`Restart`.
 
   * Example: Changing the minimum distance between spikes
 
@@ -108,9 +108,9 @@ Restarting sessions
 
     * Click :bdg-primary:`Save`
 
-    * Navigate to :bdg-primary:`Operations` tab
+    * Open the **Daemons** panel
 
-    * Click :bdg-primary:`Restart` on pre-processing daemon
+    * On **Daemons** → **Data pre-processing**, click :bdg-info:`Restart`
 
     * Open :bdg-primary:`Logs` to check that the restart flag has been detected and new pre-processing jobs will be launched in response to this change.
 
@@ -145,7 +145,7 @@ Importing/exporting sessions
 
   Sessions can be exported in ``.star`` format for downstream processing and refinement in other software.
 
-  * Navigate to the :bdg-Secondary:`Table` tab.
+  * On **View**, open the **Table** tab.
 
   * In the **Filters** box, type a name for your exported session.
 
@@ -156,7 +156,7 @@ Importing/exporting sessions
 
   Since Sessions also perform pre-processing, we can import a finished Session into a project to kick-start the process of structure determination.
 
-  * Click the :bdg-secondary:`Dashboard` link to go back to nextPYP's homepage.
+  * Return to **Projects** (breadcrumb or :fa:`folder-open`).
 
   * Click the :bdg-primary:`Create New Project` button and give your project a name.
 

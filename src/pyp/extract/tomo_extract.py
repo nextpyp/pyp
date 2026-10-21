@@ -5,6 +5,7 @@ from __future__ import annotations
 import glob
 import math
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import NamedTuple, Optional
@@ -61,6 +62,21 @@ _ORIENTATION_SOURCES = {
         "in_plane": "tomo_pick_rand",
         "radius": ("tomo_pick_rad",),
     },
+    "tomo-picking-closed": {
+        "mode": "tomo_srf_normals",
+        "segmentation": "tomo_srf_segmentation_path",
+        "vector": "tomo_srf_use_vector_normals",
+        "in_plane": "tomo_srf_detect_rand",
+        "radius": ("tomo_srf_detect_rad", "tomo_vir_detect_rad"),
+        "default_mode": "virion",
+    },
+    "tomo-fulltilt-eval": {
+        "mode": "detect_fulltilt_normals",
+        "segmentation": "detect_fulltilt_segmentation_path",
+        "vector": "detect_fulltilt_use_vector_normals",
+        "in_plane": "detect_fulltilt_rand",
+        "radius": ("detect_fulltilt_rad", "tomo_pick_rad", "tomo_spk_rad"),
+    },
 }
 
 
@@ -77,6 +93,22 @@ class InitialOrientation(NamedTuple):
 
 def _normalize_block_id(block):
     return (block or "").replace("_", "-")
+
+
+def _orientation_spec(block):
+    return _ORIENTATION_SOURCES.get(block)
+
+
+def virion_coordinates_use_radial(policy) -> bool:
+    """Whether a particle that has a virion center keeps that radial orientation.
+
+    Only Particle picking (closed surfaces) can replace it. Parallel to the
+    z-axis and random do. Segmentation still starts from the radial orientation
+    and overwrites it afterwards.
+    """
+    if policy is None or policy.block != "tomo-picking-closed":
+        return True
+    return policy.mode not in ("none", "random")
 
 
 def _positive_radius(parameters, keys):
@@ -120,12 +152,13 @@ def resolve_initial_orientation(parameters) -> Optional[InitialOrientation]:
     """
     for parent in _iter_parent_parameter_sets(parameters):
         block = _normalize_block_id(parent.get("micromon_block"))
-        spec = _ORIENTATION_SOURCES.get(block)
+        spec = _orientation_spec(block)
         if spec is None:
             continue
-        mode = parent.get(spec["mode"]) or "none"
-        if mode not in ("none", "random", "surface"):
-            mode = "none"
+        default_mode = spec.get("default_mode", "none")
+        mode = parent.get(spec["mode"]) or default_mode
+        if mode not in ("none", "random", "surface", "virion"):
+            mode = default_mode
         return InitialOrientation(
             block=block,
             mode=mode,
@@ -137,8 +170,27 @@ def resolve_initial_orientation(parameters) -> Optional[InitialOrientation]:
     return None
 
 
+def _fulltilt_radius(parameters):
+    """Particle radius for Fulltilt, which copies detect_fulltilt_rad onto the pick/spike keys."""
+    for key in ("detect_fulltilt_rad", "tomo_pick_rad", "tomo_spk_rad"):
+        try:
+            value = float(parameters.get(key) or 0)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
+    return 0.0
+
+
 def _legacy_random_out_of_plane(parameters):
     """Out-of-plane randomization used when extraction is not fed by a picking block."""
+    # Fulltilt has its own orientation option. tomo_spk_rand is not on that block,
+    # but launch copies the radius onto tomo_spk_rad, so the legacy clause must not win.
+    if parameters.get("micromon_block") == "tomo-fulltilt-eval":
+        return (
+            _fulltilt_radius(parameters) > 0
+            and parameters.get("detect_fulltilt_normals") == "random"
+        )
     return parameters["tomo_spk_rad"] > 0 and parameters["tomo_spk_rand"] or parameters["tomo_pick_rad"] > 0 and (
         parameters.get("micromon_block") == "tomo-particles-eval"
         and parameters.get("detect_nn3d_normals") == "random"
@@ -1267,8 +1319,25 @@ def subvol_artifact_ready(name):
     return any(sva.glob(f"{name}_spk*.rec"))
 
 
+def _split_log_text(name):
+    path = Path("log") / f"{name}.log"
+    if not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8", errors="ignore")
+
+
 def subvol_ready(name):
-    return extract_split_succeeded(name) and subvol_artifact_ready(name)
+    """True when this tilt series does not need another extract attempt.
+
+    A series with picks is ready once its sub-volumes exist. A series that
+    finished with no picks writes no volumes; retrying cannot create them.
+    A success log with neither volumes nor that warning is still a failure.
+    """
+    if not extract_split_succeeded(name):
+        return False
+    if subvol_artifact_ready(name):
+        return True
+    return "No particle coordinates available" in _split_log_text(name)
 
 
 def missing_names(names, ready):
@@ -1861,14 +1930,219 @@ def finalize_warp_stack_extract(parameters):
     write_tomo_stack_gallery()
 
 
+def _volume_line_fields(line):
+    text = line.rstrip("\n")
+    if "\t" in text:
+        return text.split("\t")
+    return text.split()
+
+
+def _extracted_particle_names():
+    sva = Path("sva")
+    if not sva.is_dir():
+        return set()
+    return {path.name for path in sva.glob("*_spk*.rec")}
+
+
+# normalX through matrix[15]. pos/geom stay with the extracted box.
+_ORIENTATION_START = 9
+_ORIENTATION_END = 28
+
+
+def _particle_series(name):
+    stem = Path(name).name
+    if "." in stem:
+        stem = stem.rsplit(".", 1)[0]
+    stem = re.sub(r"_vir\d+", "", stem)
+    stem = re.sub(r"_spk\d+$", "", stem)
+    return stem
+
+
+def _spk_index(name):
+    match = re.search(r"_spk(\d+)", Path(name).name)
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def _copy_orientations(dest, src):
+    end = min(len(dest), len(src), _ORIENTATION_END)
+    if end <= _ORIENTATION_START:
+        return list(dest)
+    copied = list(dest)
+    copied[_ORIENTATION_START:end] = src[_ORIENTATION_START:end]
+    return copied
+
+
+def _local_extract_rows():
+    """Rows written by extract_spk_direct into sva/{series}_vir0000.txt."""
+    rows = []
+    sva = Path("sva")
+    if not sva.is_dir():
+        return rows
+    for path in sorted(sva.glob("*_vir????.txt")):
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if not line.strip() or line.lower().startswith("number"):
+                continue
+            fields = _volume_line_fields(line)
+            if len(fields) < 2 or "_spk" not in os.path.basename(fields[-1]):
+                continue
+            rows.append(fields)
+    return rows
+
+
+def _parent_volumes_files(parameters):
+    """Populated frealign/*_volumes.txt from the nearest ancestor that has one."""
+    cwd = Path(".").resolve()
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+        if Path(root).resolve() == cwd:
+            continue
+        matches = sorted(Path(root).glob("frealign/*_volumes.txt"))
+        populated = [
+            path for path in matches if path.is_file() and _volumes_has_particles(path)
+        ]
+        if populated:
+            return populated
+    return []
+
+
+def write_subvol_volumes_from_parent(parameters):
+    """Write this block's volumes list from the parent file of the same kind.
+
+    Sub-volume extraction keeps the parent orientations for particles it extracted.
+    Closed-surface picking names those particles ``{series}_vir####_spk####.mrc``
+    while extraction writes ``{series}_spk####.rec`` in the same series order, so
+    a basename match is not enough.
+    """
+    sources = _parent_volumes_files(parameters)
+    if not sources:
+        return None
+    extracted = _extracted_particle_names()
+    series_filter = set(tilt_series_names(parameters))
+    header = None
+    parent_rows = []
+    by_series = {}
+    for source in sources:
+        for line in source.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if not line.strip():
+                continue
+            if line.lower().startswith("number"):
+                if header is None:
+                    header = line
+                continue
+            fields = _volume_line_fields(line)
+            if len(fields) < 2:
+                continue
+            particle = os.path.basename(fields[-1])
+            if not particle:
+                continue
+            parent_rows.append(fields)
+            by_series.setdefault(_particle_series(particle), []).append(fields)
+    if not parent_rows:
+        return None
+
+    local_by_name = {}
+    for fields in _local_extract_rows():
+        local_by_name.setdefault(os.path.basename(fields[-1]), fields)
+
+    kept = []
+    seen = set()
+
+    def emit(parent_fields, particle):
+        if not particle or particle in seen:
+            return
+        if extracted and particle not in extracted:
+            return
+        base = local_by_name.get(particle)
+        if base is not None:
+            fields = _copy_orientations(base, parent_fields)
+        else:
+            fields = list(parent_fields)
+        local = Path("sva") / particle
+        if local.is_file():
+            fields[-1] = str((Path.cwd() / local).resolve())
+        fields[0] = str(len(kept) + 1)
+        kept.append("\t".join(fields))
+        seen.add(particle)
+
+    for fields in parent_rows:
+        emit(fields, os.path.basename(fields[-1]))
+
+    remaining = {}
+    for particle in extracted:
+        if particle in seen:
+            continue
+        remaining.setdefault(_particle_series(particle), []).append(particle)
+    for series_name in sorted(remaining):
+        if series_filter and series_name not in series_filter:
+            continue
+        series_rows = by_series.get(series_name) or []
+        for particle in sorted(
+            remaining[series_name],
+            key=lambda name: _spk_index(name) if _spk_index(name) is not None else 10**9,
+        ):
+            index = _spk_index(particle)
+            if index is None or index >= len(series_rows):
+                continue
+            emit(series_rows[index], particle)
+
+    if not kept:
+        logger.warning(
+            "Parent volumes file(s) %s had no rows for the particles extracted here",
+            ", ".join(path.name for path in sources),
+        )
+        return None
+    Path("frealign").mkdir(exist_ok=True)
+    dest = Path("frealign") / f"{parameters['data_set']}_original_volumes.txt"
+    if header is None:
+        header = (
+            "number\tlwedge\tuwedge\tposX\tposY\tposZ\tgeomX\tgeomY\tgeomZ\t"
+            "normalX\tnormalY\tnormalZ\tfilename"
+        )
+    dest.write_text(header + "\n" + "\n".join(kept) + "\n")
+    logger.info(
+        "Wrote %s with %s line(s) from %s",
+        dest.name,
+        len(kept),
+        ", ".join(path.name for path in sources),
+    )
+    return dest
+
+
 def merge_subvol_extract(parameters, keep_gallery=False):
     names = tilt_series_names(parameters)
     missing = missing_names(names, subvol_ready)
     if missing:
         return missing
     Path("frealign").mkdir(exist_ok=True)
-    from pyp_main import generate_list_of_all_subvolumes
+    written = write_subvol_volumes_from_parent(parameters)
+    if not written:
+        from pyp_main import generate_list_of_all_subvolumes
 
-    generate_list_of_all_subvolumes(parameters)
+        written = generate_list_of_all_subvolumes(parameters)
+    _publish_subvol_particle_count(written)
     write_subvol_gallery(keep_existing=keep_gallery)
     return None
+
+
+def _publish_subvol_particle_count(path):
+    """Send the volumes-file row count so the website does not list sva/."""
+    if not path:
+        return
+    volumes = Path(path)
+    if not volumes.is_file():
+        return
+    count = 0
+    with volumes.open(encoding="utf-8", errors="ignore") as handle:
+        for line in handle:
+            text = line.strip()
+            if text and not text.lower().startswith("number"):
+                count += 1
+    if count <= 0:
+        return
+    try:
+        from pyp.system.db_comm import save_particle_count_to_website
+
+        save_particle_count_to_website(count)
+    except Exception:
+        logger.warning("Could not publish sub-volume count %s", count, exc_info=True)

@@ -1378,12 +1378,16 @@ def tomo_slicer_gif(tomogram, output, flipyz=True, clipping=True, labels="", thr
 
     # generate a GIF using these pngs
     square_size = int(math.ceil(math.sqrt(len(pngList))))
+    if output_montage.endswith(".webp"):
+        webp_lossless = '-quality 100 -define webp:lossless=true' 
+    else:
+        webp_lossless = ''
     if max(dimensions[1:]) * square_size > 16383:
         rec_output = output_montage.replace(".webp",".png")
     else:
         rec_output = output_montage
-    command = "/usr/bin/montage -resize {0}x{1} -geometry +0+0 -tile {2}x {3} {4}".format(
-        dimensions[2], dimensions[1], square_size, " ".join(pngList), rec_output
+    command = "/usr/bin/montage -resize {0}x{1} {5} -geometry +0+0 -tile {2}x {3} {4}".format(
+        dimensions[2], dimensions[1], square_size, " ".join(pngList), rec_output, webp_lossless
     )
     run_shell_command(command)
 

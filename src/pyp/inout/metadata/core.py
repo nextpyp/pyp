@@ -2279,6 +2279,20 @@ def csp_extract_coordinates(
     
     return allparxs
 
+
+def sva_alignment_keys(series, virion, spike, particle_index):
+    """Filenames that identify one spike in a 3DAVG volumes or alignments list.
+
+    Picking names the volume ``{series}_vir####_spk####.mrc`` (spike index
+    within the virion). Sub-volume extraction names it ``{series}_spk####.rec``
+    with a series-wide index. ``particle_index`` is that series-wide index.
+    """
+    return (
+        "%s_vir%04d_spk%04d.mrc" % (series, virion, spike),
+        "%s_spk%04d.rec" % (series, particle_index),
+    )
+
+
 def tomo_extract_coordinates(
     filename, parameters, use_frames=True, extract_projections=False, show_progress=True
 ):
@@ -2574,9 +2588,16 @@ EOF
                     # check if this spike was used in refinement
                     spike_string = ""
 
-                    # two possible names of extracted subvolumes
-                    spike_vol = "%s_vir%04d_spk%04d.mrc" % (name, vir, spike)
-                    particle_vol = "%s_spk%04d.rec" % (name, vir)
+                    # Two names for the same spike. Picking writes
+                    # {series}_vir####_spk####.mrc with the index inside the
+                    # virion. Sub-volume extraction writes {series}_spk####.rec
+                    # with a series-wide index (global_spike_counter). The
+                    # virion number is not that index when a virion has many
+                    # spikes; using it applies one particle's alignment to
+                    # every spike on the virion.
+                    spike_vol, particle_vol = sva_alignment_keys(
+                        name, vir, spike, global_spike_counter
+                    )
 
                     if spike_vol in alignmentSVA:
                         spike_string = alignmentSVA[spike_vol]
@@ -2584,7 +2605,7 @@ EOF
                         spike_string = alignmentSVA[particle_vol]
                     else:
                         logger.trace(
-                            "Skipping spike %s_vir%04d_spk%04d without alignments" % (name, spike, vir) 
+                            "Skipping spike %s_vir%04d_spk%04d without alignments" % (name, vir, spike)
                         )
                         allboxes_3d.append([spike_X, spike_Y, spike_Z])
                         global_spike_counter += 1

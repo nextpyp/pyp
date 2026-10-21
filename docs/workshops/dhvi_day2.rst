@@ -12,7 +12,7 @@ Before we start, we will measure the diameter of the virions using the measure t
 .. nextpyp:: Step 1: Virion selection
   :collapsible: open
   
-  * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle-Picking`
+  * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle picking`
 
   * Go to the **Particle detection** tab:
     
@@ -25,7 +25,7 @@ Before we start, we will measure the diameter of the virions using the measure t
 .. nextpyp:: Step 2: Virion segmentation
   :collapsible: open
 
-  * Click on ``Particles`` (output of the :bdg-secondary:`Particle-Picking` block) and select :bdg-primary:`Segmentation (closed surfaces)`
+  * Click on ``Particles`` (output of the :bdg-secondary:`Particle picking` block) and select :bdg-primary:`Segmentation (closed surfaces)`
 
   * We will leave all default settings here
 
@@ -34,7 +34,7 @@ Before we start, we will measure the diameter of the virions using the measure t
 .. nextpyp:: Step 3: Gag protein detection
   :collapsible: open
 
-  * Click on ``Segmentation (closed)`` (output of the :bdg-secondary:`Segmentation (closed surfaces)` block) and select :bdg-primary:`Particle-Picking (closed surfaces)`
+  * Click on ``Segmentation (closed)`` (output of the :bdg-secondary:`Segmentation (closed surfaces)` block) and select :bdg-primary:`Particle picking (closed surfaces)`
   
   * Go to the **Particle detection** tab:
     
@@ -44,7 +44,7 @@ Before we start, we will measure the diameter of the virions using the measure t
 
     - Set ``Size of equatorial band to restrict spike picking (A)`` to 800
     
-  * Click :bdg-primary:`Save`, :bdg-primary:`Run`, and :bdg-primary:`Start Run for 3 blocks`. Follow the status of the run in the **Jobs** panel
+  * Open the **Run** tab and click :bdg-primary:`Start Run for 3 blocks`. Follow the status of the run on the **Jobs** tab
 
 This will produce a total of approximately 12k particles.
 
@@ -104,7 +104,7 @@ We also use a feature called **iterative exploration**, which is one of the main
 
         - Enable ``Save patches``
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
     .. md-tab-item:: Evaluation
 
@@ -118,7 +118,7 @@ We also use a feature called **iterative exploration**, which is one of the main
 
         - Set ``Read patches`` to the location of the ``train/3d_patch_info_train.npz`` file in the first training block.
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
 .. nextpyp:: Iteration 2
   :collapsible: open
@@ -157,7 +157,7 @@ We also use a feature called **iterative exploration**, which is one of the main
 
         - Clear ``Read patches``
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
     .. md-tab-item:: Evaluation
 
@@ -207,7 +207,7 @@ Refinement phase also uses the segmentations to constrain particle picking to su
 
         - Set ``Patch size downscaling`` to 3
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
       Step 2: Evaluation
 
@@ -219,7 +219,7 @@ Refinement phase also uses the segmentations to constrain particle picking to su
 
         - Set ``Particle radius (A)`` to 80
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
     .. md-tab-item:: Using a pre-trained model
 
@@ -231,7 +231,7 @@ Refinement phase also uses the segmentations to constrain particle picking to su
 
         - Set ``Particle radius (A)`` to 80
 
-      * Click :bdg-primary:`Save` and :bdg-primary:`Run`
+      * Click :fa:`play` **Run**
 
 Day 2 summary
 =============

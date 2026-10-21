@@ -54,7 +54,7 @@ Create a new user
         :alt: Add user dialog
         :width: 350
 
-On the ``Users`` tab you can filter the list by permission and by group when the user table grows large.
+The ``Users`` table includes a **Display name** column. Filter the list by permission and by group when the table grows large. Cluster templates are also listed under **Your Account** for users who can run jobs.
 
 
 Edit cluster templates
