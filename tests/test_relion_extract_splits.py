@@ -196,6 +196,41 @@ def test_extract_micrograph_name_from_argv(monkeypatch):
     assert relion5.extract_micrograph_name_from_argv() == "micA"
 
 
+def test_micrograph_basename_keeps_dots_in_timestamp():
+    name = "2026-02-07_01.57.54_Fast2_2_01677_X+0Y-1-0"
+    assert relion5._micrograph_basename(name) == name
+    assert relion5._micrograph_basename(f"Micrographs/{name}.mrc") == name
+    assert relion5._micrograph_basename(relion5._micrograph_basename(name)) == name
+
+
+def test_extract_finds_dotted_micrograph_name(tmp_path, monkeypatch):
+    name = "2026-02-07_01.57.54_Fast2_2_01677_X+0Y-1-0"
+    monkeypatch.chdir(tmp_path)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("PYP_SCRATCH", str(scratch))
+    monkeypatch.setattr(sys, "argv", ["pyp", "--file", name])
+    _optics_micrographs_star("AutoPick/micrographs_autopick.star", [name])
+    Path("AutoPick/autopick.star").write_text("data_\n", encoding="utf-8")
+    Path("Micrographs").mkdir()
+    Path("Micrographs", f"{name}.mrc").write_bytes(b"micrograph-bytes")
+    seen = {}
+
+    def fake_run(command):
+        seen["cwd"] = Path.cwd()
+        seen["local_mic"] = (Path.cwd() / "Micrographs" / f"{name}.mrc").read_bytes()
+        Path("Extract/Micrographs").mkdir(parents=True, exist_ok=True)
+        Path("Extract/Micrographs", f"{name}_extract.star").write_text("data_images\n", encoding="utf-8")
+
+    monkeypatch.setattr(relion5, "_link_relion_subfolder_files_from_ancestors", lambda *a, **k: None)
+    monkeypatch.setattr(relion5, "_extract_has_class_selection", lambda p: False)
+    monkeypatch.setattr(relion5.local_run, "stream_shell_command", fake_run)
+    relion5.extract({"extract_box": 256, "extract_bin": 4})
+    assert seen["cwd"] == scratch / name
+    assert seen["local_mic"] == b"micrograph-bytes"
+    assert not (scratch / name).exists()
+
+
 def test_extract_swarm_file(tmp_path, monkeypatch):
     from pyp.system import slurm
 

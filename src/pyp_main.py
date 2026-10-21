@@ -6532,10 +6532,7 @@ if __name__ == "__main__":
                                 relion5.class2d_displayed_particle_count(job_root)
                             )
                             relion5.publish_class2d_summary(parameters, job_root)
-                        if (
-                            parameters.get("relion_classify_helix_helical_selection_by_dendrogram")
-                            or parameters.get("relion_classify_general_helical_selection_by_dendrogram")
-                        ):
+                        if relion5.class2d_classifies_helical_segments(parameters):
                             if split_index:
                                 parameters["_class2d_dir"] = f"Class2D/split{split_index}"
                             relion5.filament_selection(parameters)
@@ -6605,7 +6602,7 @@ if __name__ == "__main__":
                     if parameters != 0:
                         from pyp.refine.relion import relion5
                         job_root = os.path.abspath(os.getcwd())
-                        relion5.class_ranker(parameters)
+                        relion5.run_class_selection(parameters)
                         selected = relion5._star_particle_count(
                             os.path.join(job_root, "relion", "Select", "particles.star")
                         )

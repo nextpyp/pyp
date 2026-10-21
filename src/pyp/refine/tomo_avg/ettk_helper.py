@@ -195,6 +195,18 @@ def _format_average_block(
     return _extent_line(bounds) + "\n" + "".join(parts)
 
 
+def averages_bin_count(src_path: str | Path) -> int:
+    """Number of references stored in an ``*_averages.bin`` file.
+
+    The serialized file begins with that integer. Only the first bytes are read.
+    """
+    with Path(src_path).open("r", encoding="utf-8", errors="replace") as handle:
+        head = handle.read(64)
+    if not head.strip():
+        raise ValueError(f"{src_path} is empty")
+    return _Scan(head).read_int()
+
+
 def patch_averages_bin_average(
     src_path: str | Path,
     ref_index: int,
