@@ -3625,7 +3625,8 @@ def _frame_names_for_tilts(metadata, micrograph, num_tilts, parameters=None):
 
 def _native_frames_dir(parameters):
     """Return the directory containing raw tilt movies (TIFF/EER) when known."""
-    data_path = parameters.get("data_path") or ""
+    # data_path is type=path, so argparse stores a Path. Membership tests need a string.
+    data_path = project_params.resolve_path(parameters.get("data_path") or "")
     if "*" in data_path:
         return Path(data_path.split("*", 1)[0].rstrip("/"))
     if data_path:
