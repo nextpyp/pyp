@@ -1017,7 +1017,7 @@ def milotrain(args):
     plt.savefig( os.path.join( train_folder, "milo_training.svgz"), bbox_inches="tight")
     plt.close()
 
-def generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates ):
+def _generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates ):
 
     import pandas as pd
     import matplotlib.image
@@ -1172,6 +1172,23 @@ def generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates ):
         save_tiltseries_to_website(name, tilt_metadata['web'])
 
         [ os.remove(f) for f in glob_name(name, '.*') ]
+
+def generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates):
+    import tempfile
+    from contextlib import chdir
+    from pyp.detect import tomo_subvolume_extract_is_required
+
+    if tomo_subvolume_extract_is_required(args):
+        return _generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates)
+
+    rec_file, train_folder, project_dir = map(os.path.abspath, (rec_file, train_folder, project_dir))
+
+    with tempfile.TemporaryDirectory(prefix="milo_plot_", dir=os.getcwd()) as work:
+        if os.path.isfile(".pyp_config.toml"):
+            shutil.copy2(".pyp_config.toml", work)
+        Path(work, "project_folder.txt").write_text(project_dir + "\n")
+        with chdir(work):
+            return _generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates)
 
 def miloeval(args):
 
