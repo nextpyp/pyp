@@ -6064,6 +6064,54 @@ def _publish_auto_refine_map_assets(
     )
 
 
+def _replace_frealign_map_link(src, dest):
+    """Replace ``dest`` with a relative symlink to ``src``."""
+    dest = Path(dest)
+    if dest.exists() or dest.is_symlink():
+        dest.unlink()
+    symlink_relative(src, dest)
+
+
+def _link_refine3d_half_maps(half1_path, half2_path, maps_dir, stem):
+    """Symlink a half-map pair into frealign/maps as ``{stem}_half1.mrc`` and ``_half2.mrc``."""
+    maps_dir = Path(maps_dir)
+    maps_dir.mkdir(parents=True, exist_ok=True)
+    for src, suffix in ((half1_path, "_half1"), (half2_path, "_half2")):
+        if not _mrc_volume_is_complete(src):
+            continue
+        _replace_frealign_map_link(src, maps_dir / f"{stem}{suffix}.mrc")
+
+
+def _link_refine3d_current_half_maps(job_dir, maps_dir=None):
+    """Link final ``run_half{1,2}_classNNN_unfil.mrc`` into frealign/maps.
+
+    Also exposes that pair as ``{dataset}_rNN_half1.mrc`` and ``_half2.mrc``.
+    Iteration half maps (``run_it*_half*.mrc``) are left in the Refine3D job.
+    """
+    job_dir = Path(job_dir)
+    dataset_name = Path.cwd().parent.stem
+    maps_dir = Path("../frealign/maps") if maps_dir is None else Path(maps_dir)
+    for half1 in sorted(job_dir.glob("run_half1_class*_unfil.mrc")):
+        class_token = half1.stem.split("_class", 1)[-1].replace("_unfil", "")
+        try:
+            class_num = int(class_token)
+        except ValueError:
+            continue
+        half2 = job_dir / f"run_half2_class{class_num:03d}_unfil.mrc"
+        if not _mrc_volume_is_complete(half1) or not _mrc_volume_is_complete(half2):
+            continue
+        _replace_frealign_map_link(half1, maps_dir / half1.name)
+        _replace_frealign_map_link(half2, maps_dir / half2.name)
+        _link_refine3d_half_maps(
+            half1, half2, maps_dir, f"{dataset_name}_r{class_num:02d}"
+        )
+
+
+def _link_existing_refine3d_half_maps(job_dir="Refine3D/job001", maps_dir=None):
+    """Link the final unfiltered Refine3D half maps already written in ``job_dir``."""
+    _link_refine3d_current_half_maps(job_dir, maps_dir=maps_dir)
+
+
 def _publish_auto_refine_class_map(
     iteration, class_num, parameters, radius, resolution_tracker=None, log_state=None,
     job_dir="Refine3D/job001",
@@ -6213,6 +6261,9 @@ def _publish_ready_auto_refine_iterations(
             )
             continue
         published_iterations.add(iteration)
+
+    if final and use_half_maps:
+        _link_refine3d_current_half_maps(job_dir)
 
 
 def _spa_initial_gpu_options(parameters):
@@ -6979,6 +7030,7 @@ def auto_refine_relion(parameters):
     refine_outputs = _expected_refine3d_outputs(parameters)
     if continuing is None and all(Path(path).exists() for path in refine_outputs):
         logger.info("Refine3D outputs already exist; skipping auto-refine")
+        _link_existing_refine3d_half_maps()
         return refine_outputs
 
     refine_launcher = relion_mpi_command(
@@ -7289,6 +7341,7 @@ def relion_refine(parameters):
     refine_outputs = _expected_refine3d_outputs(parameters)
     if continuing is None and all(Path(path).exists() for path in refine_outputs):
         logger.info("Refine3D outputs already exist; skipping auto-refine")
+        _link_existing_refine3d_half_maps()
         return refine_outputs
 
     mpi_processes = _relion_refine_mpi_count(parameters)
