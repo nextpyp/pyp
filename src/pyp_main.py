@@ -4468,15 +4468,22 @@ def sva_merge(parameters):
         except:
             logger.error(f"Failed to remove {merged_file}")
             pass
-        
+
+        # Persist the attempt so the next merge stops at slurm_merge_retries.
+        # The flag lives in 3DAVG, which is the cwd here.
+        with open(retry_flag, "w") as f:
+            f.write(str(retries))
+
         # go back to slurm directory and launch jobs for missing tilt-series
         os.chdir("../swarm")
 
-        slurm.launch_sva(
+        slurm.launch_sva_mra(
             micrograph_list=failed,
             parameters=parameters,
             swarm_folder=Path.cwd()
             )
+    else:
+        raise Exception("Reached maximum number of retries. Please check for errors in the logs")
 
 def sva_split(parameters):
     """Launch sva split.
