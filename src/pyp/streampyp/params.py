@@ -255,6 +255,8 @@ _MICROMON_TO_PYP_BLOCK = {
     "sp_fine_refinement": "spr_fine_refine",
     "sp-flexible-refinement": "spr_flexible_refine",
     "sp_flexible_refinement": "spr_flexible_refine",
+    "sp-image-handler": "spr_tomo_image_handler",
+    "spr_tomo_image_handler": "spr_tomo_image_handler",
 }
 
 

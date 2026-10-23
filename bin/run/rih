@@ -1,0 +1,9 @@
+#!/bin/bash
+# Launch wrapper for the map-operations block.
+# The Relion binary itself runs in the child job, not in this process.
+
+# find pyp in the current directory of this script
+# or the directory of symlink to this script, if executing through a symlink
+pyp=`dirname "$0"`/pyp
+
+image_handler_launch=image_handler_launch $pyp "$@"
