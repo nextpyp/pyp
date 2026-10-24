@@ -210,6 +210,24 @@ FILES_TOMO= {"image":
             }
 
 
+def foreign_frame_names(frame_names, micrograph):
+    """Movie names in frame_names that do not belong to micrograph.
+
+    A tilt movie is named ``{micrograph}_tilt_...``. Parallel jobs share one
+    ``frame_list.txt``, so a list from another series must not be saved here.
+    """
+    prefix = f"{micrograph}_"
+    foreign = []
+    for raw in frame_names:
+        name = Path(str(raw).strip()).name
+        if not name:
+            continue
+        if Path(name).stem == micrograph or name.startswith(prefix):
+            continue
+        foreign.append(name)
+    return foreign
+
+
 def getFilesByPattern(pattern, file_path, micrograph):
         
     root_pattern, file_format = os.path.splitext(pattern)
@@ -306,6 +324,20 @@ class LocalMetadata:
     def loadFiles(self, write=True):
         """ Load all the data based on data mode (spr or tomo)
         """
+        # One shared frame_list.txt is how a parallel job stores another
+        # tilt-series' movies in this pickle. Keep the names already loaded.
+        skip_frame_list = False
+        if Path("frame_list.txt").exists():
+            listed = open("frame_list.txt", "r").read().split("\n")
+            foreign = foreign_frame_names(listed, self.micrograph)
+            if foreign:
+                logger.error(
+                    "Refusing frame list for %s; %s belongs to another tilt-series",
+                    self.micrograph,
+                    foreign[0],
+                )
+                skip_frame_list = True
+
         for key in self.files:
 
             file_type = self.files[key]["format"]
@@ -334,7 +366,7 @@ class LocalMetadata:
                     files = glob.glob(file_path % (micrograph_literal))
             elif key == "drift":
 
-                if Path("frame_list.txt").exists():
+                if Path("frame_list.txt").exists() and not skip_frame_list:
 
                     files = open("frame_list.txt", "r").read().split("\n")
 
@@ -343,7 +375,7 @@ class LocalMetadata:
                     files = [f for f in files if Path(f).exists()]
 
             elif key == "frames":
-                if Path(file_path).exists():
+                if Path(file_path).exists() and not skip_frame_list:
                     files = [file_path]
 
             multiple_files = len(files) > 1

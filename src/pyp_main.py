@@ -262,10 +262,17 @@ def mapped_list_stem(source_stem: str, stem_map: dict) -> str:
     return source_stem
 
 
+def block_skips_parent_file_links(block):
+    """Map operations reads one upstream map and does not need the parent's files."""
+    return (block or "") in ("sp-image-handler", "spr_tomo_image_handler")
+
+
 def parent_auxiliary_folders(parameters):
+    block = parameters.get("micromon_block") or ""
     if (
-        parameters["micromon_block"].endswith("-postprocessing")
-        or parameters["micromon_block"].endswith("-masking")
+        block.endswith("-postprocessing")
+        or block.endswith("-masking")
+        or block_skips_parent_file_links(block)
     ):
         return []
     return ["pkl", "csp", "sva"]
@@ -877,7 +884,12 @@ def resolve_data_mode(parameters_existing, parent_parameters=None):
 def parse_arguments(block):
 
     # detect and reset failed runs
-    if len(glob.glob("raw/*")) == 0 and os.path.exists(".pyp_config.toml"):
+    # Map operations never fills raw/, so an empty raw/ plus a saved config is a normal re-run.
+    if (
+        not block_skips_parent_file_links(block)
+        and len(glob.glob("raw/*")) == 0
+        and os.path.exists(".pyp_config.toml")
+    ):
         logger.warning("Re-starting failed run")
         os.remove(".pyp_config.toml")
         
@@ -1099,6 +1111,8 @@ def parse_arguments(block):
         len(data_parent_parts) > 0
         and parameters.get("data_parent") not in (None, ".")
         and '-preprocessing' not in parameters["micromon_block"]
+        and not block_skips_parent_file_links(parameters.get("micromon_block"))
+        and not block_skips_parent_file_links(block)
         and (
             len(glob.glob("raw/*")) == 0
             or (len(data_parent_parts) > 1 and raw_is_parent_symlink)
@@ -1256,7 +1270,12 @@ def parse_arguments(block):
             if os.path.isfile(micrographs) and not os.path.exists(dataset + ".films"):
                 shutil.copy2(micrographs, dataset + ".films")
 
-        elif len(glob.glob("raw/*")) == 0 and parameters["data_path"] is not None:
+        elif (
+            len(glob.glob("raw/*")) == 0
+            and parameters.get("data_path") is not None
+            and not block_skips_parent_file_links(parameters.get("micromon_block"))
+            and not block_skips_parent_file_links(block)
+        ):
 
             # try to get parameters from autoprocessing daemon
             primary_path = project_params.primary_data_path(parameters["data_path"])
@@ -1338,6 +1357,8 @@ def parse_arguments(block):
             not need_parent_data_link
             and parameters.get("data_parent") not in (None, ".")
             and "-preprocessing" not in (parameters.get("micromon_block") or "")
+            and not block_skips_parent_file_links(parameters.get("micromon_block"))
+            and not block_skips_parent_file_links(block)
         ):
             block_id = parameters.get("micromon_block") or ""
             if block_id:
@@ -4447,15 +4468,22 @@ def sva_merge(parameters):
         except:
             logger.error(f"Failed to remove {merged_file}")
             pass
-        
+
+        # Persist the attempt so the next merge stops at slurm_merge_retries.
+        # The flag lives in 3DAVG, which is the cwd here.
+        with open(retry_flag, "w") as f:
+            f.write(str(retries))
+
         # go back to slurm directory and launch jobs for missing tilt-series
         os.chdir("../swarm")
 
-        slurm.launch_sva(
+        slurm.launch_sva_mra(
             micrograph_list=failed,
             parameters=parameters,
             swarm_folder=Path.cwd()
             )
+    else:
+        raise Exception("Reached maximum number of retries. Please check for errors in the logs")
 
 def sva_split(parameters):
     """Launch sva split.
@@ -8601,6 +8629,35 @@ if __name__ == "__main__":
                     logger.info("nextPYP (particle filtering) finished successfully")
                 except:
                     logger.error("nextPYP (particle filtering) failed")
+                    raise
+
+            elif "image_handler_launch" in os.environ:
+
+                try:
+                    del os.environ["image_handler_launch"]
+                    parameters = parse_arguments("spr_tomo_image_handler")
+                    if parameters == 0:
+                        raise Exception("Could not read image handler parameters")
+                    project_params.save_parameters(parameters)
+                    slurm.launch_relion_image_handler(parameters)
+                    logger.info("nextPYP (relion_image_handler) submitted")
+                except:
+                    logger.error("nextPYP (relion_image_handler) failed")
+                    raise
+
+            elif "relion_image_handler" in os.environ:
+
+                try:
+                    del os.environ["relion_image_handler"]
+                    parameters = parse_arguments("spr_tomo_image_handler")
+                    if parameters == 0:
+                        raise Exception("Could not read image handler parameters")
+                    from pyp.refine.relion import relion5
+                    relion5.run_image_handler(parameters)
+                    project_params.save_parameters(parameters)
+                    logger.info("nextPYP (relion_image_handler) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_image_handler) failed")
                     raise
 
             elif "mask" in os.environ:

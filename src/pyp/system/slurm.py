@@ -1250,3 +1250,43 @@ def launch_mcore_refine(parameters: dict):
         csp_no_stacks=parameters.get("csp_no_stacks", False),
         use_gpu=True,
     )
+
+
+def create_relion_image_handler_swarm_file(parameters, swarm_file="relion_image_handler.swarm"):
+    """One pyp process. The Relion binary runs inside that process, without MPI."""
+    params_file = os.path.join(os.getcwd(), "pyp_params.toml")
+    command = (
+        "cd '{cwd}'; mkdir -p log; set -o pipefail; "
+        "export relion_image_handler=relion_image_handler; "
+        "{pyp} --params_file='{params}' 2>&1 | tee log/relion_image_handler.log\n"
+    ).format(
+        cwd=os.getcwd(),
+        pyp=run_pyp(command="pyp", script=True, cpus=1),
+        params=params_file,
+    )
+    with open(swarm_file, "w") as handle:
+        handle.write(command)
+    return swarm_file
+
+
+def launch_relion_image_handler(parameters):
+    """Submit one image-handler task on the Relion resource section."""
+    swarm_file = create_relion_image_handler_swarm_file(parameters)
+    allocation = slurm_node_allocation(parameters, prefix="slurm_relion_")
+    submit_jobs(
+        ".",
+        swarm_file,
+        "relion_image_handler",
+        "Map operations",
+        queue=parameters.get("slurm_relion_queue") or "",
+        threads=allocation["cpus_per_task"],
+        memory=allocation["mem_gb"] or 4,
+        gres="",
+        account=parameters.get("slurm_relion_account") or "",
+        walltime=parameters.get("slurm_relion_walltime") or "1:00:00",
+        csp_no_stacks=parameters.get("csp_no_stacks", False),
+        use_gpu=False,
+        nodes=1,
+        ntasks=1,
+        ntasks_per_node=1,
+    )

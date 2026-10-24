@@ -58,6 +58,26 @@ def parameters_type_check(parameters):
                         logger.trace(f"Clearing boolean value on string parameter {key}")
                         parameters[key] = ""
                         continue
+                    # Retired enum ids (tomo_ext_fmt="none") still appear in saved
+                    # parameters. The website rejects them and aborts the whole write.
+                    if ptype == "enum" and value is not None:
+                        allowed = specifications["tabs"][t][p].get("enum") or {}
+                        allowed_ids = {str(item) for item in allowed}
+                        if str(value) not in allowed_ids:
+                            default = specifications["tabs"][t][p].get("default")
+                            if default is not None and str(default) in allowed_ids:
+                                logger.warning(
+                                    "Replacing %s=%r with %r; not one of %s",
+                                    key, value, default, sorted(allowed_ids),
+                                )
+                                parameters[key] = default
+                            else:
+                                logger.warning(
+                                    "Dropping %s=%r; not one of %s",
+                                    key, value, sorted(allowed_ids),
+                                )
+                                del parameters[key]
+                            continue
                     if ptype in {'int','float','str'} and value and type(value) != eval(ptype):
                         logger.trace(f"Converting parameter {key} with value {value} from {type(value)} to {ptype}")
                         if ptype == "int":

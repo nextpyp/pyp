@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 import sys
 import shutil
 import time
@@ -6064,6 +6065,54 @@ def _publish_auto_refine_map_assets(
     )
 
 
+def _replace_frealign_map_link(src, dest):
+    """Replace ``dest`` with a relative symlink to ``src``."""
+    dest = Path(dest)
+    if dest.exists() or dest.is_symlink():
+        dest.unlink()
+    symlink_relative(src, dest)
+
+
+def _link_refine3d_half_maps(half1_path, half2_path, maps_dir, stem):
+    """Symlink a half-map pair into frealign/maps as ``{stem}_half1.mrc`` and ``_half2.mrc``."""
+    maps_dir = Path(maps_dir)
+    maps_dir.mkdir(parents=True, exist_ok=True)
+    for src, suffix in ((half1_path, "_half1"), (half2_path, "_half2")):
+        if not _mrc_volume_is_complete(src):
+            continue
+        _replace_frealign_map_link(src, maps_dir / f"{stem}{suffix}.mrc")
+
+
+def _link_refine3d_current_half_maps(job_dir, maps_dir=None):
+    """Link final ``run_half{1,2}_classNNN_unfil.mrc`` into frealign/maps.
+
+    Also exposes that pair as ``{dataset}_rNN_half1.mrc`` and ``_half2.mrc``.
+    Iteration half maps (``run_it*_half*.mrc``) are left in the Refine3D job.
+    """
+    job_dir = Path(job_dir)
+    dataset_name = Path.cwd().parent.stem
+    maps_dir = Path("../frealign/maps") if maps_dir is None else Path(maps_dir)
+    for half1 in sorted(job_dir.glob("run_half1_class*_unfil.mrc")):
+        class_token = half1.stem.split("_class", 1)[-1].replace("_unfil", "")
+        try:
+            class_num = int(class_token)
+        except ValueError:
+            continue
+        half2 = job_dir / f"run_half2_class{class_num:03d}_unfil.mrc"
+        if not _mrc_volume_is_complete(half1) or not _mrc_volume_is_complete(half2):
+            continue
+        _replace_frealign_map_link(half1, maps_dir / half1.name)
+        _replace_frealign_map_link(half2, maps_dir / half2.name)
+        _link_refine3d_half_maps(
+            half1, half2, maps_dir, f"{dataset_name}_r{class_num:02d}"
+        )
+
+
+def _link_existing_refine3d_half_maps(job_dir="Refine3D/job001", maps_dir=None):
+    """Link the final unfiltered Refine3D half maps already written in ``job_dir``."""
+    _link_refine3d_current_half_maps(job_dir, maps_dir=maps_dir)
+
+
 def _publish_auto_refine_class_map(
     iteration, class_num, parameters, radius, resolution_tracker=None, log_state=None,
     job_dir="Refine3D/job001",
@@ -6213,6 +6262,9 @@ def _publish_ready_auto_refine_iterations(
             )
             continue
         published_iterations.add(iteration)
+
+    if final and use_half_maps:
+        _link_refine3d_current_half_maps(job_dir)
 
 
 def _spa_initial_gpu_options(parameters):
@@ -6979,6 +7031,7 @@ def auto_refine_relion(parameters):
     refine_outputs = _expected_refine3d_outputs(parameters)
     if continuing is None and all(Path(path).exists() for path in refine_outputs):
         logger.info("Refine3D outputs already exist; skipping auto-refine")
+        _link_existing_refine3d_half_maps()
         return refine_outputs
 
     refine_launcher = relion_mpi_command(
@@ -7289,6 +7342,7 @@ def relion_refine(parameters):
     refine_outputs = _expected_refine3d_outputs(parameters)
     if continuing is None and all(Path(path).exists() for path in refine_outputs):
         logger.info("Refine3D outputs already exist; skipping auto-refine")
+        _link_existing_refine3d_half_maps()
         return refine_outputs
 
     mpi_processes = _relion_refine_mpi_count(parameters)
@@ -8515,3 +8569,268 @@ def relion_split(parameters):
 def relion_refine_helical(parameters):
     
     local_run.stream_shell_command("")
+
+
+IMAGE_HANDLER_BLOCKS = ("sp-image-handler", "spr_tomo_image_handler")
+
+# Relion's own no-op values. A flag left here is omitted from the command.
+_IMAGE_HANDLER_TRUE = (True, "True", "true", "1", 1)
+
+
+def image_handler_class_number(parameters):
+    """Class index used only to choose the upstream map."""
+    try:
+        class_num = int(float(parameters.get("image_handler_class_num", 1)))
+    except (TypeError, ValueError):
+        class_num = 1
+    return class_num if class_num >= 1 else 1
+
+
+def image_handler_output_stem():
+    """Fixed reconstruction name, the same slot masking uses when the website is up."""
+    return os.path.basename(os.getcwd()) + "_r01_02"
+
+
+def _image_handler_changed(value, disabled):
+    if value is None:
+        return False
+    if isinstance(value, str):
+        text = value.strip()
+        if text == "" or text.lower() == "none":
+            return False
+        try:
+            value = float(text)
+        except ValueError:
+            return True
+    try:
+        return float(value) != float(disabled)
+    except (TypeError, ValueError):
+        return bool(value)
+
+
+def _image_handler_token(value):
+    number = float(str(value).strip())
+    if number.is_integer():
+        return str(int(number))
+    return str(number)
+
+
+def _image_handler_second_image(parameters, key):
+    """A second map is optional. A typed path that is not a file is an error."""
+    raw = parameters.get(key)
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if text == "" or text.lower() in ("none", "auto"):
+        return None
+    path = project_params.resolve_path(text)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"{key} does not exist: {path}")
+    return path
+
+
+def image_handler_argv(parameters, input_path, output_path):
+    """One relion_image_handler call. Flags left at Relion's identity default are omitted."""
+    argv = [
+        os.path.join(get_relion_path(), "relion_image_handler"),
+        "--i",
+        input_path,
+        "--o",
+        output_path,
+    ]
+
+    def add_float(key, flag, disabled):
+        value = parameters.get(key)
+        if _image_handler_changed(value, disabled):
+            argv.extend([flag, _image_handler_token(value)])
+
+    def add_file(key, flag):
+        path = _image_handler_second_image(parameters, key)
+        if path is not None:
+            argv.extend([flag, path])
+
+    def add_bool(key, flag):
+        if parameters.get(key) in _IMAGE_HANDLER_TRUE:
+            argv.append(flag)
+
+    add_float("image_handler_multiply_constant", "--multiply_constant", 1)
+    add_float("image_handler_divide_constant", "--divide_constant", 1)
+    add_float("image_handler_add_constant", "--add_constant", 0)
+    add_float("image_handler_subtract_constant", "--subtract_constant", 0)
+    add_float("image_handler_threshold_above", "--threshold_above", 999)
+    add_float("image_handler_threshold_below", "--threshold_below", -999)
+    add_file("image_handler_multiply", "--multiply")
+    add_file("image_handler_divide", "--divide")
+    add_file("image_handler_add", "--add")
+    add_file("image_handler_subtract", "--subtract")
+    add_file("image_handler_fourier_filter", "--fourier_filter")
+    add_float("image_handler_bfactor", "--bfactor", 0)
+    add_float("image_handler_lowpass", "--lowpass", -1)
+    add_float("image_handler_highpass", "--highpass", -1)
+    directional = str(parameters.get("image_handler_directional") or "").strip()
+    if directional and directional.lower() != "none":
+        argv.extend(["--directional", directional])
+    add_float("image_handler_log", "--LoG", -1)
+    add_float("image_handler_filter_edge_width", "--filter_edge_width", 2)
+    add_float("image_handler_angpix", "--angpix", -1)
+    add_float("image_handler_rescale_angpix", "--rescale_angpix", -1)
+    add_float("image_handler_force_header_angpix", "--force_header_angpix", -1)
+    new_box = parameters.get("image_handler_new_box")
+    if _image_handler_changed(new_box, -1) and int(float(new_box)) > 0:
+        argv.extend(["--new_box", str(int(float(new_box)))])
+    add_bool("image_handler_flip_x", "--flipX")
+    add_bool("image_handler_flip_y", "--flipY")
+    add_bool("image_handler_flip_z", "--flipZ")
+    add_bool("image_handler_invert_hand", "--invert_hand")
+    add_bool("image_handler_shift_com", "--shift_com")
+    add_float("image_handler_shift_x", "--shift_x", 0)
+    add_float("image_handler_shift_y", "--shift_y", 0)
+    add_float("image_handler_shift_z", "--shift_z", 0)
+    add_bool("image_handler_remove_nan", "--remove_nan")
+    if parameters.get("image_handler_remove_nan") in _IMAGE_HANDLER_TRUE:
+        add_float("image_handler_replace_nan", "--replace_nan", 0)
+    add_float("image_handler_phase_randomise", "--phase_randomise", -1)
+    symmetry = str(parameters.get("image_handler_sym") or "").strip()
+    if symmetry and symmetry.lower() != "none":
+        argv.extend(["--sym", symmetry])
+    add_bool("image_handler_float16", "--float16")
+    return argv
+
+
+def resolve_image_handler_input(parameters):
+    """A pasted path is the input. ``auto`` is the parent's latest ``*_rNN_??.mrc``."""
+    raw = parameters.get("image_handler_input")
+    text = "auto" if raw is None else str(raw).strip()
+    if text == "" or text.lower() == "none":
+        text = "auto"
+    if text.lower() != "auto":
+        if text.lower().endswith(".star"):
+            raise ValueError(f"Image handler input must be one MRC file, not a STAR file: {text}")
+        path = project_params.resolve_path(text)
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"Image handler input does not exist: {path}")
+        return path
+
+    parent = project_params.primary_data_parent(parameters.get("data_parent"))
+    if not parent:
+        raise FileNotFoundError("Image handler auto input needs an upstream block")
+    class_num = image_handler_class_number(parameters)
+    pattern = f"*_r{class_num:02d}_??.mrc"
+    maps = sorted((Path(parent) / "frealign" / "maps").glob(pattern), key=lambda path: path.name)
+    if not maps:
+        raise FileNotFoundError(
+            f"No {pattern} map in the upstream block {parent}/frealign/maps"
+        )
+    return str(maps[-1])
+
+
+def _image_handler_website_payload():
+    """The website row needs these keys. There is no FSC and no particle score."""
+    output = {}
+    output["def_rot_histogram"] = [[0]]
+    output["def_rot_scores"] = [[0]]
+    output["rot_hist"] = {}
+    output["rot_hist"]["n"] = output["rot_hist"]["bins"] = [[0]]
+    output["def_hist"] = {}
+    output["def_hist"]["n"] = output["def_hist"]["bins"] = [[0]]
+    output["scores_hist"] = {}
+    output["scores_hist"]["n"] = output["scores_hist"]["bins"] = [[0]]
+    output["occ_hist"] = {}
+    output["occ_hist"]["n"] = output["occ_hist"]["bins"] = [[0]]
+    output["logp_hist"] = {}
+    output["logp_hist"]["n"] = output["logp_hist"]["bins"] = [[0]]
+    output["sigma_hist"] = {}
+    output["sigma_hist"]["n"] = output["sigma_hist"]["bins"] = [[0]]
+    metadata = {
+        "particles_total": 0,
+        "particles_used": 0,
+        "phase_residual": 0,
+        "occ": 0,
+        "logp": 0,
+        "sigma": 0,
+    }
+    return output, metadata
+
+
+def image_handler_map_stats(volume):
+    """Box size and finite density range for the block status line."""
+    shape = tuple(int(n) for n in getattr(volume, "shape", ()))
+    if len(shape) >= 3:
+        nz, ny, nx = shape[0], shape[1], shape[2]
+        size = f"Size {nx} × {ny} × {nz}"
+    elif len(shape) == 2:
+        ny, nx = shape
+        size = f"Size {nx} × {ny}"
+    else:
+        size = ""
+    stats = {"map_size": size}
+    finite = np.asarray(volume)[np.isfinite(volume)]
+    if finite.size:
+        stats["density_min"] = float(finite.min())
+        stats["density_max"] = float(finite.max())
+    return stats
+
+
+def _image_handler_radius(parameters):
+    try:
+        radius = (
+            float(parameters["particle_rad"])
+            / float(parameters["extract_bin"])
+            / float(parameters["data_bin"])
+            / float(parameters["scope_pixel"])
+        )
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return 0
+    if not np.isfinite(radius) or radius <= 0:
+        return 0
+    return radius
+
+
+def publish_image_handler_map(output_mrc, parameters):
+    """Write the crop, the preview, and one reconstruction row. No mask files."""
+    name = image_handler_output_stem()
+    maps = os.path.join("frealign", "maps")
+    os.makedirs(maps, exist_ok=True)
+    final = os.path.join(maps, name + ".mrc")
+    if os.path.abspath(output_mrc) != os.path.abspath(final):
+        shutil.copy2(output_mrc, final)
+
+    crop = os.path.join(maps, name + "_crop.mrc")
+    preview = os.path.join(maps, name + "_map.webp")
+    volume = mrc.read(final)
+    if getattr(volume, "ndim", 0) < 3:
+        mrc.write(volume, crop)
+        from pyp.inout.image.core import mrc2webp
+
+        mrc2webp(final, preview)
+    else:
+        png = os.path.join(maps, name + "_map.png")
+        lim = frealign.build_map_montage(final, _image_handler_radius(parameters), png)
+        img2webp(png, preview, "-resize 1024x")
+        if os.path.exists(png):
+            os.remove(png)
+        mrc.write(volume[lim:-lim, lim:-lim, lim:-lim], crop)
+
+    plots, metadata = _image_handler_website_payload()
+    metadata.update(image_handler_map_stats(volume))
+    save_reconstruction_to_website(name, np.zeros((0, 2)), plots, metadata)
+    return final
+
+
+def run_image_handler(parameters):
+    """Run one non-MPI image handler and publish its MRC like a masking reconstruction."""
+    source = resolve_image_handler_input(parameters)
+    os.makedirs(os.path.join("frealign", "maps"), exist_ok=True)
+    output = os.path.join("frealign", "maps", image_handler_output_stem() + ".mrc")
+    argv = image_handler_argv(parameters, source, output)
+    command = shlex.join(argv)
+    logger.info("Running relion_image_handler")
+    completed = local_run.stream_shell_command(
+        command,
+        log=lambda line: logger.debug("%s", line),
+        report_failure=False,
+    )
+    local_run.require_shell_success(completed, command)
+    if not os.path.isfile(output):
+        raise FileNotFoundError(f"relion_image_handler did not write {output}")
+    return publish_image_handler_map(output, parameters)

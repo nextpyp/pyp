@@ -5,6 +5,7 @@ import shutil
 import glob
 import math
 import time
+from contextlib import contextmanager
 import numpy as np
 import pandas as pd
 from pathlib import Path
@@ -26,6 +27,24 @@ NN_INIT_COMMANDS = f"export LD_LIBRARY_PATH={milopyp_path}/lib:{milopyp_path}/li
 
 NN_INIT_COMMANDS_2D = f"{NN_INIT_COMMANDS}; export PYTHONPATH={milopyp_path}/lib/python3.11/site-packages:$PYP_DIR/external/spr_pick:$PYTHONPATH; export TERM=xterm; export PATH={milopyp_path}/bin:$PATH; "
 NN_INIT_COMMANDS_3D = f"{NN_INIT_COMMANDS}; export PYTHONPATH={milopyp_path}/lib/python3.11/site-packages:$PYP_DIR/external/cet_pick:$PYTHONPATH; export PATH={milopyp_path}/bin:$PATH; "
+
+@contextmanager
+def series_work_directory(name):
+    """Work in a directory private to this tilt-series, then restore cwd.
+
+    ``meta2PYP`` writes ``frame_list.txt`` into the current directory and
+    ``loadFiles`` reads it back. Parallel workers start in one scratch
+    directory, so that file has to live under ``name``.
+    """
+    previous = os.getcwd()
+    series_dir = Path(previous) / name
+    series_dir.mkdir(exist_ok=True)
+    os.chdir(series_dir)
+    try:
+        yield series_dir
+    finally:
+        os.chdir(previous)
+
 
 def bin_image( input, output, binning):
     if binning > 1:
@@ -471,8 +490,9 @@ def tomotrain(args):
         pkl_file = f"{os.path.join(project_folder,'pkl',series)}.pkl"
 
         metadata_object = pyp_metadata.LocalMetadata(pkl_file, is_spr=False)
-        metadata_object.meta2PYP(path=os.getcwd(),data_path=os.path.join(project_folder,"raw/"))
-        os.remove(f'{series}_avgrot.txt')
+        with series_work_directory(series):
+            metadata_object.meta2PYP(path=os.getcwd(),data_path=os.path.join(project_folder,"raw/"))
+            os.remove(f'{series}_avgrot.txt')
 
         import pandas as pd
         tilt_metadata = pd.read_pickle(pkl_file)
