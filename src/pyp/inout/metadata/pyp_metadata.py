@@ -325,18 +325,19 @@ class LocalMetadata:
         """ Load all the data based on data mode (spr or tomo)
         """
         # One shared frame_list.txt is how a parallel job stores another
-        # tilt-series' movies in this pickle. Keep the names already loaded.
+        # tilt-series' movies in this pickle. Fail the job instead of exiting 0:
+        # a successful exit is what the website reports as a successful series.
         skip_frame_list = False
         if Path("frame_list.txt").exists():
             listed = open("frame_list.txt", "r").read().split("\n")
             foreign = foreign_frame_names(listed, self.micrograph)
             if foreign:
-                logger.error(
-                    "Refusing frame list for %s; %s belongs to another tilt-series",
-                    self.micrograph,
-                    foreign[0],
+                message = (
+                    "Refusing frame list for %s; %s belongs to another tilt-series"
+                    % (self.micrograph, foreign[0])
                 )
-                skip_frame_list = True
+                logger.error(message)
+                raise Exception(message)
 
         for key in self.files:
 
