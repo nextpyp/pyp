@@ -23,6 +23,7 @@ from pyp.inout.image import mrc
 from pyp.inout.metadata import frealign_parfile, pyp_metadata, generateRelionParFileNew
 from pyp.inout.metadata.core import spa_extract_coordinates_legacy, get_max_resolution, tomo_extract_coordinates_2d
 from pyp.refine.frealign import frealign
+from pyp.refine.frealign.class2d_parameters import class_table_from_parameter_file
 from pyp.streampyp.logging import TQDMLogger
 from pyp.system import mpi, project_params
 from pyp.system.utils import get_frealign_paths
@@ -821,18 +822,12 @@ def refine2d_and_merge2d(name: str,
 
 
 def get_num_particles_classes(output_parfile: str, num_classes: int):
+    """Per-class particle count, occupancy, score, and sigma.
 
-    data = frealign_parfile.Parameters.from_file(output_parfile).data
-    num_particles_classes = {}
+    The parameter file is only read. It is not copied into the session directory.
+    """
 
-    for class_ind in range(num_classes):
-        particles_class = data[data[:, 7] == class_ind+1]
-        num_particles = particles_class.shape[0]
-        total_scores = np.sum(particles_class[:, 15])
-
-        num_particles_classes[class_ind+1] = num_particles
-
-    return num_particles_classes
+    return class_table_from_parameter_file(output_parfile, num_classes)
 
 def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
 
