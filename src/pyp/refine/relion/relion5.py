@@ -6124,6 +6124,19 @@ def _publish_auto_refine_class_map(
     if not _mrc_volume_is_complete(half1_path) or not _mrc_volume_is_complete(half2_path):
         return
 
+    if iteration > 0:
+        model_path = job_dir / f"run_it{iteration:03d}_half1_model.star"
+        resolution = _star_scalar(model_path, ("_rlnCurrentResolution",))
+        if resolution is None:
+            raise FileNotFoundError(f"Incomplete Refine3D model: {model_path}")
+
+        if iteration in resolution_tracker["iterations"]:
+            index = resolution_tracker["iterations"].index(iteration)
+            resolution_tracker["resolutions"][index] = float(resolution)
+        else:
+            resolution_tracker["iterations"].append(iteration)
+            resolution_tracker["resolutions"].append(float(resolution))
+
     avg_map_path = job_dir / f"run_it{iteration:03d}_avg_class{class_num:03d}.mrc"
     avg_map = _average_relion_half_maps(str(half1_path), str(half2_path), avg_map_path)
     source_bld = str(half1_path).replace(".mrc", "_angdist.bild")
@@ -6145,6 +6158,19 @@ def _publish_auto_refine_full_class_map(
     job_dir="Refine3D/job001",
 ):
     """Publish one Refine3D class map from 3D classification (K>1, no half maps)."""
+    job_dir = Path(job_dir)
+    model_path = job_dir / f"run_it{iteration:03d}_model.star"
+    resolution = _star_scalar(model_path, ("_rlnCurrentResolution",))
+    if resolution is None:
+        raise FileNotFoundError(f"Incomplete Class3D model: {model_path}")
+
+    if iteration in resolution_tracker["iterations"]:
+        index = resolution_tracker["iterations"].index(iteration)
+        resolution_tracker["resolutions"][index] = float(resolution)
+    else:
+        resolution_tracker["iterations"].append(iteration)
+        resolution_tracker["resolutions"].append(float(resolution))
+
     source_bld = Path(str(map_file).replace(".mrc", "_angdist.bild"))
     _publish_auto_refine_map_assets(
         map_file,
