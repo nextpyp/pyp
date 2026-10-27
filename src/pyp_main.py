@@ -919,6 +919,10 @@ def parse_arguments(block):
                 parameters_existing = project_params.load_parameters(data_parent)
 
             if parameters.get("data_import"):
+                if not isinstance(parameters_existing, dict):
+                    raise Exception(
+                        f"Cannot import from {data_parent}: .pyp_config.toml was not found"
+                    )
                 stream_compress = parameters_existing.get("stream_compress")
                 if stream_compress and stream_compress != "none" and parameters_existing.get("data_path"):
                     data_path = Path(project_params.resolve_data_path(parameters_existing["data_path"]))
@@ -952,7 +956,7 @@ def parse_arguments(block):
                     for k in parent_parameters.keys():
                         if k.startswith("clean_"):
                             parameters[k] = parent_parameters[k]
-            elif not parameters.get('scope_pixel'):
+            elif isinstance(parameters_existing, dict) and not parameters.get('scope_pixel'):
                 for k in parameters_existing.keys():
                     if k not in parameters.keys() or not parameters.get(k) and ( k.startswith("scope_") or k.startswith("gain_") or k.startswith("data_") ):
                         parameters[k] = parameters_existing[k]

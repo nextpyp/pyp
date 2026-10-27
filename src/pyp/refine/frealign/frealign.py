@@ -31,6 +31,7 @@ from pyp.inout.metadata import create_curr_iter_par, frealign_parfile, isfrealig
 from pyp.inout.metadata.cistem_star_file import *
 from pyp.refine.csp import cspty
 from pyp.system import local_run, mpi, project_params, slurm, user_comm
+from pyp.refine.frealign.class2d_parameters import class_particle_count, website_classes_payload
 from pyp.system.db_comm import save_classes_to_website
 from pyp.system.singularity import get_mpirun_command, run_pyp
 from pyp.system.utils import (
@@ -4147,9 +4148,9 @@ def plot_refine2d_reconstructions(output_reconstruction: str, new_name: str, png
     
     cols = 10
     
-    # sort the classes by their occ
+    # sort the classes by their particle count (legacy callers stored a bare count)
     if len(occ_classes) > 0:
-        class_ind = [(cls, occ_classes[cls]) for cls in occ_classes.keys()]
+        class_ind = [(cls, class_particle_count(occ_classes[cls])) for cls in occ_classes.keys()]
         class_ind.sort(key=lambda x: x[1], reverse=True)
         class_ind = [_[0]-1 for _ in class_ind] # only store class index (class number - 1) 
     else:
@@ -4165,11 +4166,9 @@ def plot_refine2d_reconstructions(output_reconstruction: str, new_name: str, png
     metadata = {}
     metadata["path"] = str(webpfile)
     if occ_classes:
-        metadata["classes"] = [
-            {"class_num": int(cls), "num_particles": int(occ), "metadata": {}}
-            for cls, occ in occ_classes.items()
-        ]
-        metadata["metadata_labels"] = []
+        classes, labels = website_classes_payload(occ_classes)
+        metadata["classes"] = classes
+        metadata["metadata_labels"] = labels
     model_star = str(webpfile).replace("_classes.webp", "_model.star")
     if not metadata.get("classes") and os.path.isfile(model_star):
         try:

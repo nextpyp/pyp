@@ -2,6 +2,8 @@ import os
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from pyp.detect.joint import generate_3d_plots, series_work_directory
@@ -49,13 +51,14 @@ def test_foreign_frame_names_does_not_treat_longer_stem_as_same_series():
     assert foreign_frame_names(listed, "Square7A_tomo10_ts_011") == listed
 
 
-def test_loadfiles_keeps_frames_when_list_belongs_to_another_series(tmp_path, monkeypatch):
+def test_loadfiles_fails_when_list_belongs_to_another_series(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     foreign = "Square7A_tomo10_ts_008_tilt_024_angle_001_-33.0_Sep25.tif\n"
     (tmp_path / "frame_list.txt").write_text(foreign)
     meta = _metadata(["Square7A_tomo10_ts_011_tilt_001.tif"])
 
-    LocalMetadata.loadFiles(meta, write=False)
+    with pytest.raises(Exception, match="belongs to another tilt-series"):
+        LocalMetadata.loadFiles(meta, write=False)
 
     assert meta.data["frames"] == ["Square7A_tomo10_ts_011_tilt_001.tif"]
     assert meta.data["drift"] == "original"
