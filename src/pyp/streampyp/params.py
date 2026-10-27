@@ -327,6 +327,15 @@ def resolve_pyp_block_id(block_id: Optional[str], blocks: Optional[Dict[str, Any
     underscored = block_id.replace("-", "_")
     if blocks is not None and underscored in blocks:
         return underscored
+    # Website ids say "refinement". The pyp block id says "refine".
+    for suffix, replacement in (
+        ("_refinement_after", "_refine_after"),
+        ("_refinement", "_refine"),
+    ):
+        if underscored.endswith(suffix):
+            alias = underscored[: -len(suffix)] + replacement
+            if blocks is None or alias in blocks:
+                return alias
     return _MICROMON_TO_PYP_BLOCK.get(underscored) or None
 
 

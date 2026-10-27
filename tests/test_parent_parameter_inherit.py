@@ -223,6 +223,34 @@ def test_coarse_refinement_keeps_local_progress_and_last_iteration(
     assert {key: parameters[key] for key in expected} == expected
 
 
+def test_reference_refinement_keeps_default_split_threads():
+    """A Split, Threads value put back to 1 is omitted from the website file.
+
+    That default must stay 1. The upstream picking block's thread count is not
+    an edit of this block.
+    """
+    config = ParamsConfig.from_str("""
+[blocks.tomo_reference_refine]
+tabs = ["slurm"]
+[tabs.slurm.tasks]
+type = "int"
+default = 1
+""")
+    explicit = {
+        "micromon_block": "tomo-reference-refinement",
+        "data_parent": "/proj/picking",
+        "data_mode": "tomo",
+    }
+    parameters = parse_params_from_str(config, toml.dumps(explicit))
+    inherit_unspecified_parent_parameters(
+        parameters,
+        {"micromon_block": "tomo-picking", "slurm_tasks": 11},
+        set(explicit),
+        config,
+    )
+    assert parameters["slurm_tasks"] == 1
+
+
 def test_inheritance_respects_copy_to_new_block_outside_owned_tabs():
     config = ParamsConfig.from_str("""
 [blocks.child]
