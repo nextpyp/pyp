@@ -2562,7 +2562,6 @@ RELION_GUI_KEY_ALIASES = {
     # relion_refine_computation; do not alias those types onto each other.
     "relion_gui_compute_dont_combine_weights_via_disc": "relion_refine_computation_dont_combine_weights_via_disc",
     "relion_gui_compute_gpu": "relion_refine_computation_gpu",
-    "relion_gui_compute_pad": "relion_refine_expert_pad",
     "relion_gui_helix_helix": "relion_gui_io_helix",
 }
 
@@ -2591,47 +2590,16 @@ def _relion_pyp_config():
     raise FileNotFoundError("pyp_config.toml not found in " + ", ".join(candidates))
 
 
-def _relion_alias_family(parameters):
-    block = parameters.get("micromon_block") or ""
-    if block in SPA_INITIAL_REFINE_BLOCKS + TOMO_INITIAL_REFINE_BLOCKS:
-        return "initial"
-    if block in (
-        "sp-class2d-refinement",
-        "spr_class_refine",
-    ) + SPA_HELIX_INIMODEL2D_BLOCKS:
-        return "class2d"
-    if block in (
-        SPA_REFINE_BLOCKS
-        + TOMO_REFINE_BLOCKS
-        + SPA_CLASS3D_BLOCKS
-        + TOMO_CLASS3D_BLOCKS
-    ):
-        return "refine"
-    if block in SPA_CTFREFINE_BLOCKS:
-        return "ctfrefine"
-    if block in SPA_POLISH_BLOCKS:
-        return "polish"
-    return None
-
-
-def _relion_aliases_for_family(family):
-    if family == "initial":
-        return {}
-    if family == "class2d":
-        return {
-            new: old
-            for new, old in RELION_GUI_KEY_ALIASES.items()
-            if "classify" in new or "classify" in old
-        }
-    if family == "refine":
-        return {
-            new: old
-            for new, old in RELION_GUI_KEY_ALIASES.items()
-            if "classify" not in new and "classify" not in old
-        }
-    if family in ("ctfrefine", "polish"):
-        return {}
-    return RELION_GUI_KEY_ALIASES
+def _relion_aliases_for_block(parameters):
+    """Aliases for this block, including renamed keys."""
+    aliases = {}
+    for field in _relion_schema_fields(_relion_block_id(parameters), tagged_only=False):
+        key = field["full_id"]
+        while key in RELION_GUI_KEY_ALIASES and key not in aliases:
+            old = RELION_GUI_KEY_ALIASES[key]
+            aliases[key] = old
+            key = old
+    return aliases
 
 
 def apply_relion_gui_aliases(parameters):
@@ -2641,12 +2609,12 @@ def apply_relion_gui_aliases(parameters):
     relion_refine_* (and Class2D general → ctf/sampling/helix) propagate.
     Same-job aliases only when micromon_block is known.
     """
-    aliases = _relion_aliases_for_family(_relion_alias_family(parameters))
+    aliases = _relion_aliases_for_block(parameters)
     for _ in range(2):
         for new_key, old_key in aliases.items():
             new_val = parameters.get(new_key)
             old_val = parameters.get(old_key)
-            if _param_has_value(new_val) and not _param_has_value(old_val):
+            if new_val is not None:
                 parameters[old_key] = new_val
             elif _param_has_value(old_val) and not _param_has_value(new_val):
                 parameters[new_key] = old_val
@@ -2654,13 +2622,13 @@ def apply_relion_gui_aliases(parameters):
     # The website expects a string there (write_parameters → getString).
     if isinstance(parameters.get("relion_refine_computation_scratch_dir"), bool):
         parameters["relion_refine_computation_scratch_dir"] = ""
-    sym = parameters.get("relion_gui_ref_sym") or parameters.get("relion_gui_io_sym")
+    sym = relion_schema_value(parameters, "--sym")
     if _param_has_value(sym):
         parameters["particle_sym"] = sym
     # Refine/Class3D mask diameter can ride along as a leftover default (200).
     # Do not let that overwrite particle_rad on Initial Model jobs.
     if not is_relion_initial_block(parameters):
-        diameter = parameters.get("relion_gui_optim_particle_diameter")
+        diameter = relion_schema_value(parameters, "--particle_diameter")
         if diameter not in (None, "", -1):
             try:
                 parsed = float(diameter)
@@ -2675,9 +2643,11 @@ def _relion_block_id(parameters):
     from pyp.streampyp.params import resolve_pyp_block_id
 
     block = parameters.get("micromon_block")
-    if not block:
-        return None
-    return resolve_pyp_block_id(block, _relion_pyp_config().get("blocks"))
+    blocks = _relion_pyp_config().get("blocks") or {}
+    resolved = resolve_pyp_block_id(block, blocks) if isinstance(block, str) else None
+    if not isinstance(blocks.get(resolved), dict):
+        raise ValueError(f"Cannot resolve RELION block from micromon_block={block!r}")
+    return resolved
 
 
 def _relion_owned_tabs(block_id):
@@ -2686,26 +2656,36 @@ def _relion_owned_tabs(block_id):
     return ParamsConfig(_relion_pyp_config()).block_owned_tabs(block_id)
 
 
-def _relion_schema_fields(block_id=None):
-    """Relion GUI fields on this block (or all Relion tabs if block_id is None)."""
+def _relion_arg_applies_to_block(arg, block_id):
+    visible = arg.get("visible")
+    hidden = arg.get("hidden")
+    return (not visible or block_id in visible) and not (isinstance(hidden, list) and block_id in hidden)
+
+
+def _relion_block_value(parameters, arg_id):
+    """Read a value from this block's fields."""
+    for field in _relion_schema_fields(_relion_block_id(parameters), tagged_only=False):
+        if field["arg_id"] == arg_id:
+            return parameters.get(field["full_id"])
+    return None
+
+
+def _relion_schema_fields(block_id=None, tagged_only=True):
+    """Relion GUI fields on this block."""
+    block_id = _relion_block_id({"micromon_block": block_id})
     specs = _relion_pyp_config()
-    if block_id:
-        owned = _relion_owned_tabs(block_id)
-        tabs = [tab for tab in (owned or []) if tab in (specs.get("tabs") or {})]
-    else:
-        tabs = [
-            tab
-            for tab in (specs.get("tabs") or {})
-            if not tab.startswith("_")
-        ]
+    owned = _relion_owned_tabs(block_id)
+    tabs = [tab for tab in (owned or []) if tab in (specs.get("tabs") or {})]
     fields = []
     for tab in tabs:
         tab_cfg = specs["tabs"].get(tab) or {}
         for arg_id, arg in tab_cfg.items():
             if arg_id.startswith("_") or not isinstance(arg, dict):
                 continue
+            if not _relion_arg_applies_to_block(arg, block_id):
+                continue
             flag = arg.get("relion_flag")
-            if not flag:
+            if tagged_only and not flag:
                 continue
             fields.append(
                 {
@@ -2908,6 +2888,8 @@ def inherit_upstream_relion_gui_params(parameters):
             parent_id = resolve_pyp_block_id(
                 parent_params.get("micromon_block"), specs.get("blocks")
             )
+            if not parent_id or parent_id not in specs.get("blocks", {}):
+                continue
             parent_tabs = _relion_owned_tabs(parent_id) if parent_id else None
             inherited = None
             for src in _relion_schema_fields(parent_id):
@@ -5328,23 +5310,23 @@ def prepare_relion_tomo_star(parameters):
 
 
 def _relion_managed_gpu_ids(parameters):
-    """GPU ids from Slurm / CUDA_VISIBLE_DEVICES, not from the Relion form.
-
-    Relion treats colons as an MPI-rank map and commas as devices available
-    to each process. Always pass a comma list so every rank (or the single
-    VDAM process) can use all allocated cards.
-    """
+    """GPU ids from Slurm / CUDA_VISIBLE_DEVICES, not from the Relion form."""
     gpu_ids = get_gpu_ids(parameters, base_zero=True, separator=",")
     if gpu_ids in (None, ""):
         return "0"
     return str(gpu_ids)
 
 
-def _relion_gpu_options(parameters):
+def _relion_gpu_options(parameters, mpi=False):
     """Return Relion --gpu CLI flags when GPU refinement is enabled."""
     if not relion_wants_gpu(parameters):
         return ""
-    options = f' --gpu "{_relion_managed_gpu_ids(parameters)}"'
+    gpu_ids = _relion_managed_gpu_ids(parameters)
+    mpi_n = _relion_refine_mpi_count(parameters) if mpi else 1
+    if mpi_n > 1:
+        gpu_ids = gpu_ids.split(",")
+        gpu_ids = ":".join(gpu_ids[i % len(gpu_ids)] for i in range(mpi_n - 1))
+    options = f' --gpu "{gpu_ids}"'
     free_memory = parameters.get("relion_refine_computation_free_gpu_memory", 0)
     if free_memory and free_memory > 0:
         options += f" --free_gpu_memory {free_memory}"
@@ -6623,20 +6605,10 @@ def _relion_helix_options(parameters):
 
 
 def _relion_blush_options(parameters):
-    if not (
-        parameters.get("relion_gui_optim_blush")
-        or parameters.get("relion_refine_expert_blush")
-        or parameters.get("relion_initial_optimize_blush")
-        or parameters.get("relion_classify_optimize_blush")
-    ):
+    if not relion_schema_value(parameters, "--blush"):
         return ""
     options = " --blush"
-    version = (
-        parameters.get("relion_gui_optim_blush_version")
-        or parameters.get("relion_initial_optimize_blush_version")
-        or parameters.get("relion_classify_optimize_blush_version")
-        or ""
-    )
+    version = _relion_block_value(parameters, "blush_version") or ""
     version = {
         "v1_0": "v1.0",
         "v1.0": "v1.0",
@@ -6651,12 +6623,7 @@ def _relion_blush_options(parameters):
 
 
 def _relion_additional_args(parameters):
-    extra = (
-        parameters.get("relion_gui_ctfrefine_fit_additional_args")
-        or parameters.get("relion_gui_polish_polish_additional_args")
-        or parameters.get("relion_gui_compute_additional_args")
-        or ""
-    )
+    extra = _relion_block_value(parameters, "additional_args") or ""
     return f" {extra}" if extra.strip() else ""
 
 
@@ -6673,7 +6640,7 @@ def _relion_compute_cli_options(parameters):
     if _relion_no_parallel_disc_io(parameters):
         options += " --no_parallel_disc_io"
     options += _relion_preread_or_scratch_options(parameters)
-    options += _relion_gpu_options(parameters)
+    options += _relion_gpu_options(parameters, mpi=class2d_uses_em(parameters))
     options += _relion_additional_args(parameters)
     return options
 
@@ -6727,11 +6694,7 @@ def _relion_degrees_to_healpix(value, default=2):
 def _relion_sampling_healpix_order(parameters, default=2):
     """Sampling / Auto-sampling angular interval → --healpix_order."""
     apply_relion_gui_aliases(parameters)
-    value = parameters.get("relion_gui_sampling_healpix_order")
-    if value in (None, ""):
-        value = parameters.get("relion_gui_autosampling_healpix_order")
-    if value in (None, ""):
-        value = parameters.get("relion_refine_orientations_healpix_order")
+    value = _relion_block_value(parameters, "healpix_order")
     return _relion_degrees_to_healpix(value, default)
 
 
@@ -6781,21 +6744,12 @@ def _relion_dont_combine_weights_via_disc(parameters):
 
 def _relion_prior_sigma_tilt(parameters):
     """Tomography Sampling / Auto-sampling 'Prior width on tilt angle'."""
-    for key in (
-        "relion_gui_sampling_sigma_tilt",
-        "relion_gui_autosampling_sigma_tilt",
-        "relion_gui_optim_sigma_tilt",
-        "relion_refine_orientations_sigma_tilt",
-        "relion_initial_optimize_sigma_tilt",
-    ):
-        val = parameters.get(key)
-        if val in (None, "", -1):
-            continue
-        try:
-            if float(val) > 0:
-                return val
-        except (TypeError, ValueError):
-            pass
+    val = relion_schema_value(parameters, "--sigma_tilt")
+    try:
+        if float(val) > 0:
+            return val
+    except (TypeError, ValueError):
+        pass
     return None
 
 
@@ -7019,7 +6973,7 @@ def _gui_auto_refine_options(parameters):
     oversampling = parameters.get("relion_refine_orientations_oversampling")
     if oversampling not in (None, "", 1):
         options += f" --oversampling {oversampling}"
-    options += _relion_gpu_options(parameters)
+    options += _relion_gpu_options(parameters, mpi=True)
     options += _relion_helix_options(parameters)
     options += _relion_blush_options(parameters)
     options += _relion_additional_args(parameters)
@@ -7236,7 +7190,7 @@ def class3d_relion(parameters):
     sigma_tilt = _relion_prior_sigma_tilt(parameters)
     if sigma_tilt is not None:
         options += f" --sigma_tilt {sigma_tilt}"
-    options += _relion_gpu_options(parameters)
+    options += _relion_gpu_options(parameters, mpi=True)
     options += _relion_helix_options(parameters)
     options += _relion_blush_options(parameters)
     options += _relion_additional_args(parameters)
