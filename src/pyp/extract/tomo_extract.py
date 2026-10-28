@@ -1924,8 +1924,7 @@ def merge_stack_extract(parameters, keep_gallery=False):
 
 
 def finalize_warp_stack_extract(parameters):
-    """Write volumes list and preview gallery after the single Warp export job."""
-    write_stack_extract_volumes(parameters)
+    """Write preview gallery after the single Warp export job."""
     write_stack_extract_relion_star(parameters)
     write_tomo_stack_gallery()
 
@@ -2009,7 +2008,8 @@ def _parent_volumes_files(parameters):
 def write_subvol_volumes_from_parent(parameters):
     """Write this block's volumes list from the parent file of the same kind.
 
-    Sub-volume extraction keeps the parent orientations for particles it extracted.
+    Sub-volume extraction keeps the parent orientations unless surface normals
+    were recalculated during extraction.
     Closed-surface picking names those particles ``{series}_vir####_spk####.mrc``
     while extraction writes ``{series}_spk####.rec`` in the same series order, so
     a basename match is not enough.
@@ -2017,6 +2017,8 @@ def write_subvol_volumes_from_parent(parameters):
     sources = _parent_volumes_files(parameters)
     if not sources:
         return None
+    policy = resolve_initial_orientation(parameters)
+    keep_local_orientations = policy is not None and policy.mode == "surface"
     extracted = _extracted_particle_names()
     series_filter = set(tilt_series_names(parameters))
     header = None
@@ -2055,7 +2057,7 @@ def write_subvol_volumes_from_parent(parameters):
             return
         base = local_by_name.get(particle)
         if base is not None:
-            fields = _copy_orientations(base, parent_fields)
+            fields = list(base) if keep_local_orientations else _copy_orientations(base, parent_fields)
         else:
             fields = list(parent_fields)
         local = Path("sva") / particle
