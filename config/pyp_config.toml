@@ -11666,6 +11666,23 @@ relion_omit_if = -1
 default = -1
 visible = [ "tomo_initial_refine_relion" ]
 
+[tabs.relion_initial_optimize.sigma_psi]
+name = "Prior width on psi angle (degrees)"
+description = "Stddev on the third Euler angle for local angular searches (tomography)"
+type = "float"
+relion_flag = "--sigma_psi"
+relion_omit_if = -1
+default = -1
+visible = [ "tomo_initial_refine_relion" ]
+
+[tabs.relion_initial_optimize.keep_priors_fixed]
+name = "Keep angular priors fixed?"
+description = "Keep the initial prior centers instead of updating them during local searches"
+type = "bool"
+relion_flag = "--keep_priors_fixed"
+default = false
+visible = [ "tomo_initial_refine_relion" ]
+
 [tabs.relion_initial_compute]
 _name = "Compute"
 _description = "Compute options for Relion 3D initial reference"
@@ -11962,6 +11979,27 @@ max = 30
 visible = [ "tomo_relion_class3d" ]
 condition = { arg="skip_align", value="false" }
 
+[tabs.relion_gui_sampling.sigma_psi]
+name = "Prior width on psi angle (degrees)"
+description = "Width of the prior on the psi angle: searches are +/- 3 times this value. Used for tomography particles picked as filaments, on spheres, or on manifolds. Negative disables the prior."
+type = "int"
+relion_flag = "--sigma_psi"
+relion_omit_if = -1
+default = -1
+min = -1
+max = 30
+visible = [ "tomo_relion_class3d" ]
+condition = { arg="skip_align", value="false" }
+
+[tabs.relion_gui_sampling.keep_priors_fixed]
+name = "Keep angular priors fixed?"
+description = "Keep the initial prior centers instead of updating them during local searches"
+type = "bool"
+relion_flag = "--keep_priors_fixed"
+default = false
+visible = [ "tomo_relion_class3d" ]
+condition = { arg="skip_align", value="false" }
+
 [tabs.relion_gui_autosampling]
 _name = "Auto-sampling"
 _description = "Auto-sampling options matching the Relion 5.1 GUI"
@@ -12027,6 +12065,23 @@ type = "float"
 relion_flag = "--sigma_tilt"
 relion_omit_if = -1
 default = -1
+visible = [ "tomo_relion_refine" ]
+
+[tabs.relion_gui_autosampling.sigma_psi]
+name = "Prior width on psi angle (degrees)"
+description = "Width of the prior on the psi angle: searches are +/- 3 times this value. Used for tomography particles picked as filaments, on spheres, or on manifolds. Negative disables the prior."
+type = "float"
+relion_flag = "--sigma_psi"
+relion_omit_if = -1
+default = -1
+visible = [ "tomo_relion_refine" ]
+
+[tabs.relion_gui_autosampling.keep_priors_fixed]
+name = "Keep angular priors fixed?"
+description = "Keep the initial prior centers instead of updating them during local searches"
+type = "bool"
+relion_flag = "--keep_priors_fixed"
+default = false
 visible = [ "tomo_relion_refine" ]
 
 [tabs.relion_gui_helix]

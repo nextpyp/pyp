@@ -1906,6 +1906,48 @@ def write_stack_extract_relion_star(parameters, names=None):
     return dest
 
 
+def add_relion_angle_priors():
+    """Use the exported particle angles as tilt and psi prior centers."""
+    ios = Path("relion/matching_optimisation_set.star")
+    text = ios.read_text()
+    match = re.search(r"(?m)^\s*_rlnTomoParticlesFile\s+(\S+)", text)
+    if not match:
+        raise ValueError(f"Missing particle STAR in {ios}")
+    source = ios.parent / match.group(1).strip("\"'")
+    blocks = _split_star_blocks(source.read_text())
+
+    for i, (name, block) in enumerate(blocks):
+        if name == "data_particles":
+            labels, rows = _parse_star_loop(block)
+            break
+    else:
+        raise ValueError(f"Missing data_particles in {source}")
+
+    missing = [angle for angle in ("Tilt", "Psi") if f"_rlnAngle{angle}Prior" not in labels]
+    if not missing:
+        return
+    if "_rlnTomoSubtomogramRot" in labels:
+        logger.warning("Skipping angle priors for particle-relative orientations in %s", source)
+        return
+    if not rows or any(len(row) != len(labels) for row in rows):
+        raise ValueError(f"Invalid particles in {source}")
+
+    for angle in missing:
+        column = labels.index(f"_rlnAngle{angle}")
+        labels.append(f"_rlnAngle{angle}Prior")
+        for row in rows:
+            row.append(row[column])
+    blocks[i] = (name, _write_star_loop(name, labels, rows))
+
+    output = ios.parent / f"{source.stem}_with_priors.star"
+    if output.exists():
+        raise FileExistsError(output)
+    output.write_text("".join(block for _, block in blocks))
+    updated = ios.with_name("matching_optimisation_set.tmp.star")
+    updated.write_text(text[:match.start(1)] + output.name + text[match.end(1):])
+    updated.replace(ios)
+
+
 def merge_stack_extract(parameters, keep_gallery=False):
     """Check per-series stacks and return missing names so failed splits can retry.
 
@@ -1919,6 +1961,7 @@ def merge_stack_extract(parameters, keep_gallery=False):
         return missing
     write_stack_extract_volumes(parameters)
     write_stack_extract_relion_star(parameters, names)
+    add_relion_angle_priors()
     write_tomo_stack_gallery(keep_existing=keep_gallery)
     return None
 
@@ -1926,6 +1969,7 @@ def merge_stack_extract(parameters, keep_gallery=False):
 def finalize_warp_stack_extract(parameters):
     """Write preview gallery after the single Warp export job."""
     write_stack_extract_relion_star(parameters)
+    add_relion_angle_priors()
     write_tomo_stack_gallery()
 
 
