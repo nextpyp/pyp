@@ -6319,6 +6319,71 @@ def _align_spa_initial_symmetry(parameters, iter_count):
     return str(output_map)
 
 
+def _recenter_relion_input(parameters, ios, job_dir, reference=None):
+    """Recenter tomography particles and matching reference along Z."""
+    tab = "relion_initial_optimize" if reference is None else "relion_gui_optim"
+    shift = float(parameters.get(f"{tab}_recenter_z") or 0)
+    if not math.isfinite(shift):
+        raise ValueError("Recenter Z must be finite")
+    if not shift:
+        return ios, reference
+
+    sym = _spa_initial_symmetry(parameters) if reference is None else _relion_symmetry(parameters)
+    if not re.fullmatch(r"C[1-9]\d*", str(sym).upper()):
+        raise ValueError("Recenter Z requires cyclic symmetry")
+
+    job_dir = Path(job_dir)
+    particles = _star_scalar(Path(ios), ("_rlnTomoParticlesFile",))
+    particles_star = (_resolve_optimisation_set_member(Path(ios).parent, particles)
+                      or _resolve_optimisation_set_member(Path("."), particles))
+    if particles_star is None:
+        raise FileNotFoundError(f"Cannot find particles for recentering: {particles}")
+
+    def run(command, output):
+        output.unlink(missing_ok=True)
+        result = local_run.stream_shell_command(command)
+        local_run.require_shell_success(result, command)
+        if not output.is_file() or not output.stat().st_size:
+            raise FileNotFoundError(f"Recenter output missing: {output}")
+
+    particles_out = job_dir / "recentered_particles.star"
+    run(f"{get_relion_path()}/relion_star_handler --i {shlex.quote(str(particles_star))}"
+        f" --o {particles_out} --center --center_Z {-shift:g}", particles_out)
+
+    if reference:
+        pixels = {float(row["_rlnImagePixelSize"]) for row in _iter_star_loop_rows(particles_star, "data_optics")}
+        if len(pixels) != 1 or not all(math.isfinite(pixel) and pixel > 0 for pixel in pixels):
+            raise ValueError("Recenter requires one valid particle pixel size")
+        particle_pixel = pixels.pop()
+
+        def shift_map(image, name):
+            image = project_params.resolve_path(image)
+            header = mrc.readHeaderFromFile(image)
+            map_pixel = header["zlen"] / header["mz"] if header["mz"] else 0
+            if not math.isfinite(map_pixel) or map_pixel <= 0:
+                raise ValueError(f"Invalid Z pixel size in {image}")
+            output = job_dir / f"recentered_{name}.mrc"
+            run(f"{get_relion_path()}/relion_image_handler --i {shlex.quote(str(image))}"
+                f" --o {output} --shift_z {shift * particle_pixel / map_pixel:g}", output)
+            return str(output)
+
+        reference = shift_map(reference, "reference")
+        mask = parameters.get("relion_refine_general_solvent_mask")
+        if mask and not parameters.get("relion_gui_optim_keep_mask_fixed"):
+            mask = shift_map(mask, "mask")
+            parameters["relion_gui_io_solvent_mask"] = mask
+            parameters["relion_refine_general_solvent_mask"] = mask
+
+    ios_out = job_dir / "recentered_optimisation_set.star"
+    original = Path(ios).read_text()
+    rewritten, count = re.subn(r"(?m)^(\s*_rlnTomoParticlesFile\s+)\S+",
+                              lambda match: match.group(1) + str(particles_out), original)
+    if count != 1:
+        raise ValueError(f"Cannot update particle STAR in {ios}")
+    ios_out.write_text(rewritten)
+    return str(ios_out), reference
+
+
 def _initial_refine_relion_command(parameters, *, spa):
     """relion_refine argv for Initial Model: schema flags plus hardcoded extras."""
     _ensure_spa_initial_particle_params(parameters)
@@ -6371,8 +6436,11 @@ def _initial_refine_relion_command(parameters, *, spa):
         offset_range = parameters.get("relion_refine_orientations_offset_range", 5)
         offset_step = parameters.get("relion_refine_orientations_offset_step", 1)
         oversampling = parameters.get("relion_refine_orientations_oversampling", 1)
+        ios = _tomo_relion_ios_arg()
+        if not relion_continue_requested(parameters):
+            ios, _ = _recenter_relion_input(parameters, ios, "InitialModel/job001")
         command += (
-            f" --ios {_tomo_relion_ios_arg()}"
+            f" --ios {ios}"
             f" --healpix_order {healpix}"
             f" --offset_range {offset_range}"
             f" --offset_step {offset_step}"
@@ -7025,10 +7093,13 @@ def auto_refine_relion(parameters):
                 "(set the I/O reference or run Relion 3D initial reference first)"
             )
         initial_model = project_params.resolve_path(initial_model)
+        ios, initial_model = _recenter_relion_input(
+            parameters, _tomo_relion_ios_arg(), "Refine3D/job001", initial_model
+        )
         command = (
             f"{refine_launcher}"
             f" --o Refine3D/job001/run"
-            f" --ios {_tomo_relion_ios_arg()}"
+            f" --ios {ios}"
             f" --ref {initial_model}"
             f"{_gui_auto_refine_options(parameters)}"
             f" --pipeline_control Refine3D/job001/"
@@ -7125,6 +7196,10 @@ def class3d_relion(parameters):
                 "(set the I/O reference or run Relion 3D initial reference first)"
             )
         refine_model = project_params.resolve_path(refine_model)
+        if not is_spa_relion_refine(parameters):
+            ios, refine_model = _recenter_relion_input(
+                parameters, _tomo_class3d_ios_arg(parameters), "Class3D/job001", refine_model
+            )
     particle_sym = _relion_symmetry(parameters)
     mpi_j = parameters.get("slurm_relion_j") or 4
     if mpi_j <= 0:
@@ -7217,7 +7292,7 @@ def class3d_relion(parameters):
     else:
         command = (
             f"{refine_launcher}"
-            f" --o Class3D/job001/run --ios {_tomo_class3d_ios_arg(parameters)} --ref {refine_model}"
+            f" --o Class3D/job001/run --ios {ios} --ref {refine_model}"
             f"{options} --pipeline_control Class3D/job001/"
         )
     logger.info("Class3D: %s", command)

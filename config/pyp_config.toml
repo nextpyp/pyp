@@ -11683,6 +11683,13 @@ relion_flag = "--keep_priors_fixed"
 default = false
 visible = [ "tomo_initial_refine_relion" ]
 
+[tabs.relion_initial_optimize.recenter_z]
+name = "Shift map Z (particle pixels)"
+description = "Shift reconstructed density along Z in extracted-particle pixels (positive toward +Z)."
+type = "float"
+default = 0
+visible = [ "tomo_initial_refine_relion" ]
+
 [tabs.relion_initial_compute]
 _name = "Compute"
 _description = "Compute options for Relion 3D initial reference"
@@ -11893,6 +11900,20 @@ type = "enum"
 enum = { v1_0 = "v1.0", amy_v1_0 = "amy-v1.0" }
 default = "v1_0"
 condition = { arg="blush", value="true" }
+
+[tabs.relion_gui_optim.recenter_z]
+name = "Shift map Z (particle pixels)"
+description = "Shift reconstructed density along Z in extracted-particle pixels (positive toward +Z)."
+type = "float"
+default = 0
+visible = [ "tomo_relion_refine", "tomo_relion_class3d" ]
+
+[tabs.relion_gui_optim.keep_mask_fixed]
+name = "Keep solvent mask fixed?"
+description = "Keep the solvent mask at its original position"
+type = "bool"
+default = false
+visible = [ "tomo_relion_refine", "tomo_relion_class3d" ]
 
 [tabs.relion_gui_sampling]
 _name = "Sampling"
