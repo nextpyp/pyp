@@ -5596,7 +5596,7 @@ def _publish_initial_model_map(
 
     rec = mrc.read(map_file)
     cropped_volume = rec[lim:-lim, lim:-lim, lim:-lim]
-    mrc.write(cropped_volume, maps_dir / f"{name}_crop.mrc")
+    _write_relion_map(cropped_volume, map_file, maps_dir / f"{name}_crop.mrc")
 
     target_map = maps_dir / f"{name}.mrc"
     if target_map.exists():
@@ -5713,18 +5713,44 @@ def _relion_refine_angpix(parameters):
     return pixel * data_bin * extract_bin
 
 
+def _relion_map_pixels(path):
+    header = mrc.readHeaderFromFile(path)
+    if any(header[f"m{axis}"] <= 0 for axis in "xyz"):
+        raise ValueError(f"Invalid MRC sampling in {path}")
+    pixels = tuple(header[f"{axis}len"] / header[f"m{axis}"] for axis in "xyz")
+    if any(not np.isfinite(pixel) or pixel <= 0 for pixel in pixels):
+        raise ValueError(f"Invalid MRC pixel size in {path}")
+    return pixels
+
+
+def _write_relion_map(data, source, output):
+    """Write a derived RELION map with the source map's voxel size."""
+    header = {
+        f"{axis}len": pixel * size
+        for axis, pixel, size in zip("xyz", _relion_map_pixels(source), data.shape[::-1])
+    }
+    mrc.write(data, str(output), header=header)
+
+
 def _average_relion_half_maps(half1_path, half2_path, output_path):
     """Write the mean of two Relion half maps."""
     output_path = Path(output_path)
     if output_path.exists() and _mrc_volume_is_complete(output_path):
-        return str(output_path)
+        same_shape = (mrc.readHeaderFromFile(output_path)["shape"] == mrc.readHeaderFromFile(half1_path)["shape"])
+        if same_shape and np.allclose(_relion_map_pixels(output_path), _relion_map_pixels(half1_path)):
+            return str(output_path)
+
     if not _mrc_volume_is_complete(half1_path) or not _mrc_volume_is_complete(half2_path):
         raise FileNotFoundError(
             f"Incomplete Relion half maps: {half1_path}, {half2_path}"
         )
     rec1 = mrc.read(half1_path)
     rec2 = mrc.read(half2_path)
-    mrc.write((rec1 + rec2) / 2.0, str(output_path))
+
+    if rec1.shape != rec2.shape or not np.allclose(_relion_map_pixels(half1_path), _relion_map_pixels(half2_path)):
+        raise ValueError("RELION half maps have different dimensions or pixel sizes")
+
+    _write_relion_map((rec1 + rec2) / 2.0, half1_path, output_path)
     return str(output_path)
 
 
@@ -6024,7 +6050,7 @@ def _publish_auto_refine_map_assets(
     os.remove(output_png)
 
     rec = mrc.read(map_file)
-    mrc.write(rec[lim:-lim, lim:-lim, lim:-lim], maps_dir / f"{name}_crop.mrc")
+    _write_relion_map(rec[lim:-lim, lim:-lim, lim:-lim], map_file, maps_dir / f"{name}_crop.mrc")
 
     target_map = maps_dir / f"{name}.mrc"
     if target_map.exists():
@@ -8864,7 +8890,7 @@ def publish_image_handler_map(output_mrc, parameters):
         img2webp(png, preview, "-resize 1024x")
         if os.path.exists(png):
             os.remove(png)
-        mrc.write(volume[lim:-lim, lim:-lim, lim:-lim], crop)
+        _write_relion_map(volume[lim:-lim, lim:-lim, lim:-lim], final, crop)
 
     plots, metadata = _image_handler_website_payload()
     metadata.update(image_handler_map_stats(volume))
