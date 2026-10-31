@@ -4987,13 +4987,6 @@ type = "float"
 default = -1
 condition = { arg = "method_train", value = "isonet2" }
 
-[tabs.tomo_denoise.isonet2_refine_apply_mw_x1]
-name = "Apply missing wedge"
-description = "Whether to apply missing wedge to sub-tomograms at the beginning"
-type = "bool"
-default = true
-condition = { arg = "method_train", value = "isonet2" }
-
 [tabs.tomo_denoise.isonet2_refine_mixed_precision]
 name = "Use mixed precision"
 description = "Uses float16/mixed precision to reduce VRAM and speed up training"
