@@ -228,6 +228,27 @@ def foreign_frame_names(frame_names, micrograph):
     return foreign
 
 
+def tilt_profile_index(path, micrograph, suffix):
+    """Tilt index in ``{micrograph}_{index}{suffix}``.
+
+    ``TS12`` must not claim ``TS12_2``. A ``*`` left in the name by an
+    unexpanded glob pattern is not an index.
+    """
+    name = Path(str(path)).name
+    if not suffix or not name.startswith(f"{micrograph}_") or not name.endswith(suffix):
+        return None
+    index = name[len(micrograph) + 1:-len(suffix)]
+    if not index.isdigit():
+        return None
+    return int(index)
+
+
+def _reject_glob_filename(path):
+    """Do not create a file whose name still contains a glob wildcard."""
+    if any(char in os.path.basename(path) for char in "*?"):
+        raise ValueError(f"refusing to write a filename that still contains a wildcard: {path}")
+
+
 def getFilesByPattern(pattern, file_path, micrograph):
         
     root_pattern, file_format = os.path.splitext(pattern)
@@ -353,15 +374,25 @@ class LocalMetadata:
                     # sort by indexes given by ctffind tilt ({micrograph}_{index}_ctffind4_avrot.txt)
                     files = glob.glob(file_path % (micrograph_literal))
                     if self.isTomo():
-                        files.sort(key=lambda x: int(x.replace(self.micrograph,"").split("_")[1]))
+                        suffix = "_ctffind4_avrot.txt"
+                        files = [
+                            f for f in files
+                            if tilt_profile_index(f, self.micrograph, suffix) is not None
+                        ]
+                        files.sort(key=lambda f: tilt_profile_index(f, self.micrograph, suffix))
                     transpose = True
-                if key == "ts_ctf_avgrot":
+                elif key == "ts_ctf_avgrot":
                     files = glob.glob(file_path % (micrograph_literal))
                     transpose = True
-                if key == "ctf_tilt":
-                    # sort by indexes given by ctffind tilt ({micrograph}_{index}_ctffind4_avrot.txt)
+                elif key == "ctf_tilt":
+                    # sort by indexes given by ctffind tilt ({micrograph}_{index}.txt)
                     files = glob.glob(file_path % (micrograph_literal))
-                    files.sort(key=lambda x: int(x.replace(self.micrograph,"").split("_")[1].replace(".txt","")))
+                    suffix = ".txt"
+                    files = [
+                        f for f in files
+                        if tilt_profile_index(f, self.micrograph, suffix) is not None
+                    ]
+                    files.sort(key=lambda f: tilt_profile_index(f, self.micrograph, suffix))
                     transpose = True
                 else:
                     files = glob.glob(file_path % (micrograph_literal))
@@ -448,13 +479,16 @@ class LocalMetadata:
                         if "frames" in self.data:
                             files = self.data["frames"]
                             template = [str(Path(f).stem) + ".xf" for f in files]
-                    elif key == "ctf_avrot" and self.parameters is not None:
+                    elif key == "ctf_avrot" and isinstance(data, dict):
+                        # The index is the dict key. Do not wait for .pyp_config.toml:
+                        # without it the path is still "{series}_*_ctffind4_avrot.txt"
+                        # and savetxt creates a file with a literal asterisk.
                         template = [str(self.files[key]["path"] % (self.micrograph)).replace("*", "%04d" % (index)) for index in data.keys()]
                         transpose = True
                     elif key == "ts_ctf_avgrot" and self.parameters is not None:
                         template = None
                         transpose = True
-                    elif key == "ctf_tilt" and self.parameters is not None:
+                    elif key == "ctf_tilt" and isinstance(data, dict):
                         template = [str(self.files[key]["path"] % (self.micrograph)).replace("????", "%04d" % (index)) for index in data.keys()]
                         transpose = True
                         # convert metadata from ctffind4 to ctffind5 format for backwards compatibility
@@ -468,7 +502,11 @@ class LocalMetadata:
                         np.savetxt(os.path.join(path, name + ".ctf"), ctf)
                     try:
                         self.writeTextFile(data, file_path, output_path=path, template=template, transpose=transpose)
-                    except:
+                    except Exception:
+                        # A leftover wildcard means the tilt index was never filled in.
+                        # Swallowing that leaves "{series}_*_ctffind4_avrot.txt" on disk.
+                        if template is None and any(char in file_path for char in "*?"):
+                            raise
                         pass
                 elif file_type == "model":
                     self.writeModelFile(data, os.path.join(path, file_path))
@@ -660,9 +698,13 @@ class LocalMetadata:
 
             self.counter = 0
         elif transpose:
-            np.savetxt(path % (self.micrograph), data.T, fmt="%f\t")
+            filename = path % (self.micrograph)
+            _reject_glob_filename(filename)
+            np.savetxt(filename, data.T, fmt="%f\t")
         else:
-            np.savetxt(path % (self.micrograph), data, fmt="%f\t")
+            filename = path % (self.micrograph)
+            _reject_glob_filename(filename)
+            np.savetxt(filename, data, fmt="%f\t")
 
     def writePickleFile(self, data, path):
         """ Produce pickle file(s)
