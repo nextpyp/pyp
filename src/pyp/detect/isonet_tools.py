@@ -1138,10 +1138,6 @@ FLAGS
         Type: float
         Default: -1
         Weight for missing wedge loss. Higher values correspond to stronger emphasis on missing wedge regions. Disabled by default.
-    --apply_mw_x1=APPLY_MW_X1
-        Type: bool
-        Default: True
-        Whether to apply missing wedge to subtomograms at the beginning.
     --mixed_precision=MIXED_PRECISION
         Type: bool
         Default: True
@@ -1203,7 +1199,7 @@ FLAGS
     prefix = "tomo_denoise_isonet2_refine"
 
     # we always pass these parameters
-    values = [ "method", "arch", "cube_size", "epochs", "loss_func", "save_interval", "learning_rate", "learning_rate_min", "apply_mw_x1", "mixed_precision", "mw_weight", "bfactor", "clip_first_peak_mode", "do_phaseflip_input", "noise_level", "noise_mode", "random_rot_weight", "with_preview", "snrfalloff", "deconvstrength", "highpassnyquist" ]
+    values = [ "method", "arch", "cube_size", "epochs", "loss_func", "save_interval", "learning_rate", "learning_rate_min", "mixed_precision", "mw_weight", "bfactor", "clip_first_peak_mode", "do_phaseflip_input", "noise_level", "noise_mode", "random_rot_weight", "with_preview", "snrfalloff", "deconvstrength", "highpassnyquist" ]
     
     # we only pass these if True
     booleans = [ "isCTFflipped" ]
