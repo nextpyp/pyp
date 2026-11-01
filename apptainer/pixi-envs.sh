@@ -193,4 +193,4 @@ mkdir -p $WARP
 cd $WARP
 pixi init -c warpem -c nvidia/label/cuda-11.8.0 -c pytorch -c conda-forge
 pixi add python=3.11.9
-pixi add warp=2.0.0dev36
+pixi add warp=2.0.0dev41
