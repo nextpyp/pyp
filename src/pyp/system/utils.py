@@ -163,6 +163,18 @@ def relion_wants_gpu(parameters):
     return _relion_bool(parameters.get("relion_refine_computation_gpu"))
 
 
+def relion_build_uses_gpu(parameters):
+    """True when this job must run the CUDA Relion, not the ALTCPU build.
+
+    The two builds are separate installs. Compute-tab GPU selects the CUDA
+    build; leaving it off selects the Intel CPU-accelerated build. Amyloid
+    picking has its own GPU checkbox and is not a Relion Compute-tab block.
+    """
+    if relion_wants_gpu(parameters):
+        return True
+    return _spr_amyloid_wants_gpu(parameters)
+
+
 
 def _spr_amyloid_wants_gpu(parameters):
     """True when SPA amyloid picking requested Relion GPU acceleration."""

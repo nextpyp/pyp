@@ -57,6 +57,10 @@ IncludeCmd: no
     mkdir -p "$APPTAINER_ROOTFS/src/cryoluge"
     mkdir -p "$APPTAINER_ROOTFS/src/csp2"
     mkdir -p "$APPTAINER_ROOTFS/src/mojit"
+    # Destination for the host Intel classic compiler. build.sh bind-mounts
+    # /opt/apps/rhel8/intel-2020 here during %post so the ALTCPU Relion can be
+    # compiled with icc. The mount is not copied into the finished image.
+    mkdir -p "$APPTAINER_ROOTFS/opt/apps/rhel8/intel-2020"
 
 %post
 
@@ -85,8 +89,9 @@ EOF
 	locale-gen
 	update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 
-	# relion specific requirements
-	apt-get install -y cmake build-essential libpng-dev ghostscript libxft-dev python3-tk
+	# relion specific requirements. libtbb-dev is the ALTCPU build's TBB;
+	# the Intel compiler tree is bind-mounted only while the image is built.
+	apt-get install -y cmake build-essential libpng-dev ghostscript libxft-dev python3-tk libtbb-dev
 
 	# build dependencies for Open MPI, which is compiled from source below instead
 	# of installed from mpi-default-bin/mpi-default-dev
@@ -206,10 +211,13 @@ EOF
     # at runtime (single quotes) so `imod` is on PATH in apptainer shell/exec.
     echo 'export IMOD_DIR=/opt/IMOD' >> "$APPTAINER_ENVIRONMENT"
     echo 'export PATH=$PATH:$IMOD_DIR/bin' >> "$APPTAINER_ENVIRONMENT"
+    # Default `relion_*` on PATH is the CUDA build. CPU jobs pass
+    # /opt/relion-cpu/bin explicitly, so this must not come first.
+    echo 'export PATH=$PATH:/opt/relion-gpu/bin' >> "$APPTAINER_ENVIRONMENT"
 
     # Debian /etc/profile resets PATH on login shells before profile.d runs
     echo 'export IMOD_DIR=/opt/IMOD
-export PATH=$PATH:$IMOD_DIR/bin' > /etc/profile.d/imod.sh
+export PATH=$PATH:$IMOD_DIR/bin:/opt/relion-gpu/bin' > /etc/profile.d/imod.sh
 
 	# make fontconfig cache persistent to prevent the infamous warning: "Fontconfig error: No writable cache directories"
 	fc-cache -fv

@@ -46,6 +46,19 @@ export git_mojit="$foundat"
 export APPTAINER_TMPDIR=/scratch/scratch
 export TMPDIR=/scratch/tmp
 
+# Host Intel classic compiler (Parallel Studio 2020). It is bind-mounted for
+# the duration of %post so externals.sh can compile the ALTCPU Relion. The
+# scripts inside that tree hardcode this absolute path, so the mount point
+# has to be the same path pyp.def creates.
+intel_root=/opt/apps/rhel8/intel-2020
+intel_vars="${intel_root}/compilers_and_libraries/linux/bin/compilervars.sh"
+if [ ! -f "$intel_vars" ]; then
+    echo "ERROR: Intel classic compiler not found at ${intel_vars}"
+    echo "The CPU-accelerated Relion build needs this tree mounted into the container."
+    exit 1
+fi
+binds+=(--bind "${intel_root}:${intel_root}:ro")
+
 # build the app container
 apptainer build \
     --force \

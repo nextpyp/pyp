@@ -15,7 +15,7 @@ from pyp.system.logging import logger
 from pyp.system import local_run
 from pyp import analysis
 from pyp.analysis import plot
-from pyp.system.utils import get_gpu_ids, get_imod_path, relion_wants_gpu
+from pyp.system.utils import get_gpu_ids, get_imod_path, relion_build_uses_gpu, relion_wants_gpu
 from pyp.refine.frealign import frealign
 from pyp.refine.relion.resources import (
     class2d_refine_launcher,
@@ -41,8 +41,44 @@ def _enable_cuda_cache_disable():
     os.environ["CUDA_CACHE_DISABLE"] = "1"
 
 
-def get_relion_path():
-    return '/usr/local/bin'
+# CUDA and ALTCPU are mutually exclusive configure options, so the container
+# installs them side by side. Older images installed a single build here.
+_RELION_GPU_BIN = "/opt/relion-gpu/bin"
+_RELION_CPU_BIN = "/opt/relion-cpu/bin"
+_RELION_LEGACY_BIN = "/usr/local/bin"
+_relion_fallback_warned = set()
+
+
+def _relion_prefix_ready(bindir):
+    return os.path.isfile(os.path.join(bindir, "relion_refine"))
+
+
+def get_relion_path(parameters=None):
+    """Bin directory of the Relion build this job should run.
+
+    With no parameters, or with GPU requested, this is the CUDA install.
+    With GPU left off it is the Intel ALTCPU install. A container that only
+    has the other build, or the pre-split ``/usr/local/bin`` install, is used
+    when the preferred one is absent.
+    """
+    want_gpu = parameters is None or relion_build_uses_gpu(parameters)
+    preferred = _RELION_GPU_BIN if want_gpu else _RELION_CPU_BIN
+    if _relion_prefix_ready(preferred):
+        return preferred
+    alternate = _RELION_CPU_BIN if want_gpu else _RELION_GPU_BIN
+    for candidate in (alternate, _RELION_LEGACY_BIN):
+        if not _relion_prefix_ready(candidate):
+            continue
+        key = (preferred, candidate)
+        if key not in _relion_fallback_warned:
+            _relion_fallback_warned.add(key)
+            logger.warning(
+                "Relion build %s is not installed in this container; using %s",
+                preferred,
+                candidate,
+            )
+        return candidate
+    return _RELION_LEGACY_BIN
 
 
 def class2d_classifies_helical_segments(parameters):
@@ -98,7 +134,7 @@ def filament_selection(parameters, threshold=0.85, classmin=-1000):
     output_dir = "Select/" if class2d_dir == "Class2D" else f"Select/{Path(class2d_dir).name}/"
 
     command = (
-        f"{get_relion_path()}/relion_filament_selection"
+        f"{get_relion_path(parameters)}/relion_filament_selection"
         f" --threshold {threshold} --classmin {classmin}"
         f" --i {optimiser_star} --o {output_dir}"
     )
@@ -396,7 +432,7 @@ def class_ranker(parameters):
     os.chdir(relion_root)
     try:
         _ensure_class2d_class_averages(parameters, optimiser)
-        command = f"{get_relion_path()}/relion_class_ranker{opts}"
+        command = f"{get_relion_path(parameters)}/relion_class_ranker{opts}"
         proc = local_run.stream_shell_command(command)
         _require_relion_success(proc, command)
         _fill_empty_select_particles(parameters)
@@ -453,7 +489,7 @@ def select_filaments(parameters):
         for optimiser, output_dir in jobs:
             output_dir.mkdir(parents=True, exist_ok=True)
             command = (
-                f"{get_relion_path()}/relion_filament_selection"
+                f"{get_relion_path(parameters)}/relion_filament_selection"
                 f" --threshold {threshold} --classmin {classmin}"
                 f" --i {optimiser} --o {output_dir}/"
                 f" --pipeline_control {output_dir}/"
@@ -692,7 +728,7 @@ def find_amyloid(parameters,options):
 
     opts += f" {options} --j {parameters['slurm_tasks']}"
 
-    command = f"{get_relion_path()}/relion_find_amyloid{opts}"
+    command = f"{get_relion_path(parameters)}/relion_find_amyloid{opts}"
     local_run.stream_shell_command(command)
     return 0
 
@@ -1295,7 +1331,7 @@ def extract(parameters, micrograph=None):
     _filter_star_by_micrograph(mics_src, mics_dest, micrograph, filter_tables=("micrographs",))
 
     helical_options = _extract_helical_options(parameters)
-    preprocess = f"{get_relion_path()}/relion_preprocess"
+    preprocess = f"{get_relion_path(parameters)}/relion_preprocess"
     bg_radius = _extract_bg_radius(parameters)
     extract_size, scale = _extract_box_scale(parameters)
     part_star = f"Extract/Micrographs/{micrograph}_extract.star"
@@ -1832,7 +1868,7 @@ def split_class2d_particles(parameters):
     try:
         particles_file = _class2d_input_particles(parameters)
         command = (
-            f"{get_relion_path()}/relion_star_handler --i {particles_file}"
+            f"{get_relion_path(parameters)}/relion_star_handler --i {particles_file}"
             f" --o Select/particles.star --split --nr_split {n}"
             " --pipeline_control Select/"
         )
@@ -1920,7 +1956,7 @@ def combine_selected_split_particles(parameters, split_count):
             raise Exception("No particles selected from any Class2D split")
         quoted = " ".join(inputs)
         command = (
-            f"{get_relion_path()}/relion_star_handler --combine"
+            f"{get_relion_path(parameters)}/relion_star_handler --combine"
             f' --i " {quoted} " --check_duplicates rlnImageName'
             " --o JoinStar/join_particles.star --pipeline_control JoinStar/"
         )
@@ -2186,7 +2222,7 @@ def classify(parameters, split_index=None):
 
     opts = _class2d_classify_options(parameters)
     
-    executable = class2d_refine_launcher(parameters, get_relion_path())
+    executable = class2d_refine_launcher(parameters, get_relion_path(parameters))
 
     os.makedirs(out_dir, exist_ok=True)
 
@@ -4178,7 +4214,7 @@ def helix_inimodel2d(parameters):
     os.chdir("relion")
     try:
         command = (
-            f"{get_relion_path()}/relion_helix_inimodel2d"
+            f"{get_relion_path(parameters)}/relion_helix_inimodel2d"
             f"{opts}"
             f" --i {input_star}"
             f" --o HelixInimodel2d/run"
@@ -6362,7 +6398,7 @@ def _align_spa_initial_symmetry(parameters, iter_count):
     run_c1 = parameters.get("relion_initial_optimize_run_c1", True)
     align_sym = sym if run_c1 and str(sym).upper() != "C1" else "C1"
     command = (
-        f"{get_relion_path()}/relion_align_symmetry"
+        f"{get_relion_path(parameters)}/relion_align_symmetry"
         f" --i {model_star}"
         f" --o {output_map}"
         f" --sym {align_sym}"
@@ -6403,7 +6439,7 @@ def _recenter_relion_input(parameters, ios, job_dir, reference=None):
             raise FileNotFoundError(f"Recenter output missing: {output}")
 
     particles_out = job_dir / "recentered_particles.star"
-    run(f"{get_relion_path()}/relion_star_handler --i {shlex.quote(str(particles_star))}"
+    run(f"{get_relion_path(parameters)}/relion_star_handler --i {shlex.quote(str(particles_star))}"
         f" --o {particles_out} --center --center_Z {-shift:g}", particles_out)
 
     if reference:
@@ -6419,7 +6455,7 @@ def _recenter_relion_input(parameters, ios, job_dir, reference=None):
             if not math.isfinite(map_pixel) or map_pixel <= 0:
                 raise ValueError(f"Invalid Z pixel size in {image}")
             output = job_dir / f"recentered_{name}.mrc"
-            run(f"{get_relion_path()}/relion_image_handler --i {shlex.quote(str(image))}"
+            run(f"{get_relion_path(parameters)}/relion_image_handler --i {shlex.quote(str(image))}"
                 f" --o {output} --shift_z {shift * particle_pixel / map_pixel:g}", output)
             return str(output)
 
@@ -6468,7 +6504,7 @@ def _initial_refine_relion_command(parameters, *, spa):
     )
 
     command = (
-        f"{get_relion_path()}/relion_refine"
+        f"{get_relion_path(parameters)}/relion_refine"
         f" --o InitialModel/job001/run"
         f" --grad --denovo_3dref"
         f" --pipeline_control InitialModel/job001/"
@@ -7139,7 +7175,7 @@ def auto_refine_relion(parameters):
         return refine_outputs
 
     refine_launcher = relion_mpi_command(
-        parameters, mpi_n, f"{get_relion_path()}/relion_refine_mpi"
+        parameters, mpi_n, f"{get_relion_path(parameters)}/relion_refine_mpi"
     )
     if continuing is None:
         initial_model = _relion_reference_map(parameters)
@@ -7262,7 +7298,7 @@ def class3d_relion(parameters):
         mpi_j = 4
     mpi_n = _relion_refine_mpi_count(parameters)
     refine_launcher = relion_mpi_command(
-        parameters, mpi_n, f"{get_relion_path()}/relion_refine_mpi"
+        parameters, mpi_n, f"{get_relion_path(parameters)}/relion_refine_mpi"
     )
 
     options = (
@@ -7458,7 +7494,7 @@ def relion_refine(parameters):
 
     mpi_processes = _relion_refine_mpi_count(parameters)
     refine_launcher = relion_mpi_command(
-        parameters, mpi_processes, f"{get_relion_path()}/relion_refine_mpi"
+        parameters, mpi_processes, f"{get_relion_path(parameters)}/relion_refine_mpi"
     )
     options = _gui_auto_refine_options(parameters) + _relion_leftover_cli_options(parameters)
 
@@ -8317,7 +8353,7 @@ def _ensure_spa_postprocess_star(parameters):
     half1, half2 = _stage_spa_postprocess_halfmaps(half1, half2, job_dir)
     mask = _ensure_spa_refine_mask(parameters, half1, job_dir)
     command = (
-        f"{get_relion_path()}/relion_postprocess"
+        f"{get_relion_path(parameters)}/relion_postprocess"
         f" --i {_relion_cli_relpath(half1)}"
         f" --i2 {_relion_cli_relpath(half2)}"
         f" --mask {_relion_cli_relpath(mask)}"
@@ -8460,10 +8496,10 @@ def ctfrefine_relion(parameters):
         threads = 2
     if mpi_n > 1:
         launcher = relion_mpi_command(
-            parameters, mpi_n, f"{get_relion_path()}/relion_ctf_refine_mpi"
+            parameters, mpi_n, f"{get_relion_path(parameters)}/relion_ctf_refine_mpi"
         )
     else:
-        launcher = f"{get_relion_path()}/relion_ctf_refine"
+        launcher = f"{get_relion_path(parameters)}/relion_ctf_refine"
     command = (
         f"{launcher}"
         f" --i {particles}"
@@ -8537,15 +8573,15 @@ def polish_relion(parameters):
     if threads <= 0:
         threads = 2
     if do_train:
-        launcher = f"{get_relion_path()}/relion_motion_refine"
+        launcher = f"{get_relion_path(parameters)}/relion_motion_refine"
     else:
         mpi_n = _relion_refine_mpi_count(parameters)
         if mpi_n > 1:
             launcher = relion_mpi_command(
-                parameters, mpi_n, f"{get_relion_path()}/relion_motion_refine_mpi"
+                parameters, mpi_n, f"{get_relion_path(parameters)}/relion_motion_refine_mpi"
             )
         else:
-            launcher = f"{get_relion_path()}/relion_motion_refine"
+            launcher = f"{get_relion_path(parameters)}/relion_motion_refine"
     command = (
         f"{launcher}"
         f" --i {particles}"
@@ -8670,7 +8706,7 @@ def relion_split(parameters):
     # split_size     $$batchsize
     
 
-    command = f"{get_relion_path()}/relion_filament_selection -i Class2D/run_it200_optimiser.star -o Select/ -t 0.85 -c -1000  --pipeline_control Select/"
+    command = f"{get_relion_path(parameters)}/relion_filament_selection -i Class2D/run_it200_optimiser.star -o Select/ -t 0.85 -c -1000  --pipeline_control Select/"
 
     local_run.stream_shell_command("")
     
@@ -8743,7 +8779,7 @@ def _image_handler_second_image(parameters, key):
 def image_handler_argv(parameters, input_path, output_path):
     """One relion_image_handler call. Flags left at Relion's identity default are omitted."""
     argv = [
-        os.path.join(get_relion_path(), "relion_image_handler"),
+        os.path.join(get_relion_path(parameters), "relion_image_handler"),
         "--i",
         input_path,
         "--o",

@@ -67,7 +67,7 @@ def test_split_class2d_particles_prepares_workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(relion5, "prepare_class2d_workspace", lambda p: called.append("prep"))
     monkeypatch.setattr(relion5, "_link_relion_subfolder", lambda *a, **k: None)
     monkeypatch.setattr(relion5, "_class2d_input_particles", lambda p: "Extract/particles.star")
-    monkeypatch.setattr(relion5, "get_relion_path", lambda: "/opt/relion/bin")
+    monkeypatch.setattr(relion5, "get_relion_path", lambda *args, **kwargs: "/opt/relion/bin")
     monkeypatch.setattr(relion5.local_run, "stream_shell_command", lambda command: called.append(command))
     Path("relion/Select").mkdir(parents=True)
     relion5.split_class2d_particles({
@@ -108,7 +108,7 @@ def test_missing_class2d_splits_and_manifest(tmp_path, monkeypatch):
 def test_combine_selected_split_particles_runs_relion_star_handler(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     commands = []
-    monkeypatch.setattr(relion5, "get_relion_path", lambda: "/opt/relion/bin")
+    monkeypatch.setattr(relion5, "get_relion_path", lambda *args, **kwargs: "/opt/relion/bin")
     monkeypatch.setattr(relion5.local_run, "stream_shell_command", lambda command: commands.append(command))
 
     for split, classes in ((1, [1, 1, 2]), (2, [2, 3, 3]), (3, [1, 3])):
