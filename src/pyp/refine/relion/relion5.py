@@ -8909,6 +8909,11 @@ def _image_handler_as_stack(stack):
     return array
 
 
+# A 3D map preview is two rows by three columns. Show that many images and
+# no more; the .mrcs download still contains every image.
+_IMAGE_HANDLER_PREVIEW_LIMIT = 6
+
+
 def _image_handler_stack_canvas(stack):
     images = _image_handler_as_stack(stack)
     count, height, width = images.shape
@@ -8922,33 +8927,20 @@ def _image_handler_stack_canvas(stack):
 
 
 def _image_handler_preview_canvas(stack):
-    """Place a 2D stack montage in the same frame as an MRC volume preview.
+    """Montage at most six images, in the same 2 by 3 layout as a map preview.
 
-    ``build_map_montage`` is two rows by three columns of the box, and the
-    website then forces that image to a width of 1024. A square class montage
-    becomes a taller thumbnail, so shrink the tiles to fit and pad to exactly
-    that 2 by 3 frame.
+    Six square images already fill two rows by three columns, so the sheet is
+    not padded out to a larger frame. The website resize then matches a 3D map.
     """
-    canvas = _image_handler_stack_canvas(stack)
     images = _image_handler_as_stack(stack)
-    box = max(int(images.shape[1]), int(images.shape[2]), 1)
-    target_height = 2 * box
-    target_width = 3 * box
-    height, width = canvas.shape
-    scale = min(target_height / float(height), target_width / float(width), 1.0)
-    if scale < 1:
-        new_height = max(1, int(round(height * scale)))
-        new_width = max(1, int(round(width * scale)))
-        from skimage.transform import resize
-        canvas = resize(
-            canvas, (new_height, new_width), preserve_range=True, anti_aliasing=True
-        ).astype(np.float32)
-        height, width = canvas.shape
-    frame = np.zeros((target_height, target_width), dtype=np.float32)
-    y = max(0, (target_height - height) // 2)
-    x = max(0, (target_width - width) // 2)
-    frame[y:y + height, x:x + width] = canvas[: target_height - y, : target_width - x]
-    return frame
+    if images.shape[0] > _IMAGE_HANDLER_PREVIEW_LIMIT:
+        logger.info(
+            "Preview shows the first %s of %s images",
+            _IMAGE_HANDLER_PREVIEW_LIMIT,
+            images.shape[0],
+        )
+        images = images[:_IMAGE_HANDLER_PREVIEW_LIMIT]
+    return _image_handler_stack_canvas(images)
 
 
 def image_handler_stack_stats(stack):

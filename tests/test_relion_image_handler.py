@@ -184,10 +184,16 @@ def test_stack_stats_describe_2d_images():
     assert stats["density_max"] == 23.0
     canvas = relion5._image_handler_stack_canvas(stack)
     assert canvas.shape == (3, 8)
-    assert relion5._image_handler_preview_canvas(stack).shape == (8, 12)
-    many = np.zeros((16, 8, 8), dtype=np.float32)
-    preview = relion5._image_handler_preview_canvas(many)
-    assert preview.shape == (16, 24)
+    assert relion5._image_handler_preview_canvas(stack).shape == (3, 8)
+    six = np.zeros((6, 8, 8), dtype=np.float32)
+    assert relion5._image_handler_preview_canvas(six).shape == (16, 24)
+    limited = np.zeros((40, 4, 4), dtype=np.float32)
+    limited[:relion5._IMAGE_HANDLER_PREVIEW_LIMIT] = 1
+    limited[relion5._IMAGE_HANDLER_PREVIEW_LIMIT:] = 5
+    capped = relion5._image_handler_preview_canvas(limited)
+    assert relion5._IMAGE_HANDLER_PREVIEW_LIMIT == 6
+    assert capped.shape == (8, 12)
+    assert capped.max() < 2
 
 
 def test_map_stats_report_box_and_finite_density():
