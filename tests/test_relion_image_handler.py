@@ -176,6 +176,20 @@ def test_pasted_path_accepts_mrc_mrcs_and_star(tmp_path):
         })
 
 
+def test_stack_stats_describe_2d_images():
+    stack = np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)
+    stats = relion5.image_handler_stack_stats(stack)
+    assert stats["map_size"] == "2 images, 4 × 3"
+    assert stats["density_min"] == 0.0
+    assert stats["density_max"] == 23.0
+    canvas = relion5._image_handler_stack_canvas(stack)
+    assert canvas.shape == (3, 8)
+    assert relion5._image_handler_preview_canvas(stack).shape == (8, 12)
+    many = np.zeros((16, 8, 8), dtype=np.float32)
+    preview = relion5._image_handler_preview_canvas(many)
+    assert preview.shape == (16, 24)
+
+
 def test_map_stats_report_box_and_finite_density():
     volume = np.array([
         [[0.0, 1.5], [np.nan, -0.25]],
@@ -185,6 +199,43 @@ def test_map_stats_report_box_and_finite_density():
     assert stats["map_size"] == "Size 2 × 2 × 2"
     assert stats["density_min"] == -8.0
     assert stats["density_max"] == 4.0
+
+
+def test_class_averages_star_gets_absolute_image_names(tmp_path):
+    relion = tmp_path / "relion"
+    (relion / "Class2D").mkdir(parents=True)
+    stack = relion / "Class2D" / "run_it200_classes.mrcs"
+    stack.write_bytes(b"mrcs")
+    star = relion / "Select" / "class_averages.star"
+    star.parent.mkdir()
+    star.write_text(
+        "\n".join([
+            "# version 50001",
+            "data_",
+            "loop_",
+            "_rlnReferenceImage #1",
+            "_rlnClassDistribution #2",
+            "00000041@Class2D/run_it200_classes.mrcs 0.1",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    dest = tmp_path / "prepared.star"
+    relion5.prepare_image_handler_star(star, dest)
+    text = dest.read_text(encoding="utf-8")
+    assert "_rlnImageName" in text
+    absolute = f"00000041@{stack.resolve()}"
+    data_line = next(line for line in text.splitlines() if line.startswith("00000041@"))
+    assert data_line.split()[0] == absolute
+    assert data_line.split()[1] == absolute
+
+
+def test_stack_input_is_written_as_mrcs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    stem = tmp_path.name + "_r01_02"
+    assert relion5.image_handler_result_path("class_averages.star").endswith(stem + ".mrcs")
+    assert relion5.image_handler_result_path("stack.mrcs").endswith(stem + ".mrcs")
+    assert relion5.image_handler_result_path("map.mrc").endswith(stem + ".mrc")
 
 
 def test_output_name_ignores_class_number(tmp_path, monkeypatch):

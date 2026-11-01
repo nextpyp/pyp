@@ -487,6 +487,14 @@ def test_restrict_select_particles_keeps_chosen_classes(tmp_path, monkeypatch):
     )
     Path("relion/Select/particles.star").symlink_to("run_data.star")
     Path("relion/Select/selected_classes.txt").write_text("1\n2\n3\n", encoding="utf-8")
+    class2d = Path("relion/Class2D")
+    class2d.mkdir(parents=True)
+    (class2d / "run_it010_optimiser.star").write_text("data_\n", encoding="utf-8")
+    (class2d / "run_it010_model.star").write_text(
+        "00000001@Class2D/run_it010_classes.mrcs\n",
+        encoding="utf-8",
+    )
+    (class2d / "run_it010_classes.mrcs").write_bytes(b"mrcs")
     kept = relion5._restrict_select_particles_to_selected_classes({})
     particles = Path("relion/Select/particles.star")
     assert kept == 3
@@ -497,6 +505,11 @@ def test_restrict_select_particles_keeps_chosen_classes(tmp_path, monkeypatch):
     assert "micD.mrc" not in text
     assert "micE.mrc" not in text
     assert "micA.mrc" in text
+    averages = Path("relion/Select/class_averages.star").read_text(encoding="utf-8")
+    assert "00000001@Class2D/run_it010_classes.mrcs" in averages
+    assert "00000002@Class2D/run_it010_classes.mrcs" in averages
+    assert "00000003@Class2D/run_it010_classes.mrcs" in averages
+    assert "00000004@Class2D/run_it010_classes.mrcs" not in averages
 
 
 def test_publish_filament_particles_star_links_run_data(tmp_path, monkeypatch):
