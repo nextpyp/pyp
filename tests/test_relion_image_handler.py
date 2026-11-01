@@ -150,24 +150,25 @@ def test_auto_fails_when_no_map_matches(tmp_path):
         })
 
 
-def test_pasted_path_overrides_auto_and_rejects_star_or_missing(tmp_path):
+def test_pasted_path_accepts_mrc_mrcs_and_star(tmp_path):
     parent = tmp_path / "parent"
     maps = parent / "frealign" / "maps"
     maps.mkdir(parents=True)
     (maps / "job_r01_02.mrc").write_bytes(b"m")
-    pasted = tmp_path / "given.mrc"
-    pasted.write_bytes(b"m")
 
-    chosen = relion5.resolve_image_handler_input({
-        "image_handler_input": str(pasted),
-        "data_parent": str(parent),
-    })
-    assert chosen == str(pasted)
+    for name in ("given.mrc", "stack.mrcs", "particles.star"):
+        pasted = tmp_path / name
+        pasted.write_bytes(b"m")
+        chosen = relion5.resolve_image_handler_input({
+            "image_handler_input": str(pasted),
+            "data_parent": str(parent),
+        })
+        assert chosen == str(pasted)
 
-    star = tmp_path / "particles.star"
-    star.write_text("data_\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="STAR"):
-        relion5.resolve_image_handler_input({"image_handler_input": str(star)})
+    with pytest.raises(ValueError, match="MRC, MRCS, or STAR"):
+        relion5.resolve_image_handler_input({
+            "image_handler_input": str(tmp_path / "notes.txt"),
+        })
 
     with pytest.raises(FileNotFoundError):
         relion5.resolve_image_handler_input({

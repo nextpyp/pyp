@@ -8752,15 +8752,21 @@ def image_handler_argv(parameters, input_path, output_path):
     return argv
 
 
+_IMAGE_HANDLER_INPUT_SUFFIXES = (".mrc", ".mrcs", ".star")
+
+
 def resolve_image_handler_input(parameters):
-    """A pasted path is the input. ``auto`` is the parent's latest ``*_rNN_??.mrc``."""
+    """A pasted MRC, MRCS, or STAR path is the input. ``auto`` is the parent's latest ``*_rNN_??.mrc``."""
     raw = parameters.get("image_handler_input")
     text = "auto" if raw is None else str(raw).strip()
     if text == "" or text.lower() == "none":
         text = "auto"
     if text.lower() != "auto":
-        if text.lower().endswith(".star"):
-            raise ValueError(f"Image handler input must be one MRC file, not a STAR file: {text}")
+        suffix = os.path.splitext(text)[1].lower()
+        if suffix not in _IMAGE_HANDLER_INPUT_SUFFIXES:
+            raise ValueError(
+                f"Image handler input must be an MRC, MRCS, or STAR file: {text}"
+            )
         path = project_params.resolve_path(text)
         if not os.path.isfile(path):
             raise FileNotFoundError(f"Image handler input does not exist: {path}")
