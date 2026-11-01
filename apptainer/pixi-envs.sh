@@ -146,7 +146,8 @@ rm -rf .git
 #   /opt/pixi/IsoNet2        sm_80 and newer, including Blackwell (CUDA 12.8 wheels)
 #   /opt/pixi/IsoNet2-volta  below sm_80 (pytorch 2.1.1, CUDA 12.1). cuDNN 9.11+ dropped sm_70.
 cd /opt/pixi
-git clone --depth=1 https://github.com/IsoNet-cryoET/IsoNet2.git
+# Pin to IsoNet-2.1.0 (0311dd1), the release that was HEAD when this was locked.
+git clone --depth=1 --branch IsoNet-2.1.0 https://github.com/IsoNet-cryoET/IsoNet2.git
 cd IsoNet2
 rm -rf .git
 
