@@ -150,29 +150,50 @@ def test_auto_fails_when_no_map_matches(tmp_path):
         })
 
 
-def test_pasted_path_overrides_auto_and_rejects_star_or_missing(tmp_path):
+def test_pasted_path_accepts_mrc_mrcs_and_star(tmp_path):
     parent = tmp_path / "parent"
     maps = parent / "frealign" / "maps"
     maps.mkdir(parents=True)
     (maps / "job_r01_02.mrc").write_bytes(b"m")
-    pasted = tmp_path / "given.mrc"
-    pasted.write_bytes(b"m")
 
-    chosen = relion5.resolve_image_handler_input({
-        "image_handler_input": str(pasted),
-        "data_parent": str(parent),
-    })
-    assert chosen == str(pasted)
+    for name in ("given.mrc", "stack.mrcs", "particles.star"):
+        pasted = tmp_path / name
+        pasted.write_bytes(b"m")
+        chosen = relion5.resolve_image_handler_input({
+            "image_handler_input": str(pasted),
+            "data_parent": str(parent),
+        })
+        assert chosen == str(pasted)
 
-    star = tmp_path / "particles.star"
-    star.write_text("data_\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="STAR"):
-        relion5.resolve_image_handler_input({"image_handler_input": str(star)})
+    with pytest.raises(ValueError, match="MRC, MRCS, or STAR"):
+        relion5.resolve_image_handler_input({
+            "image_handler_input": str(tmp_path / "notes.txt"),
+        })
 
     with pytest.raises(FileNotFoundError):
         relion5.resolve_image_handler_input({
             "image_handler_input": str(tmp_path / "missing.mrc"),
         })
+
+
+def test_stack_stats_describe_2d_images():
+    stack = np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)
+    stats = relion5.image_handler_stack_stats(stack)
+    assert stats["map_size"] == "2 images, 4 × 3"
+    assert stats["density_min"] == 0.0
+    assert stats["density_max"] == 23.0
+    canvas = relion5._image_handler_stack_canvas(stack)
+    assert canvas.shape == (3, 8)
+    assert relion5._image_handler_preview_canvas(stack).shape == (3, 8)
+    six = np.zeros((6, 8, 8), dtype=np.float32)
+    assert relion5._image_handler_preview_canvas(six).shape == (16, 24)
+    limited = np.zeros((40, 4, 4), dtype=np.float32)
+    limited[:relion5._IMAGE_HANDLER_PREVIEW_LIMIT] = 1
+    limited[relion5._IMAGE_HANDLER_PREVIEW_LIMIT:] = 5
+    capped = relion5._image_handler_preview_canvas(limited)
+    assert relion5._IMAGE_HANDLER_PREVIEW_LIMIT == 6
+    assert capped.shape == (8, 12)
+    assert capped.max() < 2
 
 
 def test_map_stats_report_box_and_finite_density():
@@ -184,6 +205,43 @@ def test_map_stats_report_box_and_finite_density():
     assert stats["map_size"] == "Size 2 × 2 × 2"
     assert stats["density_min"] == -8.0
     assert stats["density_max"] == 4.0
+
+
+def test_class_averages_star_gets_absolute_image_names(tmp_path):
+    relion = tmp_path / "relion"
+    (relion / "Class2D").mkdir(parents=True)
+    stack = relion / "Class2D" / "run_it200_classes.mrcs"
+    stack.write_bytes(b"mrcs")
+    star = relion / "Select" / "class_averages.star"
+    star.parent.mkdir()
+    star.write_text(
+        "\n".join([
+            "# version 50001",
+            "data_",
+            "loop_",
+            "_rlnReferenceImage #1",
+            "_rlnClassDistribution #2",
+            "00000041@Class2D/run_it200_classes.mrcs 0.1",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    dest = tmp_path / "prepared.star"
+    relion5.prepare_image_handler_star(star, dest)
+    text = dest.read_text(encoding="utf-8")
+    assert "_rlnImageName" in text
+    absolute = f"00000041@{stack.resolve()}"
+    data_line = next(line for line in text.splitlines() if line.startswith("00000041@"))
+    assert data_line.split()[0] == absolute
+    assert data_line.split()[1] == absolute
+
+
+def test_stack_input_is_written_as_mrcs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    stem = tmp_path.name + "_r01_02"
+    assert relion5.image_handler_result_path("class_averages.star").endswith(stem + ".mrcs")
+    assert relion5.image_handler_result_path("stack.mrcs").endswith(stem + ".mrcs")
+    assert relion5.image_handler_result_path("map.mrc").endswith(stem + ".mrc")
 
 
 def test_output_name_ignores_class_number(tmp_path, monkeypatch):

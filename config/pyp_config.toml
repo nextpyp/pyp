@@ -13410,8 +13410,8 @@ _name = "Map operations"
 _description = "One relion_image_handler call. Values left at Relion's identity default are not passed."
 
 [tabs.image_handler.input]
-name = "Input map (*.mrc)"
-description = "Map to operate on. auto uses the latest frealign/maps/*_rNN_??.mrc from the upstream block"
+name = "Input file"
+description = "MRC, MRCS, or STAR file to operate on. auto uses the latest frealign/maps/*_rNN_??.mrc from the upstream block"
 type = "path"
 path = { type="files" }
 input = { type="initialModel" }

@@ -577,6 +577,7 @@ def _materialize_manual_class_selection(parameters):
     split_count = upstream_class2d_split_count(parameters)
     if split_count > 1:
         combine_selected_split_particles(parameters, split_count)
+        _write_select_class_averages_star(parameters)
         return 0
 
     os.makedirs("relion/Select", exist_ok=True)
@@ -601,6 +602,7 @@ def _materialize_manual_class_selection(parameters):
         source,
         len(selected),
     )
+    _write_select_class_averages_star(parameters)
     return kept
 
 
@@ -636,6 +638,7 @@ def _restrict_select_particles_to_selected_classes(parameters):
     if particles.is_symlink() or particles.exists():
         particles.unlink()
     tmp.replace(particles)
+    _write_select_class_averages_star(parameters)
     return kept
 
 
@@ -3844,15 +3847,36 @@ def _write_helix_unsplit_class_average_rows(parameters):
     return _helix_reference_rows(selected, mrcs_rel)
 
 
-def _write_helix_class_averages_star(parameters, dest):
-    """Build a class-average STAR from selected classes and the latest Class2D stacks."""
+def _any_split_class_selection(parameters, split_count):
+    return any(
+        _read_split_selected_class_nums(parameters, split_index)
+        for split_index in range(1, split_count + 1)
+    )
+
+
+def _select_shared_split_class_average_rows(parameters, split_count):
+    """Apply selected_classes.txt to every split when per-split lists are absent."""
+    selected = _read_selected_class_nums(parameters)
+    if not selected:
+        raise Exception(
+            "No selected 2D classes. Choose classes in Class Selection before running the block."
+        )
+    rows = []
+    for split_index in range(1, split_count + 1):
+        optimiser = _latest_split_class2d_optimiser(parameters, split_index)
+        if optimiser is None:
+            raise Exception(
+                f"Cannot find Class2D/split{split_index}/run_it*_optimiser.star "
+                "from an upstream 2D classification block"
+            )
+        mrcs = _ensure_helix_class_mrcs(parameters, optimiser)
+        rows.extend(_helix_reference_rows(selected, _class2d_image_relpath(mrcs)))
+    return rows
+
+
+def _write_class_average_star(dest, rows):
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    split_count = upstream_class2d_split_count(parameters)
-    if split_count > 1:
-        rows = _write_helix_split_class_average_rows(parameters, split_count)
-    else:
-        rows = _write_helix_unsplit_class_average_rows(parameters)
     lines = [
         "",
         "# version 50001",
@@ -3866,6 +3890,38 @@ def _write_helix_class_averages_star(parameters, dest):
     dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
     logger.info("Wrote %s class average(s) to %s", len(rows), dest)
     return dest
+
+
+def _write_select_class_averages_star(parameters):
+    """Replace Select/class_averages.star with the classes in selected_classes.txt.
+
+    Manual selection only rewrote particles.star, so a previous ranker file
+    could still list a different set of class averages. Split jobs that only
+    have the shared class list use that list for every split stack.
+    """
+    split_count = upstream_class2d_split_count(parameters)
+    if split_count > 1 and _any_split_class_selection(parameters, split_count):
+        rows = _write_helix_split_class_average_rows(parameters, split_count)
+    elif split_count > 1:
+        rows = _select_shared_split_class_average_rows(parameters, split_count)
+    else:
+        selected = _read_selected_class_nums(parameters)
+        if not selected:
+            raise Exception(
+                "No selected 2D classes. Choose classes in Class Selection before running the block."
+            )
+        rows = _write_helix_unsplit_class_average_rows(parameters)
+    return _write_class_average_star(Path("relion/Select/class_averages.star"), rows)
+
+
+def _write_helix_class_averages_star(parameters, dest):
+    """Build a class-average STAR from selected classes and the latest Class2D stacks."""
+    split_count = upstream_class2d_split_count(parameters)
+    if split_count > 1:
+        rows = _write_helix_split_class_average_rows(parameters, split_count)
+    else:
+        rows = _write_helix_unsplit_class_average_rows(parameters)
+    return _write_class_average_star(dest, rows)
 
 
 def _helix_input_star_relative_to_relion(averages):
@@ -8778,15 +8834,165 @@ def image_handler_argv(parameters, input_path, output_path):
     return argv
 
 
+_IMAGE_HANDLER_INPUT_SUFFIXES = (".mrc", ".mrcs", ".star")
+_IMAGE_HANDLER_STACK_SUFFIXES = (".mrcs", ".star")
+_IMAGE_HANDLER_NAME_LABELS = ("_rlnImageName", "_rlnReferenceImage")
+
+
+def image_handler_is_stack(path):
+    return str(path).lower().endswith(_IMAGE_HANDLER_STACK_SUFFIXES)
+
+
+def image_handler_result_path(source):
+    """A STAR or MRCS input must be written as an MRCS stack. A single map stays MRC."""
+    suffix = ".mrcs" if image_handler_is_stack(source) else ".mrc"
+    return os.path.join("frealign", "maps", image_handler_output_stem() + suffix)
+
+
+def _absolutize_relion_image(value, star_path):
+    """Make ``index@relative/path`` absolute, searching up from the STAR file.
+
+    Class-selection stars live in ``relion/Select`` and point at ``Class2D/...``,
+    which is the parent ``relion`` directory, not the STAR's own directory.
+    """
+    text = str(value).strip()
+    if "@" in text:
+        index, name = text.split("@", 1)
+        prefix = index + "@"
+    else:
+        prefix, name = "", text
+    name = name.strip()
+    if not name:
+        raise ValueError(f"STAR image name is empty in {star_path}")
+    path = Path(name)
+    if path.is_absolute():
+        return prefix + str(path)
+    start = Path(star_path).resolve().parent
+    for base in (start, *start.parents):
+        candidate = base / name
+        if candidate.is_file():
+            return prefix + str(candidate.resolve())
+    raise FileNotFoundError(f"Could not find {name} referenced by {star_path}")
+
+
+def prepare_image_handler_star(star_path, dest):
+    """Copy a STAR and give Relion absolute ``rlnImageName`` values.
+
+    ``relion_image_handler`` reads ``rlnImageName``. Class averages only store
+    ``rlnReferenceImage``, so that column is copied across and made absolute.
+    """
+    lines = Path(star_path).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    out = []
+    index = 0
+    while index < len(lines):
+        stripped = lines[index].strip()
+        if stripped != "loop_":
+            out.append(lines[index])
+            index += 1
+            continue
+        out.append(lines[index])
+        index += 1
+        headers = []
+        while index < len(lines) and lines[index].strip().startswith("_"):
+            headers.append(lines[index])
+            index += 1
+        names = [header.split()[0] for header in headers]
+        image_cols = [pos for pos, name in enumerate(names) if name in _IMAGE_HANDLER_NAME_LABELS]
+        add_image_name = "_rlnImageName" not in names and bool(image_cols)
+        if add_image_name:
+            out.append("_rlnImageName\n")
+        out.extend(headers)
+        while index < len(lines):
+            row = lines[index]
+            row_stripped = row.strip()
+            if not row_stripped or row_stripped.startswith("data_") or row_stripped.startswith("loop_"):
+                break
+            if image_cols and not row_stripped.startswith("#"):
+                parts = row_stripped.split()
+                source_col = image_cols[0]
+                if len(parts) > source_col:
+                    absolute = _absolutize_relion_image(parts[source_col], star_path)
+                    for col in image_cols:
+                        if len(parts) > col:
+                            parts[col] = _absolutize_relion_image(parts[col], star_path)
+                    if add_image_name:
+                        parts.insert(0, absolute)
+                    row = " ".join(parts) + ("\n" if row.endswith("\n") else "")
+            out.append(row)
+            index += 1
+    Path(dest).parent.mkdir(parents=True, exist_ok=True)
+    Path(dest).write_text("".join(out), encoding="utf-8")
+    return str(dest)
+
+
+def _image_handler_as_stack(stack):
+    """A Relion MRCS of 2D images is stored with the image count in Z."""
+    array = np.asarray(stack)
+    if array.ndim == 2:
+        return array.reshape((1,) + array.shape)
+    if array.ndim != 3:
+        raise ValueError(f"expected a stack of 2D images, got shape {array.shape}")
+    return array
+
+
+# A 3D map preview is two rows by three columns. Show that many images and
+# no more; the .mrcs download still contains every image.
+_IMAGE_HANDLER_PREVIEW_LIMIT = 6
+
+
+def _image_handler_stack_canvas(stack):
+    images = _image_handler_as_stack(stack)
+    count, height, width = images.shape
+    columns = int(np.ceil(np.sqrt(count)))
+    rows = int(np.ceil(count / columns))
+    canvas = np.zeros((rows * height, columns * width), dtype=np.float32)
+    for number, image in enumerate(images):
+        row, column = divmod(number, columns)
+        canvas[row * height:(row + 1) * height, column * width:(column + 1) * width] = image
+    return canvas
+
+
+def _image_handler_preview_canvas(stack):
+    """Montage at most six images, in the same 2 by 3 layout as a map preview.
+
+    Six square images already fill two rows by three columns, so the sheet is
+    not padded out to a larger frame. The website resize then matches a 3D map.
+    """
+    images = _image_handler_as_stack(stack)
+    if images.shape[0] > _IMAGE_HANDLER_PREVIEW_LIMIT:
+        logger.info(
+            "Preview shows the first %s of %s images",
+            _IMAGE_HANDLER_PREVIEW_LIMIT,
+            images.shape[0],
+        )
+        images = images[:_IMAGE_HANDLER_PREVIEW_LIMIT]
+    return _image_handler_stack_canvas(images)
+
+
+def image_handler_stack_stats(stack):
+    """Describe a stack as 2D images, not as one 3D volume."""
+    images = _image_handler_as_stack(stack)
+    count, height, width = images.shape
+    stats = {"map_size": f"{count} images, {width} × {height}"}
+    finite = images[np.isfinite(images)]
+    if finite.size:
+        stats["density_min"] = float(finite.min())
+        stats["density_max"] = float(finite.max())
+    return stats
+
+
 def resolve_image_handler_input(parameters):
-    """A pasted path is the input. ``auto`` is the parent's latest ``*_rNN_??.mrc``."""
+    """A pasted MRC, MRCS, or STAR path is the input. ``auto`` is the parent's latest ``*_rNN_??.mrc``."""
     raw = parameters.get("image_handler_input")
     text = "auto" if raw is None else str(raw).strip()
     if text == "" or text.lower() == "none":
         text = "auto"
     if text.lower() != "auto":
-        if text.lower().endswith(".star"):
-            raise ValueError(f"Image handler input must be one MRC file, not a STAR file: {text}")
+        suffix = os.path.splitext(text)[1].lower()
+        if suffix not in _IMAGE_HANDLER_INPUT_SUFFIXES:
+            raise ValueError(
+                f"Image handler input must be an MRC, MRCS, or STAR file: {text}"
+            )
         path = project_params.resolve_path(text)
         if not os.path.isfile(path):
             raise FileNotFoundError(f"Image handler input does not exist: {path}")
@@ -8872,19 +9078,35 @@ def publish_image_handler_map(output_mrc, parameters):
     name = image_handler_output_stem()
     maps = os.path.join("frealign", "maps")
     os.makedirs(maps, exist_ok=True)
-    final = os.path.join(maps, name + ".mrc")
+    suffix = ".mrcs" if str(output_mrc).lower().endswith(".mrcs") else ".mrc"
+    final = os.path.join(maps, name + suffix)
     if os.path.abspath(output_mrc) != os.path.abspath(final):
         shutil.copy2(output_mrc, final)
 
-    crop = os.path.join(maps, name + "_crop.mrc")
     preview = os.path.join(maps, name + "_map.webp")
     volume = mrc.read(final)
-    if getattr(volume, "ndim", 0) < 3:
+    stack_stats = None
+    if suffix == ".mrcs":
+        # The stack stays .mrcs. The website serves name.mrc and name_crop.mrc,
+        # so those are a 2D montage of the images rather than a fake volume.
+        from pyp.inout.image.core import writepng
+        canvas = _image_handler_preview_canvas(volume)
+        png = os.path.join(maps, name + "_map.png")
+        writepng(canvas, png, flip=False)
+        img2webp(png, preview, "-resize 1024x")
+        if os.path.exists(png):
+            os.remove(png)
+        mrc.write(canvas, os.path.join(maps, name + ".mrc"))
+        mrc.write(canvas, os.path.join(maps, name + "_crop.mrc"))
+        stack_stats = image_handler_stack_stats(volume)
+    elif getattr(volume, "ndim", 0) < 3:
+        crop = os.path.join(maps, name + "_crop.mrc")
         mrc.write(volume, crop)
         from pyp.inout.image.core import mrc2webp
 
         mrc2webp(final, preview)
     else:
+        crop = os.path.join(maps, name + "_crop.mrc")
         png = os.path.join(maps, name + "_map.png")
         lim = frealign.build_map_montage(final, _image_handler_radius(parameters), png)
         img2webp(png, preview, "-resize 1024x")
@@ -8893,18 +9115,32 @@ def publish_image_handler_map(output_mrc, parameters):
         _write_relion_map(volume[lim:-lim, lim:-lim, lim:-lim], final, crop)
 
     plots, metadata = _image_handler_website_payload()
-    metadata.update(image_handler_map_stats(volume))
+    metadata.update(stack_stats or image_handler_map_stats(volume))
     save_reconstruction_to_website(name, np.zeros((0, 2)), plots, metadata)
     return final
 
 
 def run_image_handler(parameters):
-    """Run one non-MPI image handler and publish its MRC like a masking reconstruction."""
+    """Run one non-MPI image handler and publish its map or class-average stack."""
     source = resolve_image_handler_input(parameters)
-    os.makedirs(os.path.join("frealign", "maps"), exist_ok=True)
-    output = os.path.join("frealign", "maps", image_handler_output_stem() + ".mrc")
-    argv = image_handler_argv(parameters, source, output)
-    command = shlex.join(argv)
+    maps = os.path.join("frealign", "maps")
+    os.makedirs(maps, exist_ok=True)
+    output = image_handler_result_path(source)
+    handler_input = source
+    command_prefix = ""
+    if str(source).lower().endswith(".star"):
+        # Relion writes a sidecar by inserting --o before the STAR extension.
+        # An absolute --o becomes a path inside a directory that does not exist,
+        # so both names stay inside frealign/maps.
+        handler_input = image_handler_output_stem() + "_input.star"
+        prepare_image_handler_star(source, os.path.join(maps, handler_input))
+        output_name = os.path.basename(output)
+        argv = image_handler_argv(parameters, handler_input, output_name)
+        command_prefix = f"cd {shlex.quote(maps)} && "
+        output = os.path.join(maps, output_name)
+    else:
+        argv = image_handler_argv(parameters, handler_input, output)
+    command = command_prefix + shlex.join(argv)
     logger.info("Running relion_image_handler")
     completed = local_run.stream_shell_command(
         command,

@@ -301,6 +301,54 @@ def test_write_helix_class_averages_keeps_split_through_symlink(tmp_path, monkey
     assert "00000085@Class2D/run_it200_classes.mrcs" not in text
 
 
+def test_write_select_class_averages_uses_shared_list_for_each_split(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("relion/Class2D").mkdir(parents=True)
+    Path("relion/Class2D/splits.txt").write_text("1\n2\n", encoding="utf-8")
+    _class2d_optimiser(
+        "relion/Class2D/split1", 200, "Class2D/split1/run_it200_classes.mrcs"
+    )
+    _class2d_optimiser(
+        "relion/Class2D/split2", 200, "Class2D/split2/run_it200_classes.mrcs"
+    )
+    Path("relion/Select").mkdir(parents=True)
+    Path("relion/Select/selected_classes.txt").write_text("6\n41\n", encoding="utf-8")
+    Path("relion/Select/class_averages.star").write_text(
+        "00000041@Class2D/run_it200_classes.mrcs\n",
+        encoding="utf-8",
+    )
+
+    dest = relion5._write_select_class_averages_star({})
+    text = dest.read_text(encoding="utf-8")
+    assert dest == Path("relion/Select/class_averages.star")
+    assert "00000006@Class2D/split1/run_it200_classes.mrcs" in text
+    assert "00000041@Class2D/split1/run_it200_classes.mrcs" in text
+    assert "00000006@Class2D/split2/run_it200_classes.mrcs" in text
+    assert "00000041@Class2D/split2/run_it200_classes.mrcs" in text
+    assert "00000041@Class2D/run_it200_classes.mrcs" not in text
+
+
+def test_write_select_class_averages_prefers_per_split_lists(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("relion/Class2D").mkdir(parents=True)
+    Path("relion/Class2D/splits.txt").write_text("1\n2\n", encoding="utf-8")
+    _class2d_optimiser(
+        "relion/Class2D/split1", 200, "Class2D/split1/run_it200_classes.mrcs"
+    )
+    _class2d_optimiser(
+        "relion/Class2D/split2", 200, "Class2D/split2/run_it200_classes.mrcs"
+    )
+    Path("relion/Select").mkdir(parents=True)
+    Path("relion/Select/selected_classes.txt").write_text("1\n2\n", encoding="utf-8")
+    Path("relion/Select/selected_classes_split1.txt").write_text("85\n", encoding="utf-8")
+    Path("relion/Select/selected_classes_split2.txt").write_text("8\n", encoding="utf-8")
+
+    text = relion5._write_select_class_averages_star({}).read_text(encoding="utf-8")
+    assert "00000085@Class2D/split1/run_it200_classes.mrcs" in text
+    assert "00000008@Class2D/split2/run_it200_classes.mrcs" in text
+    assert "00000001@Class2D/split1/" not in text
+
+
 def test_write_helix_class_averages_requires_split_selections(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     Path("relion/Class2D").mkdir(parents=True)

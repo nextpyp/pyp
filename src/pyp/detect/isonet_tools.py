@@ -23,6 +23,19 @@ def get_isonet_path():
 
 isonet_command = get_isonet_path()
 
+def series_name_for_file(path, names):
+    """Longest tilt-series name contained in ``path``.
+
+    ``TS12`` is a substring of a ``TS12_2`` filename, so the first list match
+    would write both series to the same preview file.
+    """
+    base = os.path.basename(path)
+    matches = [name for name in names if name in base]
+    if not matches:
+        raise Exception(f"No tilt series name matched {path}")
+    return max(matches, key=len)
+
+
 def get_isonet2_path():
     # cuDNN 9.11+ dropped sm_70, so Volta (and anything older) uses the CUDA 12.1
     # environment. Ampere and newer, including Blackwell, use CUDA 12.8.
@@ -705,12 +718,12 @@ def isonet2_train( project_dir, parameters):
     commands = []
     if parameters["tomo_denoise_isonet2_mask"]:    
         for file in glob.glob("corrected_tomos/*.mrc") + glob.glob("deconv/*.rec"):
-            current_name = next(f for f in train_name if f in file)
+            current_name = series_name_for_file(file, train_name)
             # TODO: we are doing the flipping twice when debug is enabled, so this can be optimized
             commands.append(f"{get_imod_path()}/bin/clip flipyz '{file}' '{current_name}_deconv.mrc'")
             arguments.append((current_name+"_deconv.mrc", f"{current_name}_deconv.webp", True))
         for file in glob.glob("mask/*.mrc"):
-            current_name = next(f for f in train_name if f in file)
+            current_name = series_name_for_file(file, train_name)
             commands.append(f"{get_imod_path()}/bin/clip flipyz '{file}' '{current_name}_mask.mrc'")
             arguments.append((current_name+"_mask.mrc", f"{current_name}_mask.webp", True))
             
