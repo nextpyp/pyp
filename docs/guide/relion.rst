@@ -19,6 +19,7 @@ Exact block labels (copy these in other docs):
 * :bdg-secondary:`Relion CTF refinement` (SPA only)
 * :bdg-secondary:`Relion Bayesian polishing` (SPA only)
 * :bdg-secondary:`Relion helical reconstruction` (SPA only; after 2D classes)
+* :bdg-secondary:`3D Class Selection` (after Relion 3D classification, SPA and tomography)
 
 
 When to use
@@ -152,6 +153,18 @@ You cannot nest Class Selection after Class Selection.
 The current four STA blocks do class include/exclude on :bdg-secondary:`STA classification` itself — you do not add a separate Class Selection step there. See :doc:`/guide/subtomogramaveraging`.
 
 
+3D class selection and re-extraction
+-------------------------------------
+
+:bdg-secondary:`3D Class Selection` sits after :bdg-secondary:`Relion 3D classification`.
+Pick an iteration, then include or exclude classes. The block keeps the full particle rows (poses, offsets, class number, subset, optics) from that iteration's ``run_it*_data.star`` and writes them to ``relion/Select3D/particles.star``.
+Run the block before a downstream :bdg-secondary:`Relion refinement`, another :bdg-secondary:`Relion 3D classification`, or a re-extraction. Saving a new selection marks the block stale until it is run again.
+
+:bdg-secondary:`Particle Extraction` (SPA) and :bdg-secondary:`Particle Stack Extraction` (tomography) can also follow :bdg-secondary:`Relion refinement`, :bdg-secondary:`Relion 3D classification`, :bdg-secondary:`3D Class Selection`, and, for SPA, :bdg-secondary:`Relion CTF refinement`.
+Re-extraction recenters coordinates on the refined origin by default (``Recenter on refined offsets``). SPA can add an extra ``Recenter X/Y/Z`` shift in pixels. Poses are kept, so the next refinement can start from them.
+A SPA extraction can then feed :bdg-secondary:`2D Classification` or Relion 3D initial reference, classification, or refinement.
+
+
 Connection rules
 ----------------
 
@@ -180,6 +193,15 @@ Connection rules
   * - :bdg-secondary:`Sub-tomogram averaging (legacy)`
     - Relion
     - No
+  * - :bdg-secondary:`Relion 3D classification`
+    - :bdg-secondary:`3D Class Selection`
+    - Yes
+  * - :bdg-secondary:`3D Class Selection`
+    - :bdg-secondary:`Relion refinement`, :bdg-secondary:`Relion 3D classification`, or re-extraction
+    - Yes
+  * - :bdg-secondary:`Relion refinement` / :bdg-secondary:`Relion 3D classification` / :bdg-secondary:`3D Class Selection` / SPA :bdg-secondary:`Relion CTF refinement`
+    - :bdg-secondary:`Particle Extraction` or :bdg-secondary:`Particle Stack Extraction`
+    - Yes
 
 
 Importing Relion projects

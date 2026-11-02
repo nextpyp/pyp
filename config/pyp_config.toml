@@ -82,6 +82,11 @@ name = "Class Selection"
 description = "Relion subset selection: class ranker, metadata, duplicates, and filaments"
 tabs = [ "select_ranker", "select_metadata", "select_duplicates", "select_filaments", "slurm" ]
 
+[blocks.spr_class3d_select]
+name = "3D Class Selection"
+description = "Keep particles from selected Relion 3D classes"
+tabs = [ "slurm" ]
+
 [blocks.spr_helix_inimodel2d]
 name = "Relion helical reconstruction"
 description = "Helical reconstruction from 2D classes (relion_helix_inimodel2d)"
@@ -323,6 +328,11 @@ tabs = [ "sva", "slurm" ]
 [blocks.tomo_class_select]
 name = "Class Selection"
 description = "Keep particles from selected Sub-tomogram averaging (legacy) classes"
+tabs = [ "slurm" ]
+
+[blocks.tomo_class3d_select]
+name = "3D Class Selection"
+description = "Keep particles from selected Relion 3D classes"
 tabs = [ "slurm" ]
 
 [blocks.tomo_relion_refine]
@@ -3397,6 +3407,34 @@ name = "Image binning"
 description = "Binning used for projection extraction"
 type = "int"
 default = 1
+
+[tabs.extract.recenter]
+name = "Recenter on refined offsets"
+description = "Move particle coordinates by the refined origin and reset offsets to zero"
+type = "bool"
+default = true
+visible = [ "spr_relion_extract", "tomo_stack_extract" ]
+
+[tabs.extract.recenter_x]
+name = "Recenter X (pixels)"
+description = "Extra X shift, in pixels, applied when re-extracting"
+type = "float"
+default = 0
+visible = [ "spr_relion_extract" ]
+
+[tabs.extract.recenter_y]
+name = "Recenter Y (pixels)"
+description = "Extra Y shift, in pixels, applied when re-extracting"
+type = "float"
+default = 0
+visible = [ "spr_relion_extract" ]
+
+[tabs.extract.recenter_z]
+name = "Recenter Z (pixels)"
+description = "Extra Z shift, in pixels, applied when re-extracting"
+type = "float"
+default = 0
+visible = [ "spr_relion_extract" ]
 
 [tabs.extract.gold]
 name = "Skip gold fiducials"
