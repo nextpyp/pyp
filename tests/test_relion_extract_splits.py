@@ -256,6 +256,116 @@ def test_prepare_extract_workspace_writes_autopick_names(tmp_path, monkeypatch):
     assert Path("dset.micrographs").read_text(encoding="utf-8").split() == ["micB", "micA"]
 
 
+def _metadata_pickle(path, centers, sizes=None, inside=None, selection=None, df1=12000.0, df2=11000.0):
+    import pandas as pd
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sizes = sizes or [(0.0, 0.0)] * len(centers)
+    inside = inside if inside is not None else [1.0] * len(centers)
+    selection = selection if selection is not None else [0.0] * len(centers)
+    box = pd.DataFrame(
+        {
+            "x": [c[0] for c in centers],
+            "y": [c[1] for c in centers],
+            "Xsize": [s[0] for s in sizes],
+            "Ysize": [s[1] for s in sizes],
+            "inside": inside,
+            "selection": selection,
+        }
+    )
+    ctf = pd.DataFrame(
+        {
+            "ctf": [
+                df1,
+                0.2,
+                df1,
+                df2,
+                15.0,
+                0.2,
+                100.0,
+                100.0,
+                1.0,
+                0.66,
+                300.0,
+                1.0,
+                4.0,
+                0.0,
+            ]
+        },
+        index=[
+            "mean_df",
+            "cc",
+            "DF1",
+            "DF2",
+            "ANGAST",
+            "ccc",
+            "x",
+            "y",
+            "z",
+            "pixel_size",
+            "voltage",
+            "magnification",
+            "cccc",
+            "counts",
+        ],
+    )
+    pd.to_pickle({"mode": "spr", "box": box, "ctf": ctf}, path)
+
+
+def test_prepare_extract_workspace_builds_autopick_from_pkl(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(relion5, "_link_relion_subfolder_files_from_ancestors", lambda *a, **k: None)
+    monkeypatch.setattr(relion5, "_extract_has_class_selection", lambda p: False)
+    Path("dset.films").write_text("micA\nmicB\n", encoding="utf-8")
+    Path("mrc").mkdir()
+    Path("mrc/micA.mrc").write_bytes(b"average-a")
+    Path("mrc/micB.mrc").write_bytes(b"average-b")
+    _metadata_pickle(
+        "pkl/micA.pkl",
+        [(10.0, 30.0), (20.0, 40.0), (1.0, 1.0)],
+        sizes=[(0.0, 0.0), (8.0, 6.0), (0.0, 0.0)],
+        inside=[1.0, 1.0, 0.0],
+        selection=[0.0, 0.0, 1.0],
+    )
+    _metadata_pickle("pkl/micB.pkl", [(5.0, 6.0)], df1=9000.0, df2=8000.0)
+    names = relion5.prepare_extract_workspace(
+        {
+            "data_set": "dset",
+            "scope_pixel": 0.66,
+            "scope_voltage": 300.0,
+            "scope_cs": 2.7,
+            "scope_wgh": 0.07,
+        }
+    )
+    assert names == ["micA", "micB"]
+    coords = Path("relion/AutoPick/micA_autopick.star").read_text(encoding="utf-8")
+    assert "10.000000 30.000000" in coords
+    assert "24.000000 43.000000" in coords
+    assert "1.000000 1.000000" not in coords
+    index = Path("relion/AutoPick/autopick.star").read_text(encoding="utf-8")
+    assert "AutoPick/micA_autopick.star" in index
+    assert "AutoPick/micB_autopick.star" in index
+    mics = Path("relion/AutoPick/micrographs_autopick.star").read_text(encoding="utf-8")
+    assert "0.660000" in mics
+    assert "12000.000000" in mics
+    assert "9000.000000" in mics
+    assert Path("relion/Micrographs/micA.mrc").is_symlink()
+    assert Path("relion/Micrographs/micA.mrc").read_bytes() == b"average-a"
+    assert Path("dset.micrographs").read_text(encoding="utf-8").split() == ["micA", "micB"]
+
+
+def test_prepare_extract_workspace_keeps_existing_autopick_over_pkl(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _optics_micrographs_star("relion/AutoPick/micrographs_autopick.star", ["micB"])
+    _metadata_pickle("pkl/micA.pkl", [(10.0, 30.0)])
+    monkeypatch.setattr(relion5, "_link_relion_subfolder_files_from_ancestors", lambda *a, **k: None)
+    monkeypatch.setattr(relion5, "_extract_has_class_selection", lambda p: False)
+    names = relion5.prepare_extract_workspace({"data_set": "dset"})
+    assert names == ["micB"]
+    assert not Path("relion/AutoPick/micA_autopick.star").exists()
+
+
 def test_combine_extract_stars_writes_optics_and_particles(tmp_path):
     os.chdir(tmp_path)
     _optics_micrographs_star("relion/AutoPick/micrographs_autopick.star", ["micA", "micB"])

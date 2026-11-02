@@ -1193,6 +1193,236 @@ def extract_micrograph_names(parameters):
     return []
 
 
+def _metadata_ctf_value(data, key, default=0.0):
+    ctf = data.get("ctf") if isinstance(data, dict) else None
+    if ctf is None:
+        return default
+    try:
+        value = ctf.loc[key]
+    except Exception:
+        return default
+    if hasattr(value, "iloc"):
+        try:
+            value = value.iloc[0]
+        except Exception:
+            return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number
+
+
+def _positive_param(parameters, key, default):
+    try:
+        number = float(parameters.get(key))
+    except (TypeError, ValueError):
+        return default
+    return number if number > 0 else default
+
+
+def _box_centers_from_metadata(data):
+    """Particle centers in micrograph pixels from a metadata pickle.
+
+    ``.box`` x/y are lower-left corners when a box size is stored. Size-based
+    picking writes the peak center and leaves Xsize/Ysize at 0.
+    """
+    box = data.get("box") if isinstance(data, dict) else None
+    if box is None or len(box) == 0:
+        return []
+    rows = box
+    if "inside" in rows.columns:
+        rows = rows[rows["inside"] >= 1]
+    if "selection" in rows.columns:
+        rows = rows[rows["selection"] >= 0]
+    centers = []
+    for row in rows.itertuples(index=False):
+        try:
+            x = float(row.x)
+            y = float(row.y)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if not math.isfinite(x) or not math.isfinite(y):
+            continue
+        xsize = float(getattr(row, "Xsize", 0) or 0)
+        ysize = float(getattr(row, "Ysize", 0) or 0)
+        if xsize > 0:
+            x += xsize / 2.0
+        if ysize > 0:
+            y += ysize / 2.0
+        centers.append((x, y))
+    return centers
+
+
+def _metadata_micrograph_names(parameters):
+    data_set = parameters.get("data_set") or ""
+    for candidate in (f"{data_set}.films", f"{data_set}.micrographs"):
+        path = Path(candidate)
+        if not path.is_file():
+            continue
+        names = []
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            name = _micrograph_basename(line)
+            if name and name not in names:
+                names.append(name)
+        if names:
+            return names
+    pkl_dir = Path("pkl")
+    if not pkl_dir.is_dir():
+        return []
+    return [path.stem for path in sorted(pkl_dir.glob("*.pkl"))]
+
+
+def _pkl_for_micrograph(parameters, name):
+    local = Path("pkl") / f"{name}.pkl"
+    if local.is_file():
+        return local
+    found = project_params.find_in_data_ancestors(
+        parameters.get("data_parent"), "pkl", f"{name}.pkl"
+    )
+    return Path(found) if found else None
+
+
+def _link_extract_micrograph(parameters, name, dest_dir):
+    dest = Path(dest_dir) / f"{name}.mrc"
+    if dest.exists() or dest.is_symlink():
+        return dest
+    src = Path("mrc") / f"{name}.mrc"
+    if not src.is_file():
+        found = project_params.find_in_data_ancestors(
+            parameters.get("data_parent"), "mrc", f"{name}.mrc"
+        )
+        src = Path(found) if found else None
+    if src is None or not src.is_file():
+        logger.warning("No frame average to link for %s", name)
+        return None
+    symlink_relative(src, dest)
+    return dest
+
+
+def write_autopick_from_metadata(parameters, names=None):
+    """Write Relion AutoPick stars from metadata pickle coordinates.
+
+    Used when picking did not run Relion AutoPick and only left coordinates in
+    ``pkl/*.pkl``. Returns the micrograph names that received coordinates.
+    """
+    if names is None:
+        names = _metadata_micrograph_names(parameters)
+    if not names:
+        return []
+
+    root = _spa_relion_root()
+    autopick_dir = root / "AutoPick"
+    micrographs_dir = root / "Micrographs"
+    autopick_dir.mkdir(parents=True, exist_ok=True)
+    micrographs_dir.mkdir(parents=True, exist_ok=True)
+
+    pixel = _positive_param(parameters, "scope_pixel", 0.0)
+    voltage = _positive_param(parameters, "scope_voltage", 300.0)
+    cs = _positive_param(parameters, "scope_cs", 2.7)
+    amplitude = _positive_param(parameters, "scope_wgh", 0.1)
+
+    written = []
+    coord_rows = []
+    mic_rows = []
+    particle_count = 0
+    for name in names:
+        pkl = _pkl_for_micrograph(parameters, name)
+        if pkl is None:
+            continue
+        try:
+            meta = pyp_metadata.LocalMetadata(str(pkl), is_spr=True)
+            data = meta.data
+        except Exception:
+            logger.warning("Could not read particle metadata %s", pkl, exc_info=True)
+            continue
+        centers = _box_centers_from_metadata(data)
+        if not centers:
+            continue
+        if pixel <= 0:
+            pixel = _metadata_ctf_value(data, "pixel_size", 1.0)
+        lines = [
+            "# version 50001",
+            "",
+            "data_",
+            "",
+            "loop_",
+            "_rlnCoordinateX #1",
+            "_rlnCoordinateY #2",
+            "_rlnAutopickFigureOfMerit #3",
+            "_rlnClassNumber #4",
+            "_rlnAnglePsi #5",
+        ]
+        for x, y in centers:
+            lines.append(f"{x:.6f} {y:.6f} 1.000000 0 -999.000000")
+        (autopick_dir / f"{name}_autopick.star").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
+        )
+        _link_extract_micrograph(parameters, name, micrographs_dir)
+        df1 = _metadata_ctf_value(data, "DF1")
+        df2 = _metadata_ctf_value(data, "DF2", df1)
+        angast = _metadata_ctf_value(data, "ANGAST")
+        ccc = _metadata_ctf_value(data, "ccc")
+        cccc = _metadata_ctf_value(data, "cccc")
+        coord_rows.append(f"Micrographs/{name}.mrc AutoPick/{name}_autopick.star")
+        mic_rows.append(
+            f"Micrographs/{name}.mrc 1 {df1:.6f} {df2:.6f} {abs(df1 - df2):.6f} "
+            f"{angast:.6f} {ccc:.6f} {cccc:.6f}"
+        )
+        written.append(name)
+        particle_count += len(centers)
+
+    if not written:
+        return []
+    if pixel <= 0:
+        pixel = 1.0
+
+    (autopick_dir / "autopick.star").write_text(
+        "# version 50001\n\n"
+        "data_coordinate_files\n\n"
+        "loop_\n"
+        "_rlnMicrographName #1\n"
+        "_rlnMicrographCoordinates #2\n"
+        + "\n".join(coord_rows)
+        + "\n",
+        encoding="utf-8",
+    )
+    (autopick_dir / "micrographs_autopick.star").write_text(
+        "# version 50001\n\n"
+        "data_optics\n\n"
+        "loop_\n"
+        "_rlnOpticsGroupName #1\n"
+        "_rlnOpticsGroup #2\n"
+        "_rlnMicrographOriginalPixelSize #3\n"
+        "_rlnVoltage #4\n"
+        "_rlnSphericalAberration #5\n"
+        "_rlnAmplitudeContrast #6\n"
+        "_rlnMicrographPixelSize #7\n"
+        f"opticsGroup1            1     {pixel:.6f}   {voltage:.6f}     {cs:.6f}     {amplitude:.6f}     {pixel:.6f}\n"
+        "\n"
+        "# version 50001\n\n"
+        "data_micrographs\n\n"
+        "loop_\n"
+        "_rlnMicrographName #1\n"
+        "_rlnOpticsGroup #2\n"
+        "_rlnDefocusU #3\n"
+        "_rlnDefocusV #4\n"
+        "_rlnCtfAstigmatism #5\n"
+        "_rlnDefocusAngle #6\n"
+        "_rlnCtfFigureOfMerit #7\n"
+        "_rlnCtfMaxResolution #8\n"
+        + "\n".join(mic_rows)
+        + "\n",
+        encoding="utf-8",
+    )
+    logger.info(
+        "Wrote Relion AutoPick files for %s micrograph(s) (%s particles) from metadata",
+        len(written),
+        particle_count,
+    )
+    return written
+
+
 def prepare_extract_workspace(parameters):
     """Link ancestor Relion folders and write {dataset}.micrographs. Job-root cwd."""
     os.makedirs("relion/Extract/Micrographs", exist_ok=True)
@@ -1202,7 +1432,17 @@ def prepare_extract_workspace(parameters):
     if _extract_has_class_selection(parameters):
         _link_relion_subfolder(parameters, "Select")
     names = extract_micrograph_names(parameters)
+    built_from_metadata = False
+    if not names and not _extract_has_class_selection(parameters):
+        write_autopick_from_metadata(parameters)
+        names = extract_micrograph_names(parameters)
+        built_from_metadata = True
     if not names:
+        if built_from_metadata:
+            raise Exception(
+                "Cannot find particle coordinates to extract. "
+                "Picking did not write Relion AutoPick files, and the metadata pickles have no particles."
+            )
         raise Exception("Cannot find micrographs to extract; run picking first")
     data_set = parameters.get("data_set") or "extract"
     if not Path(f"{data_set}.micrographs_missing").is_file():
