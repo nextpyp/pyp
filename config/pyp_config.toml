@@ -10305,9 +10305,9 @@ default = 14300
 
 [tabs.mcore_resources.devicelist]
 name = "Space-separated list of GPU IDs to use for processing"
-description = "Default: all GPUs in the system"
+description = "Leave blank to use assigned GPUs"
 type = "str"
-default = "0"
+default = ""
 
 [tabs.mcore_resources.perdevice_preprocess]
 name = "Processes per PGU for processing"
@@ -10324,8 +10324,8 @@ default = 1
 [tabs.mcore_resources.perdevice_postprocess]
 name = "Processes per GPU for post-processing"
 description = "Number of processes per GPU used for map post-processing; leave blank = default to --perdevice_refine value"
-type = "int"
-default = 1
+type = "str"
+default = ""
 
 [tabs.mcore_resources.workers_preprocess]
 name = "List of workers"

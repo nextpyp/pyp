@@ -6920,9 +6920,6 @@ def mcore_iterate(parameters):
         f"{_mcore_optional_arg('workers_refine', parameters.get('mcore_resources_workers_refine'))}"
         f"{_mcore_optional_arg('workers_postprocess', parameters.get('mcore_resources_workers_postprocess'))}"
     )
-    resource_options = (
-        f" --devicelist {_warp_devicelist_arg(parameters)}"
-    )
     command = (
         f"{get_warptools_path()}MCore --population {population}{resource_options}"
         f" --iter {parameters.get('mcore_refine_iter', 3)}"
