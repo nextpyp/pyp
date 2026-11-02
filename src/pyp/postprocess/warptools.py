@@ -6079,9 +6079,6 @@ def create_species(parameters):
         command += " --mask m/mask.mrc"
     if parameters.get('mcore_species_disable_denoiser', False):
         command += " --dont_use_denoiser"
-    # MTools prints "Committing results...Done" when the initial species version
-    # is flushed; use the same stdout observer as MCore so that reconstruction
-    # is published as _r01_02 instead of being left unpublished in versions/.
     _run_mcore_with_publishing(parameters, command)
     if not _population_has_species(_population_path(parameters)):
         raise RuntimeError(
@@ -6277,22 +6274,20 @@ def _mcore_files_nonempty(paths):
 
 
 def _mcore_files_stable(paths, settle_s=0.4):
-    """Return True when every path exists and its size is unchanged after settle_s."""
+    """Return True when every path's size and timestamp stay unchanged."""
     paths = [Path(path) for path in paths]
     if not _mcore_files_nonempty(paths):
         return False
-    sizes = [path.stat().st_size for path in paths]
+    stats = [(path.stat().st_size, path.stat().st_mtime_ns) for path in paths]
     time.sleep(settle_s)
     if not _mcore_files_nonempty(paths):
         return False
-    return [path.stat().st_size for path in paths] == sizes
+    return [(path.stat().st_size, path.stat().st_mtime_ns) for path in paths] == stats
 
 
 def _mcore_version_render_ready(version_dir, species_name):
-    """Return True when a snapshot's maps/metadata are fully written (size-stable)."""
+    """Return True when reconstruction maps and plot inputs are ready."""
     version_dir = Path(version_dir)
-    if not _mcore_version_maps_ready(version_dir, species_name):
-        return False
     sharp = version_dir / f"{species_name}_filtsharp.mrc"
     if not sharp.is_file():
         sharp = version_dir / f"{species_name}_filt.mrc"
@@ -6300,17 +6295,20 @@ def _mcore_version_render_ready(version_dir, species_name):
         version_dir / f"{species_name}_half1.mrc",
         sharp,
         version_dir / f"{species_name}_particles.star",
-    ]
-    optional = [
-        version_dir / f"{species_name}_half2.mrc",
         version_dir / f"{species_name}_fsc.star",
-        version_dir / f"{species_name}.species",
     ]
-    if not _mcore_files_nonempty(required):
+    if not _mcore_files_stable(required):
         return False
-    return _mcore_files_stable(
-        required + [path for path in optional if path.is_file()]
-    )
+    for path in required[:2]:
+        try:
+            header = mrc.readHeaderFromFile(str(path))
+            voxels = np.prod([int(header[key]) for key in ("nx", "ny", "nz")])
+            size = 1024 + int(header["nsymbt"]) + voxels * np.dtype(header["dtype"]).itemsize
+            if voxels <= 0 or header["nsymbt"] < 0 or path.stat().st_size < size:
+                return False
+        except (OSError, KeyError, TypeError, ValueError):
+            return False
+    return True
 
 
 def _mcore_publishable_version_dirs(
@@ -6368,36 +6366,6 @@ def _try_publish_newest_mcore_version(
         if _publish_mcore_version(parameters, version_dir, species_name, iteration):
             published_versions.add(version_key)
             return True
-    return False
-
-
-def _wait_and_publish_newest_mcore_version(
-    parameters,
-    published_versions,
-    version_baseline=None,
-    root_map_baseline=None,
-    iteration_offset=None,
-    timeout_s=900.0,
-    poll_s=5.0,
-):
-    """Wait for the post-commit maps to flush, then publish them once."""
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        try:
-            if _try_publish_newest_mcore_version(
-                parameters,
-                published_versions,
-                version_baseline=version_baseline,
-                root_map_baseline=root_map_baseline,
-                iteration_offset=iteration_offset,
-            ):
-                return True
-        except Exception as exc:
-            logger.warning("M-core observer publish attempt failed: %s", exc)
-        time.sleep(poll_s)
-    logger.warning(
-        "Timed out waiting for M-core maps after commit; reconstruction not published yet"
-    )
     return False
 
 
@@ -6613,12 +6581,8 @@ def _write_mcore_bild(parameters, particles_src, name, maps_dir=None):
 
 def _load_mcore_reconstruction_plots(parameters, particles_src, name, resolution=0.0):
     """Build orientation/statistics plot payloads from M-core particles STAR."""
-    particles = _mcore_particle_count(particles_src)
-    empty_plots, empty_metadata = _empty_mcore_reconstruction_payload(
-        particles, resolution
-    )
     if not particles_src.is_file():
-        return empty_plots, empty_metadata
+        return None, None
 
     ctf_star = _find_mcore_ctf_star(parameters)
     tomograms_star = _find_mcore_tomograms_star(parameters)
@@ -6646,30 +6610,7 @@ def _load_mcore_reconstruction_plots(parameters, particles_src, name, resolution
             exc,
         )
 
-    return empty_plots, empty_metadata
-
-
-def _empty_mcore_reconstruction_payload(particles=0, resolution=0.0):
-    empty_hist = {"n": [0], "bins": [0, 1]}
-    plots = {
-        "def_rot_histogram": [[0]],
-        "def_rot_scores": [[0]],
-        "rot_hist": empty_hist,
-        "def_hist": empty_hist,
-        "scores_hist": empty_hist,
-        "occ_hist": empty_hist,
-        "logp_hist": empty_hist,
-        "sigma_hist": empty_hist,
-    }
-    metadata = {
-        "particles_total": particles,
-        "particles_used": particles,
-        "phase_residual": 0,
-        "occ": 0,
-        "logp": 0,
-        "sigma": resolution,
-    }
-    return plots, metadata
+    return None, None
 
 
 def _link_mcore_version(parameters, version_dir, species_name, iteration, class_num=1):
@@ -6711,7 +6652,7 @@ def _publish_mcore_version(
 ):
     """Stage one M-core version in frealign/maps and publish it to the website.
 
-    Assumes the caller has verified the snapshot is fully written (see
+    Assumes the caller has checked the snapshot files (see
     :func:`_mcore_version_render_ready`). Re-links the maps (idempotent) and then
     renders the webp montage, crop, bild and plots before pushing to the website.
     Returns True when the reconstruction was published.
@@ -6765,18 +6706,16 @@ def _publish_mcore_version(
         img2webp(str(output_png), str(webp_path), "-resize 1024x")
         if output_png.is_file():
             output_png.unlink()
+    except Exception as exc:
+        logger.warning("M-core map montage failed for %s (%s): %s", name, version_dir, exc)
+        return False
 
+    try:
         crop_path = maps_dir / f"{name}_crop.mrc"
         rec = mrc.read(str(sharp_src))
         mrc.write(rec[lim:-lim, lim:-lim, lim:-lim], str(crop_path))
     except Exception as exc:
-        logger.warning(
-            "M-core map montage failed for %s (%s): %s",
-            name,
-            version_dir,
-            exc,
-        )
-        return False
+        logger.warning("M-core cropped map unavailable for %s (%s): %s", name, version_dir, exc)
     if not webp_path.is_file() or webp_path.stat().st_size == 0:
         logger.warning(
             "M-core map montage did not produce %s; publication will be retried",
@@ -6784,16 +6723,10 @@ def _publish_mcore_version(
         )
         return False
 
-    bild_path = _write_mcore_bild(
-        parameters, particles_src, name, maps_dir=maps_dir
-    )
-    if bild_path is None or not bild_path.is_file() or bild_path.stat().st_size == 0:
-        logger.warning(
-            "M-core BILD generation did not produce an artifact for %s; "
-            "publication will be retried",
-            name,
-        )
-        return False
+    try:
+        _write_mcore_bild(parameters, particles_src, name, maps_dir=maps_dir)
+    except Exception as exc:
+        logger.warning("M-core BILD unavailable for %s (%s): %s", name, version_dir, exc)
 
     species_path = species_src
     if not species_path.is_file():
@@ -6803,15 +6736,16 @@ def _publish_mcore_version(
     plots, metadata = _load_mcore_reconstruction_plots(
         parameters, particles_src, name, resolution=resolution
     )
+    if plots is None or metadata is None:
+        return False
     # Always report species GlobalResolution (Å) on the block; plot sigma is a
     # dummy particle parameter (~1), not map resolution.
     if resolution:
         metadata["sigma"] = resolution
 
-    if fsc_src.is_file():
-        fsc = _parse_mcore_fsc_star(fsc_src)
-    else:
-        fsc = np.array([[resolution or 0, 0]], dtype=float)
+    fsc = _parse_mcore_fsc_star(fsc_src)
+    if not np.any(fsc[:, 0] > 0):
+        return False
 
     log_path = log_dir / f"{name}_mreconst.log"
     log_path.write_text(
@@ -6832,99 +6766,54 @@ def _publish_mcore_version(
 
 
 def publish_mcore_reconstructions(parameters, published_versions=None):
-    """Legacy API retained as a no-op.
-
-    Publications are triggered only by the MCore stdout observer inside
-    :func:`_run_mcore_with_publishing`.
-    """
-    logger.info(
-        "Skipping unscoped M-core batch publication; "
-        "only the MCore stdout observer publishes reconstructions"
-    )
-
-
-def _make_mcore_publish_observer(
-    parameters,
-    published_versions,
-    version_baseline,
-    root_map_baseline,
-    publish_threads,
-    publish_lock,
-    iteration_offset,
-):
-    """Publish on MCore commit lines, matching Relion's stdout-observer pattern.
-
-    Heavy work runs in a one-shot worker thread so waiting for flushed maps does
-    not stall MCore's stdout pipe. There is no continuous filesystem watcher and
-    no final batch publish sweep.
-    """
-    commit_pending = False
-
-    def _observe(line):
-        nonlocal commit_pending
-        text = str(line).strip()
-        if (
-            "Committing results" in text
-            or "Commiting changes in " in text
-            or "Committing changes in " in text
-        ):
-            commit_pending = True
-        if commit_pending and "Done" in text:
-            commit_pending = False
-            logger.info("M-core commit detected; publishing reconstruction via observer")
-
-            def _publish_after_commit():
-                with publish_lock:
-                    _wait_and_publish_newest_mcore_version(
-                        parameters,
-                        published_versions,
-                        version_baseline=version_baseline,
-                        root_map_baseline=root_map_baseline,
-                        iteration_offset=iteration_offset,
-                    )
-
-            worker = threading.Thread(
-                target=_publish_after_commit,
-                name="mcore-observer-publish",
-                daemon=True,
-            )
-            publish_threads.append(worker)
-            worker.start()
-
-    return _observe
+    """Legacy API; reconstructions are published by each M command."""
+    logger.info("M-core publication is managed by the running M command")
 
 
 def _run_mcore_with_publishing(parameters, command, published_versions=None):
-    """Run MCore and publish reconstructions only when the stdout observer fires."""
+    """Publish M-core snapshots while the command runs and once it exits."""
     if published_versions is None:
         published_versions = set()
     species_dir, species_name = _mcore_species_dir(parameters)
     root_map_baseline = _mcore_root_map_state(species_dir, species_name)
     version_baseline = _mcore_existing_local_version_keys(species_dir, species_name)
-    # Freeze the iteration offset for this MCore invocation so mid-run publishes
-    # do not bump numbering after each new frealign/maps write.
     iteration_offset = _mcore_iteration_offset(parameters, version_baseline)
     if iteration_offset:
         logger.info(
             "Continuing M-core reconstruction numbering after %s prior iteration(s)",
             iteration_offset,
         )
-    publish_threads = []
-    publish_lock = threading.Lock()
-    observer = _make_mcore_publish_observer(
-        parameters,
-        published_versions,
-        version_baseline,
-        root_map_baseline,
-        publish_threads,
-        publish_lock,
-        iteration_offset,
-    )
+
+    def publish(final=False):
+        try:
+            while _try_publish_newest_mcore_version(
+                parameters, published_versions, version_baseline,
+                root_map_baseline if final else None, iteration_offset
+            ):
+                pass
+        except Exception as exc:
+            logger.warning("M-core reconstruction publication failed: %s", exc)
+
+    stop = threading.Event()
+
+    def watch():
+        while not stop.wait(60):
+            publish()
+
+    worker = threading.Thread(target=watch, name="mcore-publisher", daemon=True)
+    worker.start()
     try:
-        _run_warptools_command(command, observer=observer)
+        _run_warptools_command(command)
     finally:
-        for worker in list(publish_threads):
-            worker.join(timeout=960)
+        stop.set()
+        worker.join()
+        for attempt in range(3):
+            publish(final=True)
+            dirs, _, _ = _mcore_publishable_version_dirs(parameters, version_baseline, root_map_baseline)
+            if not dirs or all(str(path.resolve()) in published_versions for path in dirs):
+                break
+            if attempt < 2:
+                time.sleep(5)
     return published_versions
 
 
@@ -7038,10 +6927,6 @@ def check_setup(parameters):
         f" --perdevice_refine {parameters.get('mcore_resources_perdevice_refine', 1)}"
         f" --iter 0"
     )
-    # check_setup runs MCore --iter 0, which reconstructs the initial reference
-    # maps as a second version snapshot (create_species already published the
-    # first via "Committing results...Done"). Attach the same observer so that
-    # reconstruction is published too.
     return _run_mcore_with_publishing(parameters, command)
 
 def _ensure_mcore_refinement_workspace(parameters):
