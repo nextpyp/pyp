@@ -6713,7 +6713,22 @@ def _publish_mcore_version(
     try:
         crop_path = maps_dir / f"{name}_crop.mrc"
         rec = mrc.read(str(sharp_src))
-        mrc.write(rec[lim:-lim, lim:-lim, lim:-lim], str(crop_path))
+        cropped = rec[lim:-lim, lim:-lim, lim:-lim]
+        source = mrc.readHeaderFromFile(str(sharp_src))
+
+        if any(source[f"m{axis}"] <= 0 for axis in "xyz"):
+            raise ValueError(f"Invalid MRC sampling in {sharp_src}")
+
+        pixels = [source[f"{axis}len"] / source[f"m{axis}"] for axis in "xyz"]
+        if any(not np.isfinite(pixel) or pixel <= 0 for pixel in pixels):
+            raise ValueError(f"Invalid MRC pixel size in {sharp_src}")
+
+        header = {
+            f"{axis}len": pixel * size
+            for axis, pixel, size in zip("xyz", pixels, cropped.shape[::-1])
+        }
+        mrc.write(cropped, str(crop_path), header=header)
+
     except Exception as exc:
         logger.warning("M-core cropped map unavailable for %s (%s): %s", name, version_dir, exc)
     if not webp_path.is_file() or webp_path.stat().st_size == 0:
