@@ -348,3 +348,54 @@ def test_inherit_skips_gpu_flag(tmp_path, monkeypatch):
     child = {"micromon_block": "spr_relion_refine"}
     relion5.inherit_upstream_relion_gui_params(child)
     assert "relion_gui_compute_gpu" not in child
+
+
+def _install_relion_prefixes(monkeypatch, tmp_path):
+    gpu = tmp_path / "gpu"
+    cpu = tmp_path / "cpu"
+    gpu.mkdir()
+    cpu.mkdir()
+    (gpu / "relion_refine").write_text("", encoding="utf-8")
+    (cpu / "relion_refine").write_text("", encoding="utf-8")
+    monkeypatch.setattr(relion5, "_RELION_GPU_BIN", str(gpu))
+    monkeypatch.setattr(relion5, "_RELION_CPU_BIN", str(cpu))
+    return gpu, cpu
+
+
+def test_relion_path_follows_the_gpu_option(monkeypatch, tmp_path):
+    gpu, cpu = _install_relion_prefixes(monkeypatch, tmp_path)
+    assert relion5.get_relion_path({
+        "micromon_block": "spr_relion_refine",
+        "relion_gui_compute_gpu": True,
+    }) == str(gpu)
+    assert relion5.get_relion_path({
+        "micromon_block": "spr_relion_refine",
+        "relion_gui_compute_gpu": False,
+    }) == str(cpu)
+    assert relion5.get_relion_path({
+        "micromon_block": "spr_initial_refine_relion",
+        "relion_initial_compute_gpu": False,
+        "relion_gui_compute_gpu": True,
+    }) == str(cpu)
+
+
+def test_relion_path_uses_gpu_build_for_amyloid_gpu(monkeypatch, tmp_path):
+    gpu, _cpu = _install_relion_prefixes(monkeypatch, tmp_path)
+    assert relion5.get_relion_path({
+        "detect_method": "relion-amyloid",
+        "detect_relion_find_amyloid_gpu": True,
+    }) == str(gpu)
+
+
+def test_relion_path_falls_back_when_the_preferred_build_is_missing(monkeypatch, tmp_path):
+    gpu, cpu = _install_relion_prefixes(monkeypatch, tmp_path)
+    (cpu / "relion_refine").unlink()
+    assert relion5.get_relion_path({
+        "micromon_block": "spr_relion_refine",
+        "relion_gui_compute_gpu": False,
+    }) == str(gpu)
+
+    (gpu / "relion_refine").unlink()
+    assert relion5.get_relion_path({
+        "relion_gui_compute_gpu": False,
+    }) == "/usr/local/bin"

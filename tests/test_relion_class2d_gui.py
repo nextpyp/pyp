@@ -257,7 +257,7 @@ def test_class_selection_runs_filament_selection_with_the_form_threshold(monkeyp
         return None
 
     monkeypatch.setattr(relion5.local_run, "stream_shell_command", capture)
-    monkeypatch.setattr(relion5, "get_relion_path", lambda: "/usr/local/bin")
+    monkeypatch.setattr(relion5, "get_relion_path", lambda *args, **kwargs: "/usr/local/bin")
     monkeypatch.setattr(relion5, "_link_relion_subfolder", lambda *args, **kwargs: None)
     monkeypatch.setattr(relion5, "_require_relion_success", lambda proc, command: proc)
 
@@ -390,7 +390,7 @@ def test_filament_selection_writes_the_dendrogram_without_subset_stars(monkeypat
         return None
 
     monkeypatch.setattr(relion5.local_run, "stream_shell_command", capture)
-    monkeypatch.setattr(relion5, "get_relion_path", lambda: "/usr/local/bin")
+    monkeypatch.setattr(relion5, "get_relion_path", lambda *args, **kwargs: "/usr/local/bin")
     relion5.filament_selection({"relion_classify_helix_helical_selection_classmin": 1000})
     assert len(commands) == 1
     assert "--threshold 0.85" in commands[0]
