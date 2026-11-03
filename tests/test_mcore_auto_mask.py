@@ -170,3 +170,24 @@ def test_mismatched_species_mask_is_left_in_place(tmp_path, monkeypatch):
     assert species_mask.read_bytes() == original
     text = (tmp_path / "m" / "species" / "apo_guid" / "apo.species").read_text(encoding="utf-8")
     assert 'Value="False"' in text
+
+
+def test_mcore_resource_options_use_current_cli():
+    options = warptools._mcore_resource_options({
+        "mcore_resources_port": 14300,
+        "mcore_resources_devicelist": "0",
+        "mcore_resources_perdevice_refine": 1,
+        "mcore_resources_perdevice_postprocess": 1,
+    })
+    assert "--perdevice 1" in options
+    assert "--perdevice_refine" not in options
+    assert "--perdevice_postprocess" not in options
+    assert "--external_provisioner" not in options
+
+    with_workers = warptools._mcore_resource_options({
+        "mcore_resources_devicelist": "0",
+        "mcore_resources_perdevice_refine": 1,
+        "mcore_resources_workers_refine": "worker:14301",
+    })
+    assert "--external_provisioner" in with_workers
+    assert "--workers_refine" not in with_workers

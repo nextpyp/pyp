@@ -145,6 +145,46 @@ def _mcore_optional_arg(flag, value):
     return f" --{flag} {value}"
 
 
+def _mcore_perdevice_value(parameters):
+    """Worker processes per GPU. MCore 2.0 has one --perdevice count."""
+    perdevice = parameters.get("mcore_resources_perdevice_refine", 1)
+    if perdevice in (None, "", "none"):
+        return 1
+    return perdevice
+
+
+def _mcore_external_provisioner_arg(parameters):
+    """Map a saved worker host list onto --external_provisioner.
+
+    MCore 2.0 no longer takes hostname:port lists. A non-empty list means
+    workers are provisioned outside this process.
+    """
+    worker_keys = (
+        "mcore_resources_workers_preprocess",
+        "mcore_resources_workers_refine",
+        "mcore_resources_workers_postprocess",
+    )
+    if not any(
+        _mcore_optional_arg("workers", parameters.get(key))
+        for key in worker_keys
+    ):
+        return ""
+    logger.warning(
+        "MCore no longer accepts worker host lists; using --external_provisioner"
+    )
+    return " --external_provisioner"
+
+
+def _mcore_resource_options(parameters):
+    """Resource flags accepted by MCore 2.0."""
+    return (
+        f" --port {parameters.get('mcore_resources_port', 14300)}"
+        f" --devicelist {_warp_devicelist_arg(parameters)}"
+        f" --perdevice {_mcore_perdevice_value(parameters)}"
+        f"{_mcore_external_provisioner_arg(parameters)}"
+    )
+
+
 def _warptools_output_indicates_cli_failure(output):
     """Return True when Warp/M printed its banner but never started a subcommand."""
     if not output:
@@ -6839,12 +6879,8 @@ def mcore_iterate(parameters):
     Copyright (C) 2025 MCore
     --port                        (Default: 14300) Port to use for REST API calls, set to -1 to disable
     --devicelist                  Space-separated list of GPU IDs to use for processing. Default: all GPUs in the system
-    --perdevice_preprocess        Number of processes per GPU used for map pre-processing; leave blank = default to --perdevice_refine value
-    --perdevice_refine            (Default: 1) Number of processes per GPU used for refinement; set to >1 to improve utilization if your GPUs have enough memory
-    --perdevice_postprocess       Number of processes per GPU used for map pre-processing; leave blank = default to --perdevice_refine value
-    --workers_preprocess          List of remote workers to be used instead of locally spawned processes for map pre-processing. Formatted as hostname:port, separated by spaces
-    --workers_refine              List of remote workers to be used instead of locally spawned processes for refinement. Formatted as hostname:port, separated by spaces
-    --workers_postprocess         List of remote workers to be used instead of locally spawned processes for map post-processing. Formatted as hostname:port, separated by spaces
+    --perdevice                   (Default: 1) Number of worker processes per GPU; set to >1 to improve utilization if your GPUs have enough memory
+    --external_provisioner        Don't spawn local worker processes. An external system provisions workers that claim tasks from the queue directory
     --population                  Required. Path to the .population file containing descriptions of data sources and species
     --iter                        (Default: 3) Number of refinement sub-iterations
     --first_iteration_fraction    (Default: 1) Use this fraction of available resolution for alignment in first sub-iteration, increase linearly to 1.0 towards last sub-iterations
@@ -6910,16 +6946,7 @@ def mcore_iterate(parameters):
         binary_options += " --cpu_memory"
 
     population = _population_path(parameters)
-    resource_options = (
-        f" --port {parameters.get('mcore_resources_port', 14300)}"
-        f" --devicelist {_warp_devicelist_arg(parameters)}"
-        f"{_mcore_optional_arg('perdevice_preprocess', parameters.get('mcore_resources_perdevice_preprocess'))}"
-        f" --perdevice_refine {parameters.get('mcore_resources_perdevice_refine', 1)}"
-        f"{_mcore_optional_arg('perdevice_postprocess', parameters.get('mcore_resources_perdevice_postprocess'))}"
-        f"{_mcore_optional_arg('workers_preprocess', parameters.get('mcore_resources_workers_preprocess'))}"
-        f"{_mcore_optional_arg('workers_refine', parameters.get('mcore_resources_workers_refine'))}"
-        f"{_mcore_optional_arg('workers_postprocess', parameters.get('mcore_resources_workers_postprocess'))}"
-    )
+    resource_options = _mcore_resource_options(parameters)
     command = (
         f"{get_warptools_path()}MCore --population {population}{resource_options}"
         f" --iter {parameters.get('mcore_refine_iter', 3)}"
@@ -6936,7 +6963,8 @@ def check_setup(parameters):
     command = (
         f"{get_warptools_path()}MCore --population {_population_path(parameters)}"
         f" --devicelist {_warp_devicelist_arg(parameters)}"
-        f" --perdevice_refine {parameters.get('mcore_resources_perdevice_refine', 1)}"
+        f" --perdevice {_mcore_perdevice_value(parameters)}"
+        f"{_mcore_external_provisioner_arg(parameters)}"
         f" --iter 0"
     )
     return _run_mcore_with_publishing(parameters, command)
@@ -6979,7 +7007,7 @@ def _ensure_mcore_refinement_workspace(parameters):
 
 def first_refinement(parameters):
     
-    command = f"{get_warptools_path()}MCore --population m/10491.population --refine_imagewarp 6x4 --refine_particles --ctf_defocus --ctf_defocusexhaustive --perdevice_refine 4"
+    command = f"{get_warptools_path()}MCore --population m/10491.population --refine_imagewarp 6x4 --refine_particles --ctf_defocus --ctf_defocusexhaustive --perdevice 4"
     local_run.stream_shell_command(command)
 
 # Benefits from a Higher Resolution Reference
@@ -7064,7 +7092,7 @@ def sixth_refinement(parameters):
     command = f"{get_warptools_path()}EstimateWeights --population m/10491.population --source 10491 --resolve_frames"
     local_run.stream_shell_command(command)
 
-    command = f"{get_warptools_path()}MCore --population m/10491.population --perdevice_refine 4 --refine_particles"
+    command = f"{get_warptools_path()}MCore --population m/10491.population --perdevice 4 --refine_particles"
     local_run.stream_shell_command(command)
 
 # temporal pose resolution
