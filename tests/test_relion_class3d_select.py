@@ -116,6 +116,52 @@ def test_select3d_particles_are_nearer_than_an_older_class3d_star(tmp_path, monk
     assert "Select3D" in Path(chosen).as_posix()
 
 
+def test_reextract_particles_are_nearer_than_select3d(tmp_path, monkeypatch):
+    """Re-extraction renumbers stack slots. Refinement must not keep the old indexes."""
+    class3d = tmp_path / "class3d"
+    _write_parent(class3d, "run_it025_data.star", _particles_star([
+        "mic.mrc 1 1 1 0 0 0 0 0 0 1 seriesA.mrc",
+    ]))
+    select = tmp_path / "select"
+    selected = select / "relion" / "Select3D" / "particles.star"
+    selected.parent.mkdir(parents=True)
+    selected.write_text(_particles_star([
+        "00000052@Extract/Micrographs/mic.mrcs 1 1 1 0 0 0 0 0 0 1 seriesA.mrc",
+    ]), encoding="utf-8")
+    (select / ".pyp_config.toml").write_text(
+        f'data_parent = "{class3d}"\n',
+        encoding="utf-8",
+    )
+    extract = tmp_path / "extract"
+    (extract / "relion" / "Select3D").mkdir(parents=True)
+    os.symlink(selected, extract / "relion" / "Select3D" / "particles.star")
+    rewritten = extract / "relion" / "Extract" / "particles.star"
+    rewritten.parent.mkdir(parents=True)
+    rewritten.write_text(_particles_star([
+        "00000001@Extract/Micrographs/mic.mrcs 1 1 1 0 0 0 0 0 0 1 seriesA.mrc",
+    ]), encoding="utf-8")
+    (extract / ".pyp_config.toml").write_text(
+        f'data_parent = "{select}"\n',
+        encoding="utf-8",
+    )
+    job = tmp_path / "refine"
+    job.mkdir()
+    (job / ".pyp_config.toml").write_text(
+        f'data_parent = "{extract}"\ndata_mode = "spr"\nmicromon_block = "sp-relion-refinement"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(job)
+
+    chosen = relion5._materialize_spa_particles_star({
+        "data_parent": str(extract),
+        "micromon_block": "sp-relion-refinement",
+        "data_mode": "spr",
+    })
+
+    assert chosen is not None
+    assert Path(chosen).resolve() == rewritten.resolve()
+
+
 def test_extract_recenter_flags_default_on_and_can_be_disabled():
     assert "--recenter" in relion5._extract_recenter_flags({})
     assert relion5._extract_recenter_flags({"extract_recenter": False}) == ""

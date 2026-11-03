@@ -4137,9 +4137,26 @@ def _nearest_select3d_particles_star(parameters):
     return _nearest_ancestor_particles_star(parameters, "relion/Select3D/particles.star")
 
 
+def _nearest_extract_particles_star(parameters):
+    return _nearest_ancestor_particles_star(parameters, "relion/Extract/particles.star")
+
+
 def _prefer_select3d(parameters, other):
-    """Use 3D class selection when it is nearer than another particle STAR."""
+    """Use 3D class selection when it is nearer than another particle STAR.
+
+    Particle Extraction after that selection rewrites the stacks and renumbers
+    ``N@file.mrcs``. The selection STAR still names the old slots, so a nearer
+    ``Extract/particles.star`` is the list that matches the files on disk.
+    """
     select3d = _nearest_select3d_particles_star(parameters)
+    extract = _nearest_extract_particles_star(parameters)
+    if extract is not None and (
+        select3d is None
+        or _ancestor_index(parameters, extract) < _ancestor_index(parameters, select3d)
+    ):
+        if other is None or _ancestor_index(parameters, extract) <= _ancestor_index(parameters, other):
+            logger.info("Particles from re-extraction: %s", extract)
+            return extract
     if select3d is None:
         return other
     if other is None or _ancestor_index(parameters, select3d) < _ancestor_index(parameters, other):
