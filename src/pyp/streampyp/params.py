@@ -257,6 +257,8 @@ _MICROMON_TO_PYP_BLOCK = {
     "sp_flexible_refinement": "spr_flexible_refine",
     "sp-image-handler": "spr_tomo_image_handler",
     "spr_tomo_image_handler": "spr_tomo_image_handler",
+    "sp-relion-extract": "spr_relion_extract",
+    "sp_relion_extract": "spr_relion_extract",
 }
 
 
@@ -328,6 +330,7 @@ def resolve_pyp_block_id(block_id: Optional[str], blocks: Optional[Dict[str, Any
     if blocks is not None and underscored in blocks:
         return underscored
     # Website ids say "refinement". The pyp block id says "refine".
+    spr_source = underscored
     for suffix, replacement in (
         ("_refinement_after", "_refine_after"),
         ("_refinement", "_refine"),
@@ -336,6 +339,13 @@ def resolve_pyp_block_id(block_id: Optional[str], blocks: Optional[Dict[str, Any
             alias = underscored[: -len(suffix)] + replacement
             if blocks is None or alias in blocks:
                 return alias
+            spr_source = alias
+            break
+    # Website single-particle ids use an "sp-" prefix. The config block uses "spr_".
+    if spr_source.startswith("sp_") and blocks is not None:
+        spr = "spr_" + spr_source[len("sp_"):]
+        if spr in blocks:
+            return spr
     return _MICROMON_TO_PYP_BLOCK.get(underscored) or None
 
 

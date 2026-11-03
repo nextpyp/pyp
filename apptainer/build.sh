@@ -1,8 +1,8 @@
 #!/bin/bash
-
-git_cryoluge="/scratch/cryoluge"
-git_csp2="/scratch/csp2"
-git_mojit="/scratch/mojit"
+export CURRENT_DIR=$(pwd)
+git_cryoluge="${CURRENT_DIR}/../cryoluge"
+git_csp2="${CURRENT_DIR}/../csp2"
+git_mojit="${CURRENT_DIR}/../mojit"
 # TODO: replace these with git URLs
 
 # find the project sources
@@ -46,23 +46,36 @@ export git_mojit="$foundat"
 export APPTAINER_TMPDIR=/scratch/scratch
 export TMPDIR=/scratch/tmp
 
-# Host Intel classic compiler (Parallel Studio 2020). It is bind-mounted for
-# the duration of %post so externals.sh can compile the ALTCPU Relion. The
-# scripts inside that tree hardcode this absolute path, so the mount point
-# has to be the same path pyp.def creates.
-intel_root=/opt/apps/rhel8/intel-2020
-intel_vars="${intel_root}/compilers_and_libraries/linux/bin/compilervars.sh"
-if [ ! -f "$intel_vars" ]; then
-    echo "ERROR: Intel classic compiler not found at ${intel_vars}"
-    echo "The CPU-accelerated Relion build needs this tree mounted into the container."
+# Classic Intel compiler, used only while the image is built. Set INTEL_ROOT
+# to the directory that contains
+# compilers_and_libraries/linux/bin/compilervars.sh. The tree is mounted at
+# the prefix recorded in that script, which is not kept in the finished image.
+intel_vars_rel=compilers_and_libraries/linux/bin/compilervars.sh
+if [ -z "${INTEL_ROOT:-}" ]; then
+    echo "ERROR: set INTEL_ROOT to the Intel classic compiler install."
+    echo "It must contain ${intel_vars_rel}"
     exit 1
 fi
-binds+=(--bind "${intel_root}:${intel_root}:ro")
+intel_root=${INTEL_ROOT%/}
+if [ ! -f "${intel_root}/${intel_vars_rel}" ]; then
+    echo "ERROR: ${intel_root}/${intel_vars_rel} does not exist."
+    exit 1
+fi
+prod_dir=$(sed -n 's/^PROD_DIR="\([^"]*\)".*/\1/p' "${intel_root}/${intel_vars_rel}")
+container_intel=${prod_dir%%/compilers_and_libraries*}
+if [ -z "$container_intel" ] || [ "$container_intel" = "$prod_dir" ]; then
+    echo "ERROR: could not read the install prefix from ${intel_root}/${intel_vars_rel}"
+    exit 1
+fi
+echo "Using Intel compiler at ${intel_root}"
+echo "Mounting it in the container at ${container_intel}"
+binds+=(--bind "${intel_root}:${container_intel}:ro")
 
 # build the app container
 apptainer build \
     --force \
     "${binds[@]}" \
+    --build-arg "intel_prefix=${container_intel}" \
     --build-arg git_cryoluge="$git_cryoluge" \
     --build-arg git_csp2="$git_csp2" \
     --build-arg git_mojit="$git_mojit" \

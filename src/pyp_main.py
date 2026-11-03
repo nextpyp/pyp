@@ -2023,6 +2023,12 @@ def split(parameters):
         tomo_subvol_extract = is_subvol_extract_block(parameters)
         tomo_stack_extract = is_stack_extract_block(parameters)
         relion_class_ranker = parameters.get("micromon_block") in ("sp-class-selection", "spr_class_select")
+        relion_class3d_select = parameters.get("micromon_block") in (
+            "sp-class3d-selection",
+            "spr_class3d_select",
+            "tomo-class3d-selection",
+            "tomo_class3d_select",
+        )
         tomo_class_select = parameters.get("micromon_block") in ("tomo-class-selection", "tomo_class_select")
         relion_initial_spa = parameters.get("data_mode") == "spr" and parameters.get("micromon_block") in (
             "sp-initial-refine-relion",
@@ -2321,6 +2327,27 @@ def split(parameters):
                     ntasks=allocation["ntasks"],
                     ntasks_per_node=allocation["ntasks_per_node"],
                 )
+
+        elif relion_class3d_select:
+
+            from pyp.refine.relion.resources import class_selection_relion_reservation
+            reservation = class_selection_relion_reservation(parameters)
+            slurm.submit_jobs(
+                ".",
+                run_pyp(command="pyp", script=True),
+                jobtype="relion_class3d_select",
+                jobname="3D class selection",
+                queue=parameters.get("slurm_relion_queue", ""),
+                scratch=0,
+                threads=reservation["threads"],
+                gres=parameters["slurm_relion_gres"],
+                account=parameters.get("slurm_relion_account"),
+                memory=reservation["memory"],
+                walltime=parameters["slurm_relion_walltime"],
+                dependencies="",
+                csp_no_stacks=parameters["csp_no_stacks"],
+                use_gpu=False
+            )
 
         elif relion_class_ranker:
 
@@ -6767,6 +6794,24 @@ if __name__ == "__main__":
                             logger.info("nextPYP (relion_classify_merge) finished successfully")
                 except:
                     logger.error("nextPYP (relion_classify_merge) failed")
+                    raise
+
+            elif "relion_class3d_select" in os.environ:
+                try:
+                    del os.environ["relion_class3d_select"]
+
+                    parameters = parse_arguments("pre_process")
+
+                    if parameters != 0:
+                        from pyp.refine.relion import relion5
+                        job_root = os.path.abspath(os.getcwd())
+                        kept = relion5.run_class3d_selection(parameters)
+                        relion5.publish_particle_count(kept)
+                        relion5.publish_class_selection_summary(job_root, include_scores=False)
+
+                    logger.info("nextPYP (relion_class3d_select) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_class3d_select) failed")
                     raise
 
             elif "relion_class_ranker" in os.environ:

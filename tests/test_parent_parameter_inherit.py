@@ -251,6 +251,34 @@ default = 1
     assert parameters["slurm_tasks"] == 1
 
 
+def test_relion_extract_keeps_default_binning():
+    """Image binning left at 1 is omitted from the website file.
+
+    Particle extraction owns that control. The upstream value of 4 must not
+    replace the default just because the website id is sp-relion-extract.
+    """
+    config = ParamsConfig.from_file(_pyp_config_path())
+    explicit = {
+        "micromon_block": "sp-relion-extract",
+        "data_parent": "/proj/class-selection",
+        "data_mode": "spr",
+        "extract_box": 256,
+    }
+    parameters = parse_params_from_str(config, toml.dumps(explicit))
+    parent = {
+        "micromon_block": "sp-class-selection",
+        "extract_bin": 4,
+        "extract_box": 128,
+        "movie_pattern": "parent.tif",
+        "slurm_tasks": 7,
+    }
+    inherit_unspecified_parent_parameters(parameters, parent, set(explicit), config)
+    assert parameters["extract_bin"] == 1
+    assert parameters["extract_box"] == 256
+    assert parameters["slurm_tasks"] == 1
+    assert parameters["movie_pattern"] == "parent.tif"
+
+
 def test_inheritance_respects_copy_to_new_block_outside_owned_tabs():
     config = ParamsConfig.from_str("""
 [blocks.child]

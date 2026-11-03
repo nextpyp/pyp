@@ -597,6 +597,129 @@ def _manual_selected_classes_file():
     return None
 
 
+def is_class3d_selection_block(parameters):
+    return (parameters.get("micromon_block") or "") in CLASS3D_SELECT_BLOCKS
+
+
+def _select3d_text(name):
+    for path in (Path("relion/Select3D") / name, Path("Select3D") / name):
+        if path.is_file():
+            return path
+    return None
+
+
+def _read_select3d_request():
+    """Iteration and included class numbers written by the website."""
+    iteration = None
+    iteration_file = _select3d_text("selected_iteration.txt")
+    if iteration_file is not None:
+        token = iteration_file.read_text(encoding="utf-8", errors="ignore").strip()
+        if token.isdigit():
+            iteration = int(token)
+    classes_file = _select3d_text("selected_classes.txt")
+    classes = _ints_from_lines(classes_file) if classes_file is not None else []
+    return iteration, classes
+
+
+def _class3d_iteration_from_name(path):
+    match = re.search(r"run_it(\d+)_data\.star$", Path(path).name)
+    if match:
+        return int(match.group(1))
+    if Path(path).name == "run_data.star":
+        return 10**9
+    return -1
+
+
+def _class3d_data_star_for_iteration(parameters, iteration):
+    """Parent Class3D particle STAR for one iteration, or the latest iteration."""
+    patterns = (
+        "relion/Class3D/job001/run_it*_data.star",
+        "relion/Class3D/job001/run_data.star",
+        "relion/Class3D/*/run_it*_data.star",
+        "relion/Class3D/*/run_data.star",
+    )
+    found = []
+    for pattern in patterns:
+        found.extend(
+            Path(path)
+            for path in project_params.glob_in_data_ancestors(parameters.get("data_parent"), pattern)
+            if _star_particle_count(path) > 0 and not _is_local_class3d_data_star(path)
+        )
+    if iteration is not None:
+        pinned = [path for path in found if _class3d_iteration_from_name(path) == iteration]
+        if pinned:
+            return pinned[-1]
+        return None
+    if not found:
+        return None
+    return max(found, key=_class3d_iteration_from_name)
+
+
+def _write_select3d_optimisation_set(parameters, particles_star):
+    """Point a copy of the parent optimisation set at the filtered particles STAR."""
+    opt = _choose_class3d_optimisation_set(_collect_class3d_optimisation_sets(parameters))
+    if opt is None:
+        matches = project_params.glob_in_nearest_data_ancestor(
+            parameters.get("data_parent"), "relion/matching_optimisation_set.star"
+        )
+        opt = Path(matches[-1]) if matches else None
+    if opt is None or not Path(opt).is_file():
+        raise FileNotFoundError(
+            "Cannot find an upstream Relion optimisation set to filter for 3D class selection"
+        )
+    rewritten = []
+    for line in Path(opt).read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True):
+        if line.lstrip().startswith("_rlnTomoParticlesFile"):
+            rewritten.append("_rlnTomoParticlesFile   Select3D/particles.star\n")
+        else:
+            rewritten.append(line)
+    if not any(line.lstrip().startswith("_rlnTomoParticlesFile") for line in rewritten):
+        rewritten.append("_rlnTomoParticlesFile   Select3D/particles.star\n")
+    text = "".join(rewritten)
+    out_dir = Path("relion/Select3D")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "optimisation_set.star").write_text(text, encoding="utf-8")
+    matching = Path("relion/matching_optimisation_set.star")
+    matching.write_text(text, encoding="utf-8")
+    logger.info("Wrote filtered optimisation set from %s (%s)", opt, particles_star)
+
+
+def run_class3d_selection(parameters):
+    """Filter the chosen Class3D iteration down to the classes saved in the UI."""
+    iteration, selected = _read_select3d_request()
+    if not selected:
+        raise Exception(
+            "No selected 3D classes. Choose classes in 3D Class Selection before running the block."
+        )
+    source = _class3d_data_star_for_iteration(parameters, iteration)
+    if source is None:
+        if iteration is None:
+            raise Exception(
+                "Cannot find Class3D run_it*_data.star from an upstream Relion 3D classification"
+            )
+        raise Exception(
+            f"Cannot find Class3D run_it{iteration:03d}_data.star from an upstream Relion 3D classification"
+        )
+    dest = Path("relion/Select3D/particles.star")
+    if dest.is_symlink() or dest.exists():
+        dest.unlink()
+    kept = _filter_star_by_class_numbers(source, dest, selected)
+    if kept <= 0:
+        dest.unlink(missing_ok=True)
+        raise Exception(
+            "selected_classes.txt did not match any particles in the upstream 3D classification"
+        )
+    logger.info(
+        "Wrote %s particles from %s using %s selected 3D class(es)",
+        f"{kept:,}",
+        source,
+        len(selected),
+    )
+    if (parameters.get("micromon_block") or "").startswith("tomo") or parameters.get("data_mode") == "tomo":
+        _write_select3d_optimisation_set(parameters, dest)
+    return kept
+
+
 def _materialize_manual_class_selection(parameters):
     """Write Select/particles.star from the classes saved in the UI.
 
@@ -934,6 +1057,89 @@ def _extract_has_class_selection(parameters):
     return Path(parent).name.startswith("sp-class-selection-")
 
 
+def _immediate_parent_block(parameters):
+    parent = project_params.primary_data_parent(parameters.get("data_parent"))
+    if not parent:
+        return "", None
+    parent_params = project_params.load_parameters(parent)
+    block = ""
+    if parent_params and parent_params != 0:
+        block = parent_params.get("micromon_block") or ""
+    return block, parent
+
+
+def _extract_recenter_flags(parameters):
+    """Relion --recenter flags. On unless the extract form turns it off."""
+    value = parameters.get("extract_recenter", True)
+    if isinstance(value, str):
+        enabled = value.strip().lower() in ("1", "true", "yes", "on")
+    else:
+        enabled = bool(value)
+    if not enabled:
+        return ""
+    flags = " --recenter"
+    for axis in ("x", "y", "z"):
+        raw = parameters.get(f"extract_recenter_{axis}")
+        if raw in (None, "", 0, 0.0):
+            continue
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if number == 0:
+            continue
+        flags += f" --recenter_{axis} {raw}"
+    return flags
+
+
+def _particle_star_in_relion_parent(parent, block):
+    """Particle STAR written by the immediate Relion parent, not an older block."""
+    root = Path(parent)
+    if block in CLASS3D_SELECT_BLOCKS:
+        patterns = ("relion/Select3D/particles.star",)
+    elif block in SPA_CTFREFINE_BLOCKS:
+        patterns = (
+            "relion/CtfRefine/job001/particles_ctf_refine.star",
+            "relion/CtfRefine/*/particles_ctf_refine.star",
+        )
+    elif block in SPA_REFINE_BLOCKS:
+        patterns = (
+            "relion/Refine3D/job001/run_data.star",
+            "relion/Refine3D/*/run_data.star",
+            "relion/Refine3D/job001/run_it*_data.star",
+        )
+    elif block in SPA_CLASS3D_BLOCKS:
+        patterns = (
+            "relion/Class3D/job001/run_data.star",
+            "relion/Class3D/job001/run_it*_data.star",
+            "relion/Class3D/*/run_it*_data.star",
+        )
+    else:
+        patterns = ()
+    found = []
+    for pattern in patterns:
+        found.extend(
+            Path(path) for path in glob.glob(str(root / pattern)) if _star_particle_count(path) > 0
+        )
+    if not found:
+        return None
+    if block in SPA_CLASS3D_BLOCKS:
+        iterations = [path for path in found if "run_it" in path.name]
+        pool = iterations or found
+        return max(pool, key=_class3d_iteration_from_name)
+    return found[-1]
+
+
+def _extract_reextract_source(parameters):
+    """STAR for --reextract_data_star, or None when extracting from particle picking."""
+    if _extract_has_class_selection(parameters):
+        return _find_select_particles_star(parameters)
+    block, parent = _immediate_parent_block(parameters)
+    if not parent or block not in SPA_REEXTRACT_BLOCKS:
+        return None
+    return _particle_star_in_relion_parent(parent, block)
+
+
 def _extract_bg_radius(parameters):
     """Background radius in unbinned pixels: 75% of the binned box half-width."""
     box = parameters.get("extract_box") or 0
@@ -1174,12 +1380,11 @@ def extract_micrograph_names(parameters):
         names = _read_name_list(missing)
         if names:
             return names
-    if _extract_has_class_selection(parameters):
-        select = _find_select_particles_star(parameters)
-        if select is not None:
-            names = _micrograph_names_from_star(select, tables=("particles", "images"))
-            if names:
-                return names
+    reextract = _extract_reextract_source(parameters)
+    if reextract is not None:
+        names = _micrograph_names_from_star(reextract, tables=("particles", "images"))
+        if names:
+            return names
     for rel in (
         Path("relion/AutoPick/micrographs_autopick.star"),
         Path("AutoPick/micrographs_autopick.star"),
@@ -1193,16 +1398,257 @@ def extract_micrograph_names(parameters):
     return []
 
 
+def _metadata_ctf_value(data, key, default=0.0):
+    ctf = data.get("ctf") if isinstance(data, dict) else None
+    if ctf is None:
+        return default
+    try:
+        value = ctf.loc[key]
+    except Exception:
+        return default
+    if hasattr(value, "iloc"):
+        try:
+            value = value.iloc[0]
+        except Exception:
+            return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number
+
+
+def _positive_param(parameters, key, default):
+    try:
+        number = float(parameters.get(key))
+    except (TypeError, ValueError):
+        return default
+    return number if number > 0 else default
+
+
+def _box_centers_from_metadata(data):
+    """Particle centers in micrograph pixels from a metadata pickle.
+
+    ``.box`` x/y are lower-left corners when a box size is stored. Size-based
+    picking writes the peak center and leaves Xsize/Ysize at 0.
+    """
+    box = data.get("box") if isinstance(data, dict) else None
+    if box is None or len(box) == 0:
+        return []
+    rows = box
+    if "inside" in rows.columns:
+        rows = rows[rows["inside"] >= 1]
+    if "selection" in rows.columns:
+        rows = rows[rows["selection"] >= 0]
+    centers = []
+    for row in rows.itertuples(index=False):
+        try:
+            x = float(row.x)
+            y = float(row.y)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if not math.isfinite(x) or not math.isfinite(y):
+            continue
+        xsize = float(getattr(row, "Xsize", 0) or 0)
+        ysize = float(getattr(row, "Ysize", 0) or 0)
+        if xsize > 0:
+            x += xsize / 2.0
+        if ysize > 0:
+            y += ysize / 2.0
+        centers.append((x, y))
+    return centers
+
+
+def _metadata_micrograph_names(parameters):
+    data_set = parameters.get("data_set") or ""
+    for candidate in (f"{data_set}.films", f"{data_set}.micrographs"):
+        path = Path(candidate)
+        if not path.is_file():
+            continue
+        names = []
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            name = _micrograph_basename(line)
+            if name and name not in names:
+                names.append(name)
+        if names:
+            return names
+    pkl_dir = Path("pkl")
+    if not pkl_dir.is_dir():
+        return []
+    return [path.stem for path in sorted(pkl_dir.glob("*.pkl"))]
+
+
+def _pkl_for_micrograph(parameters, name):
+    local = Path("pkl") / f"{name}.pkl"
+    if local.is_file():
+        return local
+    found = project_params.find_in_data_ancestors(
+        parameters.get("data_parent"), "pkl", f"{name}.pkl"
+    )
+    return Path(found) if found else None
+
+
+def _link_extract_micrograph(parameters, name, dest_dir):
+    dest = Path(dest_dir) / f"{name}.mrc"
+    if dest.exists() or dest.is_symlink():
+        return dest
+    src = Path("mrc") / f"{name}.mrc"
+    if not src.is_file():
+        found = project_params.find_in_data_ancestors(
+            parameters.get("data_parent"), "mrc", f"{name}.mrc"
+        )
+        src = Path(found) if found else None
+    if src is None or not src.is_file():
+        logger.warning("No frame average to link for %s", name)
+        return None
+    symlink_relative(src, dest)
+    return dest
+
+
+def write_autopick_from_metadata(parameters, names=None):
+    """Write Relion AutoPick stars from metadata pickle coordinates.
+
+    Used when picking did not run Relion AutoPick and only left coordinates in
+    ``pkl/*.pkl``. Returns the micrograph names that received coordinates.
+    """
+    if names is None:
+        names = _metadata_micrograph_names(parameters)
+    if not names:
+        return []
+
+    root = _spa_relion_root()
+    autopick_dir = root / "AutoPick"
+    micrographs_dir = root / "Micrographs"
+    autopick_dir.mkdir(parents=True, exist_ok=True)
+    micrographs_dir.mkdir(parents=True, exist_ok=True)
+
+    pixel = _positive_param(parameters, "scope_pixel", 0.0)
+    voltage = _positive_param(parameters, "scope_voltage", 300.0)
+    cs = _positive_param(parameters, "scope_cs", 2.7)
+    amplitude = _positive_param(parameters, "scope_wgh", 0.1)
+
+    written = []
+    coord_rows = []
+    mic_rows = []
+    particle_count = 0
+    for name in names:
+        pkl = _pkl_for_micrograph(parameters, name)
+        if pkl is None:
+            continue
+        try:
+            meta = pyp_metadata.LocalMetadata(str(pkl), is_spr=True)
+            data = meta.data
+        except Exception:
+            logger.warning("Could not read particle metadata %s", pkl, exc_info=True)
+            continue
+        centers = _box_centers_from_metadata(data)
+        if not centers:
+            continue
+        if pixel <= 0:
+            pixel = _metadata_ctf_value(data, "pixel_size", 1.0)
+        lines = [
+            "# version 50001",
+            "",
+            "data_",
+            "",
+            "loop_",
+            "_rlnCoordinateX #1",
+            "_rlnCoordinateY #2",
+            "_rlnAutopickFigureOfMerit #3",
+            "_rlnClassNumber #4",
+            "_rlnAnglePsi #5",
+        ]
+        for x, y in centers:
+            lines.append(f"{x:.6f} {y:.6f} 1.000000 0 -999.000000")
+        (autopick_dir / f"{name}_autopick.star").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
+        )
+        _link_extract_micrograph(parameters, name, micrographs_dir)
+        df1 = _metadata_ctf_value(data, "DF1")
+        df2 = _metadata_ctf_value(data, "DF2", df1)
+        angast = _metadata_ctf_value(data, "ANGAST")
+        ccc = _metadata_ctf_value(data, "ccc")
+        cccc = _metadata_ctf_value(data, "cccc")
+        coord_rows.append(f"Micrographs/{name}.mrc AutoPick/{name}_autopick.star")
+        mic_rows.append(
+            f"Micrographs/{name}.mrc 1 {df1:.6f} {df2:.6f} {abs(df1 - df2):.6f} "
+            f"{angast:.6f} {ccc:.6f} {cccc:.6f}"
+        )
+        written.append(name)
+        particle_count += len(centers)
+
+    if not written:
+        return []
+    if pixel <= 0:
+        pixel = 1.0
+
+    (autopick_dir / "autopick.star").write_text(
+        "# version 50001\n\n"
+        "data_coordinate_files\n\n"
+        "loop_\n"
+        "_rlnMicrographName #1\n"
+        "_rlnMicrographCoordinates #2\n"
+        + "\n".join(coord_rows)
+        + "\n",
+        encoding="utf-8",
+    )
+    (autopick_dir / "micrographs_autopick.star").write_text(
+        "# version 50001\n\n"
+        "data_optics\n\n"
+        "loop_\n"
+        "_rlnOpticsGroupName #1\n"
+        "_rlnOpticsGroup #2\n"
+        "_rlnMicrographOriginalPixelSize #3\n"
+        "_rlnVoltage #4\n"
+        "_rlnSphericalAberration #5\n"
+        "_rlnAmplitudeContrast #6\n"
+        "_rlnMicrographPixelSize #7\n"
+        f"opticsGroup1            1     {pixel:.6f}   {voltage:.6f}     {cs:.6f}     {amplitude:.6f}     {pixel:.6f}\n"
+        "\n"
+        "# version 50001\n\n"
+        "data_micrographs\n\n"
+        "loop_\n"
+        "_rlnMicrographName #1\n"
+        "_rlnOpticsGroup #2\n"
+        "_rlnDefocusU #3\n"
+        "_rlnDefocusV #4\n"
+        "_rlnCtfAstigmatism #5\n"
+        "_rlnDefocusAngle #6\n"
+        "_rlnCtfFigureOfMerit #7\n"
+        "_rlnCtfMaxResolution #8\n"
+        + "\n".join(mic_rows)
+        + "\n",
+        encoding="utf-8",
+    )
+    logger.info(
+        "Wrote Relion AutoPick files for %s micrograph(s) (%s particles) from metadata",
+        len(written),
+        particle_count,
+    )
+    return written
+
+
 def prepare_extract_workspace(parameters):
     """Link ancestor Relion folders and write {dataset}.micrographs. Job-root cwd."""
     os.makedirs("relion/Extract/Micrographs", exist_ok=True)
     os.makedirs("relion/Extract/tmp", exist_ok=True)
     _link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
     _link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
-    if _extract_has_class_selection(parameters):
-        _link_relion_subfolder(parameters, "Select")
+    if _extract_reextract_source(parameters) is not None:
+        for folder in ("Select", "Select3D", "Refine3D", "Class3D", "CtfRefine"):
+            _link_relion_subfolder(parameters, folder)
     names = extract_micrograph_names(parameters)
+    built_from_metadata = False
+    if not names and _extract_reextract_source(parameters) is None:
+        write_autopick_from_metadata(parameters)
+        names = extract_micrograph_names(parameters)
+        built_from_metadata = True
     if not names:
+        if built_from_metadata:
+            raise Exception(
+                "Cannot find particle coordinates to extract. "
+                "Picking did not write Relion AutoPick files, and the metadata pickles have no particles."
+            )
         raise Exception("Cannot find micrographs to extract; run picking first")
     data_set = parameters.get("data_set") or "extract"
     if not Path(f"{data_set}.micrographs_missing").is_file():
@@ -1342,20 +1788,22 @@ def extract(parameters, micrograph=None):
         f" {helical_options}"
     )
     select_dest = None
-    if _extract_has_class_selection(parameters):
-        _link_relion_subfolder(parameters, "Select")
-        select_star = _find_select_particles_star(parameters)
-        if select_star is None:
-            raise Exception(
-                "Cannot find Select/particles.star or Select/run_data.star "
-                "from Class Selection for re-extract"
-            )
-        rel_select = os.path.relpath(select_star, Path.cwd())
+    reextract = _extract_reextract_source(parameters)
+    if reextract is not None:
+        for folder in ("Select", "Select3D", "Refine3D", "Class3D", "CtfRefine"):
+            _link_relion_subfolder(parameters, folder)
+        rel_select = os.path.relpath(reextract, Path.cwd())
         select_dest = Path(f"Extract/tmp/{micrograph}_select.star")
         _filter_star_by_micrograph(rel_select, select_dest, micrograph)
         command = (
             f"{common} --i {mics_dest.as_posix()}"
             f" --reextract_data_star {select_dest.as_posix()}"
+            f"{_extract_recenter_flags(parameters)}"
+        )
+    elif _extract_has_class_selection(parameters):
+        raise Exception(
+            "Cannot find Select/particles.star or Select/run_data.star "
+            "from Class Selection for re-extract"
         )
     else:
         command = (
@@ -2450,6 +2898,26 @@ TOMO_REFINE_BLOCKS = (
     "tomo_relion_refine",
 )
 
+CLASS3D_SELECT_BLOCKS = (
+    "sp-class3d-selection",
+    "spr_class3d_select",
+    "tomo-class3d-selection",
+    "tomo_class3d_select",
+)
+
+SPA_REEXTRACT_BLOCKS = (
+    "sp-class-selection",
+    "spr_class_select",
+    "sp-class3d-selection",
+    "spr_class3d_select",
+    "sp-relion-refinement",
+    "spr_relion_refine",
+    "sp-relion-class3d",
+    "spr_relion_class3d",
+    "sp-relion-ctfrefine",
+    "spr_relion_ctfrefine",
+)
+
 SPA_HELIX_INIMODEL2D_BLOCKS = (
     "sp-helix-inimodel2d",
     "spr_helix_inimodel2d",
@@ -3246,6 +3714,11 @@ def publish_class_selection_summary(root=None, include_scores=True):
     if not select.is_dir():
         select = root / "Select"
     selected = _ints_from_lines(select / "selected_classes.txt")
+    if not selected:
+        select3d = root / "relion" / "Select3D" / "selected_classes.txt"
+        if not select3d.is_file():
+            select3d = root / "Select3D" / "selected_classes.txt"
+        selected = _ints_from_lines(select3d)
     by_split = {}
     if select.is_dir():
         for path in sorted(select.glob("selected_classes_split*.txt")):
@@ -3648,13 +4121,59 @@ def _find_spa_relion_3d_particles_star(parameters):
     return None
 
 
+def _ancestor_index(parameters, path):
+    """0 is this job, 1 is the parent. Large when the path is not in the chain."""
+    path = Path(path).resolve()
+    for index, root in enumerate(project_params.iter_data_ancestor_roots(parameters.get("data_parent"))):
+        try:
+            path.relative_to(Path(root).resolve())
+            return index
+        except ValueError:
+            continue
+    return 10**6
+
+
+def _nearest_select3d_particles_star(parameters):
+    return _nearest_ancestor_particles_star(parameters, "relion/Select3D/particles.star")
+
+
+def _nearest_extract_particles_star(parameters):
+    return _nearest_ancestor_particles_star(parameters, "relion/Extract/particles.star")
+
+
+def _prefer_select3d(parameters, other):
+    """Use 3D class selection when it is nearer than another particle STAR.
+
+    Particle Extraction after that selection rewrites the stacks and renumbers
+    ``N@file.mrcs``. The selection STAR still names the old slots, so a nearer
+    ``Extract/particles.star`` is the list that matches the files on disk.
+    """
+    select3d = _nearest_select3d_particles_star(parameters)
+    extract = _nearest_extract_particles_star(parameters)
+    if extract is not None and (
+        select3d is None
+        or _ancestor_index(parameters, extract) < _ancestor_index(parameters, select3d)
+    ):
+        if other is None or _ancestor_index(parameters, extract) <= _ancestor_index(parameters, other):
+            logger.info("Particles from re-extraction: %s", extract)
+            return extract
+    if select3d is None:
+        return other
+    if other is None or _ancestor_index(parameters, select3d) < _ancestor_index(parameters, other):
+        logger.info("Particles from 3D class selection: %s", select3d)
+        return select3d
+    return other
+
+
 def _materialize_spa_particles_star(parameters):
     """Return a non-empty particle STAR, building one from Class2D + selected classes if needed."""
-    if is_relion_class3d_block(parameters):
+    if is_relion_class3d_block(parameters) or is_relion_refine_block(parameters) or is_relion_initial_block(parameters):
         relion_3d = _find_spa_relion_3d_particles_star(parameters)
-        if relion_3d is not None:
-            logger.info("Class3D particles: %s", relion_3d)
-            return relion_3d
+        chosen = _prefer_select3d(parameters, relion_3d)
+        if chosen is not None and (is_relion_class3d_block(parameters) or chosen != relion_3d):
+            if chosen == relion_3d:
+                logger.info("Class3D particles: %s", chosen)
+            return chosen
     root = _spa_relion_root()
     dest = root / "particles.star"
     if dest.is_file() and _star_particle_count(dest) > 0:
@@ -4260,6 +4779,9 @@ def _find_spa_particles_star(parameters):
     if local_first.is_file() and _star_particle_count(local_first) > 0:
         return local_first
     patterns = (
+        str(root / "Select3D" / "particles.star"),
+        "relion/Select3D/particles.star",
+        "Select3D/particles.star",
         str(root / "Select" / "particles.star"),
         str(root / "Select" / "job001" / "particles.star"),
         "relion/Select/particles.star",
@@ -4700,8 +5222,14 @@ def _sanitize_optimisation_set(opt_set, relion_dir):
     return opt_set
 
 
-def _tomo_relion_ios_arg():
+def _tomo_relion_ios_arg(parameters=None):
     """Return --ios for Refine3D / InitialModel relative to the relion/ cwd."""
+    if parameters is not None:
+        select3d = _nearest_select3d_optimisation_set(parameters)
+        if select3d is not None:
+            ios = _materialize_select3d_ios(select3d)
+            logger.info("Refine3D particles: 3D class selection (%s)", select3d)
+            return ios
     working = _working_optimisation_set_arg(Path("."))
     if working:
         return working
@@ -4712,8 +5240,58 @@ def _tomo_relion_ios_arg():
     raise FileNotFoundError("Cannot find matching_optimisation_set.star for Relion tomography")
 
 
+def _materialize_select3d_ios(opt_set):
+    """Symlink the filtered particles STAR and rewrite --ios for the relion/ cwd.
+
+    Select3D/optimisation_set.star sits one level under relion/, not in Family/jobNNN,
+    so the Class3D sidecar's parent walk does not apply.
+    """
+    opt_set = Path(opt_set)
+    particles = opt_set.parent / "particles.star"
+    if not particles.is_file():
+        stored = _star_scalar(opt_set, ("_rlnTomoParticlesFile",))
+        if stored:
+            particles = opt_set.parent.parent / str(stored).strip()
+    if not particles.is_file():
+        raise FileNotFoundError(f"3D class selection particles STAR missing next to {opt_set}")
+    dest_particles = Path(_CLASS3D_PARTICLES_NAME)
+    if dest_particles.exists() or dest_particles.is_symlink():
+        dest_particles.unlink()
+    symlink_relative(str(particles.resolve()), str(dest_particles))
+    dest_ios = Path(_CLASS3D_IOS_NAME)
+    rewritten = []
+    for line in opt_set.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True):
+        if line.lstrip().startswith("_rlnTomoParticlesFile"):
+            rewritten.append(f"_rlnTomoParticlesFile               {_CLASS3D_PARTICLES_NAME}\n")
+        else:
+            rewritten.append(line)
+    dest_ios.write_text("".join(rewritten), encoding="utf-8")
+    return _CLASS3D_IOS_NAME
+
+
+def _nearest_select3d_optimisation_set(parameters):
+    """Filtered optimisation set, unless a nearer Relion 3D job already replaced it."""
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent")):
+        root = Path(root)
+        if root.resolve() == Path.cwd().resolve():
+            continue
+        opt = root / "relion" / "Select3D" / "optimisation_set.star"
+        particles = root / "relion" / "Select3D" / "particles.star"
+        if opt.is_file() and particles.is_file() and _star_particle_count(particles) > 0:
+            return opt
+        relion_root = root / "relion"
+        if _latest_optimisation_set_in_family(relion_root, "Refine3D") or _latest_optimisation_set_in_family(relion_root, "Class3D"):
+            return None
+    return None
+
+
 def _tomo_class3d_ios_arg(parameters):
     """Return Relion --ios path relative to the relion/ working directory."""
+    select3d = _nearest_select3d_optimisation_set(parameters)
+    if select3d is not None:
+        ios = _materialize_select3d_ios(select3d)
+        logger.info("Class3D particles: %s (3D class selection)", ios)
+        return ios
     matching = Path("matching_optimisation_set.star")
     chosen = _choose_class3d_optimisation_set(_collect_class3d_optimisation_sets(parameters))
     if chosen is None:
@@ -4927,6 +5505,7 @@ def prepare_spa_relion_refine_upstream(parameters):
     _link_relion_subfolder(parameters, "Class2D")
     _link_relion_subfolder(parameters, "Extract")
     _link_relion_subfolder(parameters, "Select")
+    _link_relion_subfolder(parameters, "Select3D")
     _link_relion_subfolder(parameters, "InitialModel")
     _link_relion_subfolder(parameters, "HelixInimodel2d")
     if is_relion_class3d_block(parameters):
@@ -6554,7 +7133,7 @@ def _initial_refine_relion_command(parameters, *, spa):
         offset_range = parameters.get("relion_refine_orientations_offset_range", 5)
         offset_step = parameters.get("relion_refine_orientations_offset_step", 1)
         oversampling = parameters.get("relion_refine_orientations_oversampling", 1)
-        ios = _tomo_relion_ios_arg()
+        ios = _tomo_relion_ios_arg(parameters)
         if not relion_continue_requested(parameters):
             ios, _ = _recenter_relion_input(parameters, ios, "InitialModel/job001")
         command += (
@@ -7212,7 +7791,7 @@ def auto_refine_relion(parameters):
             )
         initial_model = project_params.resolve_path(initial_model)
         ios, initial_model = _recenter_relion_input(
-            parameters, _tomo_relion_ios_arg(), "Refine3D/job001", initial_model
+            parameters, _tomo_relion_ios_arg(parameters), "Refine3D/job001", initial_model
         )
         command = (
             f"{refine_launcher}"
@@ -7549,7 +8128,7 @@ def relion_refine(parameters):
         else:
             command = (
                 f"{refine_launcher}"
-                f" --o Refine3D/job001/run --ios {_tomo_relion_ios_arg()} --ref {refine_model}"
+                f" --o Refine3D/job001/run --ios {_tomo_relion_ios_arg(parameters)} --ref {refine_model}"
                 f"{options} --pipeline_control Refine3D/job001/"
             )
 

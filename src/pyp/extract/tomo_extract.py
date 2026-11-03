@@ -460,12 +460,290 @@ def prepare_extract_launch(parameters):
     return names
 
 
+def _star_column(frame, name):
+    """Relion labels with or without the leading underscore."""
+    bare = name[1:] if name.startswith("_") else name
+    underscored = name if name.startswith("_") else f"_{name}"
+    if underscored in frame.columns:
+        return underscored
+    if bare in frame.columns:
+        return bare
+    return None
+
+
+def _series_key(value):
+    name = Path(str(value)).name
+    for suffix in (".mrcs", ".mrc", ".st", ".eer", ".tif", ".tiff"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _optics_angpix(tables):
+    optics = tables.get("data_optics")
+    if optics is None or getattr(optics, "empty", True):
+        return None
+    for column in ("_rlnImagePixelSize", "_rlnMicrographPixelSize", "_rlnMicrographOriginalPixelSize"):
+        found = _star_column(optics, column)
+        if found is None:
+            continue
+        try:
+            return float(optics.iloc[0][found])
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _recenter_enabled(parameters):
+    value = parameters.get("extract_recenter", True)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def _recenter_particle_table(particles, parameters, angpix):
+    """Fold refined origins into coordinates when re-centering is on."""
+    if not _recenter_enabled(parameters) or not angpix:
+        return particles
+    particles = particles.copy()
+    for axis, coord, centered in (
+        ("X", "_rlnCoordinateX", "_rlnCenteredCoordinateXAngst"),
+        ("Y", "_rlnCoordinateY", "_rlnCenteredCoordinateYAngst"),
+        ("Z", "_rlnCoordinateZ", "_rlnCenteredCoordinateZAngst"),
+    ):
+        origin = _star_column(particles, f"_rlnOrigin{axis}Angst")
+        if origin is None:
+            continue
+        shift = particles[origin].astype(float)
+        coord_col = _star_column(particles, coord)
+        centered_col = _star_column(particles, centered)
+        if coord_col is not None:
+            particles[coord_col] = particles[coord_col].astype(float) + shift / angpix
+        elif centered_col is not None:
+            particles[centered_col] = particles[centered_col].astype(float) + shift
+        particles[origin] = 0.0
+    return particles
+
+
+def _positions_unbinned(particles, angpix):
+    angpix = angpix or 1.0
+    coord_x = _star_column(particles, "_rlnCoordinateX")
+    coord_y = _star_column(particles, "_rlnCoordinateY")
+    if coord_x is not None and coord_y is not None:
+        x = particles[coord_x].astype(float).to_numpy()
+        y = particles[coord_y].astype(float).to_numpy()
+        coord_z = _star_column(particles, "_rlnCoordinateZ")
+        if coord_z is not None:
+            z = particles[coord_z].astype(float).to_numpy()
+        else:
+            z = np.zeros(len(particles))
+        return x, y, z
+    x = y = z = np.zeros(len(particles))
+    for axis, column, dest in (
+        (0, "_rlnCenteredCoordinateXAngst", "x"),
+        (1, "_rlnCenteredCoordinateYAngst", "y"),
+        (2, "_rlnCenteredCoordinateZAngst", "z"),
+    ):
+        found = _star_column(particles, column)
+        if found is None:
+            continue
+        values = particles[found].astype(float).to_numpy() / angpix
+        if dest == "x":
+            x = values
+        elif dest == "y":
+            y = values
+        else:
+            z = values
+    return x, y, z
+
+
+def _origin_shifts(particles, angpix):
+    angpix = angpix or 1.0
+    shifts = []
+    for axis in ("X", "Y", "Z"):
+        column = _star_column(particles, f"_rlnOrigin{axis}Angst")
+        if column is not None:
+            shifts.append(particles[column].astype(float).to_numpy())
+        else:
+            shifts.append(np.zeros(len(particles)))
+    return shifts
+
+
+def _angle_column(particles, name):
+    column = _star_column(particles, f"_rln{name}")
+    if column is None:
+        return np.zeros(len(particles))
+    return particles[column].astype(float).to_numpy()
+
+
+def _write_series_cistem_from_relion(group, dest_par, dest_ext, angpix, parameters):
+    from pyp.inout.metadata import cistem_star_file
+
+    count = len(group)
+    pardata = np.zeros((count, len(cistem_star_file.Parameters.HEADERS)), dtype=np.float64)
+    pardata[:, 0] = np.arange(1, count + 1)
+    pardata[:, 10] = 1
+    pardata[:, 11] = 100
+    pardata[:, 15] = angpix or 1.0
+    pardata[:, 26] = np.arange(1, count + 1)
+
+    xs, ys, zs = _positions_unbinned(group, angpix)
+    extra = []
+    for axis, key in (("x", "extract_recenter_x"), ("y", "extract_recenter_y"), ("z", "extract_recenter_z")):
+        raw = parameters.get(key)
+        try:
+            extra.append(float(raw or 0))
+        except (TypeError, ValueError):
+            extra.append(0.0)
+    xs = xs + extra[0]
+    ys = ys + extra[1]
+    zs = zs + extra[2]
+    if _recenter_enabled(parameters):
+        sx = sy = sz = np.zeros(len(group))
+    else:
+        sx, sy, sz = _origin_shifts(group, angpix)
+    psi = _angle_column(group, "AnglePsi")
+    theta = _angle_column(group, "AngleTilt")
+    phi = _angle_column(group, "AngleRot")
+    pardata[:, 1] = psi
+    pardata[:, 2] = theta
+    pardata[:, 3] = phi
+    pardata[:, 4] = sx
+    pardata[:, 5] = sy
+    pardata[:, 23] = xs
+    pardata[:, 24] = ys
+    par = cistem_star_file.Parameters()
+    par.set_data(pardata)
+    particles = {}
+    for index in range(len(group)):
+        particle_index = index + 1
+        particles[particle_index] = cistem_star_file.Particle(
+            particle_index,
+            float(sx[index]),
+            float(sy[index]),
+            float(sz[index]),
+            float(psi[index]),
+            float(theta[index]),
+            float(phi[index]),
+            float(xs[index]),
+            float(ys[index]),
+            float(zs[index]),
+            0.0,
+            100.0,
+        )
+    extended = cistem_star_file.ExtendedParameters()
+    extended.set_data(particles, {})
+    par._extended = extended
+    par.to_binary(str(dest_par), extended_output=str(dest_ext))
+
+
+def _relion_star_nearer_than_parfile(parameters):
+    """Particle STAR from the nearest Relion block that is closer than a CSP parfile."""
+    from pyp.inout.metadata.core import _latest_refined_parfile_in
+    from pyp.refine.relion import relion5
+
+    patterns = (
+        "relion/Select3D/particles.star",
+        "relion/CtfRefine/job001/particles_ctf_refine.star",
+        "relion/CtfRefine/*/particles_ctf_refine.star",
+        "relion/Refine3D/job001/run_data.star",
+        "relion/Refine3D/*/run_data.star",
+        "relion/Class3D/job001/run_data.star",
+        "relion/Class3D/job001/run_it*_data.star",
+        "relion/Class3D/*/run_it*_data.star",
+    )
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+        root = Path(root)
+        if root.resolve() == Path.cwd().resolve():
+            continue
+        if _latest_refined_parfile_in(str(root)) is not None:
+            return None
+        found = []
+        for pattern in patterns:
+            found.extend(
+                Path(path)
+                for path in glob.glob(str(root / pattern))
+                if relion5._star_particle_count(path) > 0
+            )
+        if not found:
+            continue
+        iterations = [path for path in found if "run_it" in path.name and path.name.endswith("_data.star")]
+        if iterations and all("Class3D" in path.as_posix() for path in found):
+            return max(iterations, key=relion5._class3d_iteration_from_name)
+        select = [path for path in found if "Select3D" in path.as_posix()]
+        if select:
+            return select[-1]
+        return found[-1]
+    return None
+
+
+def stage_relion_parent_parfile(parameters):
+    """Turn a nearer Relion particle STAR into the bz2 parfile stack extract already reads."""
+    star = _relion_star_nearer_than_parfile(parameters)
+    if star is None:
+        return None
+    from pyp.inout.metadata import frealign_parfile, pyp_metadata
+
+    tables = pyp_metadata.parse_star_tables(str(star))
+    particles = tables.get("data_particles")
+    if particles is None or getattr(particles, "empty", True):
+        particles = tables.get("data_images")
+    tomo_name = None if particles is None else _star_column(particles, "_rlnTomoName")
+    if particles is None or particles.empty or tomo_name is None:
+        logger.warning("Relion STAR %s has no tomography particles to re-extract", star)
+        return None
+    angpix = _optics_angpix(tables) or float(parameters.get("scope_pixel") or 0) or 1.0
+    particles = _recenter_particle_table(particles, parameters, angpix)
+    tomo_name = _star_column(particles, "_rlnTomoName")
+    data_set = parameters.get("data_set") or "extract"
+    maps_dir = Path("frealign") / "maps"
+    parfile_dir = maps_dir / f"{data_set}_r01_01"
+    if parfile_dir.exists():
+        shutil.rmtree(parfile_dir)
+    parfile_dir.mkdir(parents=True, exist_ok=True)
+    wrote = 0
+    for series, group in particles.groupby(particles[tomo_name].map(_series_key)):
+        if not series or group.empty:
+            continue
+        _write_series_cistem_from_relion(
+            group,
+            parfile_dir / f"{series}_r01.cistem",
+            parfile_dir / f"{series}_r01_extended.cistem",
+            angpix,
+            parameters,
+        )
+        wrote += 1
+    if wrote == 0:
+        shutil.rmtree(parfile_dir, ignore_errors=True)
+        return None
+    archive = maps_dir / f"{data_set}_r01_01.bz2"
+    threads = int(parameters.get("slurm_tasks") or 1)
+    cwd = os.getcwd()
+    os.chdir(maps_dir)
+    try:
+        frealign_parfile.Parameters.compress_parameter_file(
+            parfile_dir.name, archive.name, threads=threads
+        )
+    finally:
+        os.chdir(cwd)
+    if not archive.is_file():
+        raise FileNotFoundError(f"Failed to compress Relion poses to {archive}")
+    logger.info("Wrote Relion re-extract alignments for %s tilt-series from %s", wrote, star)
+    return str(archive.resolve())
+
+
 def _stage_refined_parfile_for_extract(parameters):
     """Decompress the parent refinement parfile once so split jobs can read per-series cistem."""
     from pyp.inout.metadata.core import (
         _stage_refinement_parfile,
         find_upstream_refinement_parfile,
     )
+
+    relion_par = stage_relion_parent_parfile(parameters)
+    if relion_par:
+        staged = _stage_refinement_parfile(relion_par, parameters)
+        logger.info("Staged Relion poses for stack extract: %s", staged)
+        return staged
 
     par = find_upstream_refinement_parfile(parameters)
     if not par:

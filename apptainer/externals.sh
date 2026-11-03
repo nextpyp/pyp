@@ -38,6 +38,9 @@ wget https://developer.download.nvidia.com/compute/cuda/repos/debian12/x86_64/cu
 dpkg -i cuda-keyring_1.1-1_all.deb
 apt-get update
 apt-get -y install cuda-toolkit-12-8
+# The toolkit lands in cuda-12.8. Relion's FindCUDAToolkit looks for /usr/local/cuda
+# and does not read CUDA_HOME.
+ln -sfn "${CUDA_HOME}" /usr/local/cuda
 
 apt-get -y install cudnn9-cuda-12
 apt-get -y install libcu++-dev
@@ -92,18 +95,50 @@ export PATH="/opt/miniforge3/bin:$PATH"
 #   /opt/relion-gpu  CUDA, used when the Compute-tab GPU option is on
 #   /opt/relion-cpu  Intel classic compiler + ALTCPU + MKL, used when it is off
 #
-# The Intel 2020 tree is not part of the image. build.sh bind-mounts
-# /opt/apps/rhel8/intel-2020 for this script, and the CPU install copies the
-# shared libraries it needs so the mount is not required at runtime.
+# The classic compiler is bind-mounted only while this script runs. The CPU
+# build links oneAPI MKL, which stays in the image. The compiler tree does not.
 RELION_SRC=/opt/relion
 RELION_PYTHON=/opt/miniforge3/envs/relion-5.1/bin/python
 RELION_TORCH=/opt/miniforge3/envs/relion-5.1/lib/python3.10/site-packages/torch
-INTEL_VARS=/opt/apps/rhel8/intel-2020/compilers_and_libraries/linux/bin/compilervars.sh
+# Host Intel classic compiler. build.sh bind-mounts INTEL_ROOT at the prefix
+# recorded in compilervars.sh and passes that path as INTEL_VARS.
+INTEL_VARS=${INTEL_VARS:?Set INTEL_VARS to compilervars.sh inside the image}
 # AVX-512 baseline. Nodes that only have AVX2 need -xCORE-AVX2 instead.
-RELION_CPU_SIMD="-O3 -ip -g -xCOMMON-AVX512 -restrict"
+# icc 19.1 defines __GNUC__ as 11, and current glibc headers then use
+# __attribute__((malloc(free, 1))), which this compiler rejects. FindOpenMP
+# fails on that parse error. Reporting GCC 10 keeps the older header syntax.
+# GCC 12's libstdc++ writes "using type = unsigned __int128", which icc 19.1
+# cannot parse. Point both compilers at the GCC 11 headers instead.
+RELION_CPU_SIMD="-O3 -ip -g -xCOMMON-AVX512 -restrict -D__GNUC__=10 -D__GNUC_MINOR__=2 -gcc-name=gcc-11 -gxx-name=g++-11"
 
 cd "$RELION_SRC"
 conda env create -f environment.yml
+
+# ldd exits 1 when the NVIDIA driver library is absent. The image only has the
+# toolkit, so a pipeline with pipefail must not treat that as a link failure.
+ldd_text() {
+	ldd "$1" || true
+}
+
+# Remove Intel classic TBB from the paths compilervars.sh exports.
+strip_intel_tbb_paths() {
+	local var value out part
+	for var in CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH LD_LIBRARY_PATH; do
+		value="${!var:-}"
+		[ -n "$value" ] || continue
+		out=""
+		IFS=: read -ra parts <<< "$value"
+		for part in "${parts[@]}"; do
+			case "$part" in
+				*[Tt][Bb][Bb]*) continue ;;
+			esac
+			out="${out:+$out:}$part"
+		done
+		printf -v "$var" '%s' "$out"
+		export "$var"
+	done
+	unset TBBROOT TBB_DIR
+}
 
 build_relion_gpu() {
 	local build=/tmp/relion-build-gpu
@@ -111,79 +146,79 @@ build_relion_gpu() {
 	mkdir -p "$build"
 	cd "$build"
 	export CUDA_HOME=/usr/local/cuda-12.8
+	export CUDAToolkit_ROOT="${CUDA_HOME}"
+	export CUDA_PATH="${CUDA_HOME}"
 	export PATH="${CUDA_HOME}/bin:${PATH}"
+	if [ ! -x "${CUDA_HOME}/bin/nvcc" ]; then
+		echo "ERROR: nvcc not found at ${CUDA_HOME}/bin/nvcc"
+		exit 1
+	fi
+	# No GPU is visible in this build VM, so CMake's own default is sm_52.
+	# These real architectures plus Hopper PTX cover Volta through Blackwell.
 	cmake -DCMAKE_INSTALL_PREFIX=/opt/relion-gpu \
 		-DCUDA=ON \
+		-DCUDA_ARCH="70;75;80;86;89;90;90-virtual" \
+		-DCUDAToolkit_ROOT="${CUDA_HOME}" \
+		-DCUDA_TOOLKIT_ROOT_DIR="${CUDA_HOME}" \
 		-DPYTHON_EXE_PATH="${RELION_PYTHON}" \
 		-DTORCH_HOME_PATH="${RELION_TORCH}" \
 		-DFETCH_WEIGHTS=ON \
 		"$RELION_SRC"
-	grep -rq -- '-D_CUDA_ENABLED' CMakeFiles \
-		|| { echo "ERROR: Relion GPU build did not enable CUDA"; exit 1; }
+	# add_definitions(-D_CUDA_ENABLED) is not written into CMakeFiles. The
+	# compiler cache entry is set only after FindCUDAToolkit succeeds.
+	cuda_compiler=$(sed -n 's/^CMAKE_CUDA_COMPILER:STRING=//p' CMakeCache.txt)
+	case "${cuda_compiler}" in
+		*/nvcc) ;;
+		*)
+			echo "ERROR: Relion GPU build did not enable CUDA (CMAKE_CUDA_COMPILER=${cuda_compiler:-unset})"
+			grep -n -i cuda CMakeCache.txt | head -40 || true
+			exit 1
+			;;
+	esac
 	make -j 4
 	make install
-	if ! ldd /opt/relion-gpu/bin/relion_refine | grep -q libcudart; then
+	if ! ldd_text /opt/relion-gpu/bin/relion_refine | grep -q libcudart; then
 		echo "ERROR: /opt/relion-gpu/bin/relion_refine is not linked to CUDA"
+		ldd_text /opt/relion-gpu/bin/relion_refine || true
 		exit 1
 	fi
+	cd /tmp
 	rm -rf "$build"
 }
 
-# Copy MKL and the Intel OpenMP runtime next to the CPU build, then wrap each
-# ELF so those libraries are found without putting Intel's libimf on the
-# container-wide library path.
-bundle_relion_cpu_runtime() {
-	local prefix=/opt/relion-cpu
-	local dest="${prefix}/lib"
-	local libexec="${prefix}/libexec"
-	local mkl_dir intel_dir bin dep base
-	mkdir -p "$dest" "$libexec"
+# Link the CPU build against the redistributable oneAPI MKL. Classic icc still
+# compiles the kernels. -mkl would select the MKL shipped beside that compiler,
+# so the wrappers below drop it.
+install_oneapi_mkl() {
+	if [ -d /opt/intel/oneapi/mkl ]; then
+		return 0
+	fi
+	apt-get update
+	apt-get install -y --no-install-recommends gnupg ca-certificates wget
+	wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
+		| gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg
+	echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
+		> /etc/apt/sources.list.d/oneAPI.list
+	apt-get update
+	apt-get install -y intel-oneapi-mkl-devel
+	apt-get clean
+}
 
-	mkl_dir="$(readlink -f "${MKLROOT}/lib/intel64")"
-	intel_dir="$(readlink -f /opt/apps/rhel8/intel-2020/compilers_and_libraries/linux/lib/intel64)"
-	cp -a "${mkl_dir}/"libmkl_*.so "${dest}/"
-	cp -a \
-		"${intel_dir}/libiomp5.so" \
-		"${intel_dir}/libimf.so" \
-		"${intel_dir}/libsvml.so" \
-		"${intel_dir}/libirng.so" \
-		"${intel_dir}/"libintlc.so* \
-		"${dest}/"
-
-	for bin in "${prefix}/bin/"*; do
-		[ -f "$bin" ] && [ -x "$bin" ] || continue
-		file "$bin" | grep -q 'ELF' || continue
-		while read -r dep; do
-			[ -n "$dep" ] && [ -e "$dep" ] || continue
-			case "$dep" in
-				/lib/*|/lib64/*|/usr/lib/*|/opt/openmpi/*) continue ;;
-			esac
-			cp -a "$(readlink -f "$dep")" "${dest}/"
-			if [ -L "$dep" ]; then
-				ln -sfn "$(basename "$(readlink -f "$dep")")" "${dest}/$(basename "$dep")"
-			fi
-		done < <(ldd "$bin" | awk '/=> \// {print $3}')
-	done
-
-	for bin in "${prefix}/bin/"*; do
-		[ -f "$bin" ] && file "$bin" | grep -q 'ELF' || continue
-		base="$(basename "$bin")"
-		mv "$bin" "${libexec}/${base}"
-		cat > "${prefix}/bin/${base}" << EOF
-#!/bin/bash
-export LD_LIBRARY_PATH="${dest}\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
-exec "${libexec}/${base}" "\$@"
-EOF
-		chmod 755 "${prefix}/bin/${base}"
-	done
+# Drop static archives and samples after the link. Shared libraries and the
+# MKL license stay in the image.
+prune_oneapi_mkl() {
+	find /opt/intel/oneapi -type f -name '*.a' -delete
+	find /opt/intel/oneapi -type d \( -name benchmarks -o -name examples \) -prune -exec rm -rf {} +
 }
 
 build_relion_cpu() {
 	if [ ! -f "$INTEL_VARS" ]; then
 		echo "ERROR: Intel classic compiler is not visible at ${INTEL_VARS}"
-		echo "Bind /opt/apps/rhel8/intel-2020 into the build (see apptainer/build.sh)."
+		echo "Set INTEL_ROOT when running apptainer/build.sh."
 		exit 1
 	fi
+
+	install_oneapi_mkl
 
 	set +e
 	set +u
@@ -194,26 +229,64 @@ build_relion_cpu() {
 	set -u
 	# Keep the container Open MPI. It is the build with SLURM PMI2.
 	# Intel MPI's mpicc would otherwise shadow /opt/openmpi/bin.
-	export OMPI_CC=icc
-	export OMPI_CXX=icpc
 	export PATH="/opt/openmpi/bin:${PATH}"
-	unset TBBROOT
+	# compilervars puts Intel's classic TBB on the compiler's default search
+	# path. Its headers use the old task API, which Debian's oneTBB library
+	# does not provide. Drop those entries so the build uses libtbb-dev.
+	# IPP is a separate product. Relion links it whenever IPPROOT is set.
+	strip_intel_tbb_paths
+	unset IPPROOT IPP_ROOT
 	hash -r
 
-	command -v icc >/dev/null
-	command -v icpc >/dev/null
+	fftw_header=$(find /opt/intel/oneapi/mkl -path '*/include/fftw/fftw3.h' -print -quit)
+	if [ -z "$fftw_header" ]; then
+		echo "ERROR: oneAPI MKL FFTW headers were not installed"
+		exit 1
+	fi
+	export MKLROOT=$(dirname "$(dirname "$(dirname "$fftw_header")")")
+	oneapi_mkl_lib=$(dirname "$(find "$MKLROOT" -name 'libmkl_core.so' -print -quit)")
+	oneapi_omp_lib=$(dirname "$(find /opt/intel/oneapi -name 'libiomp5.so' -print -quit)")
+	if [ ! -d "$oneapi_mkl_lib" ] || [ ! -d "$oneapi_omp_lib" ]; then
+		echo "ERROR: oneAPI MKL or OpenMP library directory is missing"
+		exit 1
+	fi
+	real_icc=$(command -v icc)
+	real_icpc=$(command -v icpc)
+	cat > /usr/local/bin/icc-oneapi << EOF
+#!/bin/bash
+link=1
+args=()
+for a in "\$@"; do
+	case "\$a" in
+		-c|-S|-E) link=0 ;;
+	esac
+	case "\$a" in
+		-mkl|-mkl=*|-qmkl|-qmkl=*|-lipps|-lipp|-qipp|-qipp=*|*\/ipp\/*) ;;
+		*) args+=("\$a") ;;
+	esac
+done
+if [ "\$link" = 1 ]; then
+	exec ${real_icc} "\${args[@]}" \\
+		-L${oneapi_mkl_lib} -L${oneapi_omp_lib} \\
+		-Wl,-rpath,${oneapi_mkl_lib} -Wl,-rpath,${oneapi_omp_lib} \\
+		-lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core -liomp5
+else
+	exec ${real_icc} "\${args[@]}"
+fi
+EOF
+	sed "s|${real_icc}|${real_icpc}|" /usr/local/bin/icc-oneapi > /usr/local/bin/icpc-oneapi
+	chmod 755 /usr/local/bin/icc-oneapi /usr/local/bin/icpc-oneapi
+	export OMPI_CC=/usr/local/bin/icc-oneapi
+	export OMPI_CXX=/usr/local/bin/icpc-oneapi
+
 	icc_from_mpi="$(/opt/openmpi/bin/mpicc -showme:command)"
 	case "$icc_from_mpi" in
-		*icc*) ;;
+		*icc-oneapi*) ;;
 		*)
-			echo "ERROR: Open MPI mpicc is not driving icc (got: ${icc_from_mpi})"
+			echo "ERROR: Open MPI mpicc is not driving the oneAPI MKL wrapper (got: ${icc_from_mpi})"
 			exit 1
 			;;
 	esac
-	if [ -z "${MKLROOT:-}" ]; then
-		echo "ERROR: compilervars.sh did not set MKLROOT"
-		exit 1
-	fi
 
 	local build=/tmp/relion-build-cpu
 	rm -rf "$build"
@@ -224,8 +297,8 @@ build_relion_cpu() {
 		-DCUDA=OFF \
 		-DGUI=OFF \
 		-DMKLFFT=ON \
-		-DCMAKE_C_COMPILER=icc \
-		-DCMAKE_CXX_COMPILER=icpc \
+		-DCMAKE_C_COMPILER=/usr/local/bin/icc-oneapi \
+		-DCMAKE_CXX_COMPILER=/usr/local/bin/icpc-oneapi \
 		-DMPI_C_COMPILER=/opt/openmpi/bin/mpicc \
 		-DMPI_CXX_COMPILER=/opt/openmpi/bin/mpicxx \
 		-DMPI_HOME=/opt/openmpi \
@@ -235,23 +308,32 @@ build_relion_cpu() {
 		-DTORCH_HOME_PATH="${RELION_TORCH}" \
 		-DFETCH_WEIGHTS=OFF \
 		"$RELION_SRC"
-	grep -rq -- '-DALTCPU=1' CMakeFiles \
+	grep -q '^ALTCPU:BOOL=ON$' CMakeCache.txt \
 		|| { echo "ERROR: Relion CPU build did not enable ALTCPU"; exit 1; }
-	if grep -rq -- '-D_CUDA_ENABLED' CMakeFiles; then
+	grep -q '^MKLFFT:BOOL=ON$' CMakeCache.txt \
+		|| { echo "ERROR: Relion CPU build did not enable MKL FFT"; exit 1; }
+	if grep -q '^CMAKE_CUDA_COMPILER:STRING=.*/nvcc$' CMakeCache.txt; then
 		echo "ERROR: Relion CPU build picked up CUDA; ALTCPU and CUDA are mutually exclusive"
 		exit 1
 	fi
 	make -j 4
 	make install
-	if ldd /opt/relion-cpu/bin/relion_refine | grep -q libcudart; then
+	if ldd_text /opt/relion-cpu/bin/relion_refine | grep -q libcudart; then
 		echo "ERROR: CPU Relion is linked to CUDA"
 		exit 1
 	fi
-	if ! ldd /opt/relion-cpu/bin/relion_refine | grep -q libmkl; then
-		echo "ERROR: CPU Relion is not linked to MKL"
+	if ! ldd_text /opt/relion-cpu/bin/relion_refine | grep -q '/opt/intel/oneapi/.*libmkl'; then
+		echo "ERROR: CPU Relion is not linked to oneAPI MKL"
+		ldd_text /opt/relion-cpu/bin/relion_refine || true
 		exit 1
 	fi
-	bundle_relion_cpu_runtime
+	if ldd_text /opt/relion-cpu/bin/relion_refine | grep -q 'not found\|libipps'; then
+		echo "ERROR: CPU Relion still needs a library that is not shipped in this image"
+		ldd_text /opt/relion-cpu/bin/relion_refine || true
+		exit 1
+	fi
+	prune_oneapi_mkl
+	cd /tmp
 	rm -rf "$build"
 }
 
