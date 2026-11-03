@@ -187,10 +187,25 @@ cd "$ISONET2_VOLTA"
 pixi init --import ./isonet2_environment.pixi.yml
 pixi add --pypi "IsoNet2 @ file:///opt/pixi/IsoNet2"
 
-# Install WarpToolsG
+# Install WarpTools.
+# v2.0.0dev38+ needs CUDA 12.9 and .NET 10. pixi 0.63 solves with strict
+# channel priority, and nvidia/label/cuda-11.8.0 still publishes cuda-cudart,
+# so conda-forge's 12.9.79 build is rejected. The cuda-12.9.0 label only has
+# cudart 12.9.37; cuda-12.9.2 has the versions warp pins (cudart 12.9.79,
+# nvrtc 12.9.86, cublas 12.9.2.10). PyTorch's cuda129 build is on conda-forge.
+# warp depends on "pytorch * cuda129*" with no version, so an unpinned solve
+# takes the newest conda-forge build (2.14.1). Keep the 2.10 CUDA 12.9 build
+# Warp switched to in v2.0.0dev38.
+# %post has no GPU driver. system-requirements lets the solve assume
+# CUDA 12.9; CONDA_OVERRIDE_CUDA satisfies the install-time __cuda check.
 WARP=/opt/pixi/warp
 mkdir -p $WARP
 cd $WARP
-pixi init -c warpem -c nvidia/label/cuda-11.8.0 -c pytorch -c conda-forge
-pixi add python=3.11.9
-pixi add warp=2.0.0dev41
+pixi init -c warpem -c nvidia/label/cuda-12.9.2 -c conda-forge
+cat >> pixi.toml << 'EOF'
+
+[system-requirements]
+cuda = "12.9"
+EOF
+CONDA_OVERRIDE_CUDA=12.9 pixi add python=3.11.9
+CONDA_OVERRIDE_CUDA=12.9 pixi add 'pytorch=2.10.0=*cuda129*' warp=2.0.0dev41
