@@ -4820,8 +4820,8 @@ def _write_mtools_block_settings(src_settings, nested_name):
     return dst
 
 
-def _materialize_mcore_warp_path(path, link_file=False):
-    """Detach inherited paths; link_file snapshots images without copying pixels."""
+def _materialize_mcore_warp_path(path, link_file=False, prepare=None):
+    """Detach inherited paths, optionally preparing complete directory contents."""
     path = Path(path)
     if not path.is_symlink() and (not path.is_file() or (path.stat().st_nlink == 1 and path.stat().st_mode & 0o200)):
         return
@@ -4830,7 +4830,10 @@ def _materialize_mcore_warp_path(path, link_file=False):
         staged = Path(temporary)
         if source.is_dir():
             # Sibling directories keep these relative links valid after rename.
-            _symlink_upstream_dir_individually(source, staged)
+            if prepare is None:
+                _symlink_upstream_dir_individually(source, staged)
+            else:
+                prepare(path, source, staged)
             path.unlink()
             try:
                 staged.replace(path)
@@ -4856,20 +4859,48 @@ def _isolate_mcore_warp_state(parameters):
     series = root / "warp_tiltseries"
     refine_frames = bool(parameters.get("mcore_refine_tiltmovies"))
 
+    def file_action(path):
+        if path.suffix.lower() not in _FRAME_MOVIE_SUFFIXES:
+            return "copy"
+        if frames not in path.parents or path.parent == frames:
+            return "link"
+        return "copy" if refine_frames else "snapshot"
+
+    def copy_tree(path, source, destination):
+        with os.scandir(Path(source).resolve()) as entries:
+            for entry in entries:
+                src = Path(entry.path)
+                src = src.resolve() if entry.is_symlink() else src
+                dst = destination / entry.name
+                target = path / entry.name
+                action = "directory" if entry.is_dir() else file_action(target)
+                if target == series / "particleseries" or action == "link":
+                    symlink_relative(str(src), str(dst))
+                elif action == "directory":
+                    dst.mkdir()
+                    copy_tree(target, src, dst)
+                elif action == "snapshot":
+                    try:
+                        os.link(src, dst)
+                    except OSError:
+                        shutil.copy2(src, dst)
+                else:
+                    shutil.copy2(entry, dst)
+                    dst.chmod(dst.stat().st_mode | 0o200)
+
     def materialize(path):
         if not path.exists() or path == series / "particleseries":
             return
-        if path.is_file() and path.suffix.lower() in _FRAME_MOVIE_SUFFIXES:
-            if frames not in path.parents or path.parent == frames:
-                return
-            if not refine_frames:
-                if path.is_symlink():
-                    _materialize_mcore_warp_path(path, link_file=True)
-                return
-        _materialize_mcore_warp_path(path)
         if path.is_dir():
-            for item in path.iterdir():
-                materialize(item)
+            if path.is_symlink():
+                _materialize_mcore_warp_path(path, prepare=copy_tree)
+            else:
+                for item in path.iterdir():
+                    materialize(item)
+        else:
+            action = file_action(path)
+            if action == "copy" or (action == "snapshot" and path.is_symlink()):
+                _materialize_mcore_warp_path(path, link_file=(action == "snapshot"))
 
     _materialize_mcore_warp_path(root)
     for name in ("tomostar", "warp_tiltseries", "warp_frameseries"):
