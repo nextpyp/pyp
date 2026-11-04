@@ -228,6 +228,56 @@ def foreign_frame_names(frame_names, micrograph):
     return foreign
 
 
+def _nearest_file(name):
+    """First ``name`` in the working directory or a parent directory."""
+    current = Path.cwd().resolve()
+    for directory in (current, *current.parents):
+        candidate = directory / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _project_dir_for_series(config_dir):
+    """Project directory recorded by tomo_swarm, else the directory with the config."""
+    marker = _nearest_file("project_folder.txt")
+    if marker is not None:
+        recorded = marker.read_text().strip()
+        if recorded and Path(recorded).is_dir():
+            return recorded
+    if config_dir is not None:
+        return str(config_dir)
+    return None
+
+
+def series_movie_source(metadata):
+    """This tilt series' ``movie_source``, or None when parameters are unavailable.
+
+    Particle picking chdirs into a per-series directory, so the project
+    configuration may be in a parent. A per-series sidecar overlays that
+    configuration. ``project_folder.txt`` selects the project that holds the
+    sidecar; a missing sidecar leaves the project-level source unchanged.
+    """
+    parameters = getattr(metadata, "parameters", None)
+    config_dir = None
+    if not parameters or parameters == 0:
+        config = _nearest_file(".pyp_config.toml")
+        if config is not None:
+            config_dir = config.parent
+            parameters = project_params.load_parameters(config_dir)
+    if not parameters or parameters == 0:
+        return None
+
+    overlaid = project_params.apply_movie_parameters_for_series(
+        getattr(metadata, "micrograph", None),
+        dict(parameters),
+        project_dir=_project_dir_for_series(config_dir),
+    )
+    if not overlaid or overlaid == 0:
+        return None
+    return overlaid.get("movie_source")
+
+
 def tilt_profile_index(path, micrograph, suffix):
     """Tilt index in ``{micrograph}_{index}{suffix}``.
 
@@ -352,7 +402,9 @@ class LocalMetadata:
         if Path("frame_list.txt").exists():
             listed = open("frame_list.txt", "r").read().split("\n")
             foreign = foreign_frame_names(listed, self.micrograph)
-            if foreign:
+            # mdoc frames are SubFramePath basenames and need not start with the
+            # tilt-series name. Pattern-named movies still must.
+            if foreign and series_movie_source(self) != "mdoc":
                 message = (
                     "Refusing frame list for %s; %s belongs to another tilt-series"
                     % (self.micrograph, foreign[0])

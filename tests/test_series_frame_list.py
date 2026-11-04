@@ -76,6 +76,76 @@ def test_loadfiles_reads_frame_list_for_this_series(tmp_path, monkeypatch):
     assert meta.data["drift"] == "original"
 
 
+def test_loadfiles_accepts_mdoc_frames_without_series_prefix(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    frame = "HeLa_end_unTR_142_218_-66.0_Oct05.mrc"
+    (tmp_path / "frame_list.txt").write_text(frame + "\n")
+    meta = _metadata(["previous.tif"])
+    meta.micrograph = "20221005_P4_ts_003"
+    meta.parameters = {"movie_source": "mdoc"}
+    meta.loadTextStr = lambda key, path: LocalMetadata.loadTextStr(meta, key, path)
+
+    LocalMetadata.loadFiles(meta, write=False)
+
+    assert meta.data["frames"][0] == frame
+    assert meta.data["drift"] == "original"
+
+
+def test_loadfiles_rejects_other_series_when_movie_source_is_pattern(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    foreign = "Square7A_tomo10_ts_008_tilt_024_angle_001_-33.0_Sep25.tif\n"
+    (tmp_path / "frame_list.txt").write_text(foreign)
+    meta = _metadata(["Square7A_tomo10_ts_011_tilt_001.tif"])
+    meta.parameters = {"movie_source": "pattern"}
+
+    with pytest.raises(Exception, match="belongs to another tilt-series"):
+        LocalMetadata.loadFiles(meta, write=False)
+
+    assert meta.data["frames"] == ["Square7A_tomo10_ts_011_tilt_001.tif"]
+    assert meta.data["drift"] == "original"
+
+
+def test_loadfiles_reads_mdoc_source_from_parent_directory(tmp_path, monkeypatch):
+    series = tmp_path / "20221005_P4_ts_003"
+    series.mkdir()
+    (tmp_path / ".pyp_config.toml").write_text('movie_source = "mdoc"\n')
+    frame = "HeLa_end_unTR_142_218_-66.0_Oct05.mrc"
+    (series / "frame_list.txt").write_text(frame + "\n")
+    monkeypatch.chdir(series)
+    meta = _metadata(["previous.tif"])
+    meta.micrograph = "20221005_P4_ts_003"
+    meta.loadTextStr = lambda key, path: LocalMetadata.loadTextStr(meta, key, path)
+
+    LocalMetadata.loadFiles(meta, write=False)
+
+    assert meta.data["frames"][0] == frame
+
+
+def test_loadfiles_uses_series_sidecar_movie_source(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    scratch = tmp_path / "scratch"
+    series = scratch / "20221005_P4_ts_003"
+    series.mkdir(parents=True)
+    (scratch / ".pyp_config.toml").write_text(
+        'data_set = "empiar"\nmovie_source = "pattern"\n'
+    )
+    (scratch / "project_folder.txt").write_text(str(project) + "\n")
+    (project / "empiar.movie_parameters").write_text(
+        '20221005_P4_ts_003\t{"movie_source":"mdoc"}\n'
+    )
+    frame = "HeLa_end_unTR_142_218_-66.0_Oct05.mrc"
+    (series / "frame_list.txt").write_text(frame + "\n")
+    monkeypatch.chdir(series)
+    meta = _metadata(["previous.tif"])
+    meta.micrograph = "20221005_P4_ts_003"
+    meta.loadTextStr = lambda key, path: LocalMetadata.loadTextStr(meta, key, path)
+
+    LocalMetadata.loadFiles(meta, write=False)
+
+    assert meta.data["frames"][0] == frame
+
+
 def test_series_work_directory_restores_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with series_work_directory("Square7A_tomo10_ts_011") as series_dir:
