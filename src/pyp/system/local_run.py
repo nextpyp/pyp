@@ -2,6 +2,7 @@ import logging
 import math
 import multiprocessing
 import os
+import shlex
 import signal
 import socket
 import subprocess
@@ -387,6 +388,15 @@ def require_shell_success(proc, command):
     return proc
 
 
+def bash_pipefail(script):
+    """Run a pipeline under bash so tee cannot hide a failing stage.
+
+    ``stream_shell_command`` uses ``/bin/sh``. In the nextPYP image that is
+    dash, and ``set -o pipefail`` there exits 2 before the pipeline starts.
+    """
+    return "/bin/bash -c " + shlex.quote("set -o pipefail; " + script)
+
+
 def create_initial_multirun_file(
     fparameters, dataset, multirun_file="swarm/commands.swarm"
 ):
@@ -657,7 +667,7 @@ def create_csp_split_commands(
             
             stack = merged_stack if mode != -2 else "frealign/%s_stack_%04d_%04d.mrc" % (name, first, last)
             commands.append(
-                "{0} {1} {2} {3} {4} {5} {6} {7} {8} > {9}".format(
+                "{0} {1} {2} {3} {4} {5} {6} {7} {8} FF > {9}".format(
                     csp_command,
                     parameter_file,
                     extended_parameter_file,

@@ -532,8 +532,26 @@ def tomotrain(args):
                 except Exception as error:
                     logger.warning(f"Debug montage generation failed at epoch {epoch_number}: {error}")
 
-    command = f"{NN_INIT_COMMANDS_3D} set -o pipefail; python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/main.py semi --down_ratio {args['detect_nn3d_down_ratio']} {compress} {gpu} --num_epochs {args['detect_nn3d_num_epochs']} --bbox {args['detect_nn3d_bbox']} --translation_ratio {args['detect_nn3d_translation_ratio']} --contrastive --exp_id test_reprod --dataset semi --arch unet_4 {debug} --val_intervals {args['detect_nn3d_val_interval']} --val_debug_intervals {args['detect_nn3d_val_debug_interval']} --save_all --cr_weight {args['detect_nn3d_cr_weight']} --temp {args['detect_nn3d_temp']} --tau {args['detect_nn3d_tau']} --K {args['detect_nn3d_max_objects']} --lr {args['detect_nn3d_lr']} --patch_size {args['detect_nn3d_patch_size']} --patch_height {args['detect_nn3d_patch_height']} --loss_size_downscale {args['detect_nn3d_loss_size_downscale']} --loss_height_downscale {args['detect_nn3d_loss_height_downscale']} {sampling_flags}{feature_flags}{masking}{compilation}--train_img_txt '{train_images}' --train_coord_txt '{train_coords}' --val_img_txt '{validation_images}' --val_coord_txt '{validation_coords}' --test_img_txt '{validation_images}' --test_coord_txt '{validation_coords}' 2>&1 | tee {os.path.join(os.getcwd(), 'log', time_stamp + '_cet_pick_train.log')}"
+    command = NN_INIT_COMMANDS_3D + local_run.bash_pipefail(
+        f"python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/main.py semi --down_ratio {args['detect_nn3d_down_ratio']} {compress} {gpu} --num_epochs {args['detect_nn3d_num_epochs']} --bbox {args['detect_nn3d_bbox']} --translation_ratio {args['detect_nn3d_translation_ratio']} --contrastive --exp_id test_reprod --dataset semi --arch unet_4 {debug} --val_intervals {args['detect_nn3d_val_interval']} --val_debug_intervals {args['detect_nn3d_val_debug_interval']} --save_all --cr_weight {args['detect_nn3d_cr_weight']} --temp {args['detect_nn3d_temp']} --tau {args['detect_nn3d_tau']} --K {args['detect_nn3d_max_objects']} --lr {args['detect_nn3d_lr']} --patch_size {args['detect_nn3d_patch_size']} --patch_height {args['detect_nn3d_patch_height']} --loss_size_downscale {args['detect_nn3d_loss_size_downscale']} --loss_height_downscale {args['detect_nn3d_loss_height_downscale']} {sampling_flags}{feature_flags}{masking}{compilation}--train_img_txt '{train_images}' --train_coord_txt '{train_coords}' --val_img_txt '{validation_images}' --val_coord_txt '{validation_coords}' --test_img_txt '{validation_images}' --test_coord_txt '{validation_coords}' 2>&1 | tee {os.path.join(os.getcwd(), 'log', time_stamp + '_cet_pick_train.log')}"
+    )
+    # #region agent log
+    try:
+        import json as _json
+        with open("/nfs/bartesaghilab/micromon/research-bartesaghilab-03/next/.cursor/debug-46ed66.log", "a") as _df:
+            _df.write(_json.dumps({"sessionId": "46ed66", "hypothesisId": "A", "location": "joint.py:tomotrain", "message": "train command shell", "data": {"uses_bash": "/bin/bash -c" in command, "raw_pipefail": " set -o pipefail;" in command[: len(NN_INIT_COMMANDS_3D) + 24]}, "timestamp": int(time.time() * 1000), "runId": "post-fix"}) + "\n")
+    except Exception:
+        pass
+    # #endregion
     proc = local_run.stream_shell_command(command, observer=obs)
+    # #region agent log
+    try:
+        import json as _json
+        with open("/nfs/bartesaghilab/micromon/research-bartesaghilab-03/next/.cursor/debug-46ed66.log", "a") as _df:
+            _df.write(_json.dumps({"sessionId": "46ed66", "hypothesisId": "A", "location": "joint.py:tomotrain", "message": "train command finished", "data": {"returncode": getattr(proc, "returncode", None)}, "timestamp": int(time.time() * 1000), "runId": "post-fix"}) + "\n")
+    except Exception:
+        pass
+    # #endregion
     local_run.require_shell_success(proc, command)
 
     # display log if available
