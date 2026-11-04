@@ -9,6 +9,7 @@ import shutil
 import struct
 import threading
 import time
+import tempfile
 import numpy as np
 from pathlib import Path
 
@@ -4583,6 +4584,7 @@ def link_upstream_warp_assets_from_mcore(parameters, upstream_root):
                 _symlink_upstream_entry(item, dst)
 
     _mirror_warp_companion_dirs(local_settings, asset_root=upstream_warp)
+    _isolate_mcore_warp_state(parameters)
 
     logger.info(
         "Symlinked Warp assets from upstream M-core block %s",
@@ -4794,10 +4796,11 @@ def _write_mtools_block_settings(src_settings, nested_name):
     """Write MTools settings under m/ with folders relative to the block root."""
     os.makedirs("m", exist_ok=True)
     dst = Path("m") / "mtools.settings"
+    _materialize_mcore_warp_path(dst)
     src_settings = Path(src_settings)
     if dst.is_file() and dst.stat().st_mtime >= src_settings.stat().st_mtime:
         content = dst.read_text(encoding="utf-8")
-        if f"{nested_name}/tomostar" in content:
+        if f"{nested_name}/tomostar" in content and f"{nested_name}/warp_tiltseries" in content:
             return dst
 
     content = src_settings.read_text(encoding="utf-8")
@@ -4817,6 +4820,82 @@ def _write_mtools_block_settings(src_settings, nested_name):
     return dst
 
 
+def _materialize_mcore_warp_path(path, link_file=False):
+    """Detach inherited paths; link_file snapshots images without copying pixels."""
+    path = Path(path)
+    if not path.is_symlink() and (not path.is_file() or (path.stat().st_nlink == 1 and path.stat().st_mode & 0o200)):
+        return
+    source = path.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix=".mcore-", dir=path.parent) as temporary:
+        staged = Path(temporary)
+        if source.is_dir():
+            # Sibling directories keep these relative links valid after rename.
+            _symlink_upstream_dir_individually(source, staged)
+            path.unlink()
+            try:
+                staged.replace(path)
+            except OSError:
+                symlink_relative(str(source), str(path))
+                raise
+        else:
+            staged /= path.name
+            if link_file:
+                _materialize_local_file(source, staged)
+            else:
+                _copy_mcore_entry(source, staged)
+                staged.chmod(staged.stat().st_mode | 0o200)
+            staged.replace(path)
+
+
+def _isolate_mcore_warp_state(parameters):
+    """Keep writable Warp state local, including regenerated frame outputs."""
+    import xml.etree.ElementTree as ET
+
+    root = _warp_asset_root(Path.cwd())
+    frames = root / "warp_frameseries"
+    series = root / "warp_tiltseries"
+    refine_frames = bool(parameters.get("mcore_refine_tiltmovies"))
+
+    def materialize(path):
+        if not path.exists() or path == series / "particleseries":
+            return
+        if path.is_file() and path.suffix.lower() in _FRAME_MOVIE_SUFFIXES:
+            if frames not in path.parents or path.parent == frames:
+                return
+            if not refine_frames:
+                if path.is_symlink():
+                    _materialize_mcore_warp_path(path, link_file=True)
+                return
+        _materialize_mcore_warp_path(path)
+        if path.is_dir():
+            for item in path.iterdir():
+                materialize(item)
+
+    _materialize_mcore_warp_path(root)
+    for name in ("tomostar", "warp_tiltseries", "warp_frameseries"):
+        materialize(root / name)
+    for pattern in ("*.xml", "*.source", "*.settings", "*.json"):
+        for path in root.glob(pattern):
+            _materialize_mcore_warp_path(path)
+    for path in series.glob("*.xml"):
+        tree = ET.parse(path)
+        element = tree.getroot()
+        movies = element.find("MoviePath")
+        if element.tag != "TiltSeries" or movies is None:
+            continue
+        names = [Path(line.strip()).name for line in (movies.text or "").splitlines() if line.strip()]
+        if not names or not all((frames / name).is_file() for name in names):
+            if refine_frames:
+                raise ValueError(f"Cannot isolate frame-refinement inputs for {path}")
+            continue
+        directory = str((root / "tomostar").absolute())
+        paths = "\n".join(f"../warp_frameseries/{name}" for name in names)
+        if element.get("DataDirectory") != directory or (movies.text or "").strip() != paths:
+            element.set("DataDirectory", directory)
+            movies.text = paths
+            tree.write(path, encoding="utf-8", xml_declaration=True)
+
+
 def _mtools_create_source_command(parameters):
     """Build MTools create_source command for nested or flat Warp layouts."""
     data_set = parameters.get("data_set")
@@ -4826,8 +4905,8 @@ def _mtools_create_source_command(parameters):
         settings = Path(WARP_EXPORT_SETTINGS)
 
     warp_prefix = get_warptools_path()
-    nested_name = _nested_warp_asset_dir()
-    if nested_name and settings.parent.name in WARP_NESTED_NAMES:
+    nested_name = _nested_warp_asset_dir() or "."
+    if settings.is_file():
         # MTools resolves DataFolder from the block cwd. Do not cd into warp/
         # when it is a symlink, or ../m would point at an upstream block.
         mtools_settings = _write_mtools_block_settings(settings, nested_name)
@@ -4850,7 +4929,7 @@ def symlink_upstream_warp_root_from_parent(parameters):
     _remove_stale_block_root_warp_companion_links()
     _ensure_canonical_warp_root()
     local = WARP_ROOT
-    if _warp_root_is_usable(local):
+    if _warp_root_is_usable(local) or any((local / "warp_tiltseries").glob("*.xml")):
         return False
 
     if local.exists() or local.is_symlink():
@@ -4926,6 +5005,7 @@ def link_upstream_warp_assets(parameters):
 
     parameters["mcore_warp_settings"] = str(local_settings)
 
+    _isolate_mcore_warp_state(parameters)
     if _native_warp_assets_need_regeneration():
         logger.info("Refreshing Warp frame movies from native raw TIFFs")
         if generate_native_warp_assets(parameters) is None:
@@ -7151,6 +7231,7 @@ def particle_picking(parameters):
 def refinement(parameters):
 
     _enable_cuda_cache_disable()
+    _isolate_mcore_warp_state(parameters)
     os.makedirs('m', exist_ok=True)
     # Drop inherited version symlinks. Clear frealign maps only when this block
     # has no prior local versions; otherwise keep them so re-runs accumulate.
