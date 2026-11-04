@@ -11886,7 +11886,7 @@ hidden = [ "spr_relion_refine", "tomo_relion_refine" ]
 
 [tabs.relion_gui_optim.particle_diameter]
 name = "Mask diameter (A)"
-description = "Soft circular mask diameter applied to the experimental images. Do not set this too small or signal will be masked away."
+description = "Soft circular mask diameter applied to the experimental images. Do not set this too small or signal will be masked away. -1 means use the box size."
 type = "float"
 relion_flag = "--particle_diameter"
 default = 200

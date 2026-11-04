@@ -359,6 +359,21 @@ def test_class3d_iter_and_ini_high_fall_back_to_defaults():
     ) == 60
 
 
+def test_class3d_negative_particle_diameter_passes_through():
+    params = _class3d_params_with_legacy_placeholders(
+        relion_gui_optim_particle_diameter=-1,
+        relion_classify_optimize_particle_diameter=-1.0,
+        particle_rad=210.0,
+    )
+    assert relion5._relion_particle_diameter(params) == -1.0
+    assert params["particle_rad"] == 210.0
+
+
+def test_class3d_empty_particle_diameter_uses_particle_rad():
+    params = _class3d_params_with_legacy_placeholders(particle_rad=210.0)
+    assert relion5._relion_particle_diameter(params) == 420.0
+
+
 def test_class3d_legacy_iter_still_used_without_gui_value():
     params = _class3d_params_with_legacy_placeholders(relion_refine_general_iter=7)
     assert relion5._first_positive_param(

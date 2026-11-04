@@ -7580,6 +7580,7 @@ def _relion_class_count(parameters, default=1):
 
 
 def _relion_particle_diameter(parameters):
+    """Mask diameter in Angstroms. An explicit negative value is RELION's -1 (use the box)."""
     apply_relion_gui_aliases(parameters)
     value = relion_schema_value(parameters, "--particle_diameter")
     if value is None:
@@ -7587,8 +7588,12 @@ def _relion_particle_diameter(parameters):
     try:
         diameter = float(value)
     except (TypeError, ValueError):
-        diameter = -1
-    if diameter <= 0:
+        diameter = None
+    # RELION treats a negative diameter as the image box (size × Å/pixel).
+    # An empty or zero field still falls back to 2 * particle_rad.
+    if diameter is not None and diameter < 0:
+        return -1.0
+    if diameter is None or diameter == 0:
         rad = parameters.get("particle_rad")
         if _param_has_value(rad) and rad not in (0, "0"):
             diameter = 2 * float(rad)
