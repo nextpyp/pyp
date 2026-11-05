@@ -7210,10 +7210,12 @@ def resample_trajectories(parameters):
     --version           Display version information.
     """
     
+    species_dir, species_name = _mcore_species_dir(parameters)
+    species_path = Path(species_dir) / f"{species_name}.species"
     command = (
         f"{get_warptools_path()}MTools resample_trajectories"
         f" --population {_population_path(parameters)}"
-        f" --species m/species/apoferritin_797f75c2/apoferritin.species"
+        f" --species {shlex.quote(str(species_path))}"
         f" --samples {parameters.get('mcore_resample_trajectories_samples', 2)}"
     )
     local_run.stream_shell_command(command)    
@@ -7372,6 +7374,39 @@ def _finish_mcore_relion_import(parameters):
     ready.touch()
 
 
+def _update_mcore_species_settings(parameters):
+    """Applies editable settings to the inherited working state before refinement."""
+    import xml.etree.ElementTree as ET
+
+    species_dir, species_name = _mcore_species_dir(parameters)
+    path = Path(species_dir) / f"{species_name}.species"
+    tree = ET.parse(path)
+    root = tree.getroot()
+
+    disabled = parameters.get("mcore_species_disable_denoiser")
+    if disabled is not None:
+        setting = root.find("Param[@Name='ApplyDenoising']")
+        value = str(not as_bool(disabled))
+        if setting.get("Value") != value:
+            setting.set("Value", value)
+            temporary = path.with_suffix(".species.tmp")
+            tree.write(temporary, encoding="utf-8", xml_declaration=True)
+            temporary.replace(path)
+            logger.info("M-core ApplyDenoising = %s", value)
+
+    samples = parameters.get("mcore_species_temporal_samples")
+    explicit = as_bool(parameters.get("mcore_refine_resample_trajectories"))
+    if explicit:
+        samples = parameters.get("mcore_resample_trajectories_samples", 2)
+    if samples is not None:
+        samples = int(samples)
+        if samples < 1:
+            raise ValueError("M-core temporal samples must be at least 1")
+        names = ("TemporalResolutionMovement", "TemporalResolutionRotation")
+        if any(int(root.find(f"Param[@Name='{name}']").get("Value")) != samples for name in names):
+            resample_trajectories({**parameters, "mcore_resample_trajectories_samples": samples})
+
+
 def refinement(parameters):
 
     _enable_cuda_cache_disable()
@@ -7415,6 +7450,7 @@ def refinement(parameters):
 
     if reuse_species:
         logger.info("Using existing M population/species (skipping MTools setup)")
+        _update_mcore_species_settings(parameters)
         _apply_mcore_mask_to_species(parameters)
         _sync_population_guids(population)
         # Always inherit the parent refinement_temp workspace when chaining,
@@ -7424,9 +7460,6 @@ def refinement(parameters):
             logger.info("Estimating weights...")
             if _ensure_mcore_refinement_workspace(parameters):
                 estimate_weights(parameters)
-        if parameters.get('mcore_refine_resample_trajectories'):
-            logger.info("Resampling trajectories...")
-            resample_trajectories(parameters)
         # refinement_temp is already a local copy from the parent (if chained);
         # materialize any leftover source-level symlink before MCore writes.
         _materialize_refinement_temp_source_if_linked(_resolve_mcore_source_name(parameters))
