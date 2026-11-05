@@ -6032,15 +6032,14 @@ def _mtools_particles_star(parameters, particles_path):
 
     Relion 5 particles use rlnCenteredCoordinate*Angst. This MTools build
     requires rlnCoordinateX/Y/Z in unbinned tomogram pixels and refuses the
-    table otherwise. The Relion file is left untouched (it is often hardlinked
+    table otherwise. Centered Z is reflected to match the prepared M tilt geometry.
+    The Relion file is left untouched (it is often hardlinked
     to the refinement job); the pixel columns are written to a sidecar.
     """
     particles_path = Path(particles_path)
     columns, rows = _read_star_loop_rows(particles_path, "particles")
     if not columns:
         raise RuntimeError(f"{particles_path} has no data_particles loop")
-    if "rlnCoordinateX" in columns and "rlnCoordinateY" in columns:
-        return str(particles_path)
 
     needed = (
         "rlnCenteredCoordinateXAngst",
@@ -6088,7 +6087,7 @@ def _mtools_particles_star(parameters, particles_path):
         values = {
             "rlnCoordinateX": "%.6f" % _centered_angst_to_tomo_pixels(tokens[cx_at], size_x, pixel_size),
             "rlnCoordinateY": "%.6f" % _centered_angst_to_tomo_pixels(tokens[cy_at], size_y, pixel_size),
-            "rlnCoordinateZ": "%.6f" % _centered_angst_to_tomo_pixels(tokens[cz_at], size_z, pixel_size),
+            "rlnCoordinateZ": "%.6f" % _centered_angst_to_tomo_pixels(-float(tokens[cz_at]), size_z, pixel_size),
         }
         out_rows.append(
             [
@@ -6098,6 +6097,8 @@ def _mtools_particles_star(parameters, particles_path):
         )
 
     dest = Path("m") / "particles_mtools.star"
+    if particles_path.resolve() == dest.resolve():
+        raise ValueError("M import requires the original RELION table, not its generated sidecar")
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists() or dest.is_symlink():
         dest.unlink()
@@ -6119,10 +6120,6 @@ def _mtools_coords_angpix(parameters, particles_path):
     rlnImagePixelSize (the binned subtomogram pixel) and misplace every
     particle. Returns None when the pixel size cannot be determined.
 
-    Only use this for the sidecar. Tables that already carry rlnCoordinateX
-    (Warp exports, Relion 4 style) store them in rlnImagePixelSize pixels,
-    which is exactly MTools' default; overriding with the tilt-series pixel
-    size shrinks those coordinates by the subtomogram binning.
     """
     columns, rows = _read_star_loop_rows(Path(particles_path), "optics")
     if columns and "rlnTomoTiltSeriesPixelSize" in columns:
@@ -6149,14 +6146,8 @@ def _mtools_coords_angpix(parameters, particles_path):
 
 
 def _mtools_particle_inputs(parameters, particles_path):
-    """``(star_path, angpix_coords)`` for MTools create_species.
-
-    ``angpix_coords`` is None when the table already has rlnCoordinateX/Y/Z
-    so MTools keeps its rlnImagePixelSize scaling.
-    """
+    """Returns the converted STAR and its unbinned coordinate pixel size."""
     star_path = _mtools_particles_star(parameters, particles_path)
-    if Path(star_path).resolve() == Path(particles_path).resolve():
-        return star_path, None
     return star_path, _mtools_coords_angpix(parameters, star_path)
 
 
@@ -7259,10 +7250,131 @@ def particle_picking(parameters):
     ts_export_particles(parameters)
     
 # 3D refinement
+def _mcore_geometry_export_parameters(parameters):
+    """Finds the original extraction settings and check its native inputs."""
+    from pyp.extract.tomo_extract import is_stack_extract_block
+
+    for parent in project_params.iter_data_ancestor_roots(parameters.get("data_parent")):
+        candidate = project_params.load_parameters(parent)
+        if candidate and is_stack_extract_block(candidate):
+            _warp_export_parfile(candidate)
+            return candidate
+
+    raise FileNotFoundError("Cannot regenerate XML without the original extraction parameters")
+
+
+def _reset_mcore_relion_xml(parameters, series):
+    """Restores original XML files while retaining image files and version histories."""
+    # Detaches inherited directories before removing any local XML names.
+    _materialize_mcore_warp_path(series.parent)
+    _materialize_mcore_warp_path(series)
+
+    originals = []
+    for parent in project_params.iter_data_ancestor_roots(parameters.get("data_parent")):
+        upstream = _warp_asset_root(parent) / "warp_tiltseries"
+        if upstream.resolve() == series.resolve():
+            continue
+        originals = list(upstream.glob("*.xml"))
+        if originals:
+            break
+
+    # Resolves required inputs before deleting anything in the regeneration path.
+    if not originals:
+        export_parameters = _mcore_geometry_export_parameters(parameters)
+
+    for path in series.glob("*.xml"):
+        path.unlink()
+
+    if originals:
+        for path in originals:
+            shutil.copy2(path, series / path.name)
+    else:
+        _isolate_mcore_warp_state(parameters)
+        _prepare_native_warp_tiltseries_for_export(export_parameters)
+        _maybe_set_warp_defocus_hand_for_export(export_parameters)
+
+    paths = list(series.glob("*.xml"))
+    if not paths:
+        raise FileNotFoundError("XML regeneration produced no tilt-series metadata")
+    return paths
+
+
+def _convert_mcore_relion_xml(path):
+    """Converts one original tilt-series XML into the M working convention."""
+    import xml.etree.ElementTree as ET
+
+    tree = ET.parse(path)
+    element = tree.getroot()
+
+    # Future round trips must preserve learned corrections in the correct frame.
+    grid_names = (
+        "GridAngleX", "GridAngleY", "GridAngleZ",
+        "GridVolumeWarpX", "GridVolumeWarpY", "GridVolumeWarpZ",
+    )
+    for name in grid_names:
+        nodes = element.findall(f"{name}/Node")
+        if any(float(node.get("Value")) != 0 for node in nodes):
+            raise ValueError(f"Fresh RELION imports require zero correction grids: {path}")
+
+    angles = element.find("Angles")
+    angles.text = "\n".join(f"{-float(value):.9g}" for value in angles.text.split())
+    for name in ("LevelAngleX", "LevelAngleY"):
+        value = float(element.get(name, 0))
+        element.set(name, f"{-value:.9g}")
+
+    # Preserves physical focus depth after reversing geometric Z.
+    inverted = element.get("AreAnglesInverted", "False") == "True"
+    element.set("AreAnglesInverted", str(not inverted))
+
+    temporary = path.with_suffix(".xml.tmp")
+    tree.write(temporary, encoding="utf-8", xml_declaration=True)
+    temporary.replace(path)
+
+
+def _prepare_mcore_relion_geometry(parameters):
+    """Restarts unfinished preparation and preserves completed geometry."""
+    ready = Path("m/relion_geometry.ready")
+    if ready.exists():
+        _isolate_mcore_warp_state(parameters)
+        return
+
+    series = _warp_asset_root(Path.cwd()) / "warp_tiltseries"
+    xml_paths = _reset_mcore_relion_xml(parameters, series)
+    for path in xml_paths:
+        _convert_mcore_relion_xml(path)
+
+    _isolate_mcore_warp_state(parameters)
+    ready.touch()
+
+
+def _finish_mcore_relion_import(parameters):
+    """Sets curvature direction once, including interrupted initial setup."""
+    import xml.etree.ElementTree as ET
+
+    ready = Path("m/relion_curvature.ready")
+    if not Path("m/relion_geometry.ready").exists() or ready.exists():
+        return
+
+    species_dir, _ = _mcore_species_dir(parameters)
+    # MTools has already committed the initial version. Keeps both copies equal.
+    # Reversing projected Z exchanges the two curvature branches.
+    paths = list(species_dir.glob("*.species"))
+    paths.extend(species_dir.glob("versions/*/*.species"))
+
+    for path in paths:
+        tree = ET.parse(path)
+        tree.find("Param[@Name='EwaldReverse']").set("Value", "False")
+
+        temporary = path.with_suffix(".species.tmp")
+        tree.write(temporary, encoding="utf-8", xml_declaration=True)
+        temporary.replace(path)
+
+    ready.touch()
+
+
 def refinement(parameters):
 
     _enable_cuda_cache_disable()
-    _isolate_mcore_warp_state(parameters)
     os.makedirs('m', exist_ok=True)
     # Drop inherited version symlinks. Clear frealign maps only when this block
     # has no prior local versions; otherwise keep them so re-runs accumulate.
@@ -7277,13 +7389,29 @@ def refinement(parameters):
         or _population_has_species(population)
     )
 
+    has_source = _population_has_sources(population)
+    if (
+        not reuse_species
+        and has_source
+        and not Path("m/relion_geometry.ready").exists()
+    ):
+        raise ValueError("Incomplete setup from older import code; use a fresh M block")
+
+    if not reuse_species and not has_source:
+        _prepare_mcore_relion_geometry(parameters)
+    else:
+        _isolate_mcore_warp_state(parameters)
+
     if not reuse_species:
         if not os.path.exists(population):
             create_population(parameters)
-        if not _population_has_sources(population):
+        if not has_source:
             create_source(parameters)
 
     create_mask(parameters, required=not reuse_species)
+    if not reuse_species:
+        create_species(parameters)
+    _finish_mcore_relion_import(parameters)
 
     if reuse_species:
         logger.info("Using existing M population/species (skipping MTools setup)")
@@ -7305,7 +7433,6 @@ def refinement(parameters):
         logger.info("Refining...")
         mcore_iterate(parameters)
     else:
-        create_species(parameters)
         check_setup(parameters)
 
 def refine(parameters):
