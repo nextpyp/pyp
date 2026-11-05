@@ -357,7 +357,7 @@ forwarded_tabs = [ "data", "scope" ]
 [blocks.tomo_mcore_refine]
 name = "TOMO MCore Refinement"
 description = "M-refinement using MCore"
-tabs = [ "mcore_species", "mcore_estimate_weights", "mcore_refine", "mcore_ctf", "slurm" ]
+tabs = [ "mcore_species", "mcore_estimate_weights", "mcore_refine", "mcore_ctf", "mcore_resources", "slurm" ]
 forwarded_tabs = [ "data", "scope", "particle" ]
 
 [blocks.tomo_mcore_refine.mcore_skip_mtools_setup]
