@@ -5,11 +5,13 @@ https://jsonrpcclient.readthedocs.io/en/latest/api.html
 
 import os
 import re
+import time
 from collections import namedtuple
 import pathlib
 
 import json
 import requests
+from requests.exceptions import RequestException
 from jsonrpcclient import parse, request, Error, Ok
 
 
@@ -42,12 +44,41 @@ class Web:
         self.webid = os.environ["NEXTPYP_WEBID"]
         self.url = f"{self.host}/{Web.endpoint}"
         
+    def _post(self, method: str, params: dict):
+        """
+        POST one JSON-RPC call, retrying when the website is down.
+
+        An upgrade stops the website for a minute or two. A job that asks it to
+        submit the next step during that window used to get None and stall.
+        Connection failures are retried for five minutes. A response from the
+        website, including an error response, is returned immediately.
+        """
+        payload = request(method, params)
+        payload["token"] = self.token
+        headers = {'content-type': 'application/json'}
+        body = json.dumps(payload)
+        delay = 1.0
+        deadline = time.monotonic() + 300
+        while True:
+            try:
+                return requests.post(self.url, data=body, headers=headers, timeout=60)
+            except RequestException as ex:
+                if time.monotonic() >= deadline:
+                    print(
+                        f"\tfailed to send message to web server: {type(ex).__name__}: {ex}"
+                    )
+                    return None
+                print(
+                    f"\tweb server not reachable ({type(ex).__name__}: {ex}); retrying in {delay:.0f}s"
+                )
+                time.sleep(delay)
+                delay = min(delay * 2, 30)
+
     def _request(self, method: str, **params):
         try:
-            payload = request(method,params)
-            payload["token"] = self.token
-            headers = {'content-type': 'application/json'}
-            response = requests.post(self.url, data=json.dumps(payload), headers=headers)
+            response = self._post(method, params)
+            if response is None:
+                return None
             parsed = parse(response.json())
             if isinstance(parsed, Ok):
                 return parsed.result
@@ -64,10 +95,9 @@ class Web:
         Sends the JSON-RPC request, returns the raw text response from the server
         """
         try:
-            payload = request(method,params)
-            payload["token"] = self.token
-            headers = {'content-type': 'application/json'}
-            response = requests.post(self.url, data=json.dumps(payload), headers=headers)
+            response = self._post(method, params)
+            if response is None:
+                return None
             parsed = parse(response.json())
             if isinstance(parsed, Ok):
                 return parsed.result
@@ -81,10 +111,9 @@ class Web:
         Sends the JSON-RPC request, and doesn't wait for a response
         """
         try:
-            payload = request(method,params)
-            payload["token"] = self.token
-            headers = {'content-type': 'application/json'}
-            response = requests.post(self.url, data=json.dumps(payload), headers=headers)
+            response = self._post(method, params)
+            if response is None:
+                return
             response.raise_for_status()
         except Exception as ex:
             print(
