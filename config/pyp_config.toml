@@ -10447,7 +10447,7 @@ default = 3
 [tabs.mcore_refine.first_iteration_fraction]
 name = "First iteration fraction"
 description = "Use this fraction of available resolution for alignment in first sub-iteration, increase linearly to 1.0 towards last sub-iterations"
-type = "int"
+type = "float"
 default = 1
 
 [tabs.mcore_refine.min_particles]
