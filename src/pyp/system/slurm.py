@@ -1277,7 +1277,9 @@ def launch_relion_image_handler(parameters):
         ".",
         swarm_file,
         "relion_image_handler",
-        "Map operations",
+        "Stack operations"
+        if str(parameters.get("micromon_block") or "") in ("sp-stack-handler", "spr_tomo_stack_handler")
+        else "Map operations",
         queue=parameters.get("slurm_relion_queue") or "",
         threads=allocation["cpus_per_task"],
         memory=allocation["mem_gb"] or 4,

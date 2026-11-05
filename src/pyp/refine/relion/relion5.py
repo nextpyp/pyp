@@ -205,6 +205,40 @@ def _link_relion_subfolder(parameters, subfolder):
     return dest if dest.exists() else None
 
 
+def link_stack_parent_relion_folders(parameters, output_dir):
+    """Symlink every ancestor ``relion`` subfolder, as Class Selection links Class2D and Extract.
+
+    The folder that receives this block's STAR or MRCS stays a real directory.
+    Its existing files are linked in, and new files are not written into the parent.
+    """
+    output_dir = Path(output_dir)
+    writable = output_dir.name if output_dir.parent.name == "relion" else None
+    seen = set()
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+        relion = Path(root) / "relion"
+        if not relion.is_dir():
+            continue
+        try:
+            children = list(relion.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            if child.name in seen:
+                continue
+            if not child.is_dir() and not child.is_symlink():
+                continue
+            seen.add(child.name)
+            if writable and child.name == writable:
+                dest = Path("relion") / child.name
+                if dest.is_symlink():
+                    continue
+                src = _find_ancestor_relion_subfolder(parameters, child.name, dest)
+                if src is not None:
+                    _link_missing_relion_files(src, dest)
+                continue
+            _link_relion_subfolder(parameters, child.name)
+
+
 def _link_relion_subfolder_files_from_ancestors(parameters, subfolder):
     """Copy missing Relion files from every ancestor that has this subfolder.
 
@@ -9328,7 +9362,14 @@ def relion_refine_helical(parameters):
     local_run.stream_shell_command("")
 
 
-IMAGE_HANDLER_BLOCKS = ("sp-image-handler", "spr_tomo_image_handler")
+IMAGE_HANDLER_BLOCKS = (
+    "sp-image-handler",
+    "spr_tomo_image_handler",
+    "sp-stack-handler",
+    "spr_tomo_stack_handler",
+)
+_MAP_HANDLER_BLOCKS = ("sp-image-handler", "spr_tomo_image_handler")
+_STACK_HANDLER_BLOCKS = ("sp-stack-handler", "spr_tomo_stack_handler")
 
 # Relion's own no-op values. A flag left here is omitted from the command.
 _IMAGE_HANDLER_TRUE = (True, "True", "true", "1", 1)
@@ -9463,10 +9504,127 @@ def image_handler_is_stack(path):
     return str(path).lower().endswith(_IMAGE_HANDLER_STACK_SUFFIXES)
 
 
-def image_handler_result_path(source):
-    """A STAR or MRCS input must be written as an MRCS stack. A single map stays MRC."""
+def _image_handler_block(parameters):
+    if not parameters:
+        return ""
+    return str(parameters.get("micromon_block") or "")
+
+
+def image_handler_is_stack_block(parameters):
+    return _image_handler_block(parameters) in _STACK_HANDLER_BLOCKS
+
+
+def image_handler_is_map_block(parameters):
+    return _image_handler_block(parameters) in _MAP_HANDLER_BLOCKS
+
+
+def image_handler_relion_subdir(source):
+    """``relion/<folder>``, where folder is the input file's parent directory name.
+
+    ``.../relion/Select/class_averages.star`` is written under ``relion/Select``.
+    """
+    parent = os.path.basename(os.path.dirname(os.path.abspath(str(source))))
+    if not parent or parent in (".", "relion"):
+        return "relion"
+    return os.path.join("relion", parent)
+
+
+def image_handler_result_path(source, parameters=None):
+    """A STAR or MRCS input must be written as an MRCS stack. A single map stays MRC.
+
+    Stack operations writes under ``relion/<input folder>`` and keeps the input
+    file's own name, including ``.star`` or ``.mrcs``. Map operations keeps the
+    fixed reconstruction name in ``frealign/maps``.
+    """
+    if image_handler_is_stack_block(parameters):
+        return os.path.join(
+            image_handler_relion_subdir(source),
+            os.path.basename(str(source)),
+        )
     suffix = ".mrcs" if image_handler_is_stack(source) else ".mrc"
     return os.path.join("frealign", "maps", image_handler_output_stem() + suffix)
+
+
+def referenced_stack_basename(star_path):
+    """Basename of the first MRC or MRCS named in a STAR file."""
+    text = Path(star_path).read_text(encoding="utf-8", errors="replace")
+    for token in text.split():
+        name = token.split("@", 1)[-1].strip().strip("'\"")
+        if name.lower().endswith((".mrcs", ".mrc")):
+            return os.path.basename(name)
+    return None
+
+
+def relion_image_handler_star_output(handler_input, output_name):
+    """STAR name Relion writes by inserting ``_`` + ``--o`` before ``.star``."""
+    stem = os.path.splitext(os.path.basename(handler_input))[0]
+    return f"{stem}_{output_name}.star"
+
+
+def relion_relative_stack_path(star_path, stack_basename):
+    """Stack path as seen with cwd=relion/.
+
+    Helical reconstruction opens ``rlnImageName`` from that directory. A bare
+    filename only works when the stack sits directly in ``relion/``.
+    """
+    star = Path(star_path)
+    stack = star.parent / stack_basename
+    parts = star.parts
+    if "relion" in parts:
+        index = len(parts) - 1 - parts[::-1].index("relion")
+        relion_root = Path(*parts[: index + 1])
+        try:
+            return str(stack.relative_to(relion_root))
+        except ValueError:
+            pass
+    return stack_basename
+
+
+def rewrite_stack_star_image_names(star_path, stack_basename):
+    """Point ``rlnImageName`` at the stack relative to ``relion/``."""
+    rel_path = relion_relative_stack_path(star_path, stack_basename)
+    lines = Path(star_path).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    out = []
+    index = 0
+    while index < len(lines):
+        stripped = lines[index].strip()
+        if stripped != "loop_":
+            out.append(lines[index])
+            index += 1
+            continue
+        out.append(lines[index])
+        index += 1
+        headers = []
+        while index < len(lines) and lines[index].strip().startswith("_"):
+            headers.append(lines[index])
+            index += 1
+        names = [header.split()[0] for header in headers]
+        image_col = names.index("_rlnImageName") if "_rlnImageName" in names else None
+        out.extend(headers)
+        while index < len(lines):
+            row = lines[index]
+            row_stripped = row.strip()
+            if not row_stripped or row_stripped.startswith("data_") or row_stripped.startswith("loop_"):
+                break
+            if image_col is not None and not row_stripped.startswith("#"):
+                parts = row_stripped.split()
+                if len(parts) > image_col:
+                    token = parts[image_col]
+                    if "@" in token:
+                        prefix, name = token.split("@", 1)
+                        filename = name
+                    else:
+                        prefix, filename = "", token
+                    if (
+                        os.path.basename(filename) == stack_basename
+                        and not os.path.isabs(filename)
+                    ):
+                        parts[image_col] = (prefix + "@" + rel_path) if prefix else rel_path
+                        row = " ".join(parts) + ("\n" if row.endswith("\n") else "")
+            out.append(row)
+            index += 1
+    Path(star_path).write_text("".join(out), encoding="utf-8")
+    return rel_path
 
 
 def _absolutize_relion_image(value, star_path):
@@ -9609,14 +9767,27 @@ def resolve_image_handler_input(parameters):
         text = "auto"
     if text.lower() != "auto":
         suffix = os.path.splitext(text)[1].lower()
-        if suffix not in _IMAGE_HANDLER_INPUT_SUFFIXES:
-            raise ValueError(
-                f"Image handler input must be an MRC, MRCS, or STAR file: {text}"
-            )
+        if image_handler_is_stack_block(parameters):
+            allowed = _IMAGE_HANDLER_STACK_SUFFIXES
+            label = "an MRCS or STAR file"
+        elif image_handler_is_map_block(parameters):
+            allowed = (".mrc",)
+            label = "an MRC file"
+        else:
+            allowed = _IMAGE_HANDLER_INPUT_SUFFIXES
+            label = "an MRC, MRCS, or STAR file"
+        if suffix not in allowed:
+            raise ValueError(f"Image handler input must be {label}: {text}")
         path = project_params.resolve_path(text)
         if not os.path.isfile(path):
             raise FileNotFoundError(f"Image handler input does not exist: {path}")
         return path
+
+    if image_handler_is_stack_block(parameters):
+        raise FileNotFoundError(
+            "Stack operations needs an MRCS or STAR file. "
+            "auto only selects an upstream MRC map."
+        )
 
     parent = project_params.primary_data_parent(parameters.get("data_parent"))
     if not parent:
@@ -9743,23 +9914,43 @@ def publish_image_handler_map(output_mrc, parameters):
 def run_image_handler(parameters):
     """Run one non-MPI image handler and publish its map or class-average stack."""
     source = resolve_image_handler_input(parameters)
-    maps = os.path.join("frealign", "maps")
-    os.makedirs(maps, exist_ok=True)
-    output = image_handler_result_path(source)
+    output = image_handler_result_path(source, parameters)
+    if image_handler_is_stack_block(parameters):
+        link_stack_parent_relion_folders(parameters, os.path.dirname(output) or "relion")
+    os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
     handler_input = source
     command_prefix = ""
     if str(source).lower().endswith(".star"):
-        # Relion writes a sidecar by inserting --o before the STAR extension.
+        # Relion writes a sidecar by inserting _--o before the STAR extension.
         # An absolute --o becomes a path inside a directory that does not exist,
-        # so both names stay inside frealign/maps.
-        handler_input = image_handler_output_stem() + "_input.star"
-        prepare_image_handler_star(source, os.path.join(maps, handler_input))
-        output_name = os.path.basename(output)
+        # so both names stay inside the output directory. Stack operations then
+        # renames that sidecar back to the input STAR name. --o itself is the
+        # MRCS name, which stays the referenced stack's own filename.
+        work = os.path.dirname(output) or "."
+        handler_input = os.path.splitext(os.path.basename(source))[0] + "_input.star"
+        prepare_image_handler_star(source, os.path.join(work, handler_input))
+        if image_handler_is_stack_block(parameters):
+            output_name = referenced_stack_basename(source) or (
+                os.path.splitext(os.path.basename(source))[0] + ".mrcs"
+            )
+        else:
+            output_name = os.path.basename(output)
         argv = image_handler_argv(parameters, handler_input, output_name)
-        command_prefix = f"cd {shlex.quote(maps)} && "
-        output = os.path.join(maps, output_name)
+        command_prefix = f"cd {shlex.quote(work)} && "
+        output = os.path.join(work, output_name)
+        if image_handler_is_stack_block(parameters):
+            written_star = os.path.join(
+                work,
+                relion_image_handler_star_output(handler_input, output_name),
+            )
+            final_star = os.path.join(work, os.path.basename(source))
+            # Renamed after the command, once Relion has written the sidecar.
+            star_rename = (written_star, final_star)
+        else:
+            star_rename = None
     else:
         argv = image_handler_argv(parameters, handler_input, output)
+        star_rename = None
     command = command_prefix + shlex.join(argv)
     logger.info("Running relion_image_handler")
     completed = local_run.stream_shell_command(
@@ -9770,4 +9961,11 @@ def run_image_handler(parameters):
     local_run.require_shell_success(completed, command)
     if not os.path.isfile(output):
         raise FileNotFoundError(f"relion_image_handler did not write {output}")
+    if star_rename is not None:
+        written_star, final_star = star_rename
+        if not os.path.isfile(written_star):
+            raise FileNotFoundError(f"relion_image_handler did not write {written_star}")
+        if os.path.abspath(written_star) != os.path.abspath(final_star):
+            os.replace(written_star, final_star)
+        rewrite_stack_star_image_names(final_star, os.path.basename(output))
     return publish_image_handler_map(output, parameters)

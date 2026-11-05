@@ -244,6 +244,123 @@ def test_stack_input_is_written_as_mrcs(tmp_path, monkeypatch):
     assert relion5.image_handler_result_path("map.mrc").endswith(stem + ".mrc")
 
 
+def test_stack_operations_writes_under_the_input_folder():
+    parameters = {"micromon_block": "sp-stack-handler"}
+    star = "/data/job/relion/Select/class_averages.star"
+    assert relion5.image_handler_result_path(star, parameters) == os.path.join(
+        "relion", "Select", "class_averages.star"
+    )
+    mrcs = "/data/job/relion/Class2D/job001/run_classes.mrcs"
+    assert relion5.image_handler_result_path(mrcs, parameters) == os.path.join(
+        "relion", "job001", "run_classes.mrcs"
+    )
+
+
+def test_stack_star_keeps_the_referenced_mrcs_name(tmp_path):
+    star = tmp_path / "class_averages.star"
+    star.write_text(
+        "\n".join([
+            "data_",
+            "loop_",
+            "_rlnReferenceImage #1",
+            "00000041@Class2D/run_it200_classes.mrcs 0.1",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    assert relion5.referenced_stack_basename(star) == "run_it200_classes.mrcs"
+    assert relion5.relion_image_handler_star_output(
+        "class_averages_input.star",
+        "run_it200_classes.mrcs",
+    ) == "class_averages_input_run_it200_classes.mrcs.star"
+
+
+def test_stack_star_image_names_are_relative_to_relion(tmp_path):
+    star = tmp_path / "relion" / "Select" / "class_averages.star"
+    star.parent.mkdir(parents=True)
+    star.write_text(
+        "\n".join([
+            "data_",
+            "loop_",
+            "_rlnImageName #1",
+            "_rlnReferenceImage #2",
+            "00000001@run_it200_classes.mrcs 00000006@/data/Class2D/run_it200_classes.mrcs",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    assert relion5.relion_relative_stack_path(star, "run_it200_classes.mrcs") == os.path.join(
+        "Select", "run_it200_classes.mrcs"
+    )
+    relion5.rewrite_stack_star_image_names(star, "run_it200_classes.mrcs")
+    text = star.read_text(encoding="utf-8")
+    assert "00000001@Select/run_it200_classes.mrcs" in text
+    assert "00000006@/data/Class2D/run_it200_classes.mrcs" in text
+
+
+def test_stack_operations_links_parent_relion_folders(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    (parent / "relion" / "Class2D").mkdir(parents=True)
+    (parent / "relion" / "Extract").mkdir()
+    select = parent / "relion" / "Select"
+    select.mkdir()
+    (select / "class_averages.star").write_text("star", encoding="utf-8")
+    (parent / "relion" / "Class2D" / "run_it200_classes.mrcs").write_bytes(b"mrcs")
+
+    def ancestors(_parameter):
+        yield str(parent)
+
+    monkeypatch.setattr(relion5.project_params, "iter_data_ancestor_roots", ancestors)
+    job = tmp_path / "job"
+    job.mkdir()
+    monkeypatch.chdir(job)
+    relion5.link_stack_parent_relion_folders(
+        {"data_parent": str(parent)},
+        "relion/Select",
+    )
+    assert (tmp_path / "job" / "relion" / "Class2D").is_symlink()
+    assert (tmp_path / "job" / "relion" / "Extract").is_symlink()
+    select_out = tmp_path / "job" / "relion" / "Select"
+    assert select_out.is_dir() and not select_out.is_symlink()
+    assert (select_out / "class_averages.star").is_symlink()
+
+
+def test_each_block_accepts_only_its_input_type(tmp_path):
+    mrc = tmp_path / "map.mrc"
+    star = tmp_path / "classes.star"
+    mrc.write_bytes(b"")
+    star.write_bytes(b"")
+    with pytest.raises(ValueError, match="MRC file"):
+        relion5.resolve_image_handler_input({
+            "micromon_block": "sp-image-handler",
+            "image_handler_input": str(star),
+        })
+    with pytest.raises(ValueError, match="MRCS or STAR"):
+        relion5.resolve_image_handler_input({
+            "micromon_block": "sp-stack-handler",
+            "image_handler_input": str(mrc),
+        })
+    with pytest.raises(FileNotFoundError, match="MRCS or STAR"):
+        relion5.resolve_image_handler_input({
+            "micromon_block": "sp-stack-handler",
+            "image_handler_input": "auto",
+        })
+
+
+def test_stack_operations_links_parent_files_even_when_launched_as_image_handler():
+    import pyp_main
+
+    assert pyp_main.job_skips_parent_file_links(
+        "sp-stack-handler", "spr_tomo_image_handler"
+    ) is False
+    assert pyp_main.job_skips_parent_file_links(
+        "sp-image-handler", "spr_tomo_image_handler"
+    ) is True
+    assert pyp_main.job_skips_parent_file_links(
+        "sp-class-selection", "spr_class_select"
+    ) is False
+
+
 def test_output_name_ignores_class_number(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert relion5.image_handler_output_stem() == tmp_path.name + "_r01_02"

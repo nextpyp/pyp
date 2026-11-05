@@ -264,7 +264,29 @@ def mapped_list_stem(source_stem: str, stem_map: dict) -> str:
 
 def block_skips_parent_file_links(block):
     """Map operations reads one upstream map and does not need the parent's files."""
-    return (block or "") in ("sp-image-handler", "spr_tomo_image_handler")
+    return (block or "") in (
+        "sp-image-handler",
+        "spr_tomo_image_handler",
+    )
+
+
+_STACK_HANDLER_BLOCKS = ("sp-stack-handler", "spr_tomo_stack_handler")
+
+
+def job_skips_parent_file_links(micromon_block, parse_block=None):
+    """Whether this job should skip linking raw/ and the other parent folders.
+
+    Image-handler launch parses both Map operations and Stack operations as
+    ``spr_tomo_image_handler``. Only Map operations skips those links.
+    Stack operations links them the same way Class Selection does.
+    """
+    if (micromon_block or "") in _STACK_HANDLER_BLOCKS:
+        return False
+    if block_skips_parent_file_links(micromon_block):
+        return True
+    if not micromon_block and block_skips_parent_file_links(parse_block):
+        return True
+    return False
 
 
 def parent_auxiliary_folders(parameters):
@@ -1115,8 +1137,7 @@ def parse_arguments(block):
         len(data_parent_parts) > 0
         and parameters.get("data_parent") not in (None, ".")
         and '-preprocessing' not in parameters["micromon_block"]
-        and not block_skips_parent_file_links(parameters.get("micromon_block"))
-        and not block_skips_parent_file_links(block)
+        and not job_skips_parent_file_links(parameters.get("micromon_block"), block)
         and (
             len(glob.glob("raw/*")) == 0
             or (len(data_parent_parts) > 1 and raw_is_parent_symlink)
@@ -1277,8 +1298,7 @@ def parse_arguments(block):
         elif (
             len(glob.glob("raw/*")) == 0
             and parameters.get("data_path") is not None
-            and not block_skips_parent_file_links(parameters.get("micromon_block"))
-            and not block_skips_parent_file_links(block)
+            and not job_skips_parent_file_links(parameters.get("micromon_block"), block)
         ):
 
             # try to get parameters from autoprocessing daemon
@@ -1361,8 +1381,7 @@ def parse_arguments(block):
             not need_parent_data_link
             and parameters.get("data_parent") not in (None, ".")
             and "-preprocessing" not in (parameters.get("micromon_block") or "")
-            and not block_skips_parent_file_links(parameters.get("micromon_block"))
-            and not block_skips_parent_file_links(block)
+            and not job_skips_parent_file_links(parameters.get("micromon_block"), block)
         ):
             block_id = parameters.get("micromon_block") or ""
             if block_id:
