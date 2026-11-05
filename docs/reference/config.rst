@@ -42,6 +42,18 @@ Placement
     ``~/.pyp/config.toml``
     
 
+Changing the file
+=================
+
+Edit ``config.toml`` in the shared executables folder. The symlink in the install directory points at that file. Then run ``nextpyp restart``. It runs ``nextpyp check`` first and leaves the website running if the check fails.
+
+``nextpyp config diff`` compares the live file with ``local/pending/config.toml``. It prints ``key: "old" -> "new"`` for a changed setting, and ``key added`` or ``key removed`` when a line is only on one side. A changed secret is named and its value is hidden. Identical keys are left out.
+
+``local/pending/config.toml`` records who saved a setting and when. A secret key is refused and is not written there. ``nextpyp doctor`` warns when that file contains a secret, or when it is older than ``config.toml``.
+
+When the installer replaces a ``config.toml`` that is already in place, it saves ``config.toml.bak-<timestamp>`` with the same mode as the live file and keeps the five newest. Doctor warns when a backup's mode differs and prints the ``chmod`` command. Doctor also warns when ``config.toml`` contains a secret and is readable by everyone, and prints ``chmod 640``.
+
+
 Complete Example
 ================
 
@@ -57,6 +69,7 @@ Here's an example of a minimal configuration to run ``nextPYP`` on the command l
 	[slurm]
 	user = 'pyp'
 	host = 'slurm-login-01.example.org'
+	templatesDir = '/opt/nextpyp/templates'
 
 Settings
 ========
@@ -206,7 +219,85 @@ SLURM Section
 
 This section is used to configure properties of the SLURM_ cluster.
 
+One ``[slurm]`` block can name several login nodes. Each login node is an SSH
+endpoint (or the web server itself, when ``host`` is omitted) that can run
+``sbatch``, ``squeue``, and ``scancel``. Login nodes that share an ``instance``
+talk to the same SLURM controller. Login nodes with different instances talk to
+different controllers, and their job ids are not interchangeable.
+
+A configuration with a single ``host`` and no ``[[slurm.login]]`` entries is
+still one login node, with id ``default``. That is the form shown in the
+example above.
+
 .. _SLURM: https://slurm.schedmd.com/overview.html
+
+``[[slurm.login]]``
+~~~~~~~~~~~~~~~~~~~
+
+:Required: no
+:Occurs: zero or more
+
+One login node. When any login entry is present, do not also set ``host`` on
+``[slurm]``. Fields set on ``[slurm]`` (``user``, ``key``, ``port``,
+``maxConnections``, ``timeoutSeconds``, ``path``) are the defaults for every
+login that does not override them.
+
+:Examples:
+
+::
+
+	[slurm]
+	user = 'pyp'
+	templatesDir = '/opt/nextpyp/templates'
+	defaultLogin = 'dcc-a'
+
+	[[slurm.login]]
+	id = 'dcc-a'
+	name = 'DCC'
+	instance = 'dcc'
+	host = 'dcc-login-01.example.org'
+
+	[[slurm.login]]
+	id = 'dcc-b'
+	instance = 'dcc'
+	host = 'dcc-login-02.example.org'
+
+	[[slurm.login]]
+	id = 'hardac'
+	name = 'HARDAC'
+	host = 'hardac-login.example.org'
+	path = '/opt/slurm/bin'
+
+``id``
+	Login id stored on each submitted job. Letters, digits, ``.``, ``_``, and ``-``.
+
+``name``
+	Name shown in the project dialog and the queue. Defaults to the host, then the id.
+
+``instance``
+	SLURM controller this login reaches. Defaults to ``id``.
+	Dependencies are allowed across logins that share an instance, and rejected across instances.
+
+``host``
+	SSH host. Omit it only for a login that runs SLURM commands on the web server.
+	At most one login may omit ``host``.
+
+``user``, ``key``, ``port``, ``maxConnections``, ``timeoutSeconds``, ``path``
+	Same meaning as the ``[slurm]`` keys below. A login entry overrides the shared value.
+
+``defaultLogin``
+~~~~~~~~~~~~~~~~
+
+:Type: string
+:Required: when more than one login is configured
+:Description:
+	Id of the login used for projects and sessions that do not choose one,
+	and for jobs submitted before login nodes were recorded.
+	``default`` is accepted as an alias.
+	When the old single ``host`` is split into several logins, set this to the
+	login that replaces that host so in-flight jobs still cancel and report status.
+:Examples:
+	``defaultLogin = 'dcc-a'``
 
 ``user``
 ~~~~~~~~
@@ -305,7 +396,21 @@ This section is used to configure properties of the SLURM_ cluster.
 	.. seealso::
 		**(TODO: add a link to the templates documentation here)**
 
+**Shared paths.** The website writes the batch script and reads the job output on the web server.
+``sbatch`` on the login node is given that same path, and the compute nodes have
+to see it too. ``web.sharedDir`` (the ``batch`` and ``log`` directories), the
+project directory, and the PYP container must be mounted at the same paths on
+every cluster that will run jobs.
 
+SSH is non-interactive, so a login node's shell startup files are not a reliable
+way to put ``sbatch`` on ``PATH``. Set ``path`` to that cluster's SLURM ``bin``
+directory. When jobs run as an OS user, the user-processor program must exist at
+the same path on each remote login node.
+
+Templates are shared. A template can branch on ``job.login``, ``job.login_name``,
+and ``job.slurm_instance`` when partitions or accounts differ between controllers.
+A new project chooses a login node in the UI when more than one is configured.
+Sessions and jobs that do not choose one use ``defaultLogin``.
 
 Standalone Section
 ------------------
@@ -666,3 +771,71 @@ in different directories on different servers, there are two ways to fix it:
 :Description:
 	The minimum length accepted for new passwords.
 	This setting only applies when ``web.auth`` is ``login``.
+
+``userSwitch``
+~~~~~~~~~~~~~~
+
+:Type: string
+:Required: no
+:Default: ``setuid`` when the key is absent. A new install writes ``sudo``.
+:Description:
+	How the website becomes a linked operating-system user on this machine.
+	A new install reads ``PYP_USER_SWITCH`` (``sudo`` or ``setuid``).
+	``sudo`` runs ``/usr/libexec/nextpyp/user-processor`` through sudo.
+	``setuid`` keeps a per-user copy under ``shared/user-processors``.
+	``sshkey`` is not valid here. Set that on ``slurm.userSwitch``.
+
+``jobPath``
+~~~~~~~~~~~
+
+:Type: string
+:Required: no
+:Default: ``/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin``
+:Description:
+	``PATH`` passed to every command the sudo helper runs. The installer reads ``PYP_JOB_PATH``. sudo's ``secure_path``
+	omits ``/usr/local/bin``, and a local job finds ``apptainer`` there.
+	``HOME`` becomes the target user's home. The helper's ``check`` command
+	fails when that directory is missing or not writable.
+	sudo's umask is ``0022`` unless the drop-in sets
+	``Defaults!/usr/libexec/nextpyp/user-processor umask=0027``.
+
+``usersGroup``
+~~~~~~~~~~~~~~
+
+:Type: string
+:Required: no
+:Default: ``nextpyp-users``
+:Description:
+	The only accounts the service account may become. The installer reads ``PYP_USERS_GROUP``. A local group is maintained
+	with ``gpasswd``. A directory group is edited in the directory, not by ``user-add``.
+
+``slurm.userSwitch``
+~~~~~~~~~~~~~~~~~~~~
+
+:Type: string
+:Required: no
+:Default: the ``web.userSwitch`` value
+:Description:
+	``setuid``, ``sudo``, or ``sshkey`` for hosts behind ``slurm.host``.
+	``sshkey`` uses a per-user key in ``shared/os-users/<user>/`` and an
+	``authorized_keys`` forced command. The web host stays on sudo or setuid.
+
+``slurm.helperPath``
+~~~~~~~~~~~~~~~~~~~~
+
+:Type: string
+:Required: no
+:Default: ``/usr/libexec/nextpyp/user-processor``
+:Description:
+	Helper on the login node. Point it at the shared copy only for the one-file
+	variant. ``doctor`` requires that path to be owned by root or the service
+	account and not group- or world-writable.
+
+``/etc/nextpyp/user-processor.conf``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A root-owned file, not group- or world-writable, may set ``min_uid``. The helper
+ignores the file otherwise. Users below ``UID_MIN`` in ``/etc/login.defs``
+(default 1000) are refused after a switch. Direct execution, with no switch,
+is not subject to the floor, so a system-range service account can still run
+the helper as itself.

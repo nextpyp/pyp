@@ -280,9 +280,29 @@ Troubleshooting GPU issues
   those aren't currently supported by ``nextPYP``.
 
   :ref:`First, see how many GPUs nextPYP was able to detect.<numgpus>`
+  ``nextpyp doctor`` does this check for you on a standalone install: when this machine has a GPU but the
+  website counted none, it prints ``WARN: This machine has a GPU, but the website counted 0 GPUs.`` along
+  with the fix. When the count is not zero it prints ``standalone GPUs: N``.
 
   If you know your machine has NVidia GPUs, but ``nextPYP`` only detected zero GPUs,
   then the GPUs could not automatically be detected by our software.
+
+  The first thing to check is whether the website container was started with the GPU libraries at all.
+  ``nextpyp start`` passes Apptainer's ``--nv`` flag when it finds ``nvidia-smi`` on ``PATH``, ``/dev/nvidia0``,
+  or ``/proc/driver/nvidia``. The installer records ``PYP_NV=true`` in ``install.env`` when it finds a GPU, so
+  the flag does not depend on what the service sees at boot. If none of that happened on your machine, add the
+  line yourself and restart:
+
+  .. code-block:: bash
+
+     echo 'PYP_NV=true' | sudo tee -a /opt/nextPYP/install.env   # your installation folder
+     sudo nextpyp restart
+
+  ``PYP_NV=false`` turns the flag off. The service reads ``install.env`` through systemd; for a manual
+  ``nextpyp start`` or ``nextpyp doctor --smoke`` from your shell, set it in the environment:
+  ``PYP_NV=true nextpyp doctor --smoke``.
+
+  If the count is still zero after that, the CUDA libraries are present but detection itself failed.
 
   To see what went wrong with automatic detection, you can look for errors in the website log file.
   Find the ``<local>/logs/micromon`` log file in your filesystem,
@@ -321,6 +341,11 @@ Troubleshooting GPU issues
     availableGpus = 4
 
   After making changes to your ``config.toml`` file, restart ``nextPYP`` to apply the changes.
+  ``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.
+
+  .. code-block:: bash
+
+     nextpyp restart
 
   Then, :ref:`check the total number of GPUs available to nextPYP<numgpus>` again.
   If you see more tham one GPU there, then the next time you run a GPU-enabled job, it shouldn't

@@ -76,6 +76,10 @@ Relion 3D initial reference
 
   #. Open the :bdg-secondary:`Relion 3D initial reference` block to inspect maps and logs
 
+On :bdg-secondary:`Relion 3D initial reference` and :bdg-secondary:`Relion refinement`, the reconstruction view includes **3D Orientation Distribution**. Rod color runs from blue (fewer particles) to red (more). :bdg-primary:`Hide axes` / :bdg-primary:`Show axes` toggles the reference frame (X red, Y green, Z blue), and :bdg-primary:`Hide colorbar` / :bdg-primary:`Show colorbar` toggles the scale. You can download the ``.bild`` file for ChimeraX.
+
+:bdg-secondary:`Relion 3D classification` plots **Resolution**, **Particles per class**, **Assignment confidence**, and **Angular accuracy** across iterations instead of that distribution.
+
 
 Relion 3D classification
 ---------------------------
@@ -161,7 +165,9 @@ Pick an iteration, then include or exclude classes. The block keeps the full par
 Run the block before a downstream :bdg-secondary:`Relion refinement`, another :bdg-secondary:`Relion 3D classification`, or a re-extraction. Saving a new selection marks the block stale until it is run again.
 
 :bdg-secondary:`Particle Extraction` (SPA) and :bdg-secondary:`Particle Stack Extraction` (tomography) can also follow :bdg-secondary:`Relion refinement`, :bdg-secondary:`Relion 3D classification`, :bdg-secondary:`3D Class Selection`, and, for SPA, :bdg-secondary:`Relion CTF refinement`.
-Re-extraction recenters coordinates on the refined origin by default (``Recenter on refined offsets``). SPA can add an extra ``Recenter X/Y/Z`` shift in pixels. Poses are kept, so the next refinement can start from them.
+Re-extraction recenters coordinates on the refined origin by default (``Recenter on refined offsets``). SPA can add an extra ``Recenter X (pixels)``, ``Recenter Y (pixels)``, and ``Recenter Z (pixels)`` shift. Poses are kept, so the next refinement can start from them.
+
+On tomography :bdg-secondary:`Relion refinement` and :bdg-secondary:`Relion 3D classification`, ``Shift map Z (particle pixels)`` moves the reconstructed density along Z, and ``Keep solvent mask fixed?`` leaves the mask where it was. ``Prior width on tilt angle (degrees)`` and ``Prior width on psi angle (degrees)`` (on **Auto-sampling** for refinement, and on **Sampling** for classification) follow membrane normals from filaments, spheres, or manifolds. A negative value turns the prior off. ``Keep angular priors fixed?`` keeps the starting prior centers.
 A SPA extraction can then feed :bdg-secondary:`2D Classification` or Relion 3D initial reference, classification, or refinement.
 
 
@@ -202,6 +208,25 @@ Connection rules
   * - :bdg-secondary:`Relion refinement` / :bdg-secondary:`Relion 3D classification` / :bdg-secondary:`3D Class Selection` / SPA :bdg-secondary:`Relion CTF refinement`
     - :bdg-secondary:`Particle Extraction` or :bdg-secondary:`Particle Stack Extraction`
     - Yes
+  * - :bdg-secondary:`2D Classification` / :bdg-secondary:`Class Selection` / Relion 3D blocks / :bdg-secondary:`Relion helical reconstruction` / :bdg-secondary:`M-core refinement`
+    - :bdg-secondary:`Map operations`
+    - Yes
+
+
+Map operations
+--------------
+
+:bdg-secondary:`Map operations` runs one ``relion_image_handler`` call on a map, an ``.mrcs`` stack, or a STAR file.
+It can follow :bdg-secondary:`2D Classification`, :bdg-secondary:`Class Selection`, :bdg-secondary:`Relion helical reconstruction`, Relion 3D initial reference, classification, or refinement, and tomography :bdg-secondary:`M-core refinement`.
+
+On the **Map operations** tab, ``Input file`` defaults to ``auto``, which uses the latest map from the upstream block. ``Class number`` picks which class that name refers to.
+Leave an operation at its identity default (for example ``Multiply by constant`` at 1) and it is not passed to Relion.
+The operations include multiply, divide, add, and subtract, either by a constant or by another image, plus ``Threshold above`` / ``Threshold below``, ``Fourier filter``, ``B-factor``, ``Low-pass (A)``, ``High-pass (A)``, and ``Laplacian of Gaussian``. Other fields cover flips, shifts, symmetry, and ``Write float16``.
+
+Reference maps and masks elsewhere on a Relion form open **Choose a map** or **Choose a mask**.
+The dialog has **File system**, **Upload**, and **EMDB**.
+On **EMDB**, search by ``Author`` and ``Description``, or type a code such as ``EMD-12345`` and click :bdg-primary:`Look up`.
+Choose a destination folder and click :bdg-primary:`Download`. The form stores the ``.mrc`` path that download writes. A mask download uses a mask deposited with that entry.
 
 
 Importing Relion projects

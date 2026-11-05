@@ -42,6 +42,7 @@ Configuration
    :maxdepth: 2
 
    config
+   hpc-request
    computing
    templates
    admin

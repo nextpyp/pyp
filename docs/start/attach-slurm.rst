@@ -24,6 +24,7 @@ Step 1: Prerequisites
     For example, if the shared filesystem is mounted on the SLURM cluster nodes as ``/nfs/data``,
     then those files should also be available on the web server machine as ``/nfs/data``.
     Additionally, you should have installed ``nextPYP`` using the ``PYP_SHARED_DATA`` and ``PYP_SHARED_EXEC`` options.
+    A new install uses ``web.userSwitch = "sudo"``. The helper is ``/usr/libexec/nextpyp/user-processor``, owned by root, with no setuid bit. Every invocation passes ``--expect-uid``. ``/etc/sudoers.d/nextpyp`` lets the service account run that one program as members of ``usersGroup`` (``nextpyp-users``, or a directory group you already control). ``nosuid`` on the shared folder does not matter. Compute nodes do not need the helper. Every host behind ``slurm.host`` does. Install it there with the ``nextpyp-login`` package or ``nextpyp install-login-node --helper <file> --sha256 <hex>``. Do not copy the helper out of the shared executables directory. The page :doc:`/reference/hpc-request` is the request to send to the cluster administrators. A site that cannot install sudo uses ``slurm.userSwitch = "sshkey"``: each person pastes one ``authorized_keys`` line from the Cluster account tab. An install that still has ``userSwitch = "setuid"`` keeps the per-user copies. On a ``nosuid`` mount ``user-add`` stops with ``ERROR: /path/to/shared is mounted nosuid``, and ``nextpyp doctor`` says to run ``nextpyp migrate-user-switch`` when more than one person is linked.
 
 * **Service account**
     ``nextPYP`` requires a service account to both run the web server process, and access files on
@@ -128,7 +129,7 @@ Each of the required settings are described in more detail below.
    machine is a good choice. A subfolder of your installation folder that is owned by ``root`` or your administrator
    account works well, like in the example above.
 
-   Once the folder is ready, download the default SLURM submission template into the folder:
+   ``./install`` and ``nextpyp upgrade`` place ``templates/default.peb`` in the install directory. An install that does not have that file yet can download it:
 
    .. code-block:: bash
 
@@ -158,11 +159,12 @@ Some commonly-used options are described below:
   If your slurm binaries are in a standard location, like ``/bin`` or ``/usr/bin`` or a folder in the ``$PATH``
   environment variable, then you won't need to set the path explicitly.
 
-Once you've finished making changes to your configuration file, restart ``nextPYP``:
+Once you've finished making changes to your configuration file, restart ``nextPYP``.
+``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.
 
 .. code-block:: bash
 
-  sudo systemctl restart nextPYP
+   nextpyp restart
 
 
 Step 3: SSH access
@@ -212,6 +214,8 @@ On the administration page, in the *PYP* tab, click the :bdg-primary:`PYP/WebRPC
 This button will launch a short simple job on the cluster and wait for the result.
 
 If a pong response is returned, then the new configuration was successful.
+
+On a machine with a GPU, ``nextpyp start`` passes ``--nv`` when ``nvidia-smi`` is on ``PATH``, ``/dev/nvidia0`` exists, or ``/proc/driver/nvidia`` exists. The installer records ``PYP_NV=true`` in ``install.env`` when it finds a GPU. ``PYP_NV=true`` (or ``on``) forces that flag. ``PYP_NV=false`` (or ``off``) leaves it off. ``nextpyp doctor --smoke`` also runs ``nvidia-smi`` inside the compute container. When that fails it prints ``WARN: The compute container did not see the GPU.`` See :doc:`troubleshooting</help/troubleshooting>`.
 
 If instead, you see an error or a timeout or a no-response message of some kind, then the configuration was not successful.
 To find out what went wrong will require some debugging.

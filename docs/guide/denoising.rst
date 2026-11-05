@@ -50,6 +50,7 @@ Evaluation
 
     * Train on a subset; evaluate on the full set
     * cryoCARE and IsoNet/IsoNet2 need a GPU; Topaz can run on CPU (default) or GPU
+    * IsoNet2 runs on CUDA 12.8 for Blackwell GPUs. Installs that still need Volta keep a separate IsoNet2 environment. IsoNet2 refinement no longer has ``Apply missing wedge``
     * Denoised tomograms feed picking, segmentation, and related blocks
     * Downstream refinements still use the raw movie/tilt data for alignment even if you picked on denoised volumes
 

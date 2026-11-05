@@ -35,23 +35,12 @@ Edit your ``config.toml`` file (in the installation directory you created) and a
 
 This configuration tells the application HTTP server to bind to all available network interfaces.
 
-After making changes to your configuration file, restart the application:
+After making changes to your configuration file, restart the application.
+``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.
 
-.. md-tab-set::
+.. code-block:: bash
 
-  .. md-tab-item:: I'm using a regular user account
-
-    .. code-block:: bash
-
-        ./nextpyp stop
-        ./nextpyp start
-
-
-  .. md-tab-item:: I'm using an administrator account
-
-    .. code-block:: bash
-
-        sudo systemctl restart nextPYP
+   nextpyp restart
 
 To visit the website for your installation, open http://hostname:8080 in your web browser, where
 ``hostname`` is the network name of your server machine. The raw IP address will work here too,
@@ -71,7 +60,7 @@ Prerequisites
 ~~~~~~~~~~~~~
 
 * Domain name
-    Accessing the app website from an untrusted network requires your server to have a domain name, e.g., ``myserver.myorganization.org``. This method of allowing remote access will not work with raw IP addresses.
+    Accessing the app website from an untrusted network requires your server to have a domain name, e.g., ``myserver.myorganization.org``. This method of allowing remote access will not work with raw IP addresses. If ``PYP_DOMAIN`` does not resolve, or every address it resolves to is private, ``./install`` and ``nextpyp doctor`` warn that Caddy cannot obtain a public certificate. Use ``PYP_REMOTE=true`` and port 8080 instead.
 
 * Administrator account
     Installing an HTTP reverse proxy server requires ``root`` access on the web server machine.
@@ -144,6 +133,20 @@ If not, there are a few useful places to look for debugging information. See :do
     The correct URL when using the reverse proxy will start with ``https`` rather than ``http``
     and not include a port number suffix like ``:8080``.
     No port number should be added to the URL when using the reverse proxy to access the website.
+
+
+Who the website trusts
+~~~~~~~~~~~~~~~~~~~~~~
+
+With ``web.auth`` set to ``reverse-proxy``, the user header is honored only from addresses in ``web.trustedProxies``. The default is ``127.0.0.1`` and ``::1``, which is a proxy running on this machine.
+
+.. code-block:: toml
+
+   [web]
+   auth = 'reverse-proxy'
+   trustedProxies = [ '127.0.0.1', '::1' ]
+
+While that list is still the default, the installer binds the website to ``127.0.0.1``. ``PYP_REMOTE=true`` is refused until ``PYP_TRUSTED_PROXIES`` names the proxy. When the installer is choosing that address, ``PYP_AUTH`` is the authentication mode and ``PYP_HOST`` is the address it was asked to bind. ``PYP_AUTH=reverse-proxy`` still follows this rule. ``nextpyp doctor`` prints ``WARN: The website answers on 10.1.2.5, which is outside the trusted list.`` when the site answers on an address that is not in the list. A user header from that address is ignored. Set ``web.trustedProxies`` to the proxy address. See :doc:`security`.
 
 
 Firewall configuration

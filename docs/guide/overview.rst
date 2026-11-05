@@ -13,8 +13,10 @@ Projects
   .. figure:: ../images/projects_empty.webp
     :alt: Empty Projects page
 
-* Primary actions include :bdg-primary:`Create new project` and :bdg-primary:`Go to Sessions`. Search uses the ``Search projects…`` box. Filter with ``My Projects`` / ``Shared Projects`` / ``All Projects``, and toggle **Starred only**.
-* Double-click a project to open it, or use the actions menu (:fa:`ellipsis-v`) → :fa:`eye` **Open**. The same menu also has :fa:`i-cursor` **Rename**, **Sharing**, **Get location**, and **Delete**. Each project has a star control. You can also **Rename** the open project from its toolbar menu.
+* Primary actions include :bdg-primary:`Create new project`, :bdg-primary:`Import Project`, and :bdg-primary:`Go to Sessions`. Search uses the ``Search projects…`` box. Filter with ``My Projects`` / ``Shared Projects`` / ``All Projects``, and toggle **Starred only**.
+* Double-click a project to open it, or use the actions menu (:fa:`ellipsis-v`) → :fa:`eye` **Open**. The same menu also has :fa:`i-cursor` **Rename**, :fa:`server` **SLURM cluster**, **Sharing**, **Get location**, :fa:`file-export` **Export project**, and **Delete**. Each project has a star control. You can also **Rename** the open project from its toolbar menu. The account menu has :fa:`sign-out-alt` **Logout**.
+* **SLURM cluster** chooses which login node submits this project's jobs when the site has more than one. Jobs already in the queue stay on the node that accepted them. See :doc:`/reference/config`.
+* :fa:`file-export` **Export project**, and **Export selected …** on a Graph selection, write a bundle you can bring back with :bdg-primary:`Import Project`. Progress stays on the **Running Jobs** summary until the transfer finishes. **Copy selected** can also copy the block files when you turn on ``Copy files and data``.
 * A **Running Jobs** summary on the right shows work across projects.
 * Switch between **Grid** and **List** layouts when you need denser browsing.
 
@@ -86,6 +88,7 @@ Sessions
 
 Streaming data collection lives under **Sessions** (from **Projects**, click :bdg-primary:`Go to Sessions`).
 A session page has three tabs: **View**, **Parameters**, and **Data I/O**, plus a **Daemons** side panel for file transfer and on-the-fly processing.
+Inside **View**, **2D Classes** shows the class averages from the session, including FREALIGN and cisTEM averages, and lets you select classes the same way a :bdg-secondary:`Class Selection` block does. **Scatter** is on the same **View** tab.
 Use :fa:`play` **Start** / :fa:`ban` **Cancel** (which becomes **Canceling…**) on the session status bar to start the session or cancel all daemons.
 See the :doc:`single-particle</tutorials/stream_spr>` and :doc:`tomography</tutorials/stream_tomo>` session tutorials.
 
@@ -124,6 +127,8 @@ Names below match the labels shown in the app (use these exact strings in other 
 
       Block: :bdg-secondary:`Pre-processing` (prefer this over :bdg-secondary:`Pre-processing (legacy)`, which still combines older workflows).
 
+      The **View** tab includes **Scatter**, which plots any two table columns and lets you lasso micrographs. Save the lasso under a name and combine it with table filters.
+
       **Input**: ``Movies``
 
       **Output**: ``Micrographs`` / intermediate products for downstream picking and filtering blocks
@@ -154,13 +159,15 @@ Names below match the labels shown in the app (use these exact strings in other 
 
       **Description**: Particle alignment, 2D classification, and related refinement.
 
-      Blocks: :bdg-secondary:`Particle refinement`, :bdg-secondary:`2D Classification`, :bdg-secondary:`Class Selection`, :bdg-secondary:`Continuous Heterogeneity`.
+      Blocks: :bdg-secondary:`Particle refinement`, :bdg-secondary:`Particle Extraction`, :bdg-secondary:`2D Classification`, :bdg-secondary:`Class Selection`, :bdg-secondary:`Continuous Heterogeneity`.
+
+      :bdg-secondary:`Particle Extraction` sits between picking and :bdg-secondary:`2D Classification`, and can also follow class selection or a Relion 3D block when you want to re-extract.
 
     .. nextpyp:: :fa:`cube` Relion
 
       **Description**: Relion ab-initio, 3D classification, Refine3D, CTF refinement, Bayesian polishing, and helical reconstruction. See :doc:`/guide/relion`.
 
-      Blocks: :bdg-secondary:`Relion 3D initial reference`, :bdg-secondary:`Relion 3D classification`, :bdg-secondary:`Relion refinement`, :bdg-secondary:`Relion CTF refinement`, :bdg-secondary:`Relion Bayesian polishing`, :bdg-secondary:`Relion helical reconstruction`.
+      Blocks: :bdg-secondary:`Relion 3D initial reference`, :bdg-secondary:`Relion 3D classification`, :bdg-secondary:`3D Class Selection`, :bdg-secondary:`Relion refinement`, :bdg-secondary:`Relion CTF refinement`, :bdg-secondary:`Relion Bayesian polishing`, :bdg-secondary:`Relion helical reconstruction`, :bdg-secondary:`Map operations`.
 
       :bdg-secondary:`Relion CTF refinement` and :bdg-secondary:`Relion Bayesian polishing` are still in the **Preview** menu. The other Relion blocks are in the regular catalog.
 
@@ -209,6 +216,8 @@ Names below match the labels shown in the app (use these exact strings in other 
       **Description**: Frame and tilt-series alignment, tomogram reconstruction, and CTF estimation.
 
       Blocks: :bdg-secondary:`Pre-processing` (current), :bdg-secondary:`Pre-processing (legacy)` (combined older path including picking). :bdg-secondary:`Pre-processing (warp)` is in the catalog but **disabled** until the WarpTools path is complete — it is not offered in menus.
+
+      The **View** tab includes **Scatter** for tilt-series, with the same lasso and saved filters as the single-particle pre-processing view.
 
       **Input**: ``Tilt-series``
 
@@ -260,7 +269,7 @@ Names below match the labels shown in the app (use these exact strings in other 
 
       **Description**: Relion ab-initio, classification, and 3D refinement, and Warp/M **M-core** refinement chained from compatible Relion outputs.
 
-      Blocks: :bdg-secondary:`Relion 3D initial reference`, :bdg-secondary:`Relion 3D classification`, :bdg-secondary:`Relion refinement`, :bdg-secondary:`M-core refinement`
+      Blocks: :bdg-secondary:`Particle Stack Extraction`, :bdg-secondary:`Sub-volume Extraction`, :bdg-secondary:`Relion 3D initial reference`, :bdg-secondary:`Relion 3D classification`, :bdg-secondary:`3D Class Selection`, :bdg-secondary:`Relion refinement`, :bdg-secondary:`M-core refinement`, :bdg-secondary:`Map operations`
 
       See :doc:`/guide/relion` and :doc:`/guide/warp_mcore` for step-by-step guidance.
 
@@ -296,6 +305,7 @@ Open block-level operations from the menu icon :fa:`ellipsis-v` on the block (to
 * :fa:`check-double` **Make up-to-date**
 * :fa:`eraser` **Delete files and data**
 * :fa:`trash` **Delete** the block (cannot be undone; downstream connected blocks may be removed after confirmation)
+* :fa:`sticky-note` **Notes** opens the block notebook. Write in the editor, then :bdg-primary:`Download Markdown` or :bdg-primary:`Download PDF`. A block with notes shows a note mark on the Graph.
 
 Select blocks on the Graph (click titles, **right-drag** a box on empty canvas, or **Select All** in the **Selection** menu) and use that menu for :bdg-primary:`Export as workflow …` (see :doc:`/guide/workflows`). A selection that does not include an import block saves an **attachable** template; click an output port and open the **Workflows** section to attach it downstream of an existing block.
 
@@ -344,6 +354,7 @@ A **Running Jobs** summary across projects also appears on the **Projects** page
 To read cluster output, click the :fa:`file-alt` / :bdg-primary:`Logs` control next to a job on the **Jobs** tab.
 Log windows open docked at the bottom (you can split the dock into two panes), with phase tabs such as **Launch**, **Split**, and **Merge**.
 The **Output** tab streams live output (including progress bars for every element of a job array), with search, a verbosity selector (``Info`` / ``Debug`` / ``Trace`` — only the levels that log recorded), and minimaps to jump between warnings and errors.
+When a job element is a bundle of micrographs or tilt-series, the log pane offers a series menu. **Live bundle** is the combined tail while the element is still running. Pick a name to open that series on its own. Error lines and warning lines are marked separately.
 Maximize a docked log panel with :fa:`chevron-up` and restore it to the dock with :fa:`chevron-down`.
 Docked logs support adjustable font size and highlight the latest run.
 See :ref:`Logging<logging>`.

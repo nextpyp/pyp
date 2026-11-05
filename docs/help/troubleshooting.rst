@@ -127,3 +127,90 @@ Frequently Asked Questions
   If you want to lean more, you can also `read the original apptainer docs`_ about how apptainer interacts with AppArmor.
 
   .. _read the original apptainer docs: https://github.com/apptainer/apptainer/blob/main/INSTALL.md#apparmor-profile-ubuntu-2310
+
+
+Messages from the installer
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+These are the lines the installer and ``nextpyp doctor`` print. Search for the first line.
+
+.. admonition:: ERROR: alice cannot open /data/shared.
+  :collapsible:
+
+  The full message continues: "A parent directory does not allow this account to search it, or the folder is missing." The account name and the path are the ones from your install. ``nextpyp doctor`` then prints ``path:`` and a ``namei -l`` walk of that folder.
+
+  The check is whether that account can open the folder, including every parent directory. A mode bit on the folder itself can look fine while a parent of ``700`` still blocks the service account. Give the service account search permission on each parent, or put the shared folder somewhere that account can already open. ``PYP_SKIP_PERMS_CHECK=true`` skips the check.
+
+  ``nextpyp user-add`` refuses with the same line when the new user cannot open the shared data folder. A warning of the form ``bob cannot open /data/shared. Jobs for that user may fail.`` means an existing user-processor account is in that position. The upgrade still finishes.
+
+.. admonition:: ERROR: This host already has nextPYP at /opt/nextpyp.
+  :collapsible:
+
+  The installer found ``/opt/nextpyp`` pointing at a different directory from the one where ``./install`` is running. A second run would rewrite the systemd unit for the install that is already there.
+
+  Change to that directory and run ``nextpyp upgrade``. To keep a second copy on the same machine, set ``PYP_NEW_INSTALL=true``.
+
+.. admonition:: Removed stale socket /path/local/sock/host-processor-999999
+  :collapsible:
+
+  ``nextpyp start`` deletes ``host-processor-*`` and ``user-processor-*`` sockets in ``local/sock`` whose process is no longer running, and prints this line for each one. A live process is left alone. The start then continues.
+
+.. admonition:: WARN: The compute container did not see the GPU.
+  :collapsible:
+
+  ``nextpyp doctor --smoke`` runs ``nvidia-smi`` inside the compute container when this machine has a GPU (``nvidia-smi`` on ``PATH``, ``/dev/nvidia0``, or ``/proc/driver/nvidia``). This warning means that command failed. The website container and the compute container are reported separately: ``The website container did not run.`` and ``The compute container did not run.`` The AppArmor section above is the usual cause when no container starts. The smoke test then names one cause: a missing AppArmor profile, SELinux Enforcing, or a missing setuid starter. A GPU warning with the other two succeeding means the container started and did not see the device. When ``nvidia-smi`` succeeds, the smoke test prints ``GPU driver:`` and ``CUDA:``. When it fails, it says the driver inside the container must match the host driver. ``PYP_NV=false`` skips the GPU flag. ``PYP_NV=true`` forces it on. Put either line in ``install.env`` in the installation folder so the service picks it up; from your own shell, set it in the environment of the command.
+
+.. admonition:: WARN: This machine has a GPU, but the website counted 0 GPUs.
+  :collapsible:
+
+  Standalone installs only. ``nextpyp doctor`` found a GPU on this machine, but the last ``available gpus:`` line the website wrote to ``local/logs/micromon`` says ``0``. Jobs that ask for a GPU will sit at ``The job is waiting for more resources to become available`` and never start; a new job that asks for one is now refused at submit time with ``This job asks for 1 GPU, but this standalone instance has 0``. The usual cause is a website container started without Apptainer's ``--nv`` flag. Add ``PYP_NV=true`` to ``install.env`` in the installation folder and run ``nextpyp restart``. If the count stays at zero, set ``availableGpus`` under ``[standalone]`` in ``config.toml``; doctor then reports ``standalone GPUs: 0 (set by [standalone] availableGpus)`` and does not warn. The installer writes ``PYP_NV=true`` itself when it finds a GPU, so a fresh install is normally not affected. See :ref:`the GPU entry in the computing reference<numgpus>`.
+
+.. admonition:: WARN: The website answers on 10.1.2.5, which is outside the trusted list.
+  :collapsible:
+
+  Reverse-proxy login trusts the user header only from ``127.0.0.1`` and ``::1`` until ``web.trustedProxies`` names the proxy. Doctor prints this when the website answers on a host that is not in that list. A user header from that address is ignored. Set ``web.trustedProxies`` to the proxy address, or bind the website to ``127.0.0.1``. See :doc:`/start/security`.
+
+.. admonition:: WARN: /data/shared is mounted nosuid
+  :collapsible:
+
+  On a setuid install the full warning says setuid user-processors will not switch users. ``user-add`` stops with ``ERROR: /data/shared is mounted nosuid``. A sudo install does not use that bit. If sudo itself fails, the message names the cause. ``sudo: a terminal is required`` means ``requiretty`` is set; the drop-in must contain ``!requiretty``. ``The service account cannot run /usr/libexec/nextpyp/user-processor through sudo`` means the drop-in is missing. ``the user is not allowed to run the helper`` means the account is not in ``usersGroup``. A line containing ``pam_access`` or ``pam_limits`` is a PAM denial, not a missing group. ``sock/`` must be setgid and owned by the service group, or the website cannot connect to a daemon started by sudo. Diagnose with ``sudo -n -u nextpyp sudo -n -l -u alice /usr/libexec/nextpyp/user-processor`` and ``sudo -n -u alice /usr/libexec/nextpyp/user-processor --expect-uid UID check``.
+
+.. admonition:: WARN: SELinux is Enforcing and restorecon is not installed.
+  :collapsible:
+
+  After copying ``nextpyp`` into ``/usr/bin``, the installer runs ``restorecon -v`` when ``getenforce`` reports ``Enforcing``. Without that label, systemd can fail the service with ``203/EXEC``. This warning means SELinux is enforcing and ``restorecon`` is not installed. Install ``policycoreutils`` and run ``restorecon -v /usr/bin/nextpyp`` and ``restorecon -v /usr/bin/nextpyp-host-processor``. Permissive and Disabled systems skip the relabel.
+
+.. admonition:: start request repeated too quickly
+  :collapsible:
+
+  The ``nextPYP`` unit allows 3 starts in 60 seconds (``StartLimitIntervalSec=60``, ``StartLimitBurst=3``). After that, systemd stops trying and prints ``start request repeated too quickly``. Run ``nextpyp logs`` as root. That lists ``local/logs`` and prints the last 20 journal lines. A failed install start says ``nextPYP did not start`` and ``Run: nextpyp logs``.
+
+.. admonition:: web.webhost is http://127.0.0.1:8080, but SLURM is configured.
+  :collapsible:
+
+  ``nextpyp doctor`` prints this when ``[slurm]`` is set and ``web.webhost`` is a loopback URL. A compute node cannot open that address on the web server. Set ``web.webhost`` to the URL the compute nodes use. ``nextpyp doctor --path /data/project`` reports which ``pyp.binds`` entry covers a folder and whether the compute container can read and write it. ``bind: none`` means the container cannot see that path.
+
+.. admonition:: example.lab does not resolve.
+  :collapsible:
+
+  ``PYP_DOMAIN`` is the name Caddy uses for a public certificate. ``./install`` and ``nextpyp doctor`` warn ``example.lab does not resolve.`` or ``example.lab resolves to a private address.`` when that name has no public address. Caddy cannot obtain a certificate in either case. Use ``PYP_REMOTE=true`` and port 8080 instead of ``PYP_DOMAIN``.
+
+.. admonition:: pyp.sif is a regular file. Do not replace it with wget -O.
+  :collapsible:
+
+  ``pyp.sif`` should be a symlink to ``pyp-<version>.sif``. ``wget -O containers/pyp.sif`` follows the symlink and truncates the versioned file while jobs still have it open. The versioned file is mode ``0444``. An account that can write the shared executables directory can still do that. Stop the download and run ``nextpyp upgrade`` so ``pyp.sif`` is a symlink again. If the size is still changing, doctor also says ``An old wget -O truncates the live container while jobs are using it.``
+
+.. admonition:: Could not write in /data/containers. A disk quota is a likely cause.
+  :collapsible:
+
+  The upgrade writes a small probe file before copying the container or the database. ``df`` can still show free space when the account is over its quota. The same sentence is used when a download or a database snapshot cannot write. ``quota -s`` or ``lfs quota`` is printed when that command shows a use marked over the limit, such as ``26G*``. Raise the quota, or delete files charged to this account, and run the same command again.
+
+.. admonition:: /data/containers is not responding (hung mount?)
+  :collapsible:
+
+  A check of free space, a directory, a file size, or the database snapshot stopped after 10 seconds. The path is named in the warning. This usually means the filesystem is not answering, for example a hung network mount. Unmount it or wait until it answers, then run the same command again.
+
+.. admonition:: This machine's clock differs from the release server
+  :collapsible:
+
+  Before the download, the upgrade reads the ``Date`` header on ``SHA256SUMS``. This warning means the machine is more than five minutes away from that time. A certificate error then says ``This machine's clock makes the certificate look invalid.`` Set the clock and run the same command again. A certificate rejected for a missing CA still says ``update-ca-trust`` or ``ca-certificates``, and does not mention the clock.

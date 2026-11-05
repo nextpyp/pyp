@@ -10,6 +10,28 @@ v0.7.4
 
    :fa:`star` **New features**
 
+   - Search and download maps and masks from the EMDB.
+
+   - New 3D viewer for maps. Refinement and reconstruction blocks also show class resolution, particle counts, and accuracy, plus a 3D orientation distribution with reference axes.
+
+   - New :bdg-secondary:`3D Class Selection` blocks for single-particle and tomography projects. They keep particles from selected Relion 3D classes.
+
+   - **Scatter** tab in pre-processing blocks for plotting micrographs and tilt-series and filtering them with a lasso.
+
+   - Shift particle coordinates, references, and masks along Z in Relion. Refinement can also follow membrane normals using tilt and psi angular priors, including a psi angular width.
+
+   - Recenter particles in X, Y, and Z during particle extraction.
+
+   - Export, import, and clone projects, blocks, and selections, with progress shown until the transfer finishes.
+
+   - Write Markdown notes on a block and export them as PDF.
+
+   - New :bdg-secondary:`Map operations` block. It runs ``relion_image_handler`` on one map (multiply, threshold, filter, and related operations) for single-particle and tomography projects. Inputs can be a map, an ``.mrcs`` stack, or a STAR file, and the block can follow 2D classification, class selection, or helical refinement.
+
+   - Session gallery of 2D classes, with class selection and image handling for FREALIGN and cisTEM class averages.
+
+   - Per-series logs when jobs are bundled, with a selector for the micrograph or tilt-series.
+
    - New single-particle :bdg-secondary:`Particle Extraction` block (one job per micrograph). It writes Relion STAR files and can feed 2D classification. With the VDAM optimizer, :bdg-secondary:`2D Classification` can split the particles and run one classification job per subset.
 
    - New tomography :bdg-secondary:`Particle Stack Extraction` and :bdg-secondary:`Sub-volume Extraction` blocks (one job per tilt-series). Particle stacks feed Relion directly. Older workflows that connected picking straight to 2D classification gain a particle extraction block.
@@ -18,7 +40,7 @@ v0.7.4
 
    - Select filaments from the bi-hierarchical dendrogram in :bdg-secondary:`Class Selection` (**Select filaments by dendrogram**) and write subset STAR files for the chosen branches.
 
-   - Assign initial particle orientations during tomography picking (Fulltilt, size-based, 3D neural-network, and MiLoPYP): parallel to the z-axis, random, or from 3D segmentations. Segmentations can use the vector to the nearest surface point, and in-plane rotations can be randomized.
+   - Assign initial particle orientations during tomography picking (Fulltilt, size-based, 3D neural-network, closed-surface, and MiLoPYP): parallel to the z-axis, random, radial on a virion, or from 3D segmentations. Segmentations can use the vector to the nearest surface point, and in-plane rotations can be randomized.
 
    - Split sub-tomogram averaging into four STA blocks (:bdg-secondary:`STA centering`, :bdg-secondary:`STA classification`, :bdg-secondary:`STA refinement`, :bdg-secondary:`STA alignment`). See :doc:`/guide/subtomogramaveraging`.
 
@@ -78,11 +100,21 @@ v0.7.4
 
    - Highlight blocks that are missing required parameters in red across the Graph, List, and Gallery project views.
 
+   :fa:`download` **Installation and upgrades**
+
+   - ``nextpyp upgrade`` downloads the new version while the website stays up, checks it, then swaps it in. A failed check restores the previous files. ``nextpyp rollback`` restores the previous version, and ``--with-db`` also restores the database snapshot. See :doc:`/start/upgrade`.
+
+   - A job keeps the container it started with. ``nextpyp maintenance on`` pauses new jobs. ``nextpyp prune --when-idle`` removes the previous container after the jobs that still use it have finished.
+
+   - ``nextpyp restart`` runs ``nextpyp check`` before it stops the website. ``nextpyp doctor``, ``nextpyp doctor --smoke``, ``nextpyp logs``, ``nextpyp support-bundle``, ``nextpyp backup-db``, ``nextpyp config diff``, and ``nextpyp fetch-status`` are on :doc:`/start/operate`.
+
+   - A finished install records the version in ``installed.toml`` and the choices already made in ``install.env``. Running ``./install`` again tells you to use ``nextpyp upgrade``. ``./install --check`` prints the installer SHA-256. The release-key check, what runs as root, and the support bundle are on :doc:`/start/security`.
+
    :fa:`plus-square` **Improvements**
 
    - Accelerate contamination-mask dilation in size-based tomography picking with a KD-tree (on by default), and optionally export picked coordinates in IMOD format (``sva/*.spk``).
 
-   - Run IsoNet2 on CUDA 12.8 so it supports NVIDIA Blackwell GPUs. **auto** for the evaluation model uses the latest checkpoint from the upstream training block.
+   - Run IsoNet2 on CUDA 12.8 so it supports NVIDIA Blackwell GPUs, and keep a separate IsoNet2 environment for Volta GPUs. **auto** for the evaluation model uses the latest checkpoint from the upstream training block.
 
    - M-core refinement passes Relion point-group symmetry into species creation, builds a species mask when **Auto mask** is on, and converts Relion 5 centered Ångstrom coordinates into the pixel positions MTools expects.
 
@@ -116,7 +148,7 @@ v0.7.4
 
    - Add wrapper scripts for Relion and Warp tools, using the same pattern as the other standalone commands.
 
-   - Particle extraction blocks cannot follow class selection.
+   - Particle extraction can follow class selection. Downstream blocks inherit upstream settings, including the gain reference from a parent project, and skip parameters that are not meant to be copied.
 
    - Synchronize all tomogram sliders to the same slice values across different views.
 
@@ -210,9 +242,57 @@ v0.7.4
 
    - Generate Relion/M refinement assets during the CSP split job for better performance.
 
-   - Tighten connection rules for Relion and STA blocks, and improve backwards compatibility and parameter visibility.
+   - Tighten connection rules for Relion and STA blocks, and improve backwards compatibility and parameter visibility. Masking and post-processing follow the same Relion and M-core connection rules.
+
+   - Link Relion's final unfiltered half-maps into ``frealign/maps``. Clear an unfinished Relion selection directory before the next run.
+
+   - Save large montages as lossless WebP images.
+
+   - Load cluster jobs as they are needed, and keep job filters in sync. Distinguish error lines from warnings in the Logs panel.
+
+   - STA blocks record the selected tilt-series filter and refresh class occupancies while classification is running. Retry the STA merge step when it fails, and stop after the retry limit.
+
+   - Wait until the project layout is ready before drawing the graph. Refresh a finished transfer so its status stays current.
+
+   - Update Warp/M to 2.0.0dev41 and publish M iterations as they finish. Writable M state stays in the block, while read-only input images are not copied, which cut one example launch from about 7.5 minutes to 2.5 minutes.
+
+   - Write autopick metadata after native single-particle picking so Relion can use those coordinates.
+
+   - Submit jobs through more than one SLURM login node. Add a logout button.
+
+   - Show at most six image previews, in a 2×3 layout. Remove the **Apply missing wedge** option from IsoNet2 refinement.
 
    :fa:`bug` **Bug fixes**
+
+   - Fix Relion maps, and cropped M maps, that were written with the wrong pixel size. The first Relion refinement or classification iteration no longer reports the wrong resolution on the website.
+
+   - Apply parameter changes from the website during Relion refinement and classification.
+
+   - Stop sub-volume extraction and particle-stack extraction from overwriting surface normals.
+
+   - Inherit the extraction binning in the particle extraction block.
+
+   - Match tilt-series names correctly in IsoNet2, and reject wildcard file names in metadata.
+
+   - Fix tomotrain when the target heatmap is empty, and fail the job when a command in the pipeline fails.
+
+   - Stop resource options from being overwritten, and keep the intended default values for the other parameters.
+
+   - Do not load frames that belong to another tilt-series.
+
+   - Treat a one-section MRC file as a 2D image so carbon detection works during amyloid picking.
+
+   - Fix class selection and GPU allocation in Relion blocks, and fix particle counts on 2D classification blocks that follow class selection.
+
+   - Keep partial Relion log lines, and show sub-volume extraction progress bars.
+
+   - Fix Warp particle-projection extraction when the data path was not a path object.
+
+   - Honor ``csp_no_stacks`` again.
+
+   - Mark a tilt-series with no picks as ready during sub-volume extraction.
+
+   - Hide resource parameters that do not apply to Fulltilt (eval).
 
    - Tomography :bdg-secondary:`Particle Stack Extraction` with ``Particle export method = Warp`` now maps CSP poses to Warp/Relion in closed form (positions, orientations, per-tilt defocus and handedness) and centres each crop on the same tilt-series frame as nextPYP (IMOD's Fourier-reduced images), which previously offset every particle image by a few pixels and blurred the resulting Relion maps. A consistency report comparing the export against the refined parameters is written to the block log.
 

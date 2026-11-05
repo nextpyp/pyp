@@ -37,7 +37,8 @@ Get started
       Turn on login so several people can share one instance.
 
 Once ``nextPYP`` is running, the fastest way to learn it is to follow a
-:doc:`tutorial</tutorials/index>` from beginning to end. If something goes wrong during
+:doc:`tutorial</tutorials/index>` from beginning to end. Day-to-day commands are on
+:doc:`operate`. If something goes wrong during
 installation, see :doc:`/help/troubleshooting`.
 
 .. toctree::
@@ -45,6 +46,12 @@ installation, see :doc:`/help/troubleshooting`.
    :maxdepth: 2
 
    Install nextPYP<install-web>
+   install-offline
+   upgrade
+   backup-restore
+   move-server
+   operate
+   security
    attach-slurm
    enable-remote-access
    enable-login

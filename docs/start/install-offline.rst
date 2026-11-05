@@ -1,0 +1,31 @@
+==================================
+Installing without internet access
+==================================
+
+Copy the release onto the machine, then point the installer at that folder. It does not contact the release server.
+
+.. code-block:: shell
+
+   PYP_DIST=/path/to/release ./install
+
+``PYP_DIST`` must be a directory. If it is missing, the installer prints ``Folder not found:`` and the path. The same variable works for ``nextpyp upgrade``. It is a one-time folder and is not written into ``install.env``. When ``rsync`` is installed, that local copy uses ``rsync -a --partial``, so a copy that was stopped continues on the next run. Without ``rsync``, the file is copied with ``cp``. Every file named in ``SHA256SUMS`` is installed, including a workflow that is not in the built-in list.
+
+The folder needs these files, with ``pyp.sif`` beside the others:
+
+- ``nextPYP.sif``
+- ``pyp.sif``
+- ``nextpyp``
+- ``host-processor``
+- ``user-processor``
+- ``uninstall``
+- ``install-rprox``
+- ``lib/nextpyp-ops.sh``
+- ``workflows/spr_tutorial.toml``
+- ``workflows/tomo_tutorial.toml``
+- ``workflows/class_tutorial.toml``
+
+Put ``SHA256SUMS`` in that folder as well. ``nextpyp upgrade`` checks every file against it. ``SHA256SUMS.asc`` and the release keyring are how the signature is checked. On a machine with no network, place ``nextpyp-archive-keyring.gpg`` beside ``SHA256SUMS``, or set ``PYP_RELEASE_KEYRING`` to that file. See :doc:`security`.
+
+If the machine uses a proxy for anything else, ``http_proxy`` and ``https_proxy`` from the environment are saved in ``install.env`` so later commands can read them. An install from ``PYP_DIST`` does not need them. ``PYP_WWW`` is the base URL of a version's files. The default is ``https://nextpyp.app/files/pyp/`` plus the version.
+
+The ``nextPYP`` service and ``nextPYP-fetch`` load that file with ``EnvironmentFile=-``. A systemd service does not inherit the shell, and the leading hyphen means a missing file does not stop the service. The installer writes the file before it starts ``nextPYP``. It writes ``nextPYP-fetch`` and does not start it.

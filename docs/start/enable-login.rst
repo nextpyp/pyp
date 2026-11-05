@@ -20,23 +20,14 @@ change the ``web.auth`` setting from ``none`` to ``login``.
     [web]
     auth = 'login'
 
-After making changes to your configuration file, restart the application:
+After making changes to your configuration file, restart the application.
+``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.
 
-.. md-tab-set::
+.. code-block:: bash
 
-  .. md-tab-item:: I'm using a regular user account
+   nextpyp restart
 
-    .. code-block:: bash
-
-      ./nextpyp stop
-      ./nextpyp start
-
-
-  .. md-tab-item::  I'm using an administrator account
-
-    .. code-block:: bash
-
-      sudo systemctl restart nextPYP
+``reverse-proxy`` is the other login mode. The website then trusts the user header only from ``web.trustedProxies``. That list and the doctor warning are on :doc:`enable-remote-access`.
 
 
 Step 2: Setup
@@ -80,23 +71,24 @@ When a connected user runs a job in ``nextPYP``:
 
 Connecting a ``nextPYP`` user to an operating system user requires an administrator to perform a couple steps:
 
-#. Create a ``user-processor`` executable file for that user.
+#. Let the website become that operating-system user.
 
-   The ``user-processor`` executable is a small program that ``nextPYP`` uses to run commands as an operating
-   system user, rather than the service account. It works by using the `setuid`_ feature of the Linux operating
-   system to grant access for one user to run a program on behalf of another user
-   without needing ``root`` or administrator privileges.
+   ``nextpyp user-add <username>`` adds the person to the users group when that group is local, then runs
+   ``sudo -n -u <username> /usr/libexec/nextpyp/user-processor --expect-uid <uid> check`` on the web host and
+   on each login node. A PAM denial is printed as sudo wrote it. A directory group is not edited here; the
+   command says where to add the person. The Admin Check button reports the same failure per login address.
+   An older setuid install still creates ``shared/user-processors/user-processor-<username>``.
+   ``nextpyp migrate-user-switch`` moves that install to sudo and deletes the copies only after the checks pass.
 
-   .. _setuid: https://en.wikipedia.org/wiki/Setuid
-
-   To create the ``user-processor`` executable for an operating system user, while logged into the machine where
-   ``nextPYP`` is installed, run the command:
+   While logged into the machine where ``nextPYP`` is installed, run:
 
    .. code-block:: bash
 
      sudo nextpyp user-add <username>
 
    where ``<username>`` is the name of the operating system user (not the ``nextPYP`` user).
+
+   ``user-add`` refuses when that person cannot open the shared data folder. The message is ``ERROR: alice cannot open /data/shared.`` It also refuses when that folder is mounted ``nosuid``: ``ERROR: /data/shared is mounted nosuid``. A setuid helper there would not switch users. See :doc:`troubleshooting</help/troubleshooting>`.
 
    Similarly, you can remove a ``user-processor`` executable with the comnand:
 
@@ -133,6 +125,37 @@ Connecting a ``nextPYP`` user to an operating system user requires an administra
    from the "OS Username" box and :bdg-primary:`Save` your changes. Again, the account (dis)association will only
    take effect the next time that user creates a new project.
 
+
+Reverse proxy and the compute RPC
+---------------------------------
+
+``web.auth = "reverse-proxy"`` trusts ``web.authHeader`` (``X-userid`` unless you change it) only from ``web.trustedProxies``. Compute jobs call the website at ``/pyp``. That path uses its own token, not the browser login. The proxy must forward ``/pyp`` without an interactive login page.
+
+The proxy must also drop any ``X-userid`` header the browser sent, and then set the header itself. A client that is allowed to supply the header can choose which account it uses.
+
+.. code-block:: nginx
+
+   location /pyp {
+       proxy_pass http://127.0.0.1:8080;
+       proxy_set_header X-userid "";
+   }
+
+   location / {
+       proxy_pass http://127.0.0.1:8080;
+       proxy_set_header X-userid $remote_user;
+   }
+
+.. code-block:: apache
+
+   <Location /pyp>
+       ProxyPass http://127.0.0.1:8080/pyp
+       RequestHeader unset X-userid
+   </Location>
+
+   <Location />
+       ProxyPass http://127.0.0.1:8080/
+       RequestHeader set X-userid expr=%{REMOTE_USER}
+   </Location>
 
 Getting help
 ------------

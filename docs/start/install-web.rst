@@ -67,7 +67,7 @@ Step 1: Prerequisites for installation
 Step 2: Install operating system packages
 -----------------------------------------
 
-The only packages needed are Apptainer_ (formerly Singularity) and ``wget``. Instructions for installing
+The only packages needed are Apptainer_ (formerly Singularity) and ``wget``. The containers are built for ``x86_64`` only. ``./install`` and ``nextpyp upgrade`` refuse any other machine with ``This machine is aarch64.`` and ``nextPYP's containers are built for x86_64 only.`` Instructions for installing
 then vary by operating system:
 
 .. _Apptainer: http://apptainer.org/
@@ -119,9 +119,17 @@ then vary by operating system:
 
       sudo dnf install -y apptainer wget
 
+``PYP_INSTALL_DEPS=true`` runs those installs for you, before the download.
+On Red Hat systems the root steps are ``dnf install -y epel-release`` and ``dnf install -y apptainer wget``.
+On Debian and Ubuntu the root steps install ``wget``, then download and install ``apptainer_1.3.4_amd64.deb``.
+That package version is the one named ``NP_APPTAINER_VERSION`` in the installer.
+Ubuntu 23.10 and later also receive ``/etc/apparmor.d/apptainer`` and ``systemctl reload apparmor``.
+The commands are listed by ``./install --print-root-steps`` and skipped when Apptainer and wget are already installed.
 
 Step 3: Download and run the installation script
 ------------------------------------------------
+
+A machine without internet access uses a folder of release files instead of the download. See :doc:`install-offline`. ``PYP_CREATE=true`` creates a storage folder that is not there yet. A folder on a disk smaller than the installer's minimum is refused until you set ``PYP_HERE_OK=true`` for the install directory or ``PYP_STORAGE_OK=true`` for the storage directory.
 
 .. tab-set::
   :sync-group: install_web_user
@@ -480,29 +488,37 @@ Or this:
       '/other-big-storage/cryo-data'
     ]
 
-After making changes to your configuration file, restart the application to apply the changes:
+After making changes to your configuration file, restart the application to apply the changes.
+``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.
 
-.. tab-set::
-  :sync-group: install_web_user
+.. code-block:: bash
 
-  .. tab-item:: I'm using a regular user account
-    :sync: user
-
-    .. code-block:: bash
-
-      ./nextpyp stop
-      ./nextpyp start
-
-  .. tab-item:: I'm using an administrator account
-    :sync: admin
-
-    .. code-block:: bash
-
-      sudo systemctl restart nextPYP
+   nextpyp restart
 
 There are many other configuration options beyond the ones described here.
 See the :doc:`full documentation for the configuration file</reference/config>`
 to learn about all of the other configurable settings.
+
+
+Which user runs what
+--------------------
+
+Four accounts show up in an install. The administrator owns the program files. The service account runs the website.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Account
+     - What it does
+   * - Administrator
+     - Owns ``nextPYP.sif``, ``nextpyp``, and the containers. Runs ``nextpyp upgrade``, ``rollback``, ``maintenance``, ``prune``, ``backup-db``, and ``doctor``. The name is recorded in ``installed.toml``. Anyone in ``PYP_ADMIN_GROUP`` can run those same commands.
+   * - Service account
+     - The systemd unit runs the website as this account. It owns ``local/`` (the database and the website logs) and the shared data folder. ``nextpyp start``, ``stop``, and ``restart`` also allow this account.
+   * - Website user
+     - Uses the website and owns their own projects. On a cluster, ``sudo nextpyp user-add <username>`` lets the website become that person. With ``web.userSwitch = "sudo"`` the switch is ``sudo`` to the user, and the helper is ``/usr/libexec/nextpyp/user-processor``. An older install uses a setuid copy under ``shared/user-processors`` until ``nextpyp migrate-user-switch``.
+   * - Root
+     - Creates the service account and the folders it must own, copies ``nextpyp`` into ``/usr/bin``, and writes the systemd unit. ``user-add``, ``user-remove``, and ``upgrade-users`` run as root. A direct root login is asked which everyday account should own the program files. See :doc:`security`.
 
 
 Next steps
@@ -536,186 +552,16 @@ for the application, but you can enable other configurations using the linked in
 Upgrading to a new version
 --------------------------
 
-Step 1: Pre-installation steps (conditional)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Once an install has written ``installed.toml``, upgrade with ``nextpyp upgrade``. Running ``./install`` again prints ``nextPYP is already installed. Nothing to do.`` and names ``nextpyp upgrade``. The full procedure, including jobs and rollback, is on :doc:`upgrade`. Database copies are on :doc:`backup-restore`.
 
-.. important::
+.. code-block:: shell
 
-  **Upgrading from v0.6.5 (or earlier) to v0.7.0 (or later) ?**
+   nextpyp upgrade 0.7.6
 
-  We made the installer a lot smarter starting with v0.7.0, but if you're upgrading from an older
-  version than that, there are few manual steps you'll have to do to catch up.
+That downloads the release while the website stays up, then stops the service, copies the database, swaps in the new files, runs ``nextpyp check``, and starts again. A failed check restores the previous files. ``nextpyp rollback`` restores the previous version.
 
-  .. admonition:: Manual Steps
-    :collapsible:
+An install from v0.6.5 or earlier has no ``installed.toml``. Create the shared executables folder first (owned by the administrator, readable by the service account, not writable by it), set ``PYP_SHARED_EXEC`` to that folder, and run ``./install`` once from the install directory. If ``local`` or ``shared`` live outside that directory, symlink them to ``local`` and ``shared`` inside it before that run. When the old container layout is still present, the installer prints ``BUT WAIT`` and names the old ``pyp.sif`` to remove and the ``config.toml`` lines to update. After that run, ``installed.toml`` exists, and the next upgrade is ``nextpyp upgrade``.
 
-    .. tab-set::
-      :sync-group: install_web_user
-
-      .. tab-item:: I'm using a regular user account
-        :sync: user
-
-        No extra steps needed.
-
-      .. tab-item:: I'm using an administrator account
-        :sync: admin
-
-        #. Create a folder for shared executables
-
-           Starting with v0.7.0, nextPYP stores executable files that may need to be shared with cluster compute nodes
-           in a separate folder from the web server executables, which don't need to be shared with cluster compute nodes.
-
-           You'll need to do these steps manually even if you're not using a compute cluster, since the same folder
-           structure is also used for standalone workstation computers.
-
-           Before upgrading, you'll need to create a folder for these executable files and then configure the installer
-           to use it. This folder should be owned by ``root`` or an administrator account. It should **not** be owned or
-           be writable by the service account. The service account should have read-only access to these executable files.
-           The executable files are on the order of tens of gigabytes in size, so make sure your folder choice has enough
-           free space.
-
-           After you've created the folder and set the appropriate ownership and permissions, configure the installer
-           to use it during the upgrade by setting the ``PYP_SHARED_EXEC`` environment variable, for example:
-
-           .. code-block:: bash
-
-             PYP_SHARED_EXEC="/storage/nextPYP/sharedExec"
-
-        #. Create symlinks for local and shared data folders, if needed
-
-           If your ``local`` and ``shared`` folders exist directly inside of your installation folder, you can skip
-           this step.
-
-           But if your ``local`` or ``shared`` folders are anywhere else, you should create a symlink from those
-           locations to folders directly inside your installation folder. The resulting symlinks inside your installation
-           folder should be named ``local`` and ``shared`` respectively. You can find the location of your ``local``
-           and ``shared`` folders by examining your ``config.toml`` file, in the ``web.localDir`` and ``web.sharedDir``
-           settings.
-
-           So, for example, if your ``local`` folder is at ``/network/nextPYP/local`` and your installation folder is at
-           ``/opt/nextPYP``, then you'll make the symlink like this:
-
-           .. code-block:: bash
-
-             sudo ln -s "/network/nextPYP/local" "/opt/nextPYP/"
-
-           And then do the same thing for your shared folder. After both folders are symlinked, the installation script
-           can now auto-detect your existing folders.
-
-
-Step 2: Run the installation script
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-To upgrade to a new version, stop ``nextPYP``, download the new installer, run it, and then re-start ``nextPYP``.
-
-.. tab-set::
-  :sync-group: install_web_user
-
-  .. tab-item:: I'm using a regular user account
-    :sync: user
-
-    First, ``cd`` into the folder where you first installed ``nextPYP``.
-    Then, stop the website, (re)run the installer, and then start the website again:
-
-    .. code-block:: bash
-
-      # stop nextPYP
-      ./nextpyp stop
-
-      # download the new installer and mark it executable
-      wget https://nextpyp.app/files/pyp/latest/install -O install
-      chmod u+x install
-
-      # run the new installer to upgrade
-      ./install
-
-  .. tab-item:: I'm using an administrator account
-    :sync: admin
-
-    .. code-block:: bash
-
-      # stop nextPYP
-      sudo systemctl stop nextPYP
-
-      # download the new version's installer
-      sudo wget https://nextpyp.app/files/pyp/latest/install -O install
-      sudo chmod u+x install
-
-      # run the new install script
-      # If upgrading from v0.6.5 or earlier, you will need to set the PYP_SHARED_EXEC variable, e.g.:
-      # sudo PYP_SHARED_EXEC="/storage/nextPYP/sharedExec" ./install
-      sudo ./install
-
-
-Step 3: Post-installation steps (conditional)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-As a general rule, the installer won't make any changes to your existing configuration file,
-or delete any potentially important files. So, some upgrades may require you to take
-these steps manually.
-
-If manual steps are needed after an upgrade, you'll see a message like the following in your console:
-
-.. code-block::
-
-  ===============================================================================
-  |  BUT WAIT! There's still a bit more you need to do                          |
-  |-----------------------------------------------------------------------------|
-
-See below for more information about manual upgrade steps that are specific to each version of nextPYP.
-
-
-.. admonition:: Upgrading from v0.6.5 (or earlier) to v0.7.0 (or later) ?
-  :collapsible:
-
-  A rough outline of the steps you'll need to do are described below.
-
-  #. Delete the old container file
-  #. Remove the old container configuration from your ``config.toml`` file.
-  #. Add the new folder location for the shared executables folder to your ``config.toml`` file.
-
-  The installer's prompt will contain much more detailed information though, including the exact locations
-  of the relevant files, and full commands needed to do some of the tasks that you can copy into your terminal.
-
-  .. admonition:: Using SLURM too? A few more steps are needed.
-    :collapsible:
-
-    SLURM users have additional steps that are needed since ``nextPYP`` has transitioned to a template-based
-    system for submitting jobs. As part of the upgrade, you'll need to follow the
-    :ref:`template installation<slurm-config>` instructions as well.
-
-
-Step 4: Start nextPYP again
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-After the installer has finished, and you have completed any manual post-installation steps,
-start nextPYP again:
-
-.. tab-set::
-  :sync-group: install_web_user
-
-  .. tab-item:: I'm using a regular user account
-    :sync: user
-
-    .. code-block:: bash
-
-      ./nextpyp start
-
-  .. tab-item:: I'm using an administrator account
-    :sync: admin
-
-    If no post-installation steps were required, the installer should have already re-started nextPYP for you.
-    You can check the status of the nextPYP daemon with:
-
-    .. code-block:: bash
-
-      systemctl status nextPYP
-
-    If post-installation steps were required, after completing those steps, start nextPYP again with:
-
-    .. code-block:: bash
-
-      sudo systemctl start nextPYP
 
 
 Getting Help
@@ -728,3 +574,5 @@ but sometimes things still might not work out perfectly.
 
 If you have questions, need clarification on any of the installation options, or are just looking for a little
 help getting through the installation, visit the :doc:`Support</help/known-issues>` page for a list of available support resources.
+
+How the installer checks downloads, what runs as root, and what a support bundle contains is on :doc:`security`.
