@@ -8773,7 +8773,11 @@ if __name__ == "__main__":
                     # produce cropped version of map
                     rec = mrc.read(masked_map)
                     cropped_volume = rec[ lim:-lim, lim:-lim, lim:-lim ]
-                    mrc.write(cropped_volume, masked_map.replace(".mrc","_crop.mrc"))
+                    crop_header = {
+                        f"{axis}len": size * map_header[f"{axis}len"] / map_header[f"m{axis}"]
+                        for axis, size in zip("xyz", cropped_volume.shape[::-1])
+                    }
+                    mrc.write(cropped_volume, masked_map.replace(".mrc","_crop.mrc"), header=crop_header)
 
                     # send sharpened map to website
                     output = {}
