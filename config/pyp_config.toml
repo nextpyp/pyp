@@ -13431,11 +13431,18 @@ description = "Apply low-pass filter before creating shape mask (-1 to skip)"
 type = "float"
 default = 10.0
 
+[tabs.mask.binary]
+name = "Tight binary mask for M"
+description = "Create a tight binary mask for M without expansion or a cosine edge"
+type = "bool"
+default = false
+
 [tabs.mask.edge_width]
 name = "Width of cosine edge (pixels)"
 description = "Width of the smooth edge to add to the mask"
 type = "int"
 default = 4
+condition = { arg="binary", value="false" }
 
 [tabs.mask.outside_weight]
 name = "Density weight outside mask"

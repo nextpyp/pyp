@@ -6,6 +6,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import tempfile
 from statistics import median
 import sys
 from pathlib import Path
@@ -1623,6 +1624,7 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
     """
     
     output_mask = "frealign/maps/mask.mrc"
+    binary = parameters.get("mask_binary", False)
     assert (os.path.exists(model)), f"{model} does not exist"
     assert ("particle_rad" in parameters), "Please provide particle radius"
 
@@ -1699,6 +1701,8 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
 
         automask = f"--automask --automask_input 1 --automask_lp {automask_lp} " + f"{automask_threshold} --lowpass -1 --highpass -1 --skip_fsc_weighting"
 
+        if binary:
+            automask += " --automask_expand_width 0 --automask_soft_width 0"
         comm = comm_exe + basic + automask
         run_shell_command(comm)
         
@@ -1712,14 +1716,27 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
     header = mrc.readHeaderFromFile(output_mask)
     for key in ("amin", "amax", "amean", "rms"):
         header.pop(key, None)
+    mask_parameters = dict(parameters)
+    if binary:
+        mask_parameters["mask_edge_width"] = 0
+    shape_mask_reference(model, output, output_mask, mask_parameters)
+
+    if not binary:
+        # Applying the same mask to ones recovers Frealign's final mask weights.
+        with tempfile.TemporaryDirectory(prefix="mask-", dir=".") as temporary:
+            ones = str(Path(temporary) / "ones.mrc")
+            weights = str(Path(temporary) / "weights.mrc")
+            mrc.write(numpy.ones_like(mask), ones, header=header)
+            mask_parameters["mask_outside_weight"] = 0.0
+            shape_mask_reference(ones, weights, output_mask, mask_parameters, copy_model=False)
+            mask = mrc.read(weights)
+
     mrc.write(mask, output_mask, header=header)
     logger.info(f"Mask {output_mask} created successfully!")
-
-    shape_mask_reference(model, output, output_mask, parameters)
     return output_mask
 
 
-def shape_mask_reference(model: str, masked_model: str, mask: str, parameters: dict):
+def shape_mask_reference(model: str, masked_model: str, mask: str, parameters: dict, copy_model=True):
 
         
     """
@@ -1739,9 +1756,10 @@ def shape_mask_reference(model: str, masked_model: str, mask: str, parameters: d
     mask_weight = parameters["mask_outside_weight"]
     apodization = parameters["mask_edge_width"]
 
-    # copy model to local directory to prevent apply_mask from failing due to a limit in the lenght of the file name
-    shutil.copy2( model, Path(model).name )
-    model = Path(model).name
+    # copy model to local directory to prevent apply_mask from failing due to a limit in the length of the file name
+    if copy_model:
+        shutil.copy2( model, Path(model).name )
+        model = Path(model).name
 
     command = """
 %s/bin/apply_mask.exe << eot
@@ -1764,4 +1782,4 @@ eot
     mask_weight,
     masked_model,
     )
-    subprocess.Popen(command, shell=True, text=True).wait()
+    subprocess.run(command, shell=True, text=True, check=True)
