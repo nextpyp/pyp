@@ -2,7 +2,14 @@
 Installing without internet access
 ==================================
 
-Copy the release onto the machine, then point the installer at that folder. It does not contact the release server.
+``scripts/release-bundle.sh`` writes ``nextpyp-<version>-dist.tar.gz`` beside a release directory. The tarball holds the installer, ``nextPYP.sif``, the programs, the workflows, ``default.peb``, and ``SHA256SUMS``. ``pyp.sif`` is not inside it. Download that file next to the tarball and place it in the unpacked directory. Unpacking does not expand a 40 GB container.
+
+.. code-block:: shell
+
+   ./install --verify-dist
+   PYP_DIST=/path/to/unpacked ./install
+
+``--verify-dist`` checks every file ``SHA256SUMS`` names and changes nothing. A missing or altered file is refused. Copy the release onto the machine, then point the installer at that folder. It does not contact the release server.
 
 .. code-block:: shell
 

@@ -9,6 +9,43 @@ Overview
   Skip down to the :ref:`instructions for upgrades<upgrade>`. They're a bit different than first-time installations.
 
 
+Installer settings
+------------------
+
+On a terminal, with none of these settings already set, ``./install`` asks a short list of questions. ``./install --yes`` accepts the defaults. ``./install --non-interactive`` never asks. ``PYP_NONINTERACTIVE=1`` does the same. ``PYP_PROFILE=workstation`` or ``PYP_PROFILE=cluster`` selects the preset. ``PYP_YES=1`` accepts the defaults.
+
+The first question is the install directory, ``PYP_INSTALL_DIR`` (default ``/opt/nextpyp``). A folder under Downloads or ``/tmp`` is named as not permanent.
+
+``PYP_STORAGE`` is the workstation data disk. ``PYP_BINDS`` is a colon-separated list of data folders (``pyp.binds``). ``PYP_REMOTE=true`` listens on the network and requires ``PYP_AUTH=login`` unless ``PYP_REMOTE_UNAUTHENTICATED_OK=true``. ``PYP_AUTH`` is ``none``, ``login``, or ``reverse-proxy``. ``PYP_WEBHOST`` is the URL the cluster uses. ``PYP_DOMAIN`` installs the HTTPS proxy and opens ports 80 and 443. ``PYP_SLURM_HOST`` and ``PYP_SLURM_PATH`` configure SLURM. ``PYP_SLURM_LOCAL=true`` means this machine is the controller, so no SSH key is generated. ``PYP_QUEUES`` and ``PYP_GPU_QUEUES`` are colon-separated partition names.
+
+``PYP_FETCH=background`` starts the website before the compute container finishes and enables the download unit. ``PYP_FETCH=foreground`` waits for that download. A fresh interactive install uses the background download. ``PYP_MIRROR`` is an alternate file server with the same layout. ``PYP_DOWNLOAD_LIMIT`` is passed to wget as ``--limit-rate``. ``PYP_SUDO=doas`` uses doas wherever the installer would call sudo. ``PYP_USER_SERVICE=true`` installs a systemd user unit and enables linger. ``PYP_CONTAINER_SOURCE`` is an existing ``pyp.sif`` to adopt. ``PYP_CLI_SHARE=true`` points a CLI install at the web copy. ``PYP_WEB_INSTALL`` is the web install a CLI install should share.
+
+Answers are written to ``install.env`` when you confirm them.
+
+Install from a package
+----------------------
+
+On Rocky and other Red Hat systems, and on Debian and Ubuntu, a package is the usual install. The package contains the programs and the systemd units. It does not contain the containers, it does not use the network, and it does not start nextPYP.
+
+.. code-block:: shell
+
+   dnf config-manager --add-repo https://nextpyp.app/files/pyp/rpm/nextpyp.repo
+   dnf install nextpyp
+
+   # Debian and Ubuntu: install run/packaging/nextpyp.sources
+   # and the keyring, then:
+   apt install nextpyp
+
+The signing key fingerprint is ``B718ABAD58A8687BF070E4EF6E7FB3FB9344BA32``. After the package is installed:
+
+.. code-block:: shell
+
+   sudo nextpyp configure
+
+That writes ``/etc/nextpyp/install.env``, downloads the website container, and enables the website and the compute-container download. ``nextPYP-fetch`` does not start until that file names storage with at least 80 GiB free. An air-gapped host sets ``PYP_DIST`` in the same file. A later upgrade is ``dnf upgrade nextpyp`` or ``apt install nextpyp``, not ``./install`` and not ``nextpyp upgrade``.
+
+The script in this page remains the path for other systems and for an install without root.
+
 Supported operating systems
 ---------------------------
 

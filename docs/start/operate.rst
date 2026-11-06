@@ -50,7 +50,35 @@ Configuration and the container download
 
 ``nextpyp config diff`` compares the live configuration with ``local/pending/config.toml``. A changed secret is named and its value is hidden.
 
-``nextpyp fetch-status`` prints the container download state recorded in ``containers/fetch-status.json`` (``downloading``, ``verifying``, ``verified``, or ``failed``). When that file is absent, it says no download is recorded.
+``nextpyp fetch-status`` prints the container download state recorded in ``containers/fetch-status.json`` (``downloading``, ``verifying``, ``verified``, or ``failed``). ``nextpyp fetch-status --watch`` repeats that line until the download finishes. ``nextpyp fetch-containers`` resumes the download. When that file is absent, it says no download is recorded.
+
+``nextpyp status`` prints one screen: the service, the version, pending ``.new`` files, maintenance, the container download, a pending configuration, free space, and the database size. ``nextpyp status --json`` prints the same facts as JSON.
+
+``nextpyp configure`` asks the post-install questions again and writes ``local/pending/config.toml``. It does not reinstall. On a package install it writes ``/etc/nextpyp/install.env``, downloads the website container, and enables the website and ``nextPYP-fetch``.
+
+``nextpyp config`` changes the live file without a hand edit:
+
+.. code-block:: shell
+
+   nextpyp config show
+   nextpyp config get web.auth
+   nextpyp config set web.auth login
+   nextpyp config add pyp.binds /data/raw
+   nextpyp config remove pyp.binds /data/raw
+   nextpyp config unset web.webhost
+   nextpyp config diff
+   nextpyp config validate
+   nextpyp config edit
+   nextpyp config apply
+   nextpyp config migrate
+
+``set`` keeps comments and other lines. An invalid value leaves the file unchanged. ``apply`` prints who saved the pending file and when, then applies it. ``validate`` warns on an unknown key. A secret such as ``web.sendmail`` is set from the shell, not from the Setup tab.
+
+The Setup tab is the first administration tab. It lists the items that are still manual, and a form for the common settings. Saving the form writes the pending file. Authentication ``none`` disables the forms. The projects page shows a banner when no data folders are configured. Dismiss hides it in this browser.
+
+A fresh install can start the website before the compute container has finished downloading. Jobs submitted before ``pyp.sif`` is verified are refused with ``container not ready``.
+
+Website logs under ``local/logs`` are capped by supervisord (50 MB, five backups) and by MongoDB's ``logRotate: reopen``. The installer writes ``nextpyp.logrotate`` for the host logrotate job.
 
 Accounts
 --------

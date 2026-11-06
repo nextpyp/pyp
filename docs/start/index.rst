@@ -47,6 +47,7 @@ installation, see :doc:`/help/troubleshooting`.
 
    Install nextPYP<install-web>
    install-offline
+   install-ansible
    upgrade
    backup-restore
    move-server

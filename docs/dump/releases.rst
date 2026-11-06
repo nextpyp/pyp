@@ -147,3 +147,20 @@ Create a symlink so the new documentation can see the ``versions-info.js`` file:
 
   Be sure to replace ``$VERSION`` in the above commands with your actual version.
   Or just define the ``$VERSION`` environment variable in your shell session. That would work too.
+
+
+Packages
+========
+
+``./gradlew packageDistro`` runs ``run/packaging/build-packages.sh``. It needs ``nfpm`` on ``PATH`` (https://github.com/goreleaser/nfpm/releases). The RPM and DEB land in ``build/dist/``. They contain the installer, ``nextpyp``, the processors, the units, sysusers, and tmpfiles. They do not contain a container.
+
+The post-install scriptlet runs ``systemd-sysusers``, ``systemd-tmpfiles --create``, ``daemon-reload``, and ``restorecon`` when SELinux is Enforcing. It prints ``sudo nextpyp configure``. It does not use the network and it does not start a service. The pre-install scriptlet records the previous version and refuses a downgrade unless ``PYP_ALLOW_DOWNGRADE=true``.
+
+On the login node, where ``~/.gnupg-nextpyp-release`` exists, ``bash run/packaging/publish-distro.sh`` signs the RPM, builds the dnf and apt repositories with ``run/packaging/repotools.sif``, and copies them to ``/nfs/bartesaghilab/www/files/pyp``. ``./gradlew publishDistro`` runs that script. The signing key fingerprint is ``B718ABAD58A8687BF070E4EF6E7FB3FB9344BA32``. The script builds ``run/packaging/repotools.sif`` from ``repotools.def`` when that image is not already present.
+
+One-time key setup, recorded here rather than in the repository: ``gpg --quick-generate-key "nextPYP Release Signing <lab address>" rsa4096 sign 2y``. Export the public key to ``www/files/pyp/RPM-GPG-KEY-nextpyp`` and ``www/files/pyp/nextpyp-archive-keyring.gpg``. The private key stays off NFS.
+
+Offline bundle
+==============
+
+``scripts/release-bundle.sh <release-directory>`` writes ``nextpyp-<version>-dist.tar.gz`` next to that directory. ``pyp.sif`` is downloaded beside the tarball and is not packed inside it.
