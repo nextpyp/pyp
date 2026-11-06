@@ -8755,12 +8755,9 @@ if __name__ == "__main__":
                     project_params.save_parameters(parameters)
 
                     # save png file
-                    radius = (
-                        float(parameters["particle_rad"])
-                        / float(parameters["extract_bin"])
-                        / float(parameters["data_bin"])
-                        / float(parameters["scope_pixel"])
-                    )
+                    map_header = mrc.readHeaderFromFile(masked_map)
+                    pixel_size = map_header["xlen"] / map_header["mx"]
+                    radius = float(parameters["particle_rad"]) / pixel_size
                     
                     mask_png = os.path.join( "frealign", "maps", name + "_map.png" )
                     lim = frealign.build_map_montage( mask_map, radius, mask_png )
