@@ -1640,10 +1640,10 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
     density_max = density_map.max()
     if 'mask_normalized' in parameters and parameters['mask_normalized']:
         threshold = density_min + parameters['mask_threshold'] * ( density_max - density_min )
-        logger.info(f"Applying normalized density threshold of {threshold:.2f} for masking")
+        logger.info(f"Applying normalized density threshold of {threshold} for masking")
     else:
         threshold = parameters['mask_threshold']
-        logger.info(f"Applying density threshold of {threshold:.2f} in range ({density_min:.2f},{density_max:.2f}) for masking")
+        logger.info(f"Applying density threshold of {threshold} in range ({density_min},{density_max}) for masking")
 
     if False:
         sharpenlogfile = "/dev/null"
@@ -1695,7 +1695,7 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
         basic = f"{half1} {half2} --angpix {model_pixel} --out output --skip_fsc "
         automask_lp = parameters["mask_lowpass"]
 
-        automask_threshold = "--automask_threshold %.2f " % threshold
+        automask_threshold = f"--automask_threshold {threshold} "
 
         automask = f"--automask --automask_input 1 --automask_lp {automask_lp} " + f"{automask_threshold} --lowpass -1 --highpass -1 --skip_fsc_weighting"
 
