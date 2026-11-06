@@ -7764,8 +7764,8 @@ def _gui_auto_refine_options(parameters):
     if relax:
         options += f" --relax_sym {relax}"
     if parameters.get("relion_refine_expert_auto_ignore_angles"):
-        options += " --auto_ignore_angles"
-    if parameters.get("relion_refine_expert_auto_resol_angles"):
+        options += " --auto_ignore_angles --auto_resol_angles"
+    elif parameters.get("relion_refine_expert_auto_resol_angles"):
         options += " --auto_resol_angles"
     sigma_tilt = _relion_prior_sigma_tilt(parameters)
     if sigma_tilt is not None:

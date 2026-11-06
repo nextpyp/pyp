@@ -12102,7 +12102,7 @@ visible = [ "spr_relion_refine", "tomo_relion_refine" ]
 
 [tabs.relion_gui_autosampling.auto_ignore_angles]
 name = "Use finer angular sampling faster?"
-description = "In auto-refinement, update angular sampling regardless of changes in orientations for faster convergence"
+description = "Advance to finer angular sampling sooner using both orientation and resolution criteria. May affect final reconstruction quality."
 type = "bool"
 relion_flag = "--auto_ignore_angles"
 default = false

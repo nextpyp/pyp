@@ -7216,7 +7216,7 @@ def resample_trajectories(parameters):
         f"{get_warptools_path()}MTools resample_trajectories"
         f" --population {_population_path(parameters)}"
         f" --species {shlex.quote(str(species_path))}"
-        f" --samples {parameters.get('mcore_resample_trajectories_samples', 2)}"
+        f" --samples {parameters.get('mcore_refine_resample_trajectories_samples', 2)}"
     )
     local_run.stream_shell_command(command)    
 
@@ -7397,14 +7397,14 @@ def _update_mcore_species_settings(parameters):
     samples = parameters.get("mcore_species_temporal_samples")
     explicit = as_bool(parameters.get("mcore_refine_resample_trajectories"))
     if explicit:
-        samples = parameters.get("mcore_resample_trajectories_samples", 2)
+        samples = parameters.get("mcore_refine_resample_trajectories_samples", 2)
     if samples is not None:
         samples = int(samples)
         if samples < 1:
             raise ValueError("M-core temporal samples must be at least 1")
         names = ("TemporalResolutionMovement", "TemporalResolutionRotation")
         if any(int(root.find(f"Param[@Name='{name}']").get("Value")) != samples for name in names):
-            resample_trajectories({**parameters, "mcore_resample_trajectories_samples": samples})
+            resample_trajectories({**parameters, "mcore_refine_resample_trajectories_samples": samples})
 
 
 def refinement(parameters):
