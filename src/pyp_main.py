@@ -8760,7 +8760,7 @@ if __name__ == "__main__":
                     radius = float(parameters["particle_rad"]) / pixel_size
                     
                     mask_png = os.path.join( "frealign", "maps", name + "_map.png" )
-                    lim = frealign.build_map_montage( mask_map, radius, mask_png )
+                    lim = frealign.build_map_montage( mask_map, radius, mask_png, is_mask=True )
                     img2webp(mask_png,mask_png.replace(".png",".webp"),"-resize 1024x")
                     os.rename(mask_png.replace(".png",".webp"),mask_png.replace("_map.png","_mask.webp"))
                     os.rename(mask_map,masked_map.replace(".mrc","_mask.mrc"))
