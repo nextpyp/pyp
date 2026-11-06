@@ -10525,13 +10525,13 @@ condition = { arg="resample_trajectories", value="true" }
 
 [tabs.mcore_refine.auto_mask]
 name = "Auto mask"
-description = "Auto mask the species"
+description = "Create a new mask from the current reference. Otherwise use a supplied mask or keep the inherited mask."
 type = "bool"
-default = true
+default = false
 
 [tabs.mcore_refine.mask_path]
 name = "Shape mask (*.mrc)"
-description = "Must have same dimensions as current box size"
+description = "Shape mask from the current reference. Leave empty to keep the inherited mask."
 type = "path"
 path = { type="files" }
 input = { type="initialModel" }
