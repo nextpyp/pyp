@@ -5852,25 +5852,26 @@ def _population_path(parameters):
     return f"m/{_resolve_mcore_population_name(parameters)}.population"
 
 
-def _mcore_auto_mask_enabled(parameters):
-    """True when the M-core form's Auto mask checkbox should build a mask.
-
-    A missing value keeps the schema default (on). Stringy ``"false"`` must
-    not count as on: a non-empty string is truthy in Python.
-    """
-    if "mcore_refine_auto_mask" not in parameters:
-        return True
-    value = parameters.get("mcore_refine_auto_mask")
-    if value is None:
-        return True
-    return as_bool(value)
+def _select_mcore_mask(parameters):
+    """Return the requested input mask, or None to keep the inherited mask."""
+    if as_bool(parameters.get("mcore_refine_auto_mask", False)):
+        return create_mask(parameters)
+    supplied = parameters.get("mcore_refine_mask_path")
+    if supplied:
+        return Path(project_params.resolve_path(supplied))
+    return None
 
 
 def _mcore_mask_reference(parameters):
-    """Relion map used as the input to ``relion_mask_create``."""
+    """Use the current M reference for continuation, otherwise the Relion map."""
     configured = parameters.get("mcore_refine_mask_reference")
     if configured and Path(configured).is_file():
         return str(configured)
+
+    species_dir, species_name = _mcore_species_dir(parameters)
+    if species_dir is not None:
+        # Use the unsharpened filtered map, not sharpening-dependent amplitudes.
+        return str(Path(species_dir) / f"{species_name}_filt.mrc")
 
     local = _relion_refine3d_path(parameters, "run_class001.mrc")
     if Path(local).is_file():
@@ -5884,48 +5885,58 @@ def _mcore_mask_reference(parameters):
     return local
 
 
-def _mrc_dimensions(path):
-    """Return ``(nx, ny, nz)`` from an MRC header, or None if the file is too short."""
-    with open(path, "rb") as handle:
-        raw = handle.read(12)
-    if len(raw) < 12:
-        return None
-    return struct.unpack("<3i", raw)
+def _mcore_mask_grid(path):
+    """Read the centered grid written by nextPYP, RELION or M."""
+    header = mrc.readHeaderFromFile(str(path))
+    shape = tuple(header[f"n{axis}"] for axis in "zyx")
+    pixel_size = header["xlen"] / header["mx"]
+    return shape, pixel_size
 
 
-def create_mask(parameters, *, required=True):
+def _write_mcore_mask(source, destination):
+    """Write a binary mask and replace the local destination without following links."""
+    destination = Path(destination)
+    if not destination.parent.resolve().is_relative_to(Path.cwd().resolve()):
+        raise ValueError("M-core replacement masks must be written inside the current block")
 
-    os.makedirs('m', exist_ok=True)
-    mask_path = 'm/mask.mrc'
-    if _mcore_auto_mask_enabled(parameters):
-        reference = _mcore_mask_reference(parameters)
-        if not Path(reference).is_file():
-            message = (
-                "Auto mask is enabled, but the Relion reference map for "
-                f"relion_mask_create was not found: {reference}"
-            )
-            if required:
-                raise FileNotFoundError(message)
-            logger.warning("%s; keeping the existing species mask", message)
-            return
-        threshold = parameters.get('mcore_refine_mask_threshold', 0.0)
-        if threshold in (None, ""):
-            threshold = 0.0
-        command = (
-            "relion_mask_create"
-            f" --i {shlex.quote(str(reference))}"
-            f" --o {shlex.quote(mask_path)}"
-            f" --ini_threshold {threshold}"
-        )
-        logger.info("Creating M-core auto mask: %s", command)
-        _run_warptools_command(command)
-    else:
-        external_mask_path = parameters.get('mcore_refine_mask_path')
-        if external_mask_path:
-            if Path(external_mask_path).is_file():
-                shutil.copy2(external_mask_path, mask_path)
-            else:
-                raise FileNotFoundError(f"Shape mask file not found: {external_mask_path}")
+    header = mrc.readHeaderFromFile(str(source))
+    mask = mrc.read(str(source))
+    if not np.all((mask == 0) | (mask == 1)):
+        raise ValueError(f"M-core requires a binary mask containing only 0 and 1: {source}")
+    mask = mask.astype(np.float32)
+    if not np.any(mask):
+        raise ValueError(f"M-core mask is empty: {source}")
+
+    pixel_header = {f"{axis}len": header[f"{axis}len"] for axis in "xyz"}
+    with tempfile.TemporaryDirectory(prefix=".mcore-mask-", dir=destination.parent) as temporary:
+        staged = Path(temporary) / "mask.mrc"
+        mrc.write(mask, str(staged), header=pixel_header)
+        staged.replace(destination)
+
+
+def create_mask(parameters):
+    """Generate a new mask from the current reference."""
+    os.makedirs("m", exist_ok=True)
+    if not Path("m").resolve().is_relative_to(Path.cwd().resolve()):
+        raise ValueError("M-core mask workspace must be local to the current block")
+    reference = _mcore_mask_reference(parameters)
+    if not Path(reference).is_file():
+        raise FileNotFoundError(f"M-core auto-mask reference not found: {reference}")
+
+    mask_path = Path("m/mask.mrc")
+    mask_path.unlink(missing_ok=True)
+    threshold = parameters.get('mcore_refine_mask_threshold', 0.0)
+    if threshold in (None, ""):
+        threshold = 0.0
+    command = (
+        "relion_mask_create"
+        f" --i {shlex.quote(str(reference))}"
+        f" --o {shlex.quote(str(mask_path))}"
+        f" --ini_threshold {threshold}"
+    )
+    logger.info("Creating M-core auto mask: %s", command)
+    _run_warptools_command(command)
+    return mask_path
 
 
 def _enable_species_manual_mask(species_file):
@@ -5948,42 +5959,30 @@ def _enable_species_manual_mask(species_file):
     species_file.write_text(text, encoding="utf-8")
 
 
-def _apply_mcore_mask_to_species(parameters, mask_path="m/mask.mrc"):
-    """Point an existing species at a newly built mask.
-
-    ``create_species --mask`` only runs the first time a species is registered.
-    Later M-core runs keep that species and would otherwise ignore Auto mask.
-    """
-    mask_path = Path(mask_path)
-    if not mask_path.is_file():
+def _apply_mcore_mask_to_species(parameters, mask_path=None):
+    """Install a requested mask only when it matches the current M grid."""
+    if mask_path is None:
         return
-
     species_dir, species_name = _mcore_species_dir(parameters)
     if species_dir is None or not species_name:
-        return
+        raise ValueError("Cannot install a mask without an existing M-core species")
 
-    dest = Path(species_dir) / f"{species_name}_mask.mrc"
-    if dest.is_file() and not dest.is_symlink():
-        src_dim = _mrc_dimensions(mask_path)
-        dst_dim = _mrc_dimensions(dest)
-        if src_dim and dst_dim and src_dim != dst_dim:
-            logger.warning(
-                "Auto mask %s is %s but the existing species mask %s is %s; "
-                "leaving the species mask unchanged",
-                mask_path,
-                src_dim,
-                dest,
-                dst_dim,
-            )
-            return
+    species_dir = Path(species_dir)
+    destination = species_dir / f"{species_name}_mask.mrc"
 
-    if dest.exists() or dest.is_symlink():
-        dest.unlink()
-    shutil.copy2(mask_path, dest)
-    species_file = Path(species_dir) / f"{species_name}.species"
-    if species_file.is_file():
-        _enable_species_manual_mask(species_file)
-    logger.info("Installed M-core species mask %s", dest)
+    source_shape, source_pixel = _mcore_mask_grid(mask_path)
+    target_shape, target_pixel = _mcore_mask_grid(destination)
+
+    if source_shape != target_shape or not np.isclose(source_pixel, target_pixel):
+        raise ValueError(
+            "M-core replacement mask must match the current M grid. Generate it from the current full M reference."
+        )
+
+    _write_mcore_mask(mask_path, destination)
+    species_file = species_dir / f"{species_name}.species"
+    _materialize_mcore_warp_path(species_file)
+    _enable_species_manual_mask(species_file)
+    logger.info("Installed M-core species mask %s", destination)
 
 
 def _symmetry_text(value):
@@ -6871,8 +6870,20 @@ def _publish_mcore_version(
         }
         mrc.write(cropped, str(crop_path), header=header)
 
+        mask_crop_path = maps_dir / f"{name}_mask_crop.mrc"
+        mask_crop_path.unlink(missing_ok=True)
+        mask_src = version_dir / f"{species_name}_mask.mrc"
+        if not mask_src.is_file():
+            species_dir, _ = _mcore_species_dir(parameters)
+            mask_src = species_dir / f"{species_name}_mask.mrc"
+        mask_shape, mask_pixel = _mcore_mask_grid(mask_src)
+        if mask_shape != rec.shape or not np.isclose(mask_pixel, pixels[0]):
+            raise ValueError("M-core viewer mask must match the reconstruction grid")
+        mask = mrc.read(str(mask_src))
+        mrc.write(mask[lim:-lim, lim:-lim, lim:-lim], str(mask_crop_path), header=header)
+
     except Exception as exc:
-        logger.warning("M-core cropped map unavailable for %s (%s): %s", name, version_dir, exc)
+        logger.warning("M-core viewer volumes unavailable for %s (%s): %s", name, version_dir, exc)
     if not webp_path.is_file() or webp_path.stat().st_size == 0:
         logger.warning(
             "M-core map montage did not produce %s; publication will be retried",
@@ -7210,11 +7221,13 @@ def resample_trajectories(parameters):
     --version           Display version information.
     """
     
+    species_dir, species_name = _mcore_species_dir(parameters)
+    species_path = Path(species_dir) / f"{species_name}.species"
     command = (
         f"{get_warptools_path()}MTools resample_trajectories"
         f" --population {_population_path(parameters)}"
-        f" --species m/species/apoferritin_797f75c2/apoferritin.species"
-        f" --samples {parameters.get('mcore_resample_trajectories_samples', 2)}"
+        f" --species {shlex.quote(str(species_path))}"
+        f" --samples {parameters.get('mcore_refine_resample_trajectories_samples', 2)}"
     )
     local_run.stream_shell_command(command)    
 
@@ -7372,6 +7385,39 @@ def _finish_mcore_relion_import(parameters):
     ready.touch()
 
 
+def _update_mcore_species_settings(parameters):
+    """Applies editable settings to the inherited working state before refinement."""
+    import xml.etree.ElementTree as ET
+
+    species_dir, species_name = _mcore_species_dir(parameters)
+    path = Path(species_dir) / f"{species_name}.species"
+    tree = ET.parse(path)
+    root = tree.getroot()
+
+    disabled = parameters.get("mcore_species_disable_denoiser")
+    if disabled is not None:
+        setting = root.find("Param[@Name='ApplyDenoising']")
+        value = str(not as_bool(disabled))
+        if setting.get("Value") != value:
+            setting.set("Value", value)
+            temporary = path.with_suffix(".species.tmp")
+            tree.write(temporary, encoding="utf-8", xml_declaration=True)
+            temporary.replace(path)
+            logger.info("M-core ApplyDenoising = %s", value)
+
+    samples = parameters.get("mcore_species_temporal_samples")
+    explicit = as_bool(parameters.get("mcore_refine_resample_trajectories"))
+    if explicit:
+        samples = parameters.get("mcore_refine_resample_trajectories_samples", 2)
+    if samples is not None:
+        samples = int(samples)
+        if samples < 1:
+            raise ValueError("M-core temporal samples must be at least 1")
+        names = ("TemporalResolutionMovement", "TemporalResolutionRotation")
+        if any(int(root.find(f"Param[@Name='{name}']").get("Value")) != samples for name in names):
+            resample_trajectories({**parameters, "mcore_refine_resample_trajectories_samples": samples})
+
+
 def refinement(parameters):
 
     _enable_cuda_cache_disable()
@@ -7408,14 +7454,18 @@ def refinement(parameters):
         if not has_source:
             create_source(parameters)
 
-    create_mask(parameters, required=not reuse_species)
+    replacement_mask = _select_mcore_mask(parameters)
     if not reuse_species:
+        if replacement_mask is None:
+            raise ValueError("First M-core setup requires Auto mask or a supplied Shape mask (*.mrc)")
+        _write_mcore_mask(replacement_mask, Path("m/mask.mrc"))
         create_species(parameters)
     _finish_mcore_relion_import(parameters)
 
     if reuse_species:
         logger.info("Using existing M population/species (skipping MTools setup)")
-        _apply_mcore_mask_to_species(parameters)
+        _update_mcore_species_settings(parameters)
+        _apply_mcore_mask_to_species(parameters, replacement_mask)
         _sync_population_guids(population)
         # Always inherit the parent refinement_temp workspace when chaining,
         # not only when weight estimation is enabled.
@@ -7424,9 +7474,6 @@ def refinement(parameters):
             logger.info("Estimating weights...")
             if _ensure_mcore_refinement_workspace(parameters):
                 estimate_weights(parameters)
-        if parameters.get('mcore_refine_resample_trajectories'):
-            logger.info("Resampling trajectories...")
-            resample_trajectories(parameters)
         # refinement_temp is already a local copy from the parent (if chained);
         # materialize any leftover source-level symlink before MCore writes.
         _materialize_refinement_temp_source_if_linked(_resolve_mcore_source_name(parameters))

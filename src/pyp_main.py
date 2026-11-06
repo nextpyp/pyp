@@ -8755,15 +8755,12 @@ if __name__ == "__main__":
                     project_params.save_parameters(parameters)
 
                     # save png file
-                    radius = (
-                        float(parameters["particle_rad"])
-                        / float(parameters["extract_bin"])
-                        / float(parameters["data_bin"])
-                        / float(parameters["scope_pixel"])
-                    )
+                    map_header = mrc.readHeaderFromFile(masked_map)
+                    pixel_size = map_header["xlen"] / map_header["mx"]
+                    radius = float(parameters["particle_rad"]) / pixel_size
                     
                     mask_png = os.path.join( "frealign", "maps", name + "_map.png" )
-                    lim = frealign.build_map_montage( mask_map, radius, mask_png )
+                    lim = frealign.build_map_montage( mask_map, radius, mask_png, is_mask=True )
                     img2webp(mask_png,mask_png.replace(".png",".webp"),"-resize 1024x")
                     os.rename(mask_png.replace(".png",".webp"),mask_png.replace("_map.png","_mask.webp"))
                     os.rename(mask_map,masked_map.replace(".mrc","_mask.mrc"))
@@ -8776,7 +8773,16 @@ if __name__ == "__main__":
                     # produce cropped version of map
                     rec = mrc.read(masked_map)
                     cropped_volume = rec[ lim:-lim, lim:-lim, lim:-lim ]
-                    mrc.write(cropped_volume, masked_map.replace(".mrc","_crop.mrc"))
+                    crop_header = {
+                        f"{axis}len": size * map_header[f"{axis}len"] / map_header[f"m{axis}"]
+                        for axis, size in zip("xyz", cropped_volume.shape[::-1])
+                    }
+                    mrc.write(cropped_volume, masked_map.replace(".mrc","_crop.mrc"), header=crop_header)
+
+                    mask_crop_path = Path(masked_map.replace(".mrc", "_mask_crop.mrc"))
+                    mask_crop_path.unlink(missing_ok=True)
+                    mask = mrc.read(masked_map.replace(".mrc", "_mask.mrc"))
+                    mrc.write(mask[lim:-lim, lim:-lim, lim:-lim], str(mask_crop_path), header=crop_header)
 
                     # send sharpened map to website
                     output = {}

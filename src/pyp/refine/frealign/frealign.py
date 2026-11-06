@@ -2378,10 +2378,15 @@ def mreconstruct_pre(mp, fp, i, ref=1):
     thresh = 0
     return boff, thresh
 
-def build_map_montage( map_file, radius, output ):
+def build_map_montage( map_file, radius, output, is_mask=False ):
 
     rec = mrc.read(map_file)
     z = rec.shape[0]
+
+    def normalize(image):
+        if is_mask:
+            return image
+        return (image - image.mean()) / image.std()
 
     # what if radius is larger than box
     if radius == 0 or radius > z / 2:
@@ -2398,27 +2403,31 @@ def build_map_montage( map_file, radius, output ):
     i = 0
     j = 0
     I = rec[z // 2, lim:-lim, lim:-lim]
-    montage[i * nz : (i + 1) * nz, j * nz : (j + 1) * nz] = (I - I.mean()) / I.std()
+    montage[i * nz : (i + 1) * nz, j * nz : (j + 1) * nz] = normalize(I)
     j = 1
     I = rec[lim:-lim, z // 2, lim:-lim]
-    montage[i * nz : (i + 1) * nz, j * nz : (j + 1) * nz] = (I - I.mean()) / I.std()
+    montage[i * nz : (i + 1) * nz, j * nz : (j + 1) * nz] = normalize(I)
     j = 2
     I = rec[lim:-lim, lim:-lim, z // 2]
-    montage[i * nz : (i + 1) * nz, j * nz : (j + 1) * nz] = (I - I.mean()) / I.std()
+    montage[i * nz : (i + 1) * nz, j * nz : (j + 1) * nz] = normalize(I)
 
     # 2D projections
     i = 1
     for j in range(3):
         try:
             I = np.average(rec[lim:-lim, lim:-lim, lim:-lim], j)
-            montage[i * nz : (i + 1) * nz, j * nz : (j + 1) * nz] = (
-                I - I.mean()
-            ) / I.std()
+            montage[i * nz : (i + 1) * nz, j * nz : (j + 1) * nz] = normalize(I)
         except:
             I = np.average(rec[lim:-lim, lim:-lim, lim:-lim], j)
             montage[i * nz : (i + 1) * nz, j * nz : (j + 1) * nz] = I - I.mean()
 
-    writepng(montage, output )
+    if is_mask:
+        from PIL import Image
+
+        pixels = (255 * np.clip(montage, 0, 1)).astype(np.uint8)
+        Image.fromarray(pixels[::-1]).save(output)
+    else:
+        writepng(montage, output )
     return lim
 
 def mreconstruct_post(mp, fp, i, ref, scratch, reclogfile):
