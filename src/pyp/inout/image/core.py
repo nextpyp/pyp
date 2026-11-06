@@ -1708,6 +1708,11 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
             os.rename(mask_file,output_mask)
         
     assert (os.path.exists(output_mask)), f"Threshold falls outside range, try to use a different threshold"
+    mask = mrc.read(output_mask)
+    header = mrc.readHeaderFromFile(output_mask)
+    for key in ("amin", "amax", "amean", "rms"):
+        header.pop(key, None)
+    mrc.write(mask, output_mask, header=header)
     logger.info(f"Mask {output_mask} created successfully!")
 
     shape_mask_reference(model, output, output_mask, parameters)
