@@ -6870,8 +6870,20 @@ def _publish_mcore_version(
         }
         mrc.write(cropped, str(crop_path), header=header)
 
+        mask_crop_path = maps_dir / f"{name}_mask_crop.mrc"
+        mask_crop_path.unlink(missing_ok=True)
+        mask_src = version_dir / f"{species_name}_mask.mrc"
+        if not mask_src.is_file():
+            species_dir, _ = _mcore_species_dir(parameters)
+            mask_src = species_dir / f"{species_name}_mask.mrc"
+        mask_shape, mask_pixel = _mcore_mask_grid(mask_src)
+        if mask_shape != rec.shape or not np.isclose(mask_pixel, pixels[0]):
+            raise ValueError("M-core viewer mask must match the reconstruction grid")
+        mask = mrc.read(str(mask_src))
+        mrc.write(mask[lim:-lim, lim:-lim, lim:-lim], str(mask_crop_path), header=header)
+
     except Exception as exc:
-        logger.warning("M-core cropped map unavailable for %s (%s): %s", name, version_dir, exc)
+        logger.warning("M-core viewer volumes unavailable for %s (%s): %s", name, version_dir, exc)
     if not webp_path.is_file() or webp_path.stat().st_size == 0:
         logger.warning(
             "M-core map montage did not produce %s; publication will be retried",

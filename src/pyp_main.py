@@ -8779,6 +8779,11 @@ if __name__ == "__main__":
                     }
                     mrc.write(cropped_volume, masked_map.replace(".mrc","_crop.mrc"), header=crop_header)
 
+                    mask_crop_path = Path(masked_map.replace(".mrc", "_mask_crop.mrc"))
+                    mask_crop_path.unlink(missing_ok=True)
+                    mask = mrc.read(masked_map.replace(".mrc", "_mask.mrc"))
+                    mrc.write(mask[lim:-lim, lim:-lim, lim:-lim], str(mask_crop_path), header=crop_header)
+
                     # send sharpened map to website
                     output = {}
                     output["def_rot_histogram"] = [[0]]
