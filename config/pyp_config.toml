@@ -10406,7 +10406,7 @@ default = 0
 
 [tabs.mcore_species.angpix_resample]
 name = "Resample pixel size (Å)"
-description = "Pixel size for resampling Relion maps and particles (0 = use scope pixel size)"
+description = "Pixel size for resampling Relion half-maps and mask during species creation (0 = use scope pixel size). Does not resample an existing species."
 type = "float"
 default = 0
 
@@ -10534,7 +10534,7 @@ condition = { arg="auto_mask", value="false" }
 
 [tabs.mcore_refine.mask_threshold]
 name = "Auto mask threshold"
-description = "Isosurface level at which to threshold mask; default 0 uses 50th percentile"
+description = "Isosurface level at which to threshold mask. 0 uses a threshold of zero."
 type = "float"
 default = 0
 condition = { arg="auto_mask", value="true" }
@@ -10659,7 +10659,7 @@ condition = { arg="resolve_location", value="true" }
 
 [tabs.mcore_estimate_weights.resolve_sources]
 name = "Estimate weights per source"
-description = "Can be combined with 'resolve_frames', resulting in Nitems*Nframes weights"
+description = "Estimate weights per data source."
 type = "bool"
 default = false
 condition = { arg="reset", value="false" }
@@ -11969,7 +11969,7 @@ condition = { arg="skip_align", value="false" }
 [tabs.relion_gui_sampling.offset_range]
 name = "Offset search range (pixels)"
 description = "Search range for origin offsets"
-type = "int"
+type = "float"
 relion_flag = "--offset_range"
 default = 5
 condition = { arg="skip_align", value="false" }
@@ -11977,7 +11977,7 @@ condition = { arg="skip_align", value="false" }
 [tabs.relion_gui_sampling.offset_step]
 name = "Initial offset step (pixels)"
 description = "Sampling rate (before oversampling) for origin offsets"
-type = "int"
+type = "float"
 relion_flag = "--offset_step"
 default = 1
 condition = { arg="skip_align", value="false" }
@@ -12067,7 +12067,7 @@ visible = [ "spr_relion_refine", "tomo_relion_refine" ]
 [tabs.relion_gui_autosampling.offset_range]
 name = "Initial offset range (pixels)"
 description = "Search range for origin offsets in the first iteration(s) only. Auto-sampling increases the rate after that."
-type = "int"
+type = "float"
 relion_flag = "--offset_range"
 default = 5
 visible = [ "spr_relion_refine", "tomo_relion_refine" ]
@@ -12075,7 +12075,7 @@ visible = [ "spr_relion_refine", "tomo_relion_refine" ]
 [tabs.relion_gui_autosampling.offset_step]
 name = "Offset search step (pixels)"
 description = "Sampling rate (before oversampling) for origin offsets in the first iteration(s) only"
-type = "int"
+type = "float"
 relion_flag = "--offset_step"
 default = 1
 visible = [ "spr_relion_refine", "tomo_relion_refine" ]
@@ -12367,7 +12367,6 @@ name = "Additional arguments"
 description = "Extra arguments appended to the Relion command line"
 type = "str"
 default = ""
-hidden = true
 
 # Relion 5.1 CtfRefine Fit tab (I/O STAR files are auto-wired from the parent block)
 
