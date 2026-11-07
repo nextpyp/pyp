@@ -8974,24 +8974,16 @@ if __name__ == "__main__":
                     # produce cropped version of map
                     rec = mrc.read(output_map)
                     cropped_volume = rec[ lim:-lim, lim:-lim, lim:-lim ]
-                    mrc.write(cropped_volume, output_map.replace(".mrc","_crop.mrc"))
-
-                    # set correct pixel size in mrc header
-                    command = """
-%s/bin/alterheader << EOF
-%s
-del
-%s,%s,%s
-done
-EOF
-""" % (
-        get_imod_path(),
-        output_map.replace(".mrc","_crop.mrc"),
-        pixel_size,
-        pixel_size,
-        pixel_size,
-    )
-                    local_run.run_shell_command(command)
+                    map_pixel = (
+                        float(parameters["scope_pixel"])
+                        * float(parameters["data_bin"])
+                        * float(parameters["extract_bin"])
+                    )
+                    mrc.write(
+                        cropped_volume,
+                        output_map.replace(".mrc", "_crop.mrc"),
+                        header=mrc.voxel_size_header(cropped_volume.shape, map_pixel),
+                    )
 
                     # save useful maps and metadata to project directory
                     shutil.move( output + "-unmasked.mrc", os.path.join( output_path, output + ".mrc") )

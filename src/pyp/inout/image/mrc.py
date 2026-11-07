@@ -553,6 +553,32 @@ def readDataFromFile(fobj, headerdict):
     return a
 
 
+def voxel_size_header(shape, angpix):
+    """Header fields so cell length / sampling is the voxel size after write.
+
+    ``shape`` is the array shape, with X last: ``(nz, ny, nx)`` or ``(ny, nx)``.
+    ``angpix`` is one value in Å/pixel, or an ``(x, y, z)`` sequence. Sampling
+    matches the box, and each cell length is that voxel size times the box.
+    """
+    sizes = tuple(int(n) for n in shape[::-1])
+    try:
+        voxels = (float(angpix),) * len(sizes)
+    except TypeError:
+        voxels = tuple(float(value) for value in angpix)
+        if len(voxels) < len(sizes):
+            raise ValueError(
+                f"angpix has {len(voxels)} values for a {len(sizes)}-D array"
+            )
+        voxels = voxels[: len(sizes)]
+    if any(not numpy.isfinite(voxel) or voxel <= 0 for voxel in voxels):
+        raise ValueError(f"Invalid voxel size {angpix}")
+    header = {}
+    for axis, voxel, size in zip("xyz", voxels, sizes):
+        header[f"m{axis}"] = size
+        header[f"{axis}len"] = voxel * size
+    return header
+
+
 def write(a, filename, header=None):
     """
 Write ndarray to a file

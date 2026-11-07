@@ -2737,24 +2737,11 @@ def mreconstruct_post(mp, fp, i, ref, scratch, reclogfile):
 
     rec = mrc.read(scratch + name + ".mrc")
     cropped_volume = rec[ lim:-lim, lim:-lim, lim:-lim ]
-    mrc.write( cropped_volume, "../maps/{0}_crop.mrc".format(name) )
-
-    # set correct pixel size in mrc header
-    command = """
-%s/bin/alterheader << EOF
-%s
-del
-%s,%s,%s
-done
-EOF
-""" % (
-        get_imod_path(),
+    mrc.write(
+        cropped_volume,
         "../maps/{0}_crop.mrc".format(name),
-        pixel_size,
-        pixel_size,
-        pixel_size,
+        header=mrc.voxel_size_header(cropped_volume.shape, pixel_size),
     )
-    local_run.run_shell_command(command)
 
     img2webp(f"../maps/{name}_map.png",f"../maps/{name}_map.webp","-resize 1024x")
 
