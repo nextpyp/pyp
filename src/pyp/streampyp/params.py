@@ -257,6 +257,8 @@ _MICROMON_TO_PYP_BLOCK = {
     "sp_flexible_refinement": "spr_flexible_refine",
     "sp-image-handler": "spr_tomo_image_handler",
     "spr_tomo_image_handler": "spr_tomo_image_handler",
+    "sp-helix-toolbox": "spr_helix_toolbox",
+    "spr_helix_toolbox": "spr_helix_toolbox",
     "sp-stack-handler": "spr_tomo_stack_handler",
     "spr_tomo_stack_handler": "spr_tomo_stack_handler",
     "sp-relion-extract": "spr_relion_extract",

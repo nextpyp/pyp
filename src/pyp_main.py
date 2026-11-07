@@ -263,10 +263,12 @@ def mapped_list_stem(source_stem: str, stem_map: dict) -> str:
 
 
 def block_skips_parent_file_links(block):
-    """Map operations reads one upstream map and does not need the parent's files."""
+    """Map operations and Helix toolbox read one upstream map and do not need the parent's files."""
     return (block or "") in (
         "sp-image-handler",
         "spr_tomo_image_handler",
+        "sp-helix-toolbox",
+        "spr_helix_toolbox",
     )
 
 
@@ -8726,6 +8728,35 @@ if __name__ == "__main__":
                     logger.info("nextPYP (relion_image_handler) finished successfully")
                 except:
                     logger.error("nextPYP (relion_image_handler) failed")
+                    raise
+
+            elif "helix_toolbox_launch" in os.environ:
+
+                try:
+                    del os.environ["helix_toolbox_launch"]
+                    parameters = parse_arguments("spr_helix_toolbox")
+                    if parameters == 0:
+                        raise Exception("Could not read helix toolbox parameters")
+                    project_params.save_parameters(parameters)
+                    slurm.launch_relion_helix_toolbox(parameters)
+                    logger.info("nextPYP (relion_helix_toolbox) submitted")
+                except:
+                    logger.error("nextPYP (relion_helix_toolbox) failed")
+                    raise
+
+            elif "relion_helix_toolbox" in os.environ:
+
+                try:
+                    del os.environ["relion_helix_toolbox"]
+                    parameters = parse_arguments("spr_helix_toolbox")
+                    if parameters == 0:
+                        raise Exception("Could not read helix toolbox parameters")
+                    from pyp.refine.relion import relion5
+                    relion5.run_helix_toolbox(parameters)
+                    project_params.save_parameters(parameters)
+                    logger.info("nextPYP (relion_helix_toolbox) finished successfully")
+                except:
+                    logger.error("nextPYP (relion_helix_toolbox) failed")
                     raise
 
             elif "mask" in os.environ:

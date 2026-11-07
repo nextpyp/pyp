@@ -9864,7 +9864,7 @@ def _image_handler_radius(parameters):
     return radius
 
 
-def publish_image_handler_map(output_mrc, parameters):
+def publish_image_handler_map(output_mrc, parameters, extra_metadata=None):
     """Write the crop, the preview, and one reconstruction row. No mask files."""
     name = image_handler_output_stem()
     maps = os.path.join("frealign", "maps")
@@ -9892,7 +9892,7 @@ def publish_image_handler_map(output_mrc, parameters):
         stack_stats = image_handler_stack_stats(volume)
     elif getattr(volume, "ndim", 0) < 3:
         crop = os.path.join(maps, name + "_crop.mrc")
-        mrc.write(volume, crop)
+        _write_relion_map(volume, final, crop)
         from pyp.inout.image.core import mrc2webp
 
         mrc2webp(final, preview)
@@ -9907,6 +9907,8 @@ def publish_image_handler_map(output_mrc, parameters):
 
     plots, metadata = _image_handler_website_payload()
     metadata.update(stack_stats or image_handler_map_stats(volume))
+    if extra_metadata:
+        metadata.update(extra_metadata)
     save_reconstruction_to_website(name, np.zeros((0, 2)), plots, metadata)
     return final
 
@@ -9969,3 +9971,142 @@ def run_image_handler(parameters):
             os.replace(written_star, final_star)
         rewrite_stack_star_image_names(final_star, os.path.basename(output))
     return publish_image_handler_map(output, parameters)
+
+
+_HELIX_TOOLBOX_OPERATIONS = ("impose", "search")
+_HELIX_SEARCH_RESULT = re.compile(
+    r"Refined helical rise\s*=\s*"
+    r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
+    r"\s*Angstroms,\s*twist\s*=\s*"
+    r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
+    r"\s*degrees"
+)
+
+
+def helix_toolbox_operation(parameters):
+    """``impose`` writes a symmetrized map. ``search`` only reports rise and twist."""
+    operation = str((parameters or {}).get("helix_toolbox_operation") or "impose").strip().lower()
+    if operation not in _HELIX_TOOLBOX_OPERATIONS:
+        raise ValueError(
+            f"Helix toolbox operation must be impose or search: {operation}"
+        )
+    return operation
+
+
+def parse_helix_toolbox_search(text):
+    """Rise and twist from ``Done! Refined helical rise = … Angstroms, twist = … degrees.``"""
+    match = _HELIX_SEARCH_RESULT.search(text or "")
+    if match is None:
+        return None
+    return float(match.group(1)), float(match.group(2))
+
+
+def helix_toolbox_symmetry_metadata(rise, twist, refined):
+    return {
+        "helical_rise": float(rise),
+        "helical_twist": float(twist),
+        "helical_refined": bool(refined),
+    }
+
+
+def resolve_helix_toolbox_input(parameters):
+    """Same MRC selection as Map operations, including ``auto`` and the class number."""
+    adapted = dict(parameters or {})
+    adapted["image_handler_input"] = (parameters or {}).get("helix_toolbox_input", "auto")
+    if "helix_toolbox_class_num" in (parameters or {}):
+        adapted["image_handler_class_num"] = parameters.get("helix_toolbox_class_num")
+    adapted["micromon_block"] = "sp-image-handler"
+    return resolve_image_handler_input(adapted)
+
+
+def helix_toolbox_argv(parameters, input_path, output_path=None):
+    """One relion_helix_toolbox call. Flags left at Relion's compiled default are omitted."""
+    operation = helix_toolbox_operation(parameters)
+    argv = [
+        os.path.join(get_relion_path(parameters), "relion_helix_toolbox"),
+        f"--{operation}",
+        "--i",
+        input_path,
+    ]
+    if operation == "impose":
+        if not output_path:
+            raise ValueError("Impose helical symmetry needs an output path")
+        argv.extend(["--o", output_path])
+
+    def add_float(key, flag, disabled):
+        value = parameters.get(key)
+        if _image_handler_changed(value, disabled):
+            argv.extend([flag, _image_handler_token(value)])
+
+    def require_float(key, flag):
+        value = parameters.get(key)
+        if value is None or str(value).strip() == "":
+            raise ValueError(f"{key} is required for relion_helix_toolbox --{operation}")
+        argv.extend([flag, _image_handler_token(value)])
+
+    require_float("helix_toolbox_cyl_outer_diameter", "--cyl_outer_diameter")
+    add_float("helix_toolbox_angpix", "--angpix", -1)
+    add_float("helix_toolbox_cyl_inner_diameter", "--cyl_inner_diameter", -1)
+    add_float("helix_toolbox_z_percentage", "--z_percentage", 0.3)
+    if operation == "impose":
+        require_float("helix_toolbox_rise", "--rise")
+        require_float("helix_toolbox_twist", "--twist")
+        add_float("helix_toolbox_sphere_percentage", "--sphere_percentage", 0.9)
+        add_float("helix_toolbox_width", "--width", 5)
+    else:
+        require_float("helix_toolbox_rise_min", "--rise_min")
+        require_float("helix_toolbox_rise_max", "--rise_max")
+        require_float("helix_toolbox_twist_min", "--twist_min")
+        require_float("helix_toolbox_twist_max", "--twist_max")
+        add_float("helix_toolbox_rise_inistep", "--rise_inistep", -1)
+        add_float("helix_toolbox_twist_inistep", "--twist_inistep", -1)
+        if parameters.get("helix_toolbox_verb") in _IMAGE_HANDLER_TRUE:
+            argv.append("--verb")
+    return argv
+
+
+def run_helix_toolbox(parameters):
+    """Run one non-MPI helix toolbox call and publish the map plus rise and twist."""
+    source = resolve_helix_toolbox_input(parameters)
+    operation = helix_toolbox_operation(parameters)
+    if operation == "impose":
+        output = os.path.join("frealign", "maps", image_handler_output_stem() + ".mrc")
+        os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+        argv = helix_toolbox_argv(parameters, source, output)
+    else:
+        output = None
+        argv = helix_toolbox_argv(parameters, source)
+    command = shlex.join(argv)
+    logger.info("Running relion_helix_toolbox --%s", operation)
+    lines = []
+
+    def _capture(line):
+        lines.append(line)
+        logger.debug("%s", line)
+
+    completed = local_run.stream_shell_command(
+        command,
+        log=_capture,
+        report_failure=False,
+    )
+    local_run.require_shell_success(completed, command)
+    if operation == "impose":
+        if not os.path.isfile(output):
+            raise FileNotFoundError(f"relion_helix_toolbox did not write {output}")
+        metadata = helix_toolbox_symmetry_metadata(
+            parameters["helix_toolbox_rise"],
+            parameters["helix_toolbox_twist"],
+            False,
+        )
+        return publish_image_handler_map(output, parameters, metadata)
+    parsed = parse_helix_toolbox_search("\n".join(lines))
+    if parsed is None:
+        raise RuntimeError(
+            "relion_helix_toolbox did not report a refined rise and twist"
+        )
+    rise, twist = parsed
+    return publish_image_handler_map(
+        source,
+        parameters,
+        helix_toolbox_symmetry_metadata(rise, twist, True),
+    )
