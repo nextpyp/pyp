@@ -348,6 +348,81 @@ EOF
 	# remove nvidia artifacts to save space
 	rm -rf /opt/nvidia
 
+	# Build-only CUDA artifacts. Shared libraries, nvcc, ptxas, nvlink, and
+	# nvvm stay in the running image.
+	find /usr/local/cuda-12.8 -type f -name '*.a' -delete
+	find /usr/lib/x86_64-linux-gnu -type f -name 'libcudnn_*_static*.a' -delete
+	rm -rf \
+		/usr/local/cuda-12.8/nsightee_plugins \
+		/usr/local/cuda-12.8/libnvvp \
+		/usr/local/cuda-12.8/compute-sanitizer \
+		/usr/local/cuda-12.8/gds \
+		/usr/local/cuda-12.8/extras
+	rm -f /usr/local/cuda-12.8/bin/cuda-gdb* /usr/local/cuda-12.8/bin/nvprof
+
+	# Weights copied in by %files that no loader in this image asks for.
+	# cet_pick and prism load the four ResNet files kept below. Tardis loads
+	# fnet_attn_32 and dist_triang.
+	rm -f \
+		/opt/pyp/external/models/resnet18-5c106cde.pth \
+		/opt/pyp/external/models/resnet34-333f7ec4.pth \
+		/opt/pyp/external/models/resnet50-19c8e357.pth \
+		/opt/pyp/external/models/resnet101-5d3b4d8f.pth \
+		/opt/pyp/external/models/resnet152-b121ed2d.pth \
+		/opt/pyp/external/models/resnext50_32x4d-7cdf4587.pth \
+		/opt/pyp/external/models/resnext101_32x8d-8ba56ff5.pth \
+		/opt/pyp/external/models/wide_resnet50_2-95faca4d.pth \
+		/opt/pyp/external/models/wide_resnet101_2-32ee1156.pth \
+		/opt/pyp/external/models/checkpoint_0099.pth.tar
+	rm -rf \
+		/opt/pyp/external/cet_pick/.git \
+		/opt/pyp/external/fulltilt/.git \
+		/opt/pyp/external/prismpyp/.git
+
+	models=/opt/pyp/external/models
+	for f in \
+		"$models/resnet18-f37072fd.pth" \
+		"$models/resnet34-b627a593.pth" \
+		"$models/resnet50-0676ba61.pth" \
+		"$models/resnet50-11ad3fa6.pth" \
+		"$models/fnet_attn_32" \
+		"$models/dist_triang" \
+		/usr/local/cuda-12.8/bin/nvcc \
+		/usr/local/cuda-12.8/bin/ptxas \
+		/usr/local/cuda-12.8/bin/nvlink \
+		/usr/local/cuda-12.8/nvvm
+	do
+		if [ ! -e "$f" ]; then
+			echo "ERROR: required file missing after cleanup: $f"
+			exit 1
+		fi
+	done
+	if ! find /opt/intel/oneapi/compiler -name 'libiomp5.so' -print -quit | grep -q .; then
+		echo "ERROR: libiomp5.so missing after cleanup"
+		exit 1
+	fi
+	ckpt=/opt/miniforge3/envs/relion-5.1/lib/python3.10/site-packages/torch/hub/checkpoints
+	for name in relion_blush relion_class_ranker relion_trace_amyloids; do
+		if ! find "$ckpt/$name" -name '*.ckpt' -print -quit | grep -q .; then
+			echo "ERROR: Relion checkpoint missing after cleanup: $name"
+			exit 1
+		fi
+	done
+	ldd /opt/relion-cpu/bin/relion_refine > /tmp/relion-cpu-ldd.txt 2>&1 || true
+	for lib in libmkl_core libimf libiomp5; do
+		if ! grep -q "$lib" /tmp/relion-cpu-ldd.txt; then
+			echo "ERROR: relion_refine no longer resolves $lib"
+			cat /tmp/relion-cpu-ldd.txt
+			exit 1
+		fi
+		if grep "$lib" /tmp/relion-cpu-ldd.txt | grep -q 'not found'; then
+			echo "ERROR: relion_refine lost $lib"
+			cat /tmp/relion-cpu-ldd.txt
+			exit 1
+		fi
+	done
+	rm -f /tmp/relion-cpu-ldd.txt
+
 %startscript
 
 %apprun binds

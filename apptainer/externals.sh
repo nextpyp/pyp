@@ -89,6 +89,7 @@ rm -rf mpich-3.2.1
 cd /opt
 wget https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
 bash Miniforge3-Linux-x86_64.sh -b -p "/opt/miniforge3"
+rm -f /opt/Miniforge3-Linux-x86_64.sh
 export PATH="/opt/miniforge3/bin:$PATH"
 
 # Two Relion 5.1 installs. CUDA and ALTCPU cannot be combined in one binary.
@@ -205,10 +206,38 @@ install_oneapi_mkl() {
 }
 
 # Drop static archives and samples after the link. Shared libraries and the
-# MKL license stay in the image.
+# MKL license stay in the image. mkl-devel also installs the oneAPI compiler.
+# Relion's RUNPATH only needs the four runtime libraries below.
 prune_oneapi_mkl() {
+	local compiler lib keep rel name found
 	find /opt/intel/oneapi -type f -name '*.a' -delete
 	find /opt/intel/oneapi -type d \( -name benchmarks -o -name examples \) -prune -exec rm -rf {} +
+
+	compiler=/opt/intel/oneapi/compiler
+	if [ ! -d "$compiler" ]; then
+		echo "ERROR: oneAPI compiler tree is missing; libiomp5 was not installed"
+		exit 1
+	fi
+	lib=$(find "$compiler" -path '*/lib/libiomp5.so' -printf '%h\n' -quit)
+	if [ -z "$lib" ]; then
+		echo "ERROR: libiomp5.so not found under ${compiler}"
+		exit 1
+	fi
+	rel=${lib#/opt/intel/oneapi/}
+	keep=$(mktemp -d)
+	mkdir -p "${keep}/${rel}"
+	for name in libimf libintlc libiomp5 libsvml; do
+		find "$lib" -maxdepth 1 -name "${name}.so*" -exec cp -a {} "${keep}/${rel}/" \;
+		found=$(find "${keep}/${rel}" -maxdepth 1 -name "${name}.so*" -print -quit)
+		if [ -z "$found" ]; then
+			echo "ERROR: failed to preserve ${name} from ${lib}"
+			exit 1
+		fi
+	done
+	rm -rf "$compiler"
+	mkdir -p "/opt/intel/oneapi/$(dirname "$rel")"
+	mv "${keep}/${rel}" "/opt/intel/oneapi/${rel}"
+	rm -rf "$keep"
 }
 
 build_relion_cpu() {
@@ -339,4 +368,31 @@ EOF
 
 build_relion_gpu
 build_relion_cpu
-rm -rf /opt/relion/external/tbb /opt/relion/build
+
+# FETCH_WEIGHTS on the GPU build downloads ModelAngelo. nextPYP does not call it.
+relion_checkpoints="${RELION_TORCH}/hub/checkpoints"
+rm -f "${relion_checkpoints}/esm1b_t33_650M_UR50S.pt"
+rm -rf "${relion_checkpoints}/model_angelo_v1.0"
+for name in relion_blush relion_class_ranker relion_trace_amyloids; do
+	if [ ! -d "${relion_checkpoints}/${name}" ]; then
+		echo "ERROR: Relion checkpoint directory missing after weight cleanup: ${name}"
+		exit 1
+	fi
+	found=$(find "${relion_checkpoints}/${name}" -name '*.ckpt' -print -quit)
+	if [ -z "$found" ]; then
+		echo "ERROR: Relion checkpoint missing after weight cleanup: ${name}"
+		exit 1
+	fi
+done
+ldd_text /opt/relion-cpu/bin/relion_refine > /tmp/relion-cpu-ldd.txt || true
+for lib in libmkl_core libimf libiomp5; do
+	if ! grep -q "$lib" /tmp/relion-cpu-ldd.txt || grep "$lib" /tmp/relion-cpu-ldd.txt | grep -q 'not found'; then
+		echo "ERROR: CPU Relion lost ${lib} after oneAPI cleanup"
+		cat /tmp/relion-cpu-ldd.txt || true
+		exit 1
+	fi
+done
+rm -f /tmp/relion-cpu-ldd.txt
+
+# Installed binaries are /opt/relion-gpu and /opt/relion-cpu.
+rm -rf /opt/relion
