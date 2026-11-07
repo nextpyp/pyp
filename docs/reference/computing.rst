@@ -240,8 +240,9 @@ Troubleshooting GPU issues
   :collapsible:
 
 
-  ``nextPYP`` can automatically detect available GPUs in your computer if they are NVidia Cuda-capable GPUs.
-  Currently, no other GPU types (including AMD or Intel GPUs) are supported.
+  ``nextPYP`` detects NVIDIA GPUs and AMD GPUs. Intel GPUs are not detected.
+  MotionCor3, AreTomo2, AreTomo3, the CUDA Relion build, and the CUDA PyTorch steps remain NVIDIA-only.
+  On an AMD-only machine those programs stop with ``is a CUDA build and cannot run on an AMD GPU``.
 
   To see how many GPUs were detected by ``nextPYP``, head to the :doc:`administration page</reference/admin>`
   in your web browser and navigate to the "Standalone Jobs" tab. At the top of that tab is a "Resources" section
@@ -274,10 +275,10 @@ Troubleshooting GPU issues
 
   but you know no other jobs are using your GPUs? It's possible ``nextPYP`` failed to detect your GPUs correctly.
 
-  ``nextPYP`` should automatically detect your machine's NVidia GPUs and make them available for jobs,
-  but sometimes this automatic detection can fail. For example, sometimes NVidia GPUs may not be detectable
-  until we update our detection software to match NVidia's newest releases. If you have AMD or Intel GPUs though,
-  those aren't currently supported by ``nextPYP``.
+  ``nextPYP`` detects NVIDIA and AMD GPUs and makes them available for jobs.
+  Detection can still fail, for example when an NVIDIA driver is newer than the libraries used to count CUDA devices.
+  Intel GPUs are not detected. MotionCor3, AreTomo, Relion's CUDA build, and the CUDA PyTorch steps stay NVIDIA-only
+  even when the AMD device is visible.
 
   :ref:`First, see how many GPUs nextPYP was able to detect.<numgpus>`
   ``nextpyp doctor`` does this check for you on a standalone install: when this machine has a GPU but the
@@ -289,8 +290,11 @@ Troubleshooting GPU issues
 
   The first thing to check is whether the website container was started with the GPU libraries at all.
   ``nextpyp start`` passes Apptainer's ``--nv`` flag when it finds ``nvidia-smi`` on ``PATH``, ``/dev/nvidia0``,
-  or ``/proc/driver/nvidia``. The installer records ``PYP_NV=true`` in ``install.env`` when it finds a GPU, so
-  the flag does not depend on what the service sees at boot. If none of that happened on your machine, add the
+  or ``/proc/driver/nvidia``. It passes ``--rocm`` when it finds ``rocm-smi`` on ``PATH``, ``/dev/kfd``,
+  or an AMD ``/dev/dri/renderD*`` node (sysfs vendor ``0x1002``). The installer records ``PYP_NV=true``
+  or ``PYP_ROCM=true`` in ``install.env`` when it finds that GPU, so the flag does not depend on what the
+  service sees at boot. A machine with both records both. An AMD cluster login node often has no
+  ``/dev/kfd``; set ``PYP_ROCM=true`` there the same way. If none of that happened on your machine, add the
   line yourself and restart:
 
   .. code-block:: bash
@@ -298,9 +302,12 @@ Troubleshooting GPU issues
      echo 'PYP_NV=true' | sudo tee -a /opt/nextPYP/install.env   # your installation folder
      sudo nextpyp restart
 
-  ``PYP_NV=false`` turns the flag off. The service reads ``install.env`` through systemd; for a manual
-  ``nextpyp start`` or ``nextpyp doctor --smoke`` from your shell, set it in the environment:
-  ``PYP_NV=true nextpyp doctor --smoke``.
+  For an AMD GPU, use ``PYP_ROCM=true`` instead. ``PYP_NV=false`` and ``PYP_ROCM=false`` turn each flag off.
+  The service reads ``install.env`` through systemd; for a manual ``nextpyp start`` or
+  ``nextpyp doctor --smoke`` from your shell, set it in the environment:
+  ``PYP_NV=true nextpyp doctor --smoke``. ``nextpyp doctor --smoke`` checks an AMD GPU by running
+  the container with ``--rocm`` and looking for ``/dev/kfd``. When that device is missing it prints
+  ``WARN: The compute container did not see the AMD GPU.``
 
   If the count is still zero after that, the CUDA libraries are present but detection itself failed.
 

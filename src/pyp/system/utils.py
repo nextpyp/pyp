@@ -89,6 +89,18 @@ def get_motioncor3_path():
 def get_gpu_id():
     return 0
 
+
+def require_cuda_program(program):
+    """Refuse a CUDA-only program on a machine that only has an AMD GPU.
+
+    ``/dev/kfd`` is the AMD kernel device. ``/dev/nvidia0`` is the NVIDIA one.
+    A host with both can still run the CUDA build.
+    """
+    if os.path.exists("/dev/kfd") and not os.path.exists("/dev/nvidia0"):
+        raise RuntimeError(
+            f"{program} is a CUDA build and cannot run on an AMD GPU."
+        )
+
 def get_gpu_ids(parameters,base_zero=False,separator=","):
     # return list of GPU devices based on gres variable
     if "SLURM_STEP_GPUS" in os.environ:

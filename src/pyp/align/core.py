@@ -59,6 +59,7 @@ from pyp.system.utils import (
     get_motioncor3_path,
     get_gpu_ids,
     legacy_imod_load_command,
+    require_cuda_program,
 )
 from pyp.system.wrapper_functions import avgstack
 from pyp.utils import symlink_force, symlink_relative
@@ -5027,6 +5028,7 @@ def align_movie_frames(parameters, name, suffix, isfirst = False):
             Default, it is diaabled. Set 1 to enable.
         """
 
+        require_cuda_program("MotionCor3")
         command = f"{get_motioncor3_path()} \
 {input} \
 -OutMrc {name}.mrc \
@@ -5751,7 +5753,8 @@ def align_tilt_series(name, parameters, rotation=0, excluded_views=""):
             """
 
             logfile = f"{name}_aretomo2.log"
-            
+
+            require_cuda_program("AreTomo2")
             command = f"{get_aretomo_path()} \
 -InMrc {name}_aretomo.mrc \
 -OutMrc {name}_aretomo.rec \
@@ -6133,6 +6136,7 @@ def align_tilt_series(name, parameters, rotation=0, excluded_views=""):
 
             logfile = f"{name}_aretomo3.log"
 
+            require_cuda_program("AreTomo3")
             command = f"{get_aretomo3_path()} \
 -InPrefix {name}_aretomo.mrc \
 -OutDir ./ \

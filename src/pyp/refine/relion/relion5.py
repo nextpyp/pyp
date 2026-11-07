@@ -15,7 +15,7 @@ from pyp.system.logging import logger
 from pyp.system import local_run
 from pyp import analysis
 from pyp.analysis import plot
-from pyp.system.utils import get_gpu_ids, get_imod_path, relion_build_uses_gpu, relion_wants_gpu
+from pyp.system.utils import get_gpu_ids, get_imod_path, relion_build_uses_gpu, relion_wants_gpu, require_cuda_program
 from pyp.refine.frealign import frealign
 from pyp.refine.relion.resources import (
     class2d_refine_launcher,
@@ -62,6 +62,8 @@ def get_relion_path(parameters=None):
     when the preferred one is absent.
     """
     want_gpu = parameters is None or relion_build_uses_gpu(parameters)
+    if parameters is not None and relion_build_uses_gpu(parameters):
+        require_cuda_program("Relion GPU")
     preferred = _RELION_GPU_BIN if want_gpu else _RELION_CPU_BIN
     if _relion_prefix_ready(preferred):
         return preferred
