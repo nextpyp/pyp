@@ -21,7 +21,7 @@ Install
       :link: /start/install-web
       :link-type: doc
 
-      A current browser, a service account, and storage, then what to check after any install.
+      A current browser, a service account, and the operating system packages.
 
    .. grid-item-card:: :fa:`box` From a package
       :link: /start/install-package
@@ -64,6 +64,28 @@ Install
    Manual install<install-manual>
    With Ansible<install-ansible>
    Without internet<install-offline>
+
+Verify
+======
+
+After ``./install`` finishes, start the website and bind the data folders.
+
+.. grid:: 1 2 2 3
+   :gutter: 3
+   :class-container: nextpyp-cards
+
+   .. grid-item-card:: :fa:`clipboard-check` Verify the install
+      :link: /start/verify
+      :link-type: doc
+
+      Start the website, bind data folders, and see which account does what.
+
+.. toctree::
+   :hidden:
+   :maxdepth: 2
+   :caption: Verify
+
+   Verify the install<verify>
 
 Set up
 ======
