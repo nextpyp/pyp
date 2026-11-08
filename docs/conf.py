@@ -151,7 +151,11 @@ html_theme = "sphinx_immaterial"
 #}
 
 html_theme_options = { 
-                      "globaltoc_collapse": True,
+                      # Keep every section in the current tab expanded, including
+                      # the ones that do not contain the page being read. When
+                      # this is true, those sections are reduced to a heading
+                      # and their pages disappear from the sidebar.
+                      "globaltoc_collapse": False,
                       # Disable the theme's Google Fonts integration: it downloads web
                       # fonts at build time into a user cache, which would make the
                       # docs build depend on network access to fonts.googleapis.com.
@@ -182,9 +186,11 @@ html_theme_options = {
                                 },
                             },
                         ],
-                      # NOTE: "navigation.expand" is deliberately absent. It contradicts
-                      # "globaltoc_collapse" above and forces every section of every tab
-                      # open at once, which made the sidebar extremely tall.
+                      # "navigation.expand" stays off. navigation.tabs already hides
+                      # the other top-level tabs, and navigation.sections shows each
+                      # section's pages once globaltoc_collapse leaves them in the
+                      # tree. navigation.expand would also open every nested page
+                      # outline.
                       # Section landing pages need no feature flag: unlike
                       # mkdocs-material's "navigation.indexes", sphinx-immaterial treats
                       # non-leaf documents as the normal case.

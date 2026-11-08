@@ -17,11 +17,11 @@ Install
    :gutter: 3
    :class-container: nextpyp-cards
 
-   .. grid-item-card:: :fa:`download` Install nextPYP
+   .. grid-item-card:: :fa:`download` Prerequisites
       :link: /start/install-web
       :link-type: doc
 
-      Prerequisites, including a current browser, then what to check after any install.
+      A current browser, a service account, and storage, then what to check after any install.
 
    .. grid-item-card:: :fa:`box` From a package
       :link: /start/install-package
@@ -58,7 +58,7 @@ Install
    :maxdepth: 2
    :caption: Install
 
-   Install nextPYP<install-web>
+   Prerequisites<install-web>
    From a package<install-package>
    With the wizard<install-wizard>
    Manual install<install-manual>
