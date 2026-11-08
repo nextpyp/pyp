@@ -84,7 +84,7 @@ The website needs Apptainer_ (formerly Singularity), the program that runs nextP
 
 In most cases you do not install these yourself:
 
-* The **wizard** (``./install`` with no settings in front of it) asks ``Install Apptainer and wget now? [Y/n]`` when either is missing, and the default is yes. Those steps run as root; a regular-account install is asked for ``sudo`` at that point.
+* The **wizard** (``./install`` with no settings in front of it) asks ``Install Apptainer and wget now? [Y/n]`` when either is missing, and the default is yes. Those steps run as root. A regular-account install can take them only if the account can use ``sudo``; otherwise answer ``n`` and have an administrator install Apptainer and wget by hand (below) before running ``./install``.
 * A **package** install depends on ``apptainer``, ``wget``, and ``systemd``, so the package manager installs them. On Red Hat systems, enable EPEL first (below).
 * A **command-line** install (``./install`` with ``PYP_*`` settings or ``--non-interactive``) installs nothing unless you pass ``PYP_INSTALL_DEPS=true``.
 * **Ansible**: the shipped role runs ``dnf install`` or ``apt-get install`` itself; see :doc:`install-ansible` for what that does and does not cover.
@@ -129,7 +129,7 @@ Pick an install
 
 Pick one way to install. Each path ends on :doc:`verify`: a website on this machine, with data folders you bind in afterwards.
 
-.. grid:: 1 2 2 3
+.. grid:: 1 2 2 2
    :gutter: 3
    :class-container: nextpyp-cards
 

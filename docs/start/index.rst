@@ -10,10 +10,10 @@ Get started
    :doc:`tutorial</tutorials/index>` from beginning to end. If something goes wrong during
    installation, see :doc:`/help/troubleshooting`.
 
-Install
-=======
+Before you install
+==================
 
-.. grid:: 1 2 2 3
+.. grid:: 1 1 1 1
    :gutter: 3
    :class-container: nextpyp-cards
 
@@ -21,7 +21,21 @@ Install
       :link: /start/install-web
       :link-type: doc
 
-      Read first: a current browser, a data disk, and what a service account is for.
+      Read first: supported operating systems, a current browser, a data disk, Apptainer, and what a service account is for.
+
+.. toctree::
+   :hidden:
+   :maxdepth: 2
+   :caption: Before you install
+
+   Prerequisites<install-web>
+
+Install
+=======
+
+.. grid:: 1 2 2 2
+   :gutter: 3
+   :class-container: nextpyp-cards
 
    .. grid-item-card:: :fa:`magic` With the wizard
       :link: /start/install-wizard
@@ -52,7 +66,6 @@ Install
    :maxdepth: 2
    :caption: Install
 
-   Prerequisites<install-web>
    With the wizard<install-wizard>
    From a package<install-package>
    With Ansible<install-ansible>
@@ -63,7 +76,7 @@ Verify
 
 Every install path ends here: check that the website answers, bind the data folders, and log in.
 
-.. grid:: 1 2 2 3
+.. grid:: 1 1 1 1
    :gutter: 3
    :class-container: nextpyp-cards
 

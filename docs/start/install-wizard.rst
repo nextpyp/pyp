@@ -6,7 +6,7 @@ With the wizard
 
 .. admonition:: Which account should I use?
 
-   **Regular user account**: you are installing for yourself, on one computer, and you will start nextPYP from your own login. You need ``sudo`` once, to install Apptainer, and the wizard runs that step for you. Having ``sudo`` does not mean you have to pick the administrator tab.
+   **Regular user account**: you are installing for yourself, on one computer, and you will start nextPYP from your own login. No ``sudo`` is needed. Apptainer must already be on the machine (see :doc:`install-web`); if it is not, your administrator installs it once, or, if you do have ``sudo``, the wizard offers to install it for you. Having ``sudo`` does not mean you have to pick the administrator tab.
 
    **Administrator account**: several people will use this install, you want it to start at boot as a system service under its own :term:`service account`, or you are attaching a SLURM cluster. Run the installer with ``sudo``.
 
@@ -25,15 +25,23 @@ The same ``./install`` is used by the other install paths. :doc:`Ansible <instal
    .. tab-item:: I'm using a regular user account
       :sync: user
 
-      **1. Find your data disk.** nextPYP stores its data in a *storage folder* that the wizard asks for. It should be on a disk with at least a terabyte free. ``df -h`` lists the disks and their free space. A freshly mounted disk is usually owned by ``root``, and a regular-account install needs the storage folder to be owned by you. Create a folder on that disk and make it yours:
+      **1. Find your data disk.** nextPYP stores its data in a *storage folder* that the wizard asks for. It should be on a disk with at least a terabyte free, in a folder you own. ``df -h`` lists the disks and their free space; ``ls -ld /PATH/TO/YOUR/DISK`` shows who owns a folder. If the disk already has a folder that belongs to you, or your home folder is on a large disk, use that:
 
       .. code-block:: bash
 
          df -h
+         mkdir -p /PATH/TO/YOUR/DISK/nextpyp
+
+      A freshly mounted disk is usually owned by ``root``, and ``mkdir`` there fails with ``Permission denied``. In that case ask your administrator to create the folder and make it yours; these are the two commands they run:
+
+      .. code-block:: bash
+
          sudo mkdir -p /PATH/TO/YOUR/DISK/nextpyp
-         sudo chown "$USER": /PATH/TO/YOUR/DISK/nextpyp
+         sudo chown "<your login>": /PATH/TO/YOUR/DISK/nextpyp
 
       Replace ``/PATH/TO/YOUR/DISK`` with the mount point ``df -h`` showed, for example ``/mnt/data``. Give that folder at the *Storage folder* question. Do not put data under ``/opt``, ``/srv``, ``/usr``, ``/var``, ``/etc``, or ``/tmp``: the configuration tool refuses system folders.
+
+      **Check that Apptainer is installed.** ``apptainer --version`` prints a version when it is. If it prints ``command not found``, ask your administrator to install it (the commands are on :doc:`install-web`). The installer cannot do this for you without ``sudo``.
 
       **2. Make a folder for the program.** This folder holds the installer, the website container, and the database. A few hundred megabytes is enough. Your home folder works:
 
@@ -55,7 +63,7 @@ The same ``./install`` is used by the other install paths. :doc:`Ansible <instal
 
          ./install
 
-      Answer the questions in `What you'll be asked`_. When it asks for ``sudo``, that is the Apptainer install. If ``./install`` stops with an error, fix the cause and run ``./install --interactive``: a plain ``./install`` would reuse the answers it saved, including the one that failed.
+      Answer the questions in `What you'll be asked`_. With Apptainer already installed, nothing in the run needs ``sudo``. If Apptainer is missing, the first question is ``Install Apptainer and wget now? [Y/n]``: answer ``n`` unless you can use ``sudo``, and ask your administrator to install it. If ``./install`` stops with an error, fix the cause and run ``./install --interactive``: a plain ``./install`` would reuse the answers it saved, including the one that failed.
 
    .. tab-item:: I'm using an administrator account
       :sync: admin
@@ -120,7 +128,7 @@ Press Enter to accept the default shown in brackets. The wizard asks only the qu
      - What to answer
    * - ``Install Apptainer and wget now? [Y/n]``
      - ``Y``
-     - Asked only when Apptainer or a downloader is missing. Keep ``Y``. This is the step that asks for ``sudo`` on a regular-account install.
+     - Asked only when Apptainer or a downloader is missing. The install runs as root, so on a regular-account install it needs ``sudo``: keep ``Y`` if you can use ``sudo``, otherwise answer ``n`` and ask your administrator to install Apptainer first (see :doc:`install-web`).
    * - ``Install directory``
      - ``/opt/nextpyp`` when you can write there, otherwise the current folder
      - Where the program files go. The folder you ran ``./install`` from is the usual answer. ``Downloads`` and ``/tmp`` are refused.
@@ -200,7 +208,7 @@ The output is long: the plan, the root steps, download progress bars, and a summ
          First login: open that address and create the administrator account.
          Proceed? [Y/n]
          Saved answers to /home/alice/nextPYP/.wizard.env.
-         ...   (sudo prompt and Apptainer install, then download progress)
+         ...   (download progress)
          NOTE: This is a regular-account install. nextPYP runs as your systemd user service
                and starts when you log in. Check it with: systemctl --user status nextpyp
                To stop nextPYP, run: "/home/alice/nextPYP/nextpyp" stop

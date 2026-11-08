@@ -482,6 +482,30 @@
 	margin-bottom: 0.55em;
 }
 
+/* sphinx-design dropdowns. The theme already draws an icon (::before) and a
+ * chevron (::after) on every <summary>, and sphinx-design adds a second chevron
+ * and a narrower, inline-flex title that ignores the icon's space, so the icon
+ * lands on the first letter and two chevrons show. Keep the theme's chrome and
+ * give the title the same padding as the other admonitions. */
+.md-typeset details.sd-dropdown > summary.sd-summary-title {
+	display: block;
+	padding: 0.7em 1.8rem 0.55em 2rem;
+	border-bottom: none;
+}
+
+.md-typeset details.sd-dropdown > summary.sd-summary-title::before,
+.md-typeset details.sd-dropdown > summary.sd-summary-title::after {
+	top: calc(50% - 0.5rem);   /* both are 1rem tall; the title font is larger than the theme expects */
+}
+
+.md-typeset details.sd-dropdown > summary.sd-summary-title .sd-summary-state-marker {
+	display: none;
+}
+
+.md-typeset details.sd-dropdown > summary.sd-summary-title .sd-summary-text {
+	padding-right: 0;
+}
+
 /* ------------------------------------------------------------------ *
  * Code
  * ------------------------------------------------------------------ */
