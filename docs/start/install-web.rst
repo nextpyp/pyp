@@ -148,13 +148,7 @@ Pick one way to install. Each path ends in the same place: a website on this mac
       :link: /start/install-wizard
       :link-type: doc
 
-      Download ``./install`` and answer its questions.
-
-   .. grid-item-card:: :fa:`terminal` Manual install
-      :link: /start/install-manual
-      :link-type: doc
-
-      Pass the service account and the data folders on the command line.
+      Download ``./install``, answer its questions, or pass the answers on the command line.
 
    .. grid-item-card:: :fa:`cogs` With Ansible
       :link: /start/install-ansible

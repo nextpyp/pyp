@@ -66,6 +66,8 @@ redirects = {
     "install/attach-slurm": "../start/attach-slurm.html",
     "install/enable-remote-access": "../start/enable-remote-access.html",
     "install/enable-login": "../start/enable-login.html",
+    "install/install-manual": "../start/install-wizard.html",
+    "start/install-manual": "install-wizard.html",
     "install/troubleshooting": "../help/troubleshooting.html",
     # support pages gathered under help/
     "known-issues": "help/known-issues.html",

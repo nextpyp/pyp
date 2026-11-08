@@ -2,10 +2,14 @@
 With the wizard
 ===============
 
-On a terminal, ``./install`` asks a short list of questions and saves the answers. The tabs below are the regular account and the administrator account. :doc:`install-manual` is that administrator tab, for when the paths are already known. A machine without internet access uses :doc:`install-offline`. Prerequisites are on :doc:`install-web`.
+On a terminal, ``./install`` asks a short list of questions and saves the answers. The same script accepts those answers on the command line. Prerequisites are on :doc:`install-web`.
+
+.. _install-script:
 
 Download and run the installation script
 ----------------------------------------
+
+``./install`` is the installer. The questions below run it. The :ref:`command line <install-command-line>` passes the answers instead. :doc:`Ansible <install-ansible>` runs ``./install --non-interactive``. :doc:`An install without internet <install-offline>` runs the copy of ``./install`` in the release folder. A :doc:`package <install-package>` install does not use this script.
 
 A machine without internet access uses a folder of release files instead of the download. See :doc:`install-offline`.
 
@@ -207,6 +211,44 @@ A machine without internet access uses a folder of release files instead of the 
 The install script will download the rest of the needed software components and set them up.
 Total download sizes are in the tens of gigabytes, so on a fast internet connection,
 the installation script would need at least a few minutes to finish.
+
+.. _install-command-line:
+
+From the command line
+---------------------
+
+The same ``./install`` script takes the answers as variables, so it does not ask. ``./install --yes`` accepts every default. ``./install --non-interactive`` never asks. Create any folder the variables name before running it. ``PYP_CREATE=true`` creates a storage folder that is not there yet.
+
+A regular account, accepting the defaults:
+
+.. code-block:: bash
+
+   cd ~/
+   mkdir nextPYP
+   cd nextPYP
+   wget https://nextpyp.app/files/pyp/latest/install
+   chmod u+x install
+   ./install --yes
+
+An administrator account on a workstation:
+
+.. code-block:: bash
+
+   sudo mkdir -p /opt/nextPYP
+   cd /opt/nextPYP
+   sudo wget https://nextpyp.app/files/pyp/latest/install
+   sudo chmod u+x install
+   sudo PYP_USER="nextpyp" PYP_STORAGE="/large-storage/nextpyp" ./install --non-interactive
+
+An administrator account on a cluster. The shared and scratch folders must already exist:
+
+.. code-block:: bash
+
+   sudo PYP_USER="nextpyp" \
+     PYP_SHARED_DATA="/nfs/nextPYP/data" \
+     PYP_SHARED_EXEC="/nfs/nextPYP/exec" \
+     PYP_SCRATCH="/scratch/nextpyp" \
+     ./install --non-interactive
 
 What a successful run looks like
 --------------------------------

@@ -21,4 +21,4 @@ The signing key fingerprint is ``B718ABAD58A8687BF070E4EF6E7FB3FB9344BA32``. Aft
 
 That writes ``/etc/nextpyp/install.env``, downloads the website container, and enables the website and the compute-container download. ``nextPYP-fetch`` does not start until that file names storage with at least 80 GiB free. An air-gapped host sets ``PYP_DIST`` in the same file. A later upgrade is ``dnf upgrade nextpyp`` or ``apt install nextpyp``, not ``./install`` and not ``nextpyp upgrade``. See :doc:`upgrade`.
 
-Other systems, and an install without root, use :doc:`install-wizard` or :doc:`install-manual`. Prerequisites are on :doc:`install-web`. When ``nextpyp configure`` finishes, :doc:`verify the install <verify>`.
+Other systems, and an install without root, use :doc:`install-wizard`. Prerequisites are on :doc:`install-web`. When ``nextpyp configure`` finishes, :doc:`verify the install <verify>`.

@@ -2,10 +2,12 @@
 Verify the install
 ==================
 
-Once ``./install`` finishes, start the website, bind the data folders, and confirm which account does what.
+Every install ends here: a package, or ``./install`` from the wizard, the command line, Ansible, or a folder of release files. Start the website, then bind the data folders.
 
 Check the website
 -----------------
+
+A package install, and any ``./install`` run as root, uses the administrator tab. An install run as your own account uses the regular-account tab. Ansible follows whichever account ran the playbook.
 
 .. tab-set::
   :sync-group: install_web_user
@@ -127,49 +129,27 @@ Meaning, nextPYP won't be able to see your Cryo-EM/ET data by default either.
 
 .. _containerization: https://en.wikipedia.org/wiki/Containerization_(computing)
 
-To get nextPYP to see your data, you'll have to "bind" your data path(s) into the container's filesystem.
-You can do this by adding your data folder paths to the nextPYP configuration file.
-
-The installer created a configuration file for you called ``config.toml`` and there's a symlink to it in
-your installation folder. The configuration file is written in a configuration language called TOML_.
-TOML is pretty similar to JSON, if that's familiar to you, but TOML is a bit nicer to use for this kind of thing.
-
-.. _TOML: https://toml.io/en/
-
-To add (aka "bind") your data folders into nextPYP's container,
-edit the ``config.toml`` file with your favorite text editor.
-Under the ``[pyp]`` section of the configuration file, look for a line that looks like this:
-
-.. code-block:: toml
-
-    binds = []
-
-In, TOML, ``[]`` is an empty array (or list), so by default the binds list is empty.
-To bind your data folder(s), add the paths (as strings) to the list. That might look something like this:
-
-.. code-block:: toml
-
-    binds = ['/path/to/my/data']
-
-Or this:
-
-.. code-block:: toml
-
-    binds = [
-      '/big-storage/cryo-data',
-      '/other-big-storage/cryo-data'
-    ]
-
-After making changes to your configuration file, restart the application to apply the changes.
-``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.
+To get nextPYP to see your data, add each folder with ``nextpyp config``. The command checks the path, writes ``pyp.binds``, and tells you to restart. Run it as the account that owns the install. A package install uses ``sudo``.
 
 .. code-block:: bash
 
+   nextpyp config add pyp.binds /big-storage/cryo-data
+   nextpyp config add pyp.binds /other-big-storage/cryo-data
    nextpyp restart
 
-There are many other configuration options beyond the ones described here.
-See the :doc:`full documentation for the configuration file</reference/config>`
-to learn about all of the other configurable settings.
+``nextpyp config get pyp.binds`` prints the list. ``nextpyp config remove pyp.binds /big-storage/cryo-data`` takes one folder back out.
+
+``nextpyp configure`` asks for the same folders, separated by colons, and writes a pending file. Nothing changes until you apply it:
+
+.. code-block:: bash
+
+   nextpyp configure
+   nextpyp config apply
+   nextpyp restart
+
+On a package install, ``sudo nextpyp configure`` asks for the storage folder and writes ``/etc/nextpyp/install.env``. It does not set ``pyp.binds``. Use ``nextpyp config add`` for the data folders.
+
+``nextpyp restart`` checks the configuration first and leaves the website running if the check fails. These commands edit ``config.toml``. You do not need to open that file. There are many other settings. See the :doc:`configuration file</reference/config>`.
 
 
 Which user runs what

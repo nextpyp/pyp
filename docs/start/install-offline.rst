@@ -2,7 +2,7 @@
 Installing without internet access
 ==================================
 
-Use this when the machine that will run nextPYP cannot reach the release server. Prerequisites are on :doc:`install-web`.
+Use this when the machine that will run nextPYP cannot reach the release server. Prerequisites are on :doc:`install-web`. The unpacked folder contains ``./install``. Run that copy. Do not download another one. The regular-account and administrator-account forms of the command are on :ref:`install-script`.
 
 ``scripts/release-bundle.sh`` writes ``nextpyp-<version>-dist.tar.gz`` beside a release directory. The tarball holds the installer, ``nextPYP.sif``, the programs, the workflows, ``default.peb``, and ``SHA256SUMS``. ``pyp.sif`` is not inside it. Download that file next to the tarball and place it in the unpacked directory. Unpacking does not expand a 40 GB container.
 
@@ -40,3 +40,5 @@ Put ``SHA256SUMS`` in that folder as well. ``nextpyp upgrade`` checks every file
 If the machine uses a proxy for anything else, ``http_proxy`` and ``https_proxy`` from the environment are saved in ``install.env`` so later commands can read them. An install from ``PYP_DIST`` does not need them. ``PYP_WWW`` is the base URL of a version's files. The default is ``https://nextpyp.app/files/pyp/`` plus the version.
 
 The ``nextPYP`` service and ``nextPYP-fetch`` load that file with ``EnvironmentFile=-``. A systemd service does not inherit the shell, and the leading hyphen means a missing file does not stop the service. The installer writes the file before it starts ``nextPYP``. It writes ``nextPYP-fetch`` and does not start it.
+
+When ``./install`` finishes, :doc:`verify the install <verify>`.

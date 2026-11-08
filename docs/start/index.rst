@@ -33,13 +33,7 @@ Install
       :link: /start/install-wizard
       :link-type: doc
 
-      Download ``./install`` and answer its questions.
-
-   .. grid-item-card:: :fa:`terminal` Manual install
-      :link: /start/install-manual
-      :link-type: doc
-
-      Pass the service account and the data folders on the command line.
+      Download ``./install``, answer its questions, or pass the answers on the command line.
 
    .. grid-item-card:: :fa:`cogs` With Ansible
       :link: /start/install-ansible
@@ -61,14 +55,13 @@ Install
    Prerequisites<install-web>
    From a package<install-package>
    With the wizard<install-wizard>
-   Manual install<install-manual>
    With Ansible<install-ansible>
    Without internet<install-offline>
 
 Verify
 ======
 
-After ``./install`` finishes, start the website and bind the data folders.
+After a package install or ``./install``, start the website and bind the data folders.
 
 .. grid:: 1 2 2 3
    :gutter: 3
