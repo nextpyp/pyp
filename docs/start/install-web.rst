@@ -159,7 +159,12 @@ Pick one way to install. Each path ends on :doc:`verify`: a website on this mach
 
 If you are not sure, use the wizard. The command-line form of ``./install``, for scripted installs with every setting spelled out, is on the same page.
 
-Whichever path you take, the installer remembers your answers. Confirmed wizard answers are saved in ``.wizard.env`` in the folder where ``./install`` was started. The next ``./install`` uses those answers and does not ask again; ``./install --interactive`` asks again with the saved answers as the defaults, and a setting given on the command line wins over the saved file.
+Whichever path you take, the installer remembers your answers:
+
+* Confirmed wizard answers are saved in ``.wizard.env`` in the folder where ``./install`` was started.
+* The next ``./install`` uses those answers and does not ask again.
+* ``./install --interactive`` asks again, with the saved answers as the defaults.
+* A setting given on the command line wins over the saved file.
 
 Getting Help
 ------------

@@ -4,22 +4,51 @@ Installing without internet access
 
 Use this when the machine that will run nextPYP cannot reach the release server. Prerequisites are on :doc:`install-web`. That machine does not download ``./install``. The release tarball already contains it.
 
-On a different machine, one that can reach the release server, ``scripts/release-bundle.sh`` writes ``nextpyp-<version>-dist.tar.gz`` beside a release directory. The tarball holds the installer, ``nextPYP.sif``, the programs, the workflows, ``default.peb``, and ``SHA256SUMS``. ``pyp.sif`` is not inside the tarball. Download ``pyp.sif`` on that connected machine, put it next to the tarball, and carry both to the offline machine. Unpacking does not expand a 40 GB container. On the offline machine, run the ``./install`` that came out of the tarball.
+Build the bundle on a connected machine
+---------------------------------------
 
-.. code-block:: shell
+On a machine that can reach the release server, ``scripts/release-bundle.sh`` writes ``nextpyp-<version>-dist.tar.gz`` beside a release directory. The tarball holds:
 
-   ./install --verify-dist
-   PYP_DIST=/path/to/unpacked ./install
+* the installer
+* ``nextPYP.sif``
+* the programs
+* the workflows
+* ``default.peb``
+* ``SHA256SUMS``
 
-``--verify-dist`` checks every file ``SHA256SUMS`` names and changes nothing. A missing or altered file is refused. Copy the release onto the machine, then point the installer at that folder. It does not contact the release server.
+``pyp.sif`` is **not** inside the tarball. Download it on that connected machine, put it next to the tarball, and carry both to the offline machine. Unpacking does not expand a 40 GB container.
+
+On the offline machine
+----------------------
+
+#. Unpack the tarball.
+#. Put ``pyp.sif`` beside the unpacked files.
+#. Run the ``./install`` that came out of the tarball:
+
+   .. code-block:: shell
+
+      ./install --verify-dist
+      PYP_DIST=/path/to/unpacked ./install
+
+``--verify-dist`` checks every file ``SHA256SUMS`` names and changes nothing. A missing or altered file is refused. After the check, point the installer at that folder; it does not contact the release server:
 
 .. code-block:: shell
 
    PYP_DIST=/path/to/release ./install
 
-``PYP_DIST`` is a ``PYP_*`` setting, so it turns the wizard's questions off: pass the other settings on the command line as well (``PYP_AUTH=login``, ``PYP_FETCH=background``, ``PYP_CREATE=true``, and the folders), as described in :ref:`install-command-line`, or add ``--interactive`` to be asked. Apptainer cannot be downloaded on this machine; ``PYP_INSTALL_DEPS`` does not help here. An install from ``PYP_DIST`` records ``version = "testing"`` in ``installed.toml`` rather than the release number.
+``PYP_DIST`` is a ``PYP_*`` setting, so it turns the wizard's questions off. Either:
 
-``PYP_DIST`` must be a directory. If it is missing, the installer prints ``Folder not found:`` and the path. The same variable works for ``nextpyp upgrade``. It is a one-time folder and is not written into ``install.env``. When ``rsync`` is installed, that local copy uses ``rsync -a --partial``, so a copy that was stopped continues on the next run. Without ``rsync``, the file is copied with ``cp``. Every file named in ``SHA256SUMS`` is installed, including a workflow that is not in the built-in list.
+* pass the other settings on the command line (``PYP_AUTH=login``, ``PYP_FETCH=background``, ``PYP_CREATE=true``, and the folders), as described in :ref:`install-command-line`, or
+* add ``--interactive`` to be asked.
+
+Apptainer cannot be downloaded on this machine; ``PYP_INSTALL_DEPS`` does not help here. An install from ``PYP_DIST`` records ``version = "testing"`` in ``installed.toml`` rather than the release number.
+
+What ``PYP_DIST`` expects
+-------------------------
+
+``PYP_DIST`` must be a directory. If it is missing, the installer prints ``Folder not found:`` and the path. The same variable works for ``nextpyp upgrade``. It is a one-time folder and is not written into ``install.env``.
+
+When ``rsync`` is installed, that local copy uses ``rsync -a --partial``, so a copy that was stopped continues on the next run. Without ``rsync``, the file is copied with ``cp``. Every file named in ``SHA256SUMS`` is installed, including a workflow that is not in the built-in list.
 
 The folder needs these files, with ``pyp.sif`` beside the others:
 
@@ -38,6 +67,9 @@ The folder needs these files, with ``pyp.sif`` beside the others:
 - ``workflows/class_tutorial.toml``
 
 Put ``SHA256SUMS`` in that folder as well. ``nextpyp upgrade`` checks every file against it. ``SHA256SUMS.asc`` and the release keyring are how the signature is checked. On a machine with no network, place ``nextpyp-archive-keyring.gpg`` beside ``SHA256SUMS``, or set ``PYP_RELEASE_KEYRING`` to that file. See :doc:`security`.
+
+Proxies and services
+--------------------
 
 If the machine uses a proxy for anything else, ``http_proxy`` and ``https_proxy`` from the environment are saved in ``install.env`` so later commands can read them. An install from ``PYP_DIST`` does not need them. ``PYP_WWW`` is the base URL of a version's files. The default is ``https://nextpyp.app/files/pyp/`` plus the version.
 

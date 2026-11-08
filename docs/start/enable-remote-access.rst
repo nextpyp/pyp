@@ -26,9 +26,14 @@ and you'd like to access it from the local private network.
 Instructions
 ~~~~~~~~~~~~
 
-If you answered ``n`` to *Will people use nextPYP only from this network?* in the wizard, or passed ``PYP_REMOTE=true`` on the command line, this is already done: the installer set ``web.host``, required login, and opened port 8080 in ``firewalld`` or ``ufw``. Skip to :doc:`attach-slurm` or go back to :doc:`verify`.
+**Already done?** If you answered ``n`` to *Will people use nextPYP only from this computer?* in the wizard, or passed ``PYP_REMOTE=true`` on the command line, the installer already set ``web.host``, required login, and opened port 8080 in ``firewalld`` or ``ufw``. Skip to :doc:`attach-slurm` or go back to :doc:`verify`.
 
-Otherwise set the two values. ``web.host = 0.0.0.0`` makes the website listen on every network interface. Turn on login at the same time: a website on the network without login lets anyone on that network use it, and a command-line install without ``PYP_AUTH=login`` has no login yet. Run these with ``sudo`` on an administrator install, or as ``./nextpyp`` from the install folder on a regular-account install.
+**Otherwise** set the two values:
+
+* ``web.host = 0.0.0.0`` — listen on every network interface.
+* ``web.auth = login`` — a website on the network without login lets anyone on that network use it; a command-line install without ``PYP_AUTH=login`` has no login yet.
+
+Run these with ``sudo`` on an administrator install, or as ``./nextpyp`` from the install folder on a regular-account install:
 
 .. code-block:: bash
 
@@ -40,10 +45,23 @@ Otherwise set the two values. ``web.host = 0.0.0.0`` makes the website listen on
 
 If the machine runs a firewall, open port 8080:
 
-.. code-block:: bash
+.. tab-set::
+  :sync-group: install_web_os
 
-   sudo ufw allow 8080/tcp                                   # Ubuntu
-   sudo firewall-cmd --permanent --add-port=8080/tcp && sudo firewall-cmd --reload   # Rocky, RHEL
+  .. tab-item:: Debian-based Linux (including Ubuntu)
+    :sync: debian
+
+    .. code-block:: bash
+
+       sudo ufw allow 8080/tcp
+
+  .. tab-item:: RedHat-based Linux (including CentOS and Rocky Linux)
+    :sync: rhel
+
+    .. code-block:: bash
+
+       sudo firewall-cmd --permanent --add-port=8080/tcp
+       sudo firewall-cmd --reload
 
 Then open http://hostname:8080 in your web browser, where ``hostname`` is the network name of the server. The raw IP address works too, e.g. http://10.0.0.5:8080. If login was just turned on, the first page creates the administrator account.
 
@@ -145,13 +163,20 @@ With ``web.auth`` set to ``reverse-proxy``, the user header is honored only from
    auth = 'reverse-proxy'
    trustedProxies = [ '127.0.0.1', '::1' ]
 
-While that list is still the default, the installer binds the website to ``127.0.0.1``. With ``PYP_AUTH=reverse-proxy``, ``PYP_REMOTE=true`` is refused until ``PYP_TRUSTED_PROXIES`` names the proxy. When the installer is choosing that address, ``PYP_AUTH`` is the authentication mode and ``PYP_HOST`` is the address it was asked to bind. ``PYP_AUTH=reverse-proxy`` still follows this rule. ``nextpyp doctor`` prints ``WARN: The website answers on 10.1.2.5, which is outside the trusted list.`` when the site answers on an address that is not in the list. A user header from that address is ignored. Set ``web.trustedProxies`` to the proxy address. See :doc:`security`.
+While that list is still the default, the installer binds the website to ``127.0.0.1``. With ``PYP_AUTH=reverse-proxy``, ``PYP_REMOTE=true`` is refused until ``PYP_TRUSTED_PROXIES`` names the proxy. ``PYP_AUTH`` is the authentication mode and ``PYP_HOST`` is the bind address; ``PYP_AUTH=reverse-proxy`` still follows this rule.
+
+``nextpyp doctor`` prints ``WARN: The website answers on 10.1.2.5, which is outside the trusted list.`` when the site answers on an address that is not in the list. A user header from that address is ignored. Set ``web.trustedProxies`` to the proxy address. See :doc:`security`.
 
 
 Firewall configuration
 ~~~~~~~~~~~~~~~~~~~~~~
 
-When ``./install`` is given ``PYP_REMOTE=true`` or ``PYP_DOMAIN``, it opens the needed ports (8080, or 80 and 443 for the proxy) in ``firewalld`` when that is active, otherwise in ``ufw`` when that is active, and prints ``No firewalld or ufw is active`` when neither is. It does not run when you change ``web.host`` afterwards; open the ports yourself then, as shown under Option 1. Cloud security groups and a site firewall are separate from the machine's own firewall.
+When ``./install`` is given ``PYP_REMOTE=true`` or ``PYP_DOMAIN``, it opens the needed ports:
+
+* port 8080 for remote access without the proxy
+* ports 80 and 443 when ``PYP_DOMAIN`` installs the reverse proxy
+
+It uses ``firewalld`` when that is active, otherwise ``ufw``, and prints ``No firewalld or ufw is active`` when neither is. Changing ``web.host`` afterwards does not re-run this; open the ports yourself then, as shown under Option 1. Cloud security groups and a site firewall are separate from the machine's own firewall.
 
 
 Getting help

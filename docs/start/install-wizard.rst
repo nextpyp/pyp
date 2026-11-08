@@ -50,12 +50,26 @@ The same ``./install`` is used by the other install paths. :doc:`Ansible <instal
          mkdir -p ~/nextPYP
          cd ~/nextPYP
 
-      **3. Download the installation script.** It is a readable shell script. Inspect it if you like, then mark it executable:
+      **3. Download the installation script.** It is a readable shell script. Inspect it if you like, then mark it executable. ``-O install`` / ``-o install`` always writes the file named ``install``, so a second download does not leave ``install.1`` beside it:
 
-      .. code-block:: bash
+      .. tab-set::
+         :sync-group: install_download
 
-         wget https://nextpyp.app/files/pyp/latest/install
-         chmod u+x install
+         .. tab-item:: wget
+            :sync: wget
+
+            .. code-block:: bash
+
+               wget -O install https://nextpyp.app/files/pyp/latest/install
+               chmod u+x install
+
+         .. tab-item:: curl
+            :sync: curl
+
+            .. code-block:: bash
+
+               curl -fsS -o install https://nextpyp.app/files/pyp/latest/install
+               chmod u+x install
 
       **4. Run it.**
 
@@ -89,12 +103,26 @@ The same ``./install`` is used by the other install paths. :doc:`Ansible <instal
 
       *Cluster*: the folders are described under `Cluster folders`_. Create them before you run the installer. The service account must already exist in your directory service (LDAP or similar) with the same UID on the web server, the login nodes, and the shared filesystem. If the account is not found, the installer creates a local system account that the cluster does not know.
 
-      **3. Download the installation script.** It is a readable shell script. Inspect it if you like, then mark it executable:
+      **3. Download the installation script.** It is a readable shell script. Inspect it if you like, then mark it executable. ``-O install`` / ``-o install`` always writes the file named ``install``, so a second download does not leave ``install.1`` beside it:
 
-      .. code-block:: bash
+      .. tab-set::
+         :sync-group: install_download
 
-         sudo wget https://nextpyp.app/files/pyp/latest/install
-         sudo chmod u+x install
+         .. tab-item:: wget
+            :sync: wget
+
+            .. code-block:: bash
+
+               sudo wget -O install https://nextpyp.app/files/pyp/latest/install
+               sudo chmod u+x install
+
+         .. tab-item:: curl
+            :sync: curl
+
+            .. code-block:: bash
+
+               sudo curl -fsS -o install https://nextpyp.app/files/pyp/latest/install
+               sudo chmod u+x install
 
       .. note::
 
@@ -118,6 +146,14 @@ What you'll be asked
 --------------------
 
 Press Enter to accept the default shown in brackets. The wizard asks only the questions that apply: a cluster is detected when ``sbatch`` is on ``PATH``, and the service-account questions appear only under ``sudo``. The text in the first column is the prompt as it appears on the terminal.
+
+On a web server that does not have ``sbatch`` on ``PATH`` (typical when jobs go through a separate login node), force the cluster questions with ``PYP_PROFILE=cluster`` and keep the wizard on:
+
+.. code-block:: bash
+
+   sudo PYP_PROFILE=cluster ./install --interactive
+
+``--interactive`` is required: any ``PYP_*`` setting alone turns the questions off. Setting ``PYP_SLURM_HOST``, ``PYP_SLURM_PATH``, or ``PYP_SLURM_LOCAL=true`` also forces a cluster install the same way. ``PYP_PROFILE=workstation`` forces a workstation install even when ``sbatch`` is on ``PATH``.
 
 .. list-table::
    :header-rows: 1
@@ -313,20 +349,24 @@ The same ``./install`` takes its answers as ``PYP_*`` variables. **Any ``PYP_*``
      - ``background``
      - foreground: the installer waits for the 44 GiB download. Pass ``PYP_FETCH=background``.
    * - ``PYP_PROFILE``
-     - decides which questions are asked
-     - ignored. The layout follows the folder variables: ``PYP_STORAGE`` gives a workstation layout, ``PYP_SHARED_DATA`` and ``PYP_SHARED_EXEC`` give a cluster layout. ``[slurm]`` is written when ``PYP_SLURM_HOST`` or ``PYP_SLURM_LOCAL=true`` is set.
+     - ``cluster`` when ``sbatch`` is on ``PATH``, otherwise ``workstation``
+     - With ``./install --interactive``, ``cluster`` or ``workstation`` forces that question set (needed when ``sbatch`` is not on ``PATH``). Without ``--interactive``, the setting alone skips the questions; the layout then follows the folder variables (``PYP_STORAGE`` vs ``PYP_SHARED_DATA`` / ``PYP_SHARED_EXEC``), and ``[slurm]`` is written when ``PYP_SLURM_HOST`` or ``PYP_SLURM_LOCAL=true`` is set.
 
-A command-line run on a fresh directory prints the rows from this table that apply to it, under ``Command-line install. These defaults differ from the wizard's:``, before it changes anything. Set the variable, or stop the run with Ctrl-C, if a listed default is not what you want. A cluster install (``PYP_SLURM_HOST`` set) with ``PYP_REMOTE=false`` is refused, because the compute nodes could not reach a website bound to ``127.0.0.1``.
+A command-line run on a fresh directory prints the rows from this table that apply to it, under ``Command-line install. These defaults differ from the wizard's:``, before it changes anything. Set the variable, or stop the run with Ctrl-C, if a listed default is not what you want.
 
-``./install --yes`` keeps the wizard defaults and does not ask. ``./install --non-interactive`` never asks and never reads a terminal. A root run that is not under ``sudo`` must also pass ``PYP_ADMIN=<login>`` to name the administrator who owns the program files, or ``PYP_ALLOW_ROOT_OWNER=true``.
+A cluster install (``PYP_SLURM_HOST`` set) with ``PYP_REMOTE=false`` is refused: compute nodes could not reach a website bound to ``127.0.0.1``.
 
-A regular account, accepting every wizard default:
+* ``./install --yes`` keeps the wizard defaults and does not ask.
+* ``./install --non-interactive`` never asks and never reads a terminal.
+* A root run that is not under ``sudo`` must also pass ``PYP_ADMIN=<login>`` (or ``PYP_ALLOW_ROOT_OWNER=true``) to name who owns the program files.
+
+A regular account, accepting every wizard default. The download line is shown for ``wget``; with ``curl`` use ``curl -fsS -o install https://nextpyp.app/files/pyp/latest/install`` instead:
 
 .. code-block:: bash
 
    mkdir -p ~/nextPYP
    cd ~/nextPYP
-   wget https://nextpyp.app/files/pyp/latest/install
+   wget -O install https://nextpyp.app/files/pyp/latest/install
    chmod u+x install
    ./install --yes
 
@@ -336,7 +376,7 @@ An administrator account on a workstation:
 
    sudo mkdir -p /opt/nextpyp
    cd /opt/nextpyp
-   sudo wget https://nextpyp.app/files/pyp/latest/install
+   sudo wget -O install https://nextpyp.app/files/pyp/latest/install
    sudo chmod u+x install
    sudo PYP_USER=nextpyp PYP_STORAGE=/large-storage/nextpyp \
      PYP_INSTALL_DEPS=true PYP_CREATE=true PYP_AUTH=login PYP_FETCH=background \
@@ -384,6 +424,9 @@ Every setting ``./install`` reads. *Wizard* is the value the questions default t
 
 ``PYP_CREATE``
     Wizard: ``true``. Command line: unset, so every named folder must exist. A folder on a disk smaller than the installer's minimum is refused until ``PYP_HERE_OK=true`` (install directory) or ``PYP_STORAGE_OK=true`` (storage directory).
+
+``PYP_PROFILE``
+    Wizard: ``cluster`` when ``sbatch`` is on ``PATH``, otherwise ``workstation``. Set ``PYP_PROFILE=cluster`` with ``./install --interactive`` to get the cluster questions when ``sbatch`` is missing (for example on a web server that submits through a login node). ``PYP_SLURM_HOST``, ``PYP_SLURM_PATH``, or ``PYP_SLURM_LOCAL=true`` also force cluster; ``PYP_PROFILE=workstation`` forces workstation. Without ``--interactive``, any ``PYP_*`` setting turns the questions off.
 
 ``PYP_STORAGE``
     Workstation layout. The wizard default is the mount point of the largest filesystem of at least 1 TiB, skipping a root disk under 200 GiB; when none is that large, the install directory. Setting it on the command line puts ``local``, ``shared``, ``sharedExec``, and ``scratch`` under it and overrides the four cluster folder variables.
@@ -467,4 +510,4 @@ Words used on these pages
       The settings file. You normally change it with ``nextpyp config set``, not by hand.
 
    workstation and cluster
-      A workstation install runs jobs on the same machine. A cluster install submits jobs to a SLURM scheduler and needs the shared folders described under `Cluster folders`_. The wizard picks cluster when ``sbatch`` is on ``PATH``.
+      A workstation install runs jobs on the same machine. A cluster install submits jobs to a SLURM scheduler and needs the shared folders described under `Cluster folders`_. The wizard picks cluster when ``sbatch`` is on ``PATH``. When it is not, force the cluster questions with ``PYP_PROFILE=cluster ./install --interactive`` (or by setting ``PYP_SLURM_HOST``, ``PYP_SLURM_PATH``, or ``PYP_SLURM_LOCAL=true`` the same way).

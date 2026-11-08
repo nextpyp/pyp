@@ -73,9 +73,16 @@ A working website answers ``HTTP request sent, awaiting response... 200 OK`` fol
 Log in
 ------
 
-If you are sitting at the machine, or using a remote desktop, open http://localhost:8080 in a browser. Over SSH, the website is not reachable from your laptop yet: remote access is off by default. Either forward the port for now, ``ssh -L 8080:localhost:8080 <server>`` and then open http://localhost:8080 on your laptop, or :doc:`enable remote access <enable-remote-access>`.
+* **At the machine** (or a remote desktop): open http://localhost:8080 in a browser.
+* **Over SSH**: remote access is off by default, so forward the port for now:
 
-A wizard install uses login mode. The first page you see creates the administrator account: fill in the form and click :bdg-primary:`Create Administrator`. A command-line install that did not set ``PYP_AUTH=login`` opens the website directly with no accounts; :doc:`enable-login` turns login on.
+  .. code-block:: bash
+
+     ssh -L 8080:localhost:8080 <server>
+
+  then open http://localhost:8080 on your laptop. Or :doc:`enable remote access <enable-remote-access>`.
+
+A wizard install uses login mode. The first page creates the administrator account: fill in the form and click :bdg-primary:`Create Administrator`. A command-line install that did not set ``PYP_AUTH=login`` opens the website with no accounts; :doc:`enable-login` turns login on.
 
 Bind your data folders
 ----------------------

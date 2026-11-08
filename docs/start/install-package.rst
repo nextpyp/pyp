@@ -2,7 +2,15 @@
 From a package
 ==============
 
-An RPM for Rocky Linux and other Red Hat systems, and a DEB for Debian and Ubuntu, for sites that track software with ``dnf`` or ``apt``. The package contains the programs, the ``nextpyp`` service account, and the systemd units. It does not contain the containers, it does not use the network, and it does not start nextPYP. A package install is always an administrator install on one machine, with a single storage folder.
+An RPM for Rocky Linux and other Red Hat systems, and a DEB for Debian and Ubuntu, for sites that track software with ``dnf`` or ``apt``.
+
+The package installs:
+
+* the programs and libraries
+* the ``nextpyp`` service account
+* the systemd units
+
+It does **not** contain the containers, contact the network, or start nextPYP. A package install is always an administrator install on one machine, with a single storage folder.
 
 .. warning::
 
@@ -45,7 +53,16 @@ Install the package
        sudo apt update
        sudo apt install -y nextpyp
 
-The signing key fingerprint is ``B718ABAD58A8687BF070E4EF6E7FB3FB9344BA32``. The package places ``nextpyp`` in ``/usr/bin``, the libraries under ``/usr/lib/nextpyp``, the SLURM template at ``/usr/share/nextpyp/templates/default.peb``, and the units ``nextPYP``, ``nextPYP-fetch``, and ``nextPYP-rprox`` under ``/usr/lib/systemd/system``. ``systemd-sysusers`` creates the ``nextpyp`` service account. The post-install message says what to run next.
+The signing key fingerprint is ``B718ABAD58A8687BF070E4EF6E7FB3FB9344BA32``.
+
+What the package places:
+
+* ``/usr/bin/nextpyp``
+* libraries under ``/usr/lib/nextpyp``
+* the SLURM template at ``/usr/share/nextpyp/templates/default.peb``
+* units ``nextPYP``, ``nextPYP-fetch``, and ``nextPYP-rprox`` under ``/usr/lib/systemd/system``
+
+``systemd-sysusers`` creates the ``nextpyp`` service account. The post-install message says what to run next.
 
 Configure and start
 -------------------
@@ -54,14 +71,34 @@ Configure and start
 
    sudo nextpyp configure
 
-``configure`` asks for the storage folder (default ``/opt/nextpyp``) and writes ``/etc/nextpyp/install.env`` with ``PYP_STORAGE``, ``PYP_USER=nextpyp``, ``PYP_AUTH=login``, and ``PYP_FETCH=background``. The folder must have at least 80 GiB free, or the command stops before anything is downloaded. It then runs the installer that ships with the package (``/usr/lib/nextpyp/install``) non-interactively with those answers. That installer lays out ``local/``, ``shared/``, and ``sharedExec/`` in the storage folder, writes ``config.toml`` and ``installed.toml``, downloads the website container, and writes two systemd drop-ins, ``/etc/systemd/system/nextPYP.service.d/install.conf`` and ``nextPYP-fetch.service.d/install.conf``, that point the package's units at ``install.env``. It leaves ``/usr/bin/nextpyp`` and the unit files to the package. Then it enables and starts ``nextPYP`` and starts ``nextPYP-fetch``, which downloads the 44 GiB compute container in the background. ``nextpyp fetch-status --watch`` follows that download. The transcript is in ``<storage>/logs/``.
+``configure`` asks for the storage folder (default ``/opt/nextpyp``). That folder needs at least 80 GiB free, or the command stops before anything is downloaded. Then it:
 
-If the storage folder is on NFS, ``configure`` must also know which login owns the download, because a root-squashed export refuses root. Pass it on the command line:
+#. Writes ``/etc/nextpyp/install.env`` with ``PYP_STORAGE``, ``PYP_USER=nextpyp``, ``PYP_AUTH=login``, and ``PYP_FETCH=background``.
+#. Runs the packaged installer (``/usr/lib/nextpyp/install``) non-interactively with those answers.
+#. Lays out ``local/``, ``shared/``, and ``sharedExec/`` in the storage folder, and writes ``config.toml`` and ``installed.toml``.
+#. Downloads the website container (``nextPYP.sif``).
+#. Writes two systemd drop-ins that point the package units at ``install.env``:
+
+   * ``/etc/systemd/system/nextPYP.service.d/install.conf``
+   * ``/etc/systemd/system/nextPYP-fetch.service.d/install.conf``
+
+#. Leaves ``/usr/bin/nextpyp`` and the unit files to the package.
+#. Enables and starts ``nextPYP``, then starts ``nextPYP-fetch`` for the 44 GiB compute container in the background.
+
+Follow the compute download with:
+
+.. code-block:: shell
+
+   nextpyp fetch-status --watch
+
+The installer's transcript is in ``<storage>/logs/``.
+
+**Storage on NFS.** A root-squashed export refuses root, so name the login that owns the download:
 
 .. code-block:: shell
 
    sudo PYP_ADMIN="$USER" nextpyp configure
 
-An air-gapped host sets ``PYP_DIST`` in ``/etc/nextpyp/install.env`` to a folder of release files (see :doc:`install-offline`) before running ``configure``.
+**No internet.** Set ``PYP_DIST`` in ``/etc/nextpyp/install.env`` to a folder of release files (see :doc:`install-offline`) before running ``configure``.
 
 When ``configure`` finishes, :doc:`verify the install <verify>` using the administrator tab. A later upgrade is ``dnf upgrade nextpyp`` or ``apt install nextpyp``, not ``./install`` and not ``nextpyp upgrade``; see :doc:`upgrade`. Other systems, and an install without root, use :doc:`install-wizard`.

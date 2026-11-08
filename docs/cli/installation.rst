@@ -104,10 +104,24 @@ Then, choose which version of ``PYP`` you want to install.
 
 Then, download the installation script for that version. Assuming you chose "latest", run:
 
-.. code-block:: bash
+.. tab-set::
+  :sync-group: install_download
 
-  wget https://nextpyp.app/files/pyp/latest/install-cli
-  chmod u+x install-cli
+  .. tab-item:: wget
+     :sync: wget
+
+     .. code-block:: bash
+
+        wget -O install-cli https://nextpyp.app/files/pyp/latest/install-cli
+        chmod u+x install-cli
+
+  .. tab-item:: curl
+     :sync: curl
+
+     .. code-block:: bash
+
+        curl -fsS -o install-cli https://nextpyp.app/files/pyp/latest/install-cli
+        chmod u+x install-cli
 
 The next step is to run the installer.
 

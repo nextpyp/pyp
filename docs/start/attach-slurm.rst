@@ -43,7 +43,13 @@ Step 1: Prerequisites
 Step 2: Configuration
 ---------------------
 
-If you gave ``PYP_SLURM_HOST`` (or answered the SLURM questions) when you ran ``./install``, the installer already wrote the ``[slurm]`` section and ``web.webhost``, and the first part of this step is done. ``nextpyp config get slurm.host`` shows what is there. Otherwise set the values now. Run these as the administrator who installed nextPYP, with ``sudo`` on an administrator install.
+**Already done?** If you gave ``PYP_SLURM_HOST`` (or answered the SLURM questions) when you ran ``./install``, the installer already wrote the ``[slurm]`` section and ``web.webhost``. Check with:
+
+.. code-block:: bash
+
+   sudo nextpyp config get slurm.host
+
+Otherwise set the values below. Run them as the administrator who installed nextPYP, with ``sudo`` on an administrator install.
 
 Website address for the compute nodes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -87,7 +93,13 @@ Partitions
    sudo nextpyp config set slurm.queues common
    sudo nextpyp config set slurm.gpuQueues gpu-a100:gpu-h100
 
-``slurm.queues`` is the list of CPU partitions; the first entry is the partition a job uses when its block does not name one. Without it, ``sbatch`` is called with no ``-p`` and SLURM's default partition applies. ``slurm.gpuQueues`` does the same for GPU jobs: its first entry is used when a block does not name a GPU partition. Both take colon-separated lists on the command line and are stored as TOML arrays. The installer writes them from ``PYP_QUEUES`` and ``PYP_GPU_QUEUES``. Steering individual job types to a partition, and anything else per site such as accounts or QOS, is done in the :doc:`template</reference/templates>`.
+``slurm.queues``
+    CPU partitions. The first entry is used when a job's block does not name a partition. Without it, ``sbatch`` gets no ``-p`` and SLURM's default applies.
+
+``slurm.gpuQueues``
+    GPU partitions. The first entry is used when a block does not name a GPU partition.
+
+Both take colon-separated lists on the command line and are stored as TOML arrays. The installer writes them from ``PYP_QUEUES`` and ``PYP_GPU_QUEUES``. Steering individual job types to a partition, and anything else per site such as accounts or QOS, is done in the :doc:`template</reference/templates>`.
 
 More than one login node, a different SSH user or port, and the other ``[slurm]`` keys are in the :doc:`configuration reference </reference/config>`. ``nextpyp config set`` accepts the keys that ``nextpyp config show`` lists, including ``slurm.key``, ``slurm.port``, and ``slurm.userSwitch``; the rest, such as ``[[slurm.login]]``, are set with ``nextpyp config edit``.
 
@@ -139,7 +151,12 @@ See :doc:`troubleshooting</help/troubleshooting>` for more.
 GPUs on the compute nodes
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-On a machine with a GPU, ``nextpyp start`` passes ``--nv`` when ``nvidia-smi`` is on ``PATH``, ``/dev/nvidia0`` exists, or ``/proc/driver/nvidia`` exists. The installer records ``PYP_NV=true`` in ``install.env`` when it finds a GPU. ``PYP_NV=true`` (or ``on``) forces that flag. ``PYP_NV=false`` (or ``off``) leaves it off. It passes ``--rocm`` when ``rocm-smi`` is on ``PATH``, ``/dev/kfd`` exists, or an AMD ``/dev/dri/renderD*`` node exists, and records ``PYP_ROCM=true``. ``PYP_ROCM=true`` forces that flag. ``PYP_ROCM=false`` leaves it off. A cluster login node with no GPU device keeps today's ``--nv`` on GPU jobs until ``PYP_ROCM=true`` is set; with both set, GPU jobs receive both flags. ``nextpyp doctor --smoke`` also runs ``nvidia-smi`` inside the compute container, and on an AMD machine checks that ``/dev/kfd`` is visible. When the NVIDIA check fails it prints ``WARN: The compute container did not see the GPU.``
+``nextpyp start`` passes GPU flags into the container when it finds a device:
+
+* **NVIDIA** (``--nv``): when ``nvidia-smi`` is on ``PATH``, ``/dev/nvidia0`` exists, or ``/proc/driver/nvidia`` exists. The installer records ``PYP_NV=true`` in ``install.env``. Force with ``PYP_NV=true`` (or ``on``); leave off with ``PYP_NV=false`` (or ``off``).
+* **AMD** (``--rocm``): when ``rocm-smi`` is on ``PATH``, ``/dev/kfd`` exists, or an AMD ``/dev/dri/renderD*`` node exists. The installer records ``PYP_ROCM=true``. Force with ``PYP_ROCM=true``; leave off with ``PYP_ROCM=false``.
+
+A cluster login node with no GPU device keeps today's ``--nv`` on GPU jobs until ``PYP_ROCM=true`` is set; with both set, GPU jobs receive both flags. ``nextpyp doctor --smoke`` runs ``nvidia-smi`` inside the compute container, and on an AMD machine checks that ``/dev/kfd`` is visible. When the NVIDIA check fails it prints ``WARN: The compute container did not see the GPU.``
 
 Next: run jobs as each user
 ---------------------------
