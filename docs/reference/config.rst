@@ -337,8 +337,8 @@ login that does not override them.
 :Description:
 	Path to SSH private key to log into the SLURM login node.
 	When ``./install`` is given ``PYP_SLURM_HOST`` it creates ``~/.ssh/id_ed25519``
-	for the service account, so set this key to that path (``nextpyp config edit``;
-	the key is not in the ``nextpyp config set`` list).
+	for the service account and writes this key with that path. A key that was
+	made by hand is recorded with ``nextpyp config set slurm.key <path>``.
 :Examples:
 	``key = '/home/nextpyp/.ssh/id_ed25519'``
 
@@ -409,8 +409,10 @@ login that does not override them.
 :Required: no
 :Description:
 	SLURM partitions that have GPUs. ``./install`` writes it from ``PYP_GPU_QUEUES``
-	and ``nextpyp config set slurm.gpuQueues`` accepts it. Recorded for the site;
-	the partition a GPU job is submitted to is chosen in the
+	and ``nextpyp config set slurm.gpuQueues`` accepts it. The first entry is the
+	partition a GPU job is submitted to when its block does not name one
+	(``slurm_queue_gpu``). Without it, ``sbatch`` is called with no ``-p`` for GPU
+	jobs and SLURM's default partition applies. Per-job steering is done in the
 	:doc:`template</reference/templates>`.
 :Examples:
 	``gpuQueues = ['gpu-a100', 'gpu-h100']``

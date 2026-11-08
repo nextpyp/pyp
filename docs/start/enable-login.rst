@@ -69,7 +69,7 @@ This needs three things in place, then one command per person.
 
 #. **Install the helper, the group, and the sudoers drop-in.**
 
-   The exact files are on :doc:`/reference/hpc-request`, which is written to be handed to the cluster administrators for the login nodes. ``./install`` plans these three steps for the web server but does not currently apply them (they are queued in a phase the installer never runs), so install them by hand on the web server as well, with the same commands. The operating-system accounts to be linked must resolve on the web server (``id <username>`` works there) as well as on the login nodes, with the same UIDs.
+   The exact files are on :doc:`/reference/hpc-request`, which is written to be handed to the cluster administrators for the login nodes. An administrator ``./install`` applies these three steps on the web server itself, after the systemd units are in place; its transcript shows them as ``[root]`` lines, and ``sudo nextpyp doctor`` reports if any is missing. A user-mode install cannot, so there they are installed by hand with the same commands. The operating-system accounts to be linked must resolve on the web server (``id <username>`` works there) as well as on the login nodes, with the same UIDs.
 
 #. **Let the website become that operating-system user.**
 

@@ -148,9 +148,9 @@ Press Enter to accept the default shown in brackets. The wizard asks only the qu
    * - ``Data folders, separated by colons (blank for none)``
      - blank
      - The folders that hold your microscope data, for example ``/mnt/data/raw:/mnt/data/projects``. You can add them later with ``nextpyp config add pyp.binds <folder>`` (see :doc:`verify`).
-   * - ``Will people use nextPYP only from this network? [Y/n]``
+   * - ``Will people use nextPYP only from this computer? [Y/n]``
      - ``Y``
-     - Despite the wording, ``Y`` means **this computer only**: the website listens on ``localhost`` and is not reachable from other machines. Answer ``n`` if you will open the website from another computer, or if compute nodes must reach it. ``n`` turns on login and asks ``Public domain name for HTTPS (blank for none)``; leave that blank on a private network.
+     - ``Y`` means the website listens on ``localhost`` and is reachable only from a browser on this machine. Answer ``n`` if you will open the website from another computer. ``n`` turns on login and asks ``Public domain name for HTTPS (blank for none)``; leave that blank on a private network. A cluster install does not ask: the compute nodes must reach the website, so it always listens on the network with login turned on (the wizard says ``This is a cluster install, so the website listens on the network for the compute nodes.``).
    * - ``SLURM login host, or 'local' if this machine is the controller``
      - ``local``
      - Cluster only. ``local`` means ``sbatch`` runs on this machine. On a web server that submits through SSH, type the login node's hostname; the wizard then asks ``Folder containing sbatch`` (default ``/usr/bin``).
@@ -201,9 +201,12 @@ The output is long: the plan, the root steps, download progress bars, and a summ
          Proceed? [Y/n]
          Saved answers to /home/alice/nextPYP/.wizard.env.
          ...   (sudo prompt and Apptainer install, then download progress)
-         NOTE: Since you did not run the installer as root, nextPYP will not start automatically
-               To start manually, run: "/home/alice/nextPYP/nextpyp" start
+         NOTE: This is a regular-account install. nextPYP runs as your systemd user service
+               and starts when you log in. Check it with: systemctl --user status nextpyp
+               To stop nextPYP, run: "/home/alice/nextPYP/nextpyp" stop
+               To restart nextPYP, run: "/home/alice/nextPYP/nextpyp" restart
          Wrote /home/alice/.config/systemd/user/nextpyp.service
+         Website is answering.
          The compute container is about 44 GiB. This installer will not wait for it.
          Watch the download with: "/home/alice/nextPYP/nextpyp" fetch-status
 
@@ -213,7 +216,7 @@ The output is long: the plan, the root steps, download progress bars, and a summ
          | ...                                         |
          +---------------------------------------------+
 
-      ``Finished installing`` is the line that means the install succeeded. The ``NOTE`` about not starting automatically is printed before the user service is written on the next line; when you answered ``Y`` to *Start nextPYP when you log in*, the website is already starting. :doc:`verify` shows how to check.
+      ``Finished installing`` is the line that means the install succeeded. When you answered ``Y`` to *Start nextPYP when you log in*, the installer starts the user service and waits up to three minutes for ``Website is answering.``; if that line is missing, :doc:`verify` shows how to check. With ``n``, the ``NOTE`` instead says ``nextPYP is not started for you`` and gives the ``start`` command.
 
    .. tab-item:: I'm using an administrator account
       :sync: admin
@@ -304,6 +307,8 @@ The same ``./install`` takes its answers as ``PYP_*`` variables. **Any ``PYP_*``
    * - ``PYP_PROFILE``
      - decides which questions are asked
      - ignored. The layout follows the folder variables: ``PYP_STORAGE`` gives a workstation layout, ``PYP_SHARED_DATA`` and ``PYP_SHARED_EXEC`` give a cluster layout. ``[slurm]`` is written when ``PYP_SLURM_HOST`` or ``PYP_SLURM_LOCAL=true`` is set.
+
+A command-line run on a fresh directory prints the rows from this table that apply to it, under ``Command-line install. These defaults differ from the wizard's:``, before it changes anything. Set the variable, or stop the run with Ctrl-C, if a listed default is not what you want. A cluster install (``PYP_SLURM_HOST`` set) with ``PYP_REMOTE=false`` is refused, because the compute nodes could not reach a website bound to ``127.0.0.1``.
 
 ``./install --yes`` keeps the wizard defaults and does not ask. ``./install --non-interactive`` never asks and never reads a terminal. A root run that is not under ``sudo`` must also pass ``PYP_ADMIN=<login>`` to name the administrator who owns the program files, or ``PYP_ALLOW_ROOT_OWNER=true``.
 

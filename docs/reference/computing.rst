@@ -299,7 +299,7 @@ Troubleshooting GPU issues
 
   .. code-block:: bash
 
-     echo 'PYP_NV=true' | sudo tee -a /opt/nextPYP/install.env   # your installation folder
+     echo 'PYP_NV=true' | sudo tee -a /opt/nextpyp/install.env   # your installation folder
      sudo nextpyp restart
 
   For an AMD GPU, use ``PYP_ROCM=true`` instead. ``PYP_NV=false`` and ``PYP_ROCM=false`` turn each flag off.

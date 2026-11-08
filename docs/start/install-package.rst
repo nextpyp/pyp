@@ -10,7 +10,7 @@ An RPM for Rocky Linux and other Red Hat systems, and a DEB for Debian and Ubunt
 
    * It sets up a **workstation layout** only. ``sudo nextpyp configure`` asks for one storage folder and records it in ``/etc/nextpyp/install.env``. It does not ask for the shared, scratch, or SLURM settings, so a web server for a SLURM cluster should use :doc:`install-wizard` (the command-line form, with the cluster folders) and not the package.
    * ``dnf upgrade nextpyp`` and ``apt install nextpyp`` replace the programs and units. They do not download or swap the containers, and ``nextpyp upgrade`` refuses to run on a package host.
-   * The reverse proxy (``install-rprox``), the SLURM login-node helper (``nextpyp-login``), and the user-switch files for :doc:`enable-login` are not in this package.
+   * The reverse proxy (``install-rprox``) is not in this package. The SLURM login-node files are a separate package, ``nextpyp-login``, built from the same release (see :doc:`/reference/hpc-request`).
 
    If any of those apply to you, install with the wizard instead.
 
@@ -54,7 +54,7 @@ Configure and start
 
    sudo nextpyp configure
 
-``configure`` asks for the storage folder (default ``/opt/nextpyp``) and writes ``/etc/nextpyp/install.env`` with ``PYP_STORAGE``, ``PYP_USER=nextpyp``, ``PYP_AUTH=login``, and ``PYP_FETCH=background``. The folder must have at least 80 GiB free, or the command stops before anything is downloaded. It then downloads the website container to ``/opt/nextpyp/nextPYP.sif``, enables and starts the ``nextPYP`` unit, and starts ``nextPYP-fetch``, which downloads the 44 GiB compute container in the background. ``nextpyp fetch-status --watch`` follows that download.
+``configure`` asks for the storage folder (default ``/opt/nextpyp``) and writes ``/etc/nextpyp/install.env`` with ``PYP_STORAGE``, ``PYP_USER=nextpyp``, ``PYP_AUTH=login``, and ``PYP_FETCH=background``. The folder must have at least 80 GiB free, or the command stops before anything is downloaded. It then runs the installer that ships with the package (``/usr/lib/nextpyp/install``) non-interactively with those answers. That installer lays out ``local/``, ``shared/``, and ``sharedExec/`` in the storage folder, writes ``config.toml`` and ``installed.toml``, downloads the website container, and writes two systemd drop-ins, ``/etc/systemd/system/nextPYP.service.d/install.conf`` and ``nextPYP-fetch.service.d/install.conf``, that point the package's units at ``install.env``. It leaves ``/usr/bin/nextpyp`` and the unit files to the package. Then it enables and starts ``nextPYP`` and starts ``nextPYP-fetch``, which downloads the 44 GiB compute container in the background. ``nextpyp fetch-status --watch`` follows that download. The transcript is in ``<storage>/logs/``.
 
 If the storage folder is on NFS, ``configure`` must also know which login owns the download, because a root-squashed export refuses root. Pass it on the command line:
 

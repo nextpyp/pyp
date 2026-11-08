@@ -9,17 +9,16 @@ What the role does
 
 Read this before you commit a playbook. The role is small, and the installer does most of the work.
 
-* It runs ``dnf install -y epel-release apptainer wget`` on Red Hat systems and ``apt-get install -y apptainer wget`` on Debian systems. On Debian and Ubuntu that command fails, because Apptainer is not in those repositories; install Apptainer in your own pre-task, or set ``PYP_INSTALL_DEPS=true`` for the installer in a modified role (see below).
-* It creates the service account with ``useradd --system --user-group``, guarded by ``creates: /var/lib/nextpyp``. ``useradd`` does not create that path, so on a second run the task fails with ``user 'nextpyp' already exists``. Use ``ansible.builtin.user`` in your own pre-task and set ``nextpyp_create: "false"``.
-* It creates ``nextpyp_storage`` and runs ``./install --non-interactive`` **in** ``nextpyp_install_dir``. It does not download ``./install`` or copy it from ``nextpyp_dist``; the file must already be there. A ``copy`` or ``get_url`` pre-task is the usual fix.
-* The installer runs only when ``installed.toml`` in the install directory does not already record ``nextpyp_version``. It does not run ``nextpyp upgrade``; a version bump re-runs ``./install``, which exits with ``nextPYP is already installed. Nothing to do.`` Upgrade with ``nextpyp upgrade <version>`` (:doc:`upgrade`) in a task of your own.
-* After the install it compares ``web.auth`` and ``pyp.binds`` with ``nextpyp config get`` and sets them with ``nextpyp config set`` when they differ, then notifies ``nextpyp restart``. No other setting is reconciled on later runs; ``nextpyp_webhost``, ``nextpyp_slurm_host``, and the rest are read only by the first ``./install``. The ``pyp.binds`` comparison is a substring test against the TOML array, so a colon-separated list of two or more folders is re-set, and the service restarted, on every run.
-* It passes ``PYP_NONINTERACTIVE=1``, so the installer never asks. The command-line defaults from :ref:`install-command-line` apply: with ``nextpyp_fetch`` left at ``background`` and ``nextpyp_auth`` at ``login`` the role covers two of them, but it does not pass ``PYP_INSTALL_DEPS`` or the cluster folders.
+* It creates ``nextpyp_install_dir``, reads the version recorded in ``installed.toml`` there, and, when none is recorded, downloads ``./install`` for ``nextpyp_version`` from ``nextpyp_www`` (or copies it from ``nextpyp_dist`` on an offline host) and runs ``./install --non-interactive`` in that directory.
+* The installer does the rest: it installs Apptainer and wget when ``nextpyp_install_deps`` is ``"true"`` (EPEL on Red Hat, the Apptainer ``.deb`` on Debian and Ubuntu), creates the service account and the folders, writes ``config.toml``, installs the systemd units, and starts the service. There is no separate ``useradd`` or package task in the role.
+* When ``installed.toml`` records a different version than ``nextpyp_version``, the role runs ``nextpyp upgrade <version> <nextpyp_upgrade_options>`` (default ``--drain --timeout 2h``; see :doc:`upgrade`). An empty ``nextpyp_upgrade_options`` leaves the installed version alone.
+* After the install it compares ``web.auth`` and ``pyp.binds`` with ``nextpyp config get`` and sets them with ``nextpyp config set`` when they differ, then notifies ``nextpyp restart``. The folders are compared as a set, so a list that is already in place is not re-set. No other setting is reconciled on later runs; ``nextpyp_webhost``, ``nextpyp_slurm_host``, and the rest are read only by the first ``./install``. Change them later with ``nextpyp config set`` tasks of your own.
+* It passes ``PYP_NONINTERACTIVE=1``, so the installer never asks. The role's defaults match the wizard's (``login``, ``background``, ``create``, ``install_deps``), so the command-line defaults note from :ref:`install-command-line` does not apply.
 
 Variables
 ---------
 
-The role variables are lowercase ``nextpyp_*`` names, not the ``PYP_*`` names. Defaults are from ``defaults/main.yml``.
+The role variables are lowercase ``nextpyp_*`` names, not the ``PYP_*`` names. Each maps to one installer setting; an empty string leaves that setting unset so the installer's own default applies. Defaults are from ``defaults/main.yml``.
 
 .. list-table::
    :header-rows: 1
@@ -31,16 +30,44 @@ The role variables are lowercase ``nextpyp_*`` names, not the ``PYP_*`` names. D
      - Notes
    * - ``nextpyp_version``
      - ``"0.7.4"``
-     - version guard only
-     - Compared with ``installed.toml``. Not passed to the installer.
+     - download URL, ``nextpyp upgrade``
+     - The release to install, and to upgrade to when ``installed.toml`` records another.
+   * - ``nextpyp_www``
+     - ``https://nextpyp.app/files/pyp``
+     - download URL
+     - ``./install`` is fetched from ``<www>/<version>/install``.
+   * - ``nextpyp_dist``
+     - ``""``
+     - ``PYP_DIST``
+     - Folder of release files on the host for an offline install (:doc:`install-offline`). ``./install`` is copied from there instead of downloaded.
    * - ``nextpyp_install_dir``
      - ``/opt/nextpyp``
      - ``chdir``
-     - Must already contain ``install``.
+     - Created by the role.
    * - ``nextpyp_user``
      - ``nextpyp``
      - ``PYP_USER``
      - On a cluster, a directory account that already exists.
+   * - ``nextpyp_group``
+     - ``""``
+     - ``PYP_GROUP``
+     -
+   * - ``nextpyp_admin``
+     - ``""``
+     - ``PYP_ADMIN``
+     - The everyday login that owns the program files. Empty keeps the ``become`` user. A play that connects as ``root`` directly needs this or ``nextpyp_allow_root_owner: "true"``, or the installer exits with code 8.
+   * - ``nextpyp_admin_group``
+     - ``""``
+     - ``PYP_ADMIN_GROUP``
+     -
+   * - ``nextpyp_allow_root_owner``
+     - ``"false"``
+     - ``PYP_ALLOW_ROOT_OWNER``
+     -
+   * - ``nextpyp_install_deps``
+     - ``"true"``
+     - ``PYP_INSTALL_DEPS``
+     - The installer installs Apptainer and wget.
    * - ``nextpyp_create``
      - ``"true"``
      - ``PYP_CREATE``
@@ -48,7 +75,11 @@ The role variables are lowercase ``nextpyp_*`` names, not the ``PYP_*`` names. D
    * - ``nextpyp_storage``
      - ``/opt/nextpyp``
      - ``PYP_STORAGE``
-     - Always passed. ``PYP_STORAGE`` puts every folder under one path and overrides the cluster folders, so the shipped role cannot produce a split cluster layout (see below).
+     - One folder for the workstation layout. Set it to ``""`` and name the four cluster folders instead for a split layout.
+   * - ``nextpyp_shared_data``, ``nextpyp_shared_exec``, ``nextpyp_local``, ``nextpyp_scratch``
+     - ``""``
+     - ``PYP_SHARED_DATA``, ``PYP_SHARED_EXEC``, ``PYP_LOCAL``, ``PYP_SCRATCH``
+     - The cluster folders. ``cluster.yml`` shows the pattern.
    * - ``nextpyp_auth``
      - ``login``
      - ``PYP_AUTH``
@@ -62,9 +93,9 @@ The role variables are lowercase ``nextpyp_*`` names, not the ``PYP_*`` names. D
      - ``PYP_FETCH``
      -
    * - ``nextpyp_remote``
-     - ``"false"``
+     - ``""``
      - ``PYP_REMOTE``
-     - ``"true"`` listens on the network.
+     - Empty means ``"true"`` when ``nextpyp_slurm_host`` is set (compute nodes must reach the website), otherwise this machine only. ``"true"`` listens on the network.
    * - ``nextpyp_binds``
      - ``""``
      - ``PYP_BINDS``
@@ -72,48 +103,73 @@ The role variables are lowercase ``nextpyp_*`` names, not the ``PYP_*`` names. D
    * - ``nextpyp_webhost``
      - ``""``
      - ``PYP_WEBHOST``
-     - Required for a cluster: the URL compute nodes use to reach the website.
+     - For a cluster: the URL compute nodes use to reach the website. The installer defaults to ``http://<fqdn>:8080``.
    * - ``nextpyp_domain``
      - ``""``
      - ``PYP_DOMAIN``
      - A name installs the HTTPS proxy.
+   * - ``nextpyp_trusted_proxies``
+     - ``""``
+     - ``PYP_TRUSTED_PROXIES``
+     -
    * - ``nextpyp_slurm_host``
      - ``""``
      - ``PYP_SLURM_HOST``
-     - The SLURM login node. Setting it writes ``[slurm]``.
+     - The SLURM login node. Setting it writes ``[slurm]`` and creates the service account's SSH key.
    * - ``nextpyp_slurm_local``
      - ``""``
      - ``PYP_SLURM_LOCAL``
-     - ``"true"`` when the web server runs ``sbatch`` itself. ``cluster.yml`` sets this.
+     - ``"true"`` when the web server runs ``sbatch`` itself.
    * - ``nextpyp_slurm_path``
      - ``""``
      - ``PYP_SLURM_PATH``
      - Folder that contains ``sbatch`` on the login node.
-   * - ``nextpyp_dist``
+   * - ``nextpyp_queues``, ``nextpyp_gpu_queues``
      - ``""``
-     - ``PYP_DIST``
-     - Folder of release files for an offline host. The installer then records ``version = "testing"``, so the version guard re-runs the installer on every play.
+     - ``PYP_QUEUES``, ``PYP_GPU_QUEUES``
+     - Colon-separated partition lists.
+   * - ``nextpyp_upgrade_options``
+     - ``"--drain --timeout 2h"``
+     - ``nextpyp upgrade``
+     - Options for the upgrade task. Empty disables it.
 
-Not exposed by the role: ``PYP_INSTALL_DEPS``, ``PYP_GROUP``, ``PYP_LOCAL``, ``PYP_SHARED_DATA``, ``PYP_SHARED_EXEC``, ``PYP_SCRATCH``, ``PYP_QUEUES``, ``PYP_GPU_QUEUES``, ``PYP_ADMIN``, ``PYP_ADMIN_GROUP``, ``PYP_ALLOW_ROOT_OWNER``, ``PYP_USER_SWITCH``, ``PYP_USERS_GROUP``, ``PYP_STORAGE_OK``, ``PYP_HERE_OK``. A play that connects as ``root`` directly (no ``SUDO_USER``) needs ``PYP_ADMIN`` or ``PYP_ALLOW_ROOT_OWNER=true``, or the installer exits with code 8.
+Not exposed by the role: ``PYP_USER_SWITCH``, ``PYP_USERS_GROUP``, ``PYP_STORAGE_OK``, ``PYP_HERE_OK``, ``PYP_MIRROR``. Set them in the task's ``environment`` in a copy of the role if you need them.
 
 A cluster web server
 --------------------
 
-The shipped ``cluster.yml`` is a machine that runs ``sbatch`` locally and keeps every folder under ``nextpyp_storage``. For a web server that submits to a separate login node and needs the shared folders on a parallel filesystem, the shipped role is not enough: it always sets ``PYP_STORAGE`` and never passes ``PYP_SHARED_DATA``, ``PYP_SHARED_EXEC``, ``PYP_LOCAL``, or ``PYP_SCRATCH``. Until the role grows those variables, run the installer from a task of your own with the environment from the cluster example in :ref:`install-command-line`, and set the remaining keys with ``nextpyp config set`` tasks:
+The shipped ``cluster.yml`` is a web server that submits to a separate login node and keeps the shared folders on a parallel filesystem:
+
+.. code-block:: yaml
+
+   - role: nextpyp
+     vars:
+       nextpyp_profile: cluster
+       nextpyp_storage: ""
+       nextpyp_shared_data: /nfs/nextpyp/shared
+       nextpyp_shared_exec: /nfs/nextpyp/sharedExec
+       nextpyp_local: /var/lib/nextpyp/local
+       nextpyp_scratch: /scratch/nextpyp
+       nextpyp_slurm_host: login.cluster.example.edu
+       nextpyp_slurm_path: /usr/bin
+       nextpyp_queues: common
+       nextpyp_gpu_queues: gpu
+       nextpyp_webhost: http://nextpyp.cluster.example.edu:8080
+       nextpyp_auth: login
+       nextpyp_remote: "true"
+
+The service account must already exist in the directory with the same UID on the web server, the login nodes, and the shared filesystem. Settings the role does not reconcile are changed later with ``nextpyp config set``:
 
 .. code-block:: yaml
 
    - name: cluster settings
      ansible.builtin.command: nextpyp config set {{ item.key }} {{ item.value | quote }}
      loop:
-       - { key: web.webhost,      value: "http://nextpyp-web.example.org:8080" }
-       - { key: slurm.host,       value: "slurm-login.example.org" }
-       - { key: slurm.path,       value: "/usr/bin" }
-       - { key: slurm.queues,     value: "common" }
+       - { key: slurm.queues,     value: "common:fast" }
        - { key: slurm.gpuQueues,  value: "gpu-a100:gpu-h100" }
      notify: restart nextPYP
 
-Every key ``nextpyp config set`` accepts is listed by ``nextpyp config show``. Keys that are not in that list, such as ``slurm.key`` and ``[[slurm.login]]``, need ``nextpyp config edit``.
+Every key ``nextpyp config set`` accepts is listed by ``nextpyp config show``. Keys that are not in that list, such as ``[[slurm.login]]``, need ``nextpyp config edit``.
 
 Checking a play
 ---------------
@@ -123,6 +179,6 @@ Checking a play
    ansible-playbook --check deploy/ansible/workstation.yml
    ansible-playbook --check deploy/ansible/cluster.yml
 
-The three probe tasks (``recorded version``, ``current authentication``, ``current data folders``) do not set ``check_mode: false``, so in ``--check`` mode their output is empty and the play reports that it would run the installer and restart the service on a host that is already converged.
+The probe tasks (``recorded version``, ``current authentication``, ``current data folders``) run in ``--check`` mode too, so a host that is already converged reports no change. On a host that has never been installed, ``--check`` stops at the download, because the install directory was not created.
 
 When the playbook finishes, :doc:`verify the install <verify>` using the administrator tab. For a cluster, continue with :doc:`attach-slurm`: the SSH key the installer made for the service account still has to be authorized on the login node, and the login-node helper installed there.

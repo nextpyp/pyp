@@ -87,9 +87,9 @@ Partitions
    sudo nextpyp config set slurm.queues common
    sudo nextpyp config set slurm.gpuQueues gpu-a100:gpu-h100
 
-``slurm.queues`` is the list of CPU partitions; the first entry is the partition a job uses when its block does not name one. Without it, ``sbatch`` is called with no ``-p`` and SLURM's default partition applies. ``slurm.gpuQueues`` records the GPU partitions. Both take colon-separated lists on the command line and are stored as TOML arrays. The installer writes them from ``PYP_QUEUES`` and ``PYP_GPU_QUEUES``. Steering individual job types to a partition, and anything else per site such as accounts or QOS, is done in the :doc:`template</reference/templates>`.
+``slurm.queues`` is the list of CPU partitions; the first entry is the partition a job uses when its block does not name one. Without it, ``sbatch`` is called with no ``-p`` and SLURM's default partition applies. ``slurm.gpuQueues`` does the same for GPU jobs: its first entry is used when a block does not name a GPU partition. Both take colon-separated lists on the command line and are stored as TOML arrays. The installer writes them from ``PYP_QUEUES`` and ``PYP_GPU_QUEUES``. Steering individual job types to a partition, and anything else per site such as accounts or QOS, is done in the :doc:`template</reference/templates>`.
 
-More than one login node, a different SSH user or port, and the other ``[slurm]`` keys are in the :doc:`configuration reference </reference/config>`. ``nextpyp config set`` accepts the keys that ``nextpyp config show`` lists; the rest, including ``slurm.key`` and ``[[slurm.login]]``, are set with ``nextpyp config edit``.
+More than one login node, a different SSH user or port, and the other ``[slurm]`` keys are in the :doc:`configuration reference </reference/config>`. ``nextpyp config set`` accepts the keys that ``nextpyp config show`` lists, including ``slurm.key``, ``slurm.port``, and ``slurm.userSwitch``; the rest, such as ``[[slurm.login]]``, are set with ``nextpyp config edit``.
 
 ``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.
 
@@ -98,11 +98,11 @@ Step 3: SSH access
 
 The website needs an SSH key for the service account that the login node accepts without a password.
 
-**If the installer knew the login host** (``PYP_SLURM_HOST``), it already created ``~nextpyp/.ssh/id_ed25519`` for the service account and recorded the login node in ``known_hosts``. The website, however, looks for ``~/.ssh/id_rsa`` unless ``slurm.key`` says otherwise. Point it at the key that exists:
+**If the installer knew the login host** (``PYP_SLURM_HOST``), it already created ``~nextpyp/.ssh/id_ed25519`` for the service account, recorded the login node in ``known_hosts``, and wrote ``key = '/home/nextpyp/.ssh/id_ed25519'`` under ``[slurm]`` in ``config.toml``. Check with:
 
 .. code-block:: bash
 
-   sudo nextpyp config edit     # under [slurm] add:  key = '/home/nextpyp/.ssh/id_ed25519'
+   sudo nextpyp config get slurm.key
 
 **Otherwise create a key as the service account.** ``nextpyp`` is the default account name; the home directory is whatever ``getent passwd nextpyp`` shows.
 
@@ -121,7 +121,7 @@ The second command must print the SLURM version without asking for anything. If 
 
 .. note::
 
-   RSA, ECDSA, and Ed25519 keys all work with ``nextPYP``'s `SSH client <https://github.com/mwiede/jsch>`_. If the key is not ``~/.ssh/id_rsa``, set ``slurm.key`` as shown above. ``slurm.user`` changes the account used on the login node; the default is the account that runs the website.
+   RSA, ECDSA, and Ed25519 keys all work with ``nextPYP``'s `SSH client <https://github.com/mwiede/jsch>`_. If the key is not ``~/.ssh/id_rsa``, set ``slurm.key`` to its path (``sudo nextpyp config set slurm.key /path/to/key``). ``slurm.user`` changes the account used on the login node; the default is the account that runs the website.
 
 Step 4: Test the new configuration
 ----------------------------------
