@@ -21,31 +21,31 @@ Install
       :link: /start/install-web
       :link-type: doc
 
-      A current browser and storage. A separate service account is only for an administrator install.
-
-   .. grid-item-card:: :fa:`box` From a package
-      :link: /start/install-package
-      :link-type: doc
-
-      The usual install on Red Hat, Debian, and Ubuntu.
+      Read first: a current browser, a data disk, and what a service account is for.
 
    .. grid-item-card:: :fa:`magic` With the wizard
       :link: /start/install-wizard
       :link-type: doc
 
-      Download ``./install``, answer its questions, or pass the answers on the command line.
+      Start here. Download ``./install`` and answer its questions. One machine or a cluster, your own account or an administrator's.
+
+   .. grid-item-card:: :fa:`box` From a package
+      :link: /start/install-package
+      :link-type: doc
+
+      An RPM or DEB for sites that track software with ``dnf`` or ``apt``. One machine, administrator only.
 
    .. grid-item-card:: :fa:`cogs` With Ansible
       :link: /start/install-ansible
       :link-type: doc
 
-      The same settings as the wizard, written as a playbook.
+      A role that runs ``./install --non-interactive`` from a playbook.
 
    .. grid-item-card:: :fa:`hdd` Without internet
       :link: /start/install-offline
       :link-type: doc
 
-      Install from a folder of release files on a machine that cannot download them.
+      Run ``./install`` from a folder of release files on a machine that cannot download them.
 
 .. toctree::
    :hidden:
@@ -53,15 +53,15 @@ Install
    :caption: Install
 
    Prerequisites<install-web>
-   From a package<install-package>
    With the wizard<install-wizard>
+   From a package<install-package>
    With Ansible<install-ansible>
    Without internet<install-offline>
 
 Verify
 ======
 
-After a package install or ``./install``, start the website and bind the data folders.
+Every install path ends here: check that the website answers, bind the data folders, and log in.
 
 .. grid:: 1 2 2 3
    :gutter: 3
@@ -71,7 +71,7 @@ After a package install or ``./install``, start the website and bind the data fo
       :link: /start/verify
       :link-type: doc
 
-      Start the website, bind data folders, and see which account does what.
+      Check the website, bind your data folders, and create the first account.
 
 .. toctree::
    :hidden:

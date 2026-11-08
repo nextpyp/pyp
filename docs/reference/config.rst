@@ -336,8 +336,11 @@ login that does not override them.
 :Default: ``~/.ssh/id_rsa``
 :Description:
 	Path to SSH private key to log into the SLURM login node.
+	When ``./install`` is given ``PYP_SLURM_HOST`` it creates ``~/.ssh/id_ed25519``
+	for the service account, so set this key to that path (``nextpyp config edit``;
+	the key is not in the ``nextpyp config set`` list).
 :Examples:
-	``key = '/path/to/ssh/mykey'``
+	``key = '/home/nextpyp/.ssh/id_ed25519'``
 
 ``port``
 ~~~~~~~~
@@ -384,6 +387,33 @@ login that does not override them.
 	Path to the slurm binaries on the cluster nodes.
 :Examples:
 	``path = '/opt/slurm/bin'``
+
+``queues``
+~~~~~~~~~~
+
+:Type: array of strings
+:Required: no
+:Description:
+	SLURM partitions for CPU jobs. The first entry is the partition a job is
+	submitted to when its block does not name one; without it, ``sbatch`` is
+	called with no ``-p`` and the cluster's default partition applies.
+	``./install`` writes it from ``PYP_QUEUES``; ``nextpyp config set slurm.queues a:b``
+	takes a colon-separated list.
+:Examples:
+	``queues = ['common', 'highmem']``
+
+``gpuQueues``
+~~~~~~~~~~~~~
+
+:Type: array of strings
+:Required: no
+:Description:
+	SLURM partitions that have GPUs. ``./install`` writes it from ``PYP_GPU_QUEUES``
+	and ``nextpyp config set slurm.gpuQueues`` accepts it. Recorded for the site;
+	the partition a GPU job is submitted to is chosen in the
+	:doc:`template</reference/templates>`.
+:Examples:
+	``gpuQueues = ['gpu-a100', 'gpu-h100']``
 
 ``templatesDir``
 ~~~~~~~~~~~~~~~~

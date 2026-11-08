@@ -7,15 +7,46 @@ Troubleshooting
 Hopefully the services will start up perfectly and you can start using ``nextPYP`` right away.
 If not, there are a few useful places to look for debugging information.
 
+Messages from the installer
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``./install`` stops with one of these when something is missing. Each message says what to do; the notes below add the why.
+
+``Apptainer is not installed.``
+    A command-line install (any ``PYP_*`` setting on the command line) does not install Apptainer. Add ``PYP_INSTALL_DEPS=true``, or install it by hand as shown on :doc:`/start/install-web`.
+
+``The storage folder is owned by root, but it should be owned your account``
+    A regular-account install needs the storage folder to be owned by you. ``sudo chown "$USER": <folder>``, then ``./install --interactive``.
+
+``Storage folder given by PYP_STORAGE not found``
+    The folder does not exist and ``PYP_CREATE`` was not ``true``, or its parent is not writable by the installing account. Create the folder (and make it yours on a regular-account install), then run ``./install --interactive``.
+
+``Using the answers saved in .wizard.env``
+    A previous run saved its answers. ``./install --interactive`` asks again with those answers as the defaults. Delete ``.wizard.env`` to start from scratch.
+
+``nextPYP is already installed. Nothing to do.``
+    ``installed.toml`` exists, so the install finished. Change settings with ``nextpyp config set`` and upgrade with ``nextpyp upgrade``. ``./install --force`` (first argument) reinstalls the program files but keeps ``config.toml``.
+
+``This install is running as root, and no everyday login was named.``
+    You ran ``./install`` as root directly rather than through ``sudo``. Add ``PYP_ADMIN=<your login>``, or ``PYP_ALLOW_ROOT_OWNER=true`` to keep root ownership.
+
+``Another install is running``
+    A second ``./install`` found the lock of the first. Wait for it, or remove the stale lock the message names if that process is gone.
+
+``This machine is aarch64.``
+    The containers are built for ``x86_64`` only.
+
 Console output
 ~~~~~~~~~~~~~~
 
-Console output for ``systemd`` daemons is saved in the systemd logs.
-You can access the systemd logs using the ``journalctl`` command and the name of the service:
+Console output for ``systemd`` services is saved in the systemd journal. On an administrator install the unit is the system unit ``nextPYP``; on a regular-account install it is the user unit ``nextpyp``:
 
 .. code-block:: bash
 
-  sudo journalctl -u nextPYP
+  sudo journalctl -u nextPYP          # administrator install
+  journalctl --user -u nextpyp        # regular-account install
+
+``nextpyp logs`` (``./nextpyp logs`` from the install folder on a regular-account install) prints the website log without needing to know which unit is in use.
 
 .. note::
 

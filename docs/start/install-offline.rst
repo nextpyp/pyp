@@ -17,6 +17,8 @@ On a different machine, one that can reach the release server, ``scripts/release
 
    PYP_DIST=/path/to/release ./install
 
+``PYP_DIST`` is a ``PYP_*`` setting, so it turns the wizard's questions off: pass the other settings on the command line as well (``PYP_AUTH=login``, ``PYP_FETCH=background``, ``PYP_CREATE=true``, and the folders), as described in :ref:`install-command-line`, or add ``--interactive`` to be asked. Apptainer cannot be downloaded on this machine; ``PYP_INSTALL_DEPS`` does not help here. An install from ``PYP_DIST`` records ``version = "testing"`` in ``installed.toml`` rather than the release number.
+
 ``PYP_DIST`` must be a directory. If it is missing, the installer prints ``Folder not found:`` and the path. The same variable works for ``nextpyp upgrade``. It is a one-time folder and is not written into ``install.env``. When ``rsync`` is installed, that local copy uses ``rsync -a --partial``, so a copy that was stopped continues on the next run. Without ``rsync``, the file is copied with ``cp``. Every file named in ``SHA256SUMS`` is installed, including a workflow that is not in the built-in list.
 
 The folder needs these files, with ``pyp.sif`` beside the others:

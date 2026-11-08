@@ -12,20 +12,14 @@ these instructions will show you how to enable login accounts.
 Step 1: Configuration
 ---------------------
 
-In the ``config.toml`` file in your installation folder,
-change the ``web.auth`` setting from ``none`` to ``login``.
-
-.. code-block:: toml
-
-    [web]
-    auth = 'login'
-
-After making changes to your configuration file, restart the application.
-``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.
+A wizard install already uses login mode, and so does a command-line install that set ``PYP_AUTH=login``. ``nextpyp config get web.auth`` shows the current mode. If it is ``none``, change it to ``login`` and restart. Use ``sudo`` on an administrator install, or ``./nextpyp`` from the install folder on a regular-account install.
 
 .. code-block:: bash
 
-   nextpyp restart
+   sudo nextpyp config set web.auth login
+   sudo nextpyp restart
+
+``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.
 
 ``reverse-proxy`` is the other login mode. The website then trusts the user header only from ``web.trustedProxies``. That list and the doctor warning are on :doc:`enable-remote-access`.
 
@@ -69,42 +63,37 @@ When a connected user runs a job in ``nextPYP``:
 * File sharing between users will be controlled by the filesystem configuration, rather than ``nextPYP`` configuration,
   so it will be possible to prevent users from accessing each others files when browsing the filesystem directly.
 
-Connecting a ``nextPYP`` user to an operating system user requires an administrator to perform a couple steps:
+This needs three things in place, then one command per person.
 
-#. Let the website become that operating-system user.
+**How it works.** A new install has ``web.userSwitch = "sudo"``. The service account runs one helper program, ``/usr/libexec/nextpyp/user-processor``, through ``sudo`` as the target user. ``/etc/sudoers.d/nextpyp`` allows exactly that: one program, one invoking account, as members of one group (``web.usersGroup``, ``nextpyp-users`` by default). The helper is owned by root, is not setuid, and refuses to run as root or as a system account. The same three files are needed on every SLURM login node, because ``sbatch`` runs there. Compute nodes do not need them. An older install uses a setuid copy per user under ``shared/user-processors``; ``nextpyp migrate-user-switch`` moves it to sudo.
 
-   ``nextpyp user-add <username>`` adds the person to the users group when that group is local, then runs
-   ``sudo -n -u <username> /usr/libexec/nextpyp/user-processor --expect-uid <uid> check`` on the web host and
-   on each login node. A PAM denial is printed as sudo wrote it. A directory group is not edited here; the
-   command says where to add the person. The Admin Check button reports the same failure per login address.
-   An older setuid install still creates ``shared/user-processors/user-processor-<username>``.
-   ``nextpyp migrate-user-switch`` moves that install to sudo and deletes the copies only after the checks pass.
+#. **Install the helper, the group, and the sudoers drop-in.**
 
-   While logged into the machine where ``nextPYP`` is installed, run:
+   The exact files are on :doc:`/reference/hpc-request`, which is written to be handed to the cluster administrators for the login nodes. ``./install`` plans these three steps for the web server but does not currently apply them (they are queued in a phase the installer never runs), so install them by hand on the web server as well, with the same commands. The operating-system accounts to be linked must resolve on the web server (``id <username>`` works there) as well as on the login nodes, with the same UIDs.
+
+#. **Let the website become that operating-system user.**
+
+   While logged into the web server, run:
 
    .. code-block:: bash
 
      sudo nextpyp user-add <username>
 
-   where ``<username>`` is the name of the operating system user (not the ``nextPYP`` user).
+   where ``<username>`` is the operating system user (not the ``nextPYP`` user). When the users group is local, this adds the person to it; a directory group is edited in the directory instead, and the command says so. It then runs ``sudo -n -u <username> /usr/libexec/nextpyp/user-processor --expect-uid <uid> check`` on the web server and prints any PAM or sudoers denial as sudo wrote it. The Admin :bdg-primary:`Check` button in the next step repeats that check per login address.
 
-   ``user-add`` refuses when that person cannot open the shared data folder. The message is ``ERROR: alice cannot open /data/shared.`` It also refuses when that folder is mounted ``nosuid``: ``ERROR: /data/shared is mounted nosuid``. A setuid helper there would not switch users. See :doc:`troubleshooting</help/troubleshooting>`.
+   ``user-add`` refuses when that person cannot open the shared data folder: ``ERROR: alice cannot open /data/shared.`` On an older setuid install it also refuses a shared folder mounted ``nosuid``: ``ERROR: /data/shared is mounted nosuid``, because a setuid helper there would not switch users. See :doc:`troubleshooting</help/troubleshooting>`.
 
-   Similarly, you can remove a ``user-processor`` executable with the comnand:
+   ``sudo nextpyp user-remove <username>`` takes the person out of the group again (and on a setuid install removes their helper copy).
 
-   .. code-block:: bash
-
-     sudo nextpyp user-remove <username>
-
-#. Configure the ``nextPYP`` user to use the new executable.
+#. **Link the nextPYP user to the operating-system user.**
 
    In ``nextPYP``, on the :doc:`administration page</reference/admin>`, go to the "Users" tab. Pick a user you'd like to associate with
    an operating system user and edit that user. In the "OS Username" box, enter the name of the operating
    system username and then click :bdg-primary:`Check`.
 
-   If the ``user-processor`` executable file does not exist or not have the right filesystem settings,
-   the check will fail and the UI will display detailed reasons why.
-   Otherwise, the check will pass. For a passed check, your screen should look similar to the following:
+   If the helper is missing, has the wrong ownership, or sudo refuses the switch, on the web server or on a login node,
+   the check fails and the UI says which host and why.
+   Otherwise, the check passes. For a passed check, your screen should look similar to the following:
 
    .. figure:: ../images/user_processor_check_pass.webp
      :height: 400

@@ -39,10 +39,12 @@ The website runs as the service account. That account cannot turn maintenance on
 
 ``./install --print-root-steps`` prints those steps as a script you can review. ``./install --dry-run`` prints the plan and changes nothing. Direct root logins are asked which everyday account should own the program files. ``PYP_ADMIN`` is the non-interactive form. ``PYP_ALLOW_ROOT_OWNER=true`` keeps the program files owned by root. Otherwise the first upgrade of a root-owned install gives those program files to the administrator and says this happens once. It does not change ``local/`` or ``shared/``. ``nextpyp doctor`` reports ``layout: root-owned``, ``layout: admin-owned``, or mixed ownership. ``PYP_ADOPT_HARDLINK=true`` links a file the administrator already owns instead of copying it. ``PYP_RELEASE_FINGERPRINT`` replaces the embedded fingerprint; several fingerprints are separated by commas.
 
+Which account does what (administrator, service account, website user, root) is tabulated under *Which user runs what* on :doc:`install-web`.
+
 Reverse-proxy login
 -------------------
 
-With ``web.auth`` set to reverse-proxy, the user header is honored only from addresses in ``web.trustedProxies``. The default is ``127.0.0.1`` and ``::1``. While that list is still the default, the installer binds the website to ``127.0.0.1``. ``PYP_REMOTE=true`` is refused until ``PYP_TRUSTED_PROXIES`` names the proxy. When the configured host is not loopback, ``nextpyp doctor`` requests the site from that host and from ``127.0.0.1`` and prints the HTTP status. An answer from an address outside the trusted list is reported.
+With ``web.auth`` set to reverse-proxy, the user header is honored only from addresses in ``web.trustedProxies``. The default is ``127.0.0.1`` and ``::1``. While that list is still the default, the installer binds the website to ``127.0.0.1``. With reverse-proxy login, ``PYP_REMOTE=true`` is refused until ``PYP_TRUSTED_PROXIES`` names the proxy. When the configured host is not loopback, ``nextpyp doctor`` requests the site from that host and from ``127.0.0.1`` and prints the HTTP status. An answer from an address outside the trusted list is reported.
 
 Support bundle
 --------------

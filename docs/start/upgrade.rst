@@ -2,12 +2,14 @@
 Upgrade
 =======
 
-A package install upgrades with the package manager.
+A package install upgrades with the package manager. ``nextpyp upgrade`` refuses to run on a package host.
 
 .. code-block:: shell
 
-   dnf upgrade nextpyp
-   apt install nextpyp
+   sudo dnf upgrade nextpyp
+   sudo apt install nextpyp
+
+That replaces the programs and the units. The package scripts do not use the network, so the website and compute containers are not replaced by the package upgrade; the staged download, checksum, database snapshot, and swap described below are done by ``nextpyp upgrade`` only.
 
 Every other install uses ``nextpyp upgrade``. Running ``./install`` again after ``installed.toml`` exists prints ``nextPYP is already installed. Nothing to do.`` and names ``nextpyp upgrade``.
 

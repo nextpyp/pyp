@@ -26,29 +26,26 @@ and you'd like to access it from the local private network.
 Instructions
 ~~~~~~~~~~~~
 
-Edit your ``config.toml`` file (in the installation directory you created) and add the ``web.host`` option:
+If you answered ``n`` to *Will people use nextPYP only from this network?* in the wizard, or passed ``PYP_REMOTE=true`` on the command line, this is already done: the installer set ``web.host``, required login, and opened port 8080 in ``firewalld`` or ``ufw``. Skip to :doc:`attach-slurm` or go back to :doc:`verify`.
 
-.. code-block:: toml
-
-    [web]
-    host = '0.0.0.0'
-
-This configuration tells the application HTTP server to bind to all available network interfaces.
-
-After making changes to your configuration file, restart the application.
-``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.
+Otherwise set the two values. ``web.host = 0.0.0.0`` makes the website listen on every network interface. Turn on login at the same time: a website on the network without login lets anyone on that network use it, and a command-line install without ``PYP_AUTH=login`` has no login yet. Run these with ``sudo`` on an administrator install, or as ``./nextpyp`` from the install folder on a regular-account install.
 
 .. code-block:: bash
 
-   nextpyp restart
+   sudo nextpyp config set web.host 0.0.0.0
+   sudo nextpyp config set web.auth login
+   sudo nextpyp restart
 
-To visit the website for your installation, open http://hostname:8080 in your web browser, where
-``hostname`` is the network name of your server machine. The raw IP address will work here too,
-e.g. http://10.0.0.5:8080.
+``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.
 
-.. tip::
+If the machine runs a firewall, open port 8080:
 
-    If your operating system has an active firewall, be sure to allow traffic on port 8080.
+.. code-block:: bash
+
+   sudo ufw allow 8080/tcp                                   # Ubuntu
+   sudo firewall-cmd --permanent --add-port=8080/tcp && sudo firewall-cmd --reload   # Rocky, RHEL
+
+Then open http://hostname:8080 in your web browser, where ``hostname`` is the network name of the server. The raw IP address works too, e.g. http://10.0.0.5:8080. If login was just turned on, the first page creates the administrator account.
 
 
 Option 2: Access through untrusted networks, like the public internet
@@ -70,13 +67,15 @@ Instructions
 ~~~~~~~~~~~~
 
 To allow people to access your app web site securely, we'll install the reverse proxy HTTP server
-that is bundled with ``nextPYP``.
+that is bundled with ``nextPYP``. If you gave the wizard a public domain name, or passed ``PYP_DOMAIN`` on the command line, the installer already did this; check with ``sudo systemctl status nextPYP-rprox`` below.
 
-First, navigate to the folder where you installed the application, e.g. ``/opt/nextPYP``:
+``install-rprox`` is downloaded by ``./install``. A :doc:`package <install-package>` install does not include it.
+
+First, navigate to the folder where you installed the application, e.g. ``/opt/nextpyp``:
 
 .. code-block:: bash
 
-  cd /opt/nextPYP
+  cd /opt/nextpyp
 
 Then inspect the installation script for the reverse proxy at ``install-rprox``.
 It's fairly simple. Once you're confident that it does what you want, mark it executable
@@ -146,15 +145,13 @@ With ``web.auth`` set to ``reverse-proxy``, the user header is honored only from
    auth = 'reverse-proxy'
    trustedProxies = [ '127.0.0.1', '::1' ]
 
-While that list is still the default, the installer binds the website to ``127.0.0.1``. ``PYP_REMOTE=true`` is refused until ``PYP_TRUSTED_PROXIES`` names the proxy. When the installer is choosing that address, ``PYP_AUTH`` is the authentication mode and ``PYP_HOST`` is the address it was asked to bind. ``PYP_AUTH=reverse-proxy`` still follows this rule. ``nextpyp doctor`` prints ``WARN: The website answers on 10.1.2.5, which is outside the trusted list.`` when the site answers on an address that is not in the list. A user header from that address is ignored. Set ``web.trustedProxies`` to the proxy address. See :doc:`security`.
+While that list is still the default, the installer binds the website to ``127.0.0.1``. With ``PYP_AUTH=reverse-proxy``, ``PYP_REMOTE=true`` is refused until ``PYP_TRUSTED_PROXIES`` names the proxy. When the installer is choosing that address, ``PYP_AUTH`` is the authentication mode and ``PYP_HOST`` is the address it was asked to bind. ``PYP_AUTH=reverse-proxy`` still follows this rule. ``nextpyp doctor`` prints ``WARN: The website answers on 10.1.2.5, which is outside the trusted list.`` when the site answers on an address that is not in the list. A user header from that address is ignored. Set ``web.trustedProxies`` to the proxy address. See :doc:`security`.
 
 
 Firewall configuration
 ~~~~~~~~~~~~~~~~~~~~~~
 
-The installation script will attempt to configure ``firewalld`` to allow HTTP and HTTPs traffic
-from the internet. If your operating system uses a different firewall, it will not be configured by
-the installation script, and you should manually configure it to allow HTTP and HTTPs traffic.
+When ``./install`` is given ``PYP_REMOTE=true`` or ``PYP_DOMAIN``, it opens the needed ports (8080, or 80 and 443 for the proxy) in ``firewalld`` when that is active, otherwise in ``ufw`` when that is active, and prints ``No firewalld or ufw is active`` when neither is. It does not run when you change ``web.host`` afterwards; open the ports yourself then, as shown under Option 1. Cloud security groups and a site firewall are separate from the machine's own firewall.
 
 
 Getting help

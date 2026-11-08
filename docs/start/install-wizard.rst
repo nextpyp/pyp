@@ -2,16 +2,22 @@
 With the wizard
 ===============
 
-On a terminal, ``./install`` asks a short list of questions and saves the answers. The same script accepts those answers on the command line. Prerequisites are on :doc:`install-web`.
+``./install`` is the installer. Run with nothing in front of it, it asks a short list of questions, shows a plan, and installs. Prerequisites are on :doc:`install-web`. Words like *service account*, *container*, and *bind* are defined in the :ref:`glossary <install-glossary>` at the end of this page.
+
+.. admonition:: Which account should I use?
+
+   **Regular user account**: you are installing for yourself, on one computer, and you will start nextPYP from your own login. You need ``sudo`` once, to install Apptainer, and the wizard runs that step for you. Having ``sudo`` does not mean you have to pick the administrator tab.
+
+   **Administrator account**: several people will use this install, you want it to start at boot as a system service under its own :term:`service account`, or you are attaching a SLURM cluster. Run the installer with ``sudo``.
+
+   The tabs below, and on :doc:`verify`, follow that choice.
 
 .. _install-script:
 
 Download and run the installation script
 ----------------------------------------
 
-``./install`` is the installer. The questions below run it. The :ref:`command line <install-command-line>` passes the answers instead. :doc:`Ansible <install-ansible>` runs ``./install --non-interactive``. :doc:`An install without internet <install-offline>` runs the copy of ``./install`` in the release folder. A :doc:`package <install-package>` install does not use this script.
-
-A machine without internet access uses a folder of release files instead of the download. See :doc:`install-offline`.
+The same ``./install`` is used by the other install paths. :doc:`Ansible <install-ansible>` runs ``./install --non-interactive``. :doc:`An install without internet <install-offline>` runs the copy of ``./install`` in the release folder. A :doc:`package <install-package>` install does not use this script.
 
 .. tab-set::
    :sync-group: install_web_user
@@ -19,213 +25,294 @@ A machine without internet access uses a folder of release files instead of the 
    .. tab-item:: I'm using a regular user account
       :sync: user
 
-      First, create the folder where ``nextPYP`` will be installed.
-      The location can be anywhere you have write access and also has lots of free space available.
-      You'll probably want at least one terabyte to start. Assuming you have a generous storage quota in
-      your home folder, try ``~/nextPYP``:
+      **1. Find your data disk.** nextPYP stores its data in a *storage folder* that the wizard asks for. It should be on a disk with at least a terabyte free. ``df -h`` lists the disks and their free space. A freshly mounted disk is usually owned by ``root``, and a regular-account install needs the storage folder to be owned by you. Create a folder on that disk and make it yours:
 
       .. code-block:: bash
 
-         cd ~/
-         mkdir nextPYP
-         cd nextPYP
+         df -h
+         sudo mkdir -p /PATH/TO/YOUR/DISK/nextpyp
+         sudo chown "$USER": /PATH/TO/YOUR/DISK/nextpyp
 
-      Then, download the installation script:
+      Replace ``/PATH/TO/YOUR/DISK`` with the mount point ``df -h`` showed, for example ``/mnt/data``. Give that folder at the *Storage folder* question. Do not put data under ``/opt``, ``/srv``, ``/usr``, ``/var``, ``/etc``, or ``/tmp``: the configuration tool refuses system folders.
+
+      **2. Make a folder for the program.** This folder holds the installer, the website container, and the database. A few hundred megabytes is enough. Your home folder works:
+
+      .. code-block:: bash
+
+         mkdir -p ~/nextPYP
+         cd ~/nextPYP
+
+      **3. Download the installation script.** It is a readable shell script. Inspect it if you like, then mark it executable:
 
       .. code-block:: bash
 
          wget https://nextpyp.app/files/pyp/latest/install
-
-      Feel free to inspect the installation script. It's meant to be fairly readable. Once you're confident that
-      it does what you want, mark it executable:
-
-      .. code-block:: bash
-
          chmod u+x install
 
-      Finally, run the installation script to install ``nextPYP``:
+      **4. Run it.**
 
       .. code-block:: bash
 
          ./install
 
+      Answer the questions in `What you'll be asked`_. When it asks for ``sudo``, that is the Apptainer install. If ``./install`` stops with an error, fix the cause and run ``./install --interactive``: a plain ``./install`` would reuse the answers it saved, including the one that failed.
+
    .. tab-item:: I'm using an administrator account
       :sync: admin
 
-      First, create the folder where ``nextPYP`` will be installed. This folder should be on the local
-      filesystem of the web server machine. Something like ``/opt/nextPYP`` works well.
-
-      This folder won't need huge amounts of free space, but you'll need at least a few hundred megabytes or so
-      for the executable files.
-
-      .. warning::
-
-         While you can install ``nextPYP`` to a networked folder, doing so often comes with performance penalties,
-         since reading files from remote folders can be much slower than a local folder. For the best performance,
-         install ``nextPYP`` to a folder in the web server's local filesystem. A good choice is ``/opt`` which is
-         traditionally used in Linux for optional software.
-
-      This folder should be owned by `root` or your administrator account.
-      The installation folder should *not* be owned by, or writable by, the service account,
-      for security reasons.
-
-      Navigate to the folder in a shell session:
+      **1. Make the install folder.** The program files go in a folder on the web server's local disk, owned by ``root`` or your administrator account, never by the service account. A few hundred megabytes is enough. The installer's canonical location is ``/opt/nextpyp``, and the wizard offers it as the default:
 
       .. code-block:: bash
 
-         sudo mkdir -p /opt/nextPYP
-         cd /opt/nextPYP
+         sudo mkdir -p /opt/nextpyp
+         cd /opt/nextpyp
 
-      Then, download the installation script:
+      .. warning::
+
+         Installing to a networked folder works but is slower, because the website reads its files from that folder. Keep the install folder on the local filesystem.
+
+      **2. Make the data folders.**
+
+      *Workstation*: one storage folder, on a disk with at least a terabyte free, owned by ``root``. The installer creates ``local``, ``shared``, ``sharedExec``, and ``scratch`` under it. A new disk still contains ``lost+found``; that is fine.
+
+      .. code-block:: bash
+
+         sudo mkdir -p /PATH/TO/YOUR/DISK/nextpyp
+
+      *Cluster*: the folders are described under `Cluster folders`_. Create them before you run the installer. The service account must already exist in your directory service (LDAP or similar) with the same UID on the web server, the login nodes, and the shared filesystem. If the account is not found, the installer creates a local system account that the cluster does not know.
+
+      **3. Download the installation script.** It is a readable shell script. Inspect it if you like, then mark it executable:
 
       .. code-block:: bash
 
          sudo wget https://nextpyp.app/files/pyp/latest/install
+         sudo chmod u+x install
 
       .. note::
 
-         Other versions can be installed by downloading an installation script by its version number.
-         In the URL above, replace ``latest`` with the desired version number.
-         For example, if you wanted to specifically install version ``0.5.0``, you would download the
-         installation script at ``https://nextpyp.app/files/pyp/0.5.0/install``.
+         To install a specific version, replace ``latest`` in the URL with the version number, for example ``https://nextpyp.app/files/pyp/0.7.0/install``.
 
-      Feel free to inspect the installation script. It's meant to be fairly readable. Once you're confident that
-      it does what you want, mark it executable:
+      **4. Run it.**
 
       .. code-block:: bash
 
-         sudo chmod u+x install
+         sudo ./install
 
-      The installation script has a few different settings, configured as environment variables, to handle different
-      needs during installation. Choose the scenario below that describes your computing hardware to
-      explain the settings you'll need for installation.
+      Put nothing between ``sudo`` and ``./install``. Any ``PYP_*`` setting on the command line turns the questions off and changes the defaults; that mode is described under `From the command line`_. ``sudo`` records your login as the administrator who owns the program files. If you are logged in as ``root`` directly, the installer asks which everyday login should own them.
 
-      .. tab-set::
-         :sync-group: install_web_hardware
+      Answer the questions in `What you'll be asked`_. If ``./install`` stops with an error, fix the cause and run ``sudo ./install --interactive``.
 
-         .. tab-item:: Desktop workstation
-            :sync: workstation
+The install script downloads the website container (about 400 MiB) and sets everything up, then starts a background download of the compute container (about 44 GiB). The website is usable before that download finishes. The wizard also installs Apptainer when it is missing, as a root step.
 
-            To install on a typical workstation, you'll need to set the ``PYP_USER`` and ``PYP_STORAGE`` settings.
+.. _install-questions:
 
-            * ``PYP_USER``
-                The name of the service account that you created in the prerequisites section, probably ``nextpyp``.
+What you'll be asked
+--------------------
 
-            * ``PYP_STORAGE``
-                This folder will be used to hold all of nextPYP's data files and requires a lot of storage space.
-                Set this setting to a folder on a storage device with at least a terabyte of capacity.
-                Ideally, this storage device is a large-capacity SSD or hard drive that is attached directly to your
-                workstation and mounted in the local filesystem.
+Press Enter to accept the default shown in brackets. The wizard asks only the questions that apply: a cluster is detected when ``sbatch`` is on ``PATH``, and the service-account questions appear only under ``sudo``. The text in the first column is the prompt as it appears on the terminal.
 
-                This folder should exist, but it should be empty before installation. The installer will create
-                subfolders in this folder to hold different kinds of data.
+.. list-table::
+   :header-rows: 1
+   :widths: 30 20 50
 
-                The folder path might look something like: ``/large-storage/nextpyp``.
+   * - Prompt
+     - Default
+     - What to answer
+   * - ``Install Apptainer and wget now? [Y/n]``
+     - ``Y``
+     - Asked only when Apptainer or a downloader is missing. Keep ``Y``. This is the step that asks for ``sudo`` on a regular-account install.
+   * - ``Install directory``
+     - ``/opt/nextpyp`` when you can write there, otherwise the current folder
+     - Where the program files go. The folder you ran ``./install`` from is the usual answer. ``Downloads`` and ``/tmp`` are refused.
+   * - ``Service account``
+     - ``nextpyp``
+     - ``sudo`` installs only. The account that runs the website. The installer creates it when it does not exist. If the name is an existing login with a shell, the wizard warns and asks ``Use <name> anyway? [y/N]``; on a cluster with a directory account, answer ``y``.
+   * - ``Service group``
+     - the account's group, or a group with the same name
+     - ``sudo`` installs only, and skipped when a group named after the account already exists.
+   * - ``Storage folder``
+     - the mount point of the largest filesystem with at least 1 TiB
+     - Workstation only. Type the folder you created in step 1, not the bare mount point. ``/`` is refused. The wizard prints a ``Local filesystems:`` list with sizes in KiB first.
+   * - ``Shared data folder``
+     - ``/opt/nextpyp/shared``
+     - Cluster only. A folder on the shared filesystem, owned by the service account. Do not accept the default on a real cluster: ``/opt/nextpyp`` is local to the web server.
+   * - ``Shared programs folder``
+     - ``/opt/nextpyp/sharedExec``
+     - Cluster only. A folder on the shared filesystem owned by an administrator, readable by the service account.
+   * - ``Local website folder``
+     - ``/opt/nextpyp/local``
+     - Cluster only. Fast local storage on the web server for the database.
+   * - ``Scratch folder (must exist on every node)``
+     - ``/scratch/nextpyp``
+     - Cluster only. Node-local fast storage on every compute node. The installer does not create or check it on the nodes. The next prompt, ``Confirm that path exists on every compute node? [y/N]``, defaults to ``Y``; answering ``N`` stops the install.
+   * - ``Data folders, separated by colons (blank for none)``
+     - blank
+     - The folders that hold your microscope data, for example ``/mnt/data/raw:/mnt/data/projects``. You can add them later with ``nextpyp config add pyp.binds <folder>`` (see :doc:`verify`).
+   * - ``Will people use nextPYP only from this network? [Y/n]``
+     - ``Y``
+     - Despite the wording, ``Y`` means **this computer only**: the website listens on ``localhost`` and is not reachable from other machines. Answer ``n`` if you will open the website from another computer, or if compute nodes must reach it. ``n`` turns on login and asks ``Public domain name for HTTPS (blank for none)``; leave that blank on a private network.
+   * - ``SLURM login host, or 'local' if this machine is the controller``
+     - ``local``
+     - Cluster only. ``local`` means ``sbatch`` runs on this machine. On a web server that submits through SSH, type the login node's hostname; the wizard then asks ``Folder containing sbatch`` (default ``/usr/bin``).
+   * - ``GPU partition (blank to skip)``
+     - ``gpu``
+     - Cluster only, and only when ``sinfo`` on this machine lists a GPU. One partition name.
+   * - ``URL the cluster will use``
+     - ``http://<this hostname>:8080``
+     - Cluster only. The address compute nodes use to call the website back. It must not be ``localhost``.
+   * - ``Start nextPYP when you log in? [Y/n]``
+     - ``Y``
+     - Regular account only. Writes a systemd user unit and enables lingering, so the website is also started at boot.
+   * - ``Proceed? [Y/n]``
+     - ``Y``
+     - Shown after the plan. ``n`` saves the answers and stops without installing.
 
-                Finally, the folder should be owned by ``root``. If it doesn't exist already, you can create it with:
+The answers are saved in ``.wizard.env`` in the folder where ``./install`` was started. They are used again only if the install did not finish. Once ``installed.toml`` exists, ``./install`` prints ``nextPYP is already installed. Nothing to do.`` and exits; change settings with ``nextpyp config set`` instead (see :doc:`operate`).
 
-                .. code-block:: bash
+.. _install-success:
 
-                   sudo mkdir -p "/large-storage/nextpyp"
+What a successful run looks like
+--------------------------------
 
-            Once you've decided what values to use for these settings, run the installer like this:
+The output is long: the plan, the root steps, download progress bars, and a summary box. The lines that matter are below. The plan lists the folders you just confirmed.
 
-            .. code-block:: bash
+.. tab-set::
+   :sync-group: install_web_user
 
-               sudo PYP_USER="service_acct" PYP_STORAGE="/large-storage/nextpyp" ./install
+   .. tab-item:: I'm using a regular user account
+      :sync: user
 
-         .. tab-item:: Compute cluster
-            :sync: cluster
+      .. code-block:: text
 
-            For a cluster installation, there are several required settings, and a few optional ones.
-            They're all described in detail below.
+         nextPYP setup. Press Enter to accept a default. --yes accepts every default.
+         This is a workstation install. Cluster questions are skipped.
+         ...
+         The installer will:
+         - Install Apptainer 1.3.4
+         - Run as the current account alice
+         - Install nextPYP in /home/alice/nextPYP
+         - Store data in /mnt/data/nextpyp (local, shared, and scratch under it)
+         - Add data folders later with: nextpyp config add pyp.binds <folder>
+         - Open the website at http://localhost:8080/
+         - Listen on this computer only. Authentication: login
+         - Download the containers in the background
+         - Start nextPYP when you log in
+         First login: open that address and create the administrator account.
+         Proceed? [Y/n]
+         Saved answers to /home/alice/nextPYP/.wizard.env.
+         ...   (sudo prompt and Apptainer install, then download progress)
+         NOTE: Since you did not run the installer as root, nextPYP will not start automatically
+               To start manually, run: "/home/alice/nextPYP/nextpyp" start
+         Wrote /home/alice/.config/systemd/user/nextpyp.service
+         The compute container is about 44 GiB. This installer will not wait for it.
+         Watch the download with: "/home/alice/nextPYP/nextpyp" fetch-status
 
-            * ``PYP_USER`` (required)
-                The name of the service account. The service account should be an unprivileged user for security reasons.
-                This user should also have read and write access to any filesystems shared with the cluster.
+         Finished installing nextPYP 0.7.4 !
+         +---------------------------------------------+
+         | nextPYP 0.7.4 is installed.                 |
+         | ...                                         |
+         +---------------------------------------------+
 
-            * ``PYP_GROUP`` (optional)
-                The group of the service account. By default, the installer will try using a group with the same name as the
-                account. If the installer fails with an error like: ``$username is not a valid group``, then you'll need to
-                set ``PYP_GROUP`` explicitly: eg, ``PYP_GROUP=services``
+      ``Finished installing`` is the line that means the install succeeded. The ``NOTE`` about not starting automatically is printed before the user service is written on the next line; when you answered ``Y`` to *Start nextPYP when you log in*, the website is already starting. :doc:`verify` shows how to check.
 
-            * ``PYP_LOCAL`` (optional)
-                The local folder holds mainly the nextPYP database files, so it should be in fast local
-                storage. A storage device like an NVME or an SSD is ideal here.
+   .. tab-item:: I'm using an administrator account
+      :sync: admin
 
-                Without this setting, the installer will place the local folder under the installation folder.
-                If the storage device serving your installation folder has at least a hundred gigabytes of space,
-                the default is probably fine.
+      .. code-block:: text
 
-                If not, then you'll want to set this setting to a folder with more space.
-                In that case, set ``PYP_LOCAL`` to a folder that already exists and is owned
-                by the service account, eg, ``PYP_LOCAL="/nvme/nextPYP"``.
+         nextPYP setup. Press Enter to accept a default. --yes accepts every default.
+         This is a workstation install. Cluster questions are skipped.
+         ...
+         The installer will:
+         - Create the service account nextpyp
+         - Install nextPYP in /opt/nextpyp
+         - Store data in /mnt/data/nextpyp (local, shared, and scratch under it)
+         - Add data folders later with: nextpyp config add pyp.binds <folder>
+         - Open the website at http://localhost:8080/
+         - Listen on this computer only. Authentication: login
+         - Download the containers in the background
+         First login: open that address and create the administrator account.
+         Proceed? [Y/n]
+         Saved answers to /opt/nextpyp/.wizard.env.
+         ...   ([root] steps, then download progress)
+         Website is answering.
+         Open: http://127.0.0.1:8080/
+         If this is a new install, the first page creates the administrator account.
+         ...   (systemctl status nextPYP)
+         To start nextPYP, run: sudo nextpyp start
+         The compute container is about 44 GiB. This installer will not wait for it.
+         Watch the download with: "/opt/nextpyp/nextpyp" fetch-status
 
-            * ``PYP_SHARED_DATA`` (required)
-                This folder holds all the data that is shared between the web server and the compute nodes in the cluster.
-                Set this setting to a folder on your networked filesystem (e.g., NFS) that has lots of free space --
-                at least a few terabytes. Over time, this folder can grow very large --
-                potentially tens or hundreds of terabytes, or even more.
+         Finished installing nextPYP 0.7.4 !
+         +---------------------------------------------+
+         | nextPYP 0.7.4 is installed.                 |
+         | ...                                         |
+         +---------------------------------------------+
 
-                This folder should already exist and be owned by the service account,
-                eg, ``PYP_SHARED_DATA="/nfs/users/service_acct/nextPYP/data"``.
+      ``Website is answering.`` means the website started. ``Finished installing`` means the install succeeded.
 
-            * ``PYP_SHARED_EXEC`` (required)
-                This folder holds executable files and configuration shared between the web server and the compute nodes.
+In both cases the compute container keeps downloading after the installer exits. ``nextpyp fetch-status`` shows that download (``./nextpyp fetch-status`` from the install folder on a regular-account install). Then :doc:`verify the install <verify>`.
 
-                This folder should already exist and be owned by an administrator account, *not* the service account.
-                The service account should have read-only access to this folder. For security, the service account must *not*
-                have write access to the executable and configuration files here.
+.. _install-cluster-folders:
 
-                Pick a folder on your networked filesystem that already exists and has at least a few tens of gigabytes
-                of space, eg, ``PYP_SHARED_EXEC="/nfs/nextPYP/exec"``. The executable files stored here are container images
-                which can get pretty big.
+Cluster folders
+---------------
 
-            * ``PYP_SCRATCH`` (required)
-                This folder holds temporary data for computations on the compute nodes. It should be hosted on fast local
-                storage devices like NVME drives or SSDs *on each compute node, not networked storage*.
-                The web server has no need to access this folder.
+A cluster install separates the folders that a workstation install keeps under one storage folder. The wizard asks for each one, and the command line passes them as variables. Create them before running the installer, through your storage team if the filesystem is root-squashed. The installer refuses to create folders on a root-squashed export.
 
-                This folder should have hundreds of gigabytes of free space.
+``PYP_SHARED_DATA`` (required on a cluster)
+    All data shared between the web server and the compute nodes, on the networked filesystem, mounted at the same path everywhere. Owned by the service account. It grows to tens or hundreds of terabytes. Example: ``/nfs/nextpyp/shared``.
 
-                .. warning::
+``PYP_SHARED_EXEC`` (required on a cluster)
+    Executables and configuration shared with the compute nodes, including the 44 GiB compute container. On the networked filesystem, owned by an administrator account or ``root``, readable but not writable by the service account. Example: ``/nfs/nextpyp/sharedExec``.
 
-                   On many systems, ``/tmp`` may not be large enough. If you want to use ``/tmp`` as scratch,
-                   verify it has enough space first.
+``PYP_SCRATCH`` (required on a cluster)
+    Temporary space for jobs, on fast local disk **on each compute node**, at the same path on every node. Hundreds of gigabytes. The installer does not create or check it on the nodes. When jobs run as linked users (:doc:`enable-login`), every user writes here, so use mode ``1777`` or a per-job path. Example: ``/scratch/nextpyp``.
 
-                This folder should already exist and be writable by the service account,
-                eg, ``PYP_SCRATCH=/scratch/nextPYP``
+``PYP_LOCAL`` (optional)
+    The database and website logs, on fast local disk on the web server. Defaults to ``local`` under the install folder. Example: ``/nvme/nextpyp/local``.
 
-            Choose the settings according to your needs and then send them as environment variables to the installer.
-            For example, setting a couple of the settings for the installer would look like this:
-
-            .. code-block:: bash
-
-               sudo PYP_USER="service_acct" PYP_SHARED_DATA="/nfs/nextPYP/data" ./install
-
-            .. note::
-
-               Create any folders referenced by the installation settings before running the installer.
-               The installer will not create these folders for you.
-
-The install script will download the rest of the needed software components and set them up.
-Total download sizes are in the tens of gigabytes, so on a fast internet connection,
-the installation script would need at least a few minutes to finish.
+``PYP_USER`` and ``PYP_GROUP``
+    The service account and its group. On a cluster the account must be a directory account with the same UID on every machine, and it needs a shell that can run commands over SSH. ``PYP_GROUP`` is needed when the account's primary group does not share its name.
 
 .. _install-command-line:
 
 From the command line
 ---------------------
 
-The same ``./install`` script takes the answers as variables, so it does not ask. ``./install --yes`` accepts every default. ``./install --non-interactive`` never asks. Create any folder the variables name before running it. ``PYP_CREATE=true`` creates a storage folder that is not there yet.
+The same ``./install`` takes its answers as ``PYP_*`` variables. **Any ``PYP_*`` variable on the command line turns the questions off**, and the installer then uses different defaults from the wizard:
 
-A regular account, accepting the defaults:
+.. list-table::
+   :header-rows: 1
+   :widths: 24 24 52
+
+   * - Setting
+     - Wizard
+     - Command line, when not given
+   * - ``PYP_INSTALL_DEPS``
+     - asks, default yes
+     - Apptainer is **not** installed. The install stops with ``Apptainer is not installed.`` Pass ``PYP_INSTALL_DEPS=true``.
+   * - ``PYP_CREATE``
+     - ``true``
+     - unset: every folder you name must already exist. Pass ``PYP_CREATE=true`` to create them.
+   * - ``PYP_AUTH``
+     - ``login``
+     - ``none``: no login page, single-user mode. Pass ``PYP_AUTH=login``.
+   * - ``PYP_FETCH``
+     - ``background``
+     - foreground: the installer waits for the 44 GiB download. Pass ``PYP_FETCH=background``.
+   * - ``PYP_PROFILE``
+     - decides which questions are asked
+     - ignored. The layout follows the folder variables: ``PYP_STORAGE`` gives a workstation layout, ``PYP_SHARED_DATA`` and ``PYP_SHARED_EXEC`` give a cluster layout. ``[slurm]`` is written when ``PYP_SLURM_HOST`` or ``PYP_SLURM_LOCAL=true`` is set.
+
+``./install --yes`` keeps the wizard defaults and does not ask. ``./install --non-interactive`` never asks and never reads a terminal. A root run that is not under ``sudo`` must also pass ``PYP_ADMIN=<login>`` to name the administrator who owns the program files, or ``PYP_ALLOW_ROOT_OWNER=true``.
+
+A regular account, accepting every wizard default:
 
 .. code-block:: bash
 
-   cd ~/
-   mkdir nextPYP
-   cd nextPYP
+   mkdir -p ~/nextPYP
+   cd ~/nextPYP
    wget https://nextpyp.app/files/pyp/latest/install
    chmod u+x install
    ./install --yes
@@ -234,140 +321,137 @@ An administrator account on a workstation:
 
 .. code-block:: bash
 
-   sudo mkdir -p /opt/nextPYP
-   cd /opt/nextPYP
+   sudo mkdir -p /opt/nextpyp
+   cd /opt/nextpyp
    sudo wget https://nextpyp.app/files/pyp/latest/install
    sudo chmod u+x install
-   sudo PYP_USER="nextpyp" PYP_STORAGE="/large-storage/nextpyp" ./install --non-interactive
+   sudo PYP_USER=nextpyp PYP_STORAGE=/large-storage/nextpyp \
+     PYP_INSTALL_DEPS=true PYP_CREATE=true PYP_AUTH=login PYP_FETCH=background \
+     ./install --non-interactive
 
-An administrator account on a cluster. The shared and scratch folders must already exist:
+An administrator account on a web server that submits to a SLURM login node over SSH. ``PYP_STORAGE`` must **not** be set here: it would put every folder under one local path. The shared and scratch folders already exist (see `Cluster folders`_). Partitions are colon-separated lists:
 
 .. code-block:: bash
 
-   sudo PYP_USER="nextpyp" \
-     PYP_SHARED_DATA="/nfs/nextPYP/data" \
-     PYP_SHARED_EXEC="/nfs/nextPYP/exec" \
-     PYP_SCRATCH="/scratch/nextpyp" \
+   sudo PYP_USER=nextpyp \
+     PYP_SHARED_DATA=/nfs/nextpyp/shared \
+     PYP_SHARED_EXEC=/nfs/nextpyp/sharedExec \
+     PYP_LOCAL=/opt/nextpyp/local \
+     PYP_SCRATCH=/scratch/nextpyp \
+     PYP_SLURM_HOST=slurm-login.example.org PYP_SLURM_PATH=/usr/bin \
+     PYP_QUEUES=common PYP_GPU_QUEUES=gpu-a100:gpu-h100 \
+     PYP_REMOTE=true PYP_AUTH=login \
+     PYP_WEBHOST=http://nextpyp-web.example.org:8080 \
+     PYP_INSTALL_DEPS=true PYP_CREATE=true PYP_FETCH=background \
      ./install --non-interactive
 
-What a successful run looks like
---------------------------------
+When the web server itself runs ``sbatch``, replace the two ``PYP_SLURM_*`` lines with ``PYP_SLURM_LOCAL=true``.
 
-Pressing Enter through the questions on a workstation, as a regular account, ends with a plan and then the website address. The directories are the ones just confirmed. An administrator install names the service account instead of the current login, and the root steps are prefixed with ``[root]``.
-
-.. code-block:: text
-
-   nextPYP setup. Press Enter to accept a default. --yes accepts every default.
-   This is a workstation install. Cluster questions are skipped.
-   The installer will:
-   - Run as the current account alice
-   - Install nextPYP in /home/alice/nextPYP
-   - Store data in /data/cryo (local, shared, and scratch under it)
-   - Add data folders later with: nextpyp config add pyp.binds <folder>
-   - Open the website at http://localhost:8080/
-   - Listen on this computer only. Authentication: login
-   - Download the containers in the background
-   - Start nextPYP when you log in
-   First login: open that address and create the administrator account.
-   Saved answers to /home/alice/nextPYP/.wizard.env.
-   The next ./install uses them. Run ./install --interactive to change them.
-   The compute container is about 44 GiB. This installer will not wait for it.
-   Watch the download with: "/home/alice/nextPYP/nextpyp" fetch-status
-   Website is answering.
-   Open: http://127.0.0.1:8080/
-   If this is a new install, the first page creates the administrator account.
-
-``Website is answering.`` is the line that means the install succeeded. The compute container keeps downloading after that. ``nextpyp fetch-status`` shows that download.
+Re-running ``./install`` after a finished install prints ``nextPYP is already installed. Nothing to do.`` and exits. ``./install --force`` (``--force`` must be the first argument) reinstalls the program files but keeps the existing ``config.toml``; ``PYP_*`` settings are not applied to an existing configuration. Change settings with ``nextpyp config set`` (:doc:`operate`) and upgrade with ``nextpyp upgrade`` (:doc:`upgrade`).
 
 Settings
 --------
 
-On a terminal, with none of these settings already set, ``./install`` asks the questions below. Press Enter to take the default shown in brackets. ``./install --yes`` accepts every default. ``./install --non-interactive`` never asks. ``PYP_NONINTERACTIVE=1`` does the same. ``PYP_YES=1`` accepts the defaults.
-
-``PYP_PROFILE``
-    ``cluster`` when ``sbatch`` is on ``PATH``, otherwise ``workstation``. Set it to choose the preset. A cluster install asks for the shared folders and SLURM. A workstation install skips those questions.
-
-``PYP_INSTALL_DEPS``
-    Default ``true`` when Apptainer, or both ``wget`` and ``curl``, is missing. ``false`` skips that install.
+Every setting ``./install`` reads. *Wizard* is the value the questions default to; *Command line* is what applies when the variable is not given and the questions are off. When the two are the same, one value is shown.
 
 ``PYP_INSTALL_DIR``
-    Default ``/opt/nextpyp`` when that directory is writable, otherwise the directory where ``./install`` was started. A folder under Downloads or ``/tmp`` is named as not permanent.
+    Default ``/opt/nextpyp`` when that directory is writable, otherwise the directory where ``./install`` was started. ``Downloads`` and ``/tmp`` are refused.
 
 ``PYP_USER``
-    Default ``nextpyp`` when the installer is root. A regular account is not asked: the install runs as that login.
+    Wizard and command line: ``nextpyp`` when the installer is root. A regular account is not asked: the install runs as that login.
 
 ``PYP_GROUP``
-    Default the service account's existing group, or a group of the same name. Asked only for a root install.
+    The service account's existing group, or a group of the same name. Asked only for a root install, and not asked when a group named after the account exists.
+
+``PYP_ADMIN`` and ``PYP_ADMIN_GROUP``
+    The login that owns the program files, and a group whose members may run ``nextpyp upgrade`` and the other administrator commands. Under ``sudo`` the administrator is the login that ran ``sudo``. A direct root login must set ``PYP_ADMIN`` or ``PYP_ALLOW_ROOT_OWNER=true``. See :doc:`security`.
+
+``PYP_INSTALL_DEPS``
+    Wizard: asks when Apptainer, or both ``wget`` and ``curl``, is missing; default yes. Command line: unset, nothing is installed.
 
 ``PYP_CREATE``
-    Default ``true``. Creates a storage folder that is not there yet. A folder on a disk smaller than the installer's minimum is refused until ``PYP_HERE_OK=true`` for the install directory or ``PYP_STORAGE_OK=true`` for the storage directory.
+    Wizard: ``true``. Command line: unset, so every named folder must exist. A folder on a disk smaller than the installer's minimum is refused until ``PYP_HERE_OK=true`` (install directory) or ``PYP_STORAGE_OK=true`` (storage directory).
 
 ``PYP_STORAGE``
-    The workstation data disk. Default the largest filesystem of at least 1 TiB, skipping a root disk under 200 GiB. When no filesystem is that large, the default is the install directory.
+    Workstation layout. The wizard default is the mount point of the largest filesystem of at least 1 TiB, skipping a root disk under 200 GiB; when none is that large, the install directory. Setting it on the command line puts ``local``, ``shared``, ``sharedExec``, and ``scratch`` under it and overrides the four cluster folder variables.
 
-``PYP_SHARED_DATA``
-    Cluster only. Default ``/opt/nextpyp/shared``.
-
-``PYP_SHARED_EXEC``
-    Cluster only. Default ``/opt/nextpyp/sharedExec``.
-
-``PYP_LOCAL``
-    Cluster only. Default ``/opt/nextpyp/local``.
-
-``PYP_SCRATCH``
-    Cluster only. Default ``/scratch/nextpyp``. It must already exist on every compute node. The installer creates it only on this machine.
+``PYP_SHARED_DATA``, ``PYP_SHARED_EXEC``, ``PYP_LOCAL``, ``PYP_SCRATCH``
+    Cluster layout. Wizard defaults ``/opt/nextpyp/shared``, ``/opt/nextpyp/sharedExec``, ``/opt/nextpyp/local``, and ``/scratch/nextpyp``. See `Cluster folders`_.
 
 ``PYP_BINDS``
-    Default empty. A colon-separated list of data folders (``pyp.binds``).
+    Default empty. A colon-separated list of data folders, written to ``pyp.binds``.
 
 ``PYP_REMOTE``
-    Default ``false``: the website listens on this computer only. ``true`` listens on the network and requires ``PYP_AUTH=login`` unless ``PYP_REMOTE_UNAUTHENTICATED_OK=true``.
+    Default ``false``: the website listens on this computer only. ``true`` listens on the network and requires ``PYP_AUTH=login`` unless ``PYP_REMOTE_UNAUTHENTICATED_OK=true``. The wizard asks this as *Will people use nextPYP only from this network?*, where ``Y`` means ``false``.
 
 ``PYP_AUTH``
-    Default ``login``. Also ``none`` or ``reverse-proxy``.
+    Wizard: ``login``. Command line: ``none``. Also ``reverse-proxy``.
 
 ``PYP_WEBHOST``
-    Default ``http://localhost:8080/`` on a workstation. On a cluster, ``http://`` plus this machine's hostname and ``:8080``.
+    The URL compute jobs use to reach the website. Wizard default ``http://localhost:8080/`` on a workstation, ``http://`` plus this machine's hostname and ``:8080`` on a cluster.
 
 ``PYP_DOMAIN``
-    Default empty. A name installs the HTTPS proxy and opens ports 80 and 443. Asked only when the website listens on the network.
+    Default empty. A name installs the HTTPS reverse proxy and opens ports 80 and 443. Asked only when the website listens on the network.
 
 ``PYP_SLURM_LOCAL``
-    Default ``true`` on a cluster: this machine is the controller, so no SSH key is generated.
+    Wizard: ``true`` when you answer ``local`` to the login host question, meaning ``sbatch`` runs on this machine. Command line: unset. When both ``PYP_SLURM_LOCAL=true`` and ``PYP_SLURM_HOST`` are set, ``PYP_SLURM_LOCAL`` wins.
 
 ``PYP_SLURM_HOST`` and ``PYP_SLURM_PATH``
-    Default host ``local``. When the host is another machine, ``PYP_SLURM_PATH`` defaults to ``/usr/bin``.
+    The SLURM login node, and the folder that contains ``sbatch`` there. Wizard default for the path ``/usr/bin``. With ``PYP_SLURM_HOST`` set, the installer creates ``~<service account>/.ssh/id_ed25519`` and records the host key.
 
-``PYP_GPU_QUEUES``
-    Default ``gpu`` when ``sinfo`` lists a GPU, otherwise the question is skipped. One partition name.
+``PYP_QUEUES`` and ``PYP_GPU_QUEUES``
+    Colon-separated partition lists, written to ``slurm.queues`` and ``slurm.gpuQueues``. The wizard asks only for one GPU partition, and only when ``sinfo`` on this machine lists a GPU; it never asks for ``PYP_QUEUES``. The first entry of ``slurm.queues`` is the partition jobs use when a block does not name one.
 
-``PYP_QUEUES``
-    Not asked. Unset unless a site needs a colon-separated list of CPU partitions.
+``PYP_USER_SWITCH``, ``PYP_USERS_GROUP``, ``PYP_JOB_PATH``
+    How the website becomes a linked operating-system user (``sudo`` for a new install), the group of people it may become (``nextpyp-users``), and the ``PATH`` for commands the helper runs. See :doc:`enable-login` and :doc:`security`.
 
 ``PYP_FETCH``
-    Default ``background``. The website starts before the compute container finishes, and the download unit is enabled. ``foreground`` waits for that download.
+    Wizard: ``background``. Command line: unset, which downloads the compute container before the installer exits. ``background`` starts the website first and runs the download as a systemd unit.
 
-``PYP_MIRROR``
-    Unset. Downloads come from ``https://nextpyp.app/files/pyp/`` plus the version.
-
-``PYP_DOWNLOAD_LIMIT``
-    Unset, so wget is not rate limited. A value is passed to wget as ``--limit-rate``.
+``PYP_MIRROR`` and ``PYP_DOWNLOAD_LIMIT``
+    Unset. Downloads come from ``https://nextpyp.app/files/pyp/`` plus the version. A limit is passed to wget as ``--limit-rate``.
 
 ``PYP_SUDO``
     Default ``sudo``. ``doas`` uses doas wherever the installer would call sudo.
 
 ``PYP_USER_SERVICE``
-    Default ``true`` for a regular account: a systemd user unit, started at login. A root install uses the system unit and does not ask.
+    Default ``true`` for a regular account: a systemd user unit, plus ``loginctl enable-linger`` so it also starts at boot. A root install uses the system unit and does not ask.
 
 ``PYP_CONTAINER_SOURCE``
     Unset. Set it to an existing ``pyp.sif`` to adopt that file instead of downloading one.
 
-``PYP_CLI_SHARE``
-    Unset. ``true`` points a CLI install at the web copy.
+``PYP_DIST``
+    Unset. A folder of release files for an :doc:`install without internet <install-offline>`.
 
-``PYP_WEB_INSTALL``
-    Unset. A CLI install looks for the web copy in ``/opt/nextpyp`` and then the home directory.
+``PYP_CLI_SHARE`` and ``PYP_WEB_INSTALL``
+    Unset. For a :doc:`command-line install </cli/installation>` that shares the web install's container.
 
-Confirmed answers are saved in ``.wizard.env`` in the directory where ``./install`` was started. The next ``./install`` uses those answers and does not ask again. ``./install --interactive`` asks again, with the saved answers as the defaults. A setting given on the command line wins over the saved file.
+``PYP_NONINTERACTIVE=1`` is the same as ``--non-interactive``. ``PYP_YES=1`` is the same as ``--yes``. Confirmed wizard answers are saved in ``.wizard.env`` in the directory where ``./install`` was started; a setting given on the command line wins over that file.
 
-When ``./install`` finishes, :doc:`verify the install <verify>`.
+.. _install-glossary:
+
+Words used on these pages
+-------------------------
+
+.. glossary::
+
+   service account
+      A separate Linux user that runs the website, so the website cannot touch your own files. Only an administrator install has one. The default name is ``nextpyp``.
+
+   Apptainer
+      The program that runs nextPYP's software in sealed packages called containers. The wizard installs it when it is missing.
+
+   container
+      One file holding a program and everything it needs. nextPYP has two: the website container (``nextPYP.sif``, about 400 MiB) and the compute container (``pyp.sif``, about 44 GiB).
+
+   bind
+      Telling a container which of your folders it may see. nextPYP cannot see your data until its folders are bound. The list of bound folders is the ``pyp.binds`` setting.
+
+   systemd
+      The service manager on Linux. It starts nextPYP at boot and restarts it if it stops. An administrator install uses a system unit named ``nextPYP``; a regular-account install uses a user unit named ``nextpyp``.
+
+   config.toml
+      The settings file. You normally change it with ``nextpyp config set``, not by hand.
+
+   workstation and cluster
+      A workstation install runs jobs on the same machine. A cluster install submits jobs to a SLURM scheduler and needs the shared folders described under `Cluster folders`_. The wizard picks cluster when ``sbatch`` is on ``PATH``.
