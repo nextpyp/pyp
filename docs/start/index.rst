@@ -21,7 +21,7 @@ Install
       :link: /start/install-web
       :link-type: doc
 
-      A current browser, a service account, and the operating system packages.
+      A current browser and storage. A separate service account is only for an administrator install.
 
    .. grid-item-card:: :fa:`box` From a package
       :link: /start/install-package
@@ -87,17 +87,17 @@ Set up
    :gutter: 3
    :class-container: nextpyp-cards
 
-   .. grid-item-card:: :fa:`server` Attach a SLURM cluster
-      :link: /start/attach-slurm
-      :link-type: doc
-
-      Scale processing onto an existing SLURM cluster.
-
    .. grid-item-card:: :fa:`globe` Enable remote access
       :link: /start/enable-remote-access
       :link-type: doc
 
-      Reach your instance from outside the machine it runs on.
+      Reach your instance from outside the machine it runs on. Do this before attaching a SLURM cluster.
+
+   .. grid-item-card:: :fa:`server` Attach a SLURM cluster
+      :link: /start/attach-slurm
+      :link-type: doc
+
+      Scale processing onto an existing SLURM cluster. Remote access has to be on first.
 
    .. grid-item-card:: :fa:`users` Enable multiple users
       :link: /start/enable-login
@@ -110,8 +110,8 @@ Set up
    :maxdepth: 2
    :caption: Set up
 
-   attach-slurm
    enable-remote-access
+   attach-slurm
    enable-login
 
 Maintain

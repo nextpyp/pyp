@@ -29,21 +29,13 @@ Prerequisites
 
 * **Service account**
 
-  ``nextPYP`` requires a service account to run the web server process.
-  Because this user account runs a web server which may be exposed to external networks,
-  like the public internet, the service account should not have administrative privileges.
+  A separate service account is required only for an administrator install: ``./install`` run as root, a package install, or Ansible. That account runs the website and should not have administrative privileges, because the website may be exposed to external networks. The installer creates it. The default name is ``nextpyp``.
+
+  A regular-account install does not need one. ``./install`` runs the website as the person who started it.
 
   .. note::
 
-    If you intend to attach a SLURM cluster later on, this account should have access
-    to the required network resources, like the SLURM login node, and a shared filesystem.
-
-  If you don't have a service account ready already, and you only need it to work on the local machine,
-  you can create one with:
-
-  .. code-block:: bash
-
-    sudo useradd --system --user-group nextpyp
+    If you intend to attach a SLURM cluster later on, the account that runs the website needs access to the SLURM login node and to a shared filesystem.
 
 * **Storage space**
 
@@ -69,8 +61,17 @@ Prerequisites
 Operating system packages
 -------------------------
 
-The wizard and the manual install need Apptainer_ (formerly Singularity) and a downloader on the machine first. A :doc:`package <install-package>` install does not use these steps. ``wget`` is used when it is installed. ``curl`` is used when ``wget`` is absent, and ``wget`` is not installed in that case. The containers are built for ``x86_64`` only. ``./install`` and ``nextpyp upgrade`` refuse any other machine with ``This machine is aarch64.`` and ``nextPYP's containers are built for x86_64 only.`` Instructions for installing
-then vary by operating system:
+The website needs Apptainer_ (formerly Singularity). ``wget`` is used when it is installed. ``curl`` is used when ``wget`` is absent, and ``wget`` is not installed in that case. The containers are built for ``x86_64`` only. ``./install`` and ``nextpyp upgrade`` refuse any other machine with ``This machine is aarch64.`` and ``nextPYP's containers are built for x86_64 only.``
+
+You do not install these packages yourself for every path:
+
+* The wizard asks, when Apptainer or a downloader is missing, and the default answer is yes. Those steps run as root.
+* A :doc:`package <install-package>` install depends on ``apptainer``, ``wget``, and ``systemd``, so the package manager installs them.
+* :doc:`Ansible <install-ansible>` installs Apptainer and ``wget`` before it runs ``./install``.
+* A command-line install does not, unless you set ``PYP_INSTALL_DEPS=true``.
+* An install :doc:`without internet <install-offline>` cannot download Apptainer. It has to already be on that machine.
+
+The commands below are for installing them by hand.
 
 .. _Apptainer: http://apptainer.org/
 

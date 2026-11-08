@@ -26,14 +26,8 @@ Step 1: Prerequisites
     Additionally, you should have installed ``nextPYP`` using the ``PYP_SHARED_DATA`` and ``PYP_SHARED_EXEC`` options.
     A new install uses ``web.userSwitch = "sudo"``. The helper is ``/usr/libexec/nextpyp/user-processor``, owned by root, with no setuid bit. Every invocation passes ``--expect-uid``. ``/etc/sudoers.d/nextpyp`` lets the service account run that one program as members of ``usersGroup`` (``nextpyp-users``, or a directory group you already control). ``nosuid`` on the shared folder does not matter. Compute nodes do not need the helper. Every host behind ``slurm.host`` does. Install it there with the ``nextpyp-login`` package or ``nextpyp install-login-node --helper <file> --sha256 <hex>``. Do not copy the helper out of the shared executables directory. The page :doc:`/reference/hpc-request` is the request to send to the cluster administrators. A site that cannot install sudo uses ``slurm.userSwitch = "sshkey"``: each person pastes one ``authorized_keys`` line from the Cluster account tab. An install that still has ``userSwitch = "setuid"`` keeps the per-user copies. On a ``nosuid`` mount ``user-add`` stops with ``ERROR: /path/to/shared is mounted nosuid``, and ``nextpyp doctor`` says to run ``nextpyp migrate-user-switch`` when more than one person is linked.
 
-* **Service account**
-    ``nextPYP`` requires a service account to both run the web server process, and access files on
-    the shared filesystem. This user should be the same on the web server machine and the SLURM cluster.
-    Because this user account runs the web server on the web server machine (which may be exposed to
-    the public internet), the service account should not have administrative privileges.
-
 * **Passwordless SSH access to the SLURM login node**
-    The service account needs to have login access from the web server to the SLURM node via SSH without a password.
+    The account that runs the website needs login access from the web server to the SLURM node via SSH without a password. On an administrator install that account is the service account created at install time. On a regular-account install it is the person who ran ``./install``.
     This will require installing the public SSH key for the service account into the login system for the SLURM node.
     For a stock linux installation of ``sshd``, that usually means copying the public key into a file like
     ``/home/account/.ssh/authorized_keys``, for example, using the command ``ssh-copy-id user@domain``. But for SLURM clusters with a networked login system or SSO,

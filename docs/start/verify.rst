@@ -184,12 +184,7 @@ for the application, but you can enable other configurations using the linked in
 
   If you're not logged into the server locally (e.g., with a keyboard and monitor or some kind of
   remote desktop software like VNC), then you'll need to enable remote access to use the website from the network.
-  Follow these instructions to configure remote network access.
-
-* :doc:`Enable multiple users </start/enable-login>`
-
-  If you need to allow different people to use the application, but want them to have
-  separate projects and storage locations, follow these instructions to set up multi-user mode.
+  Follow these instructions to configure remote network access. Do this before attaching a SLURM cluster.
 
 * :doc:`Attach a SLURM cluster </start/attach-slurm>`
 
@@ -197,3 +192,8 @@ for the application, but you can enable other configurations using the linked in
   These instructions show how to attach a SLURM cluster to your installation.
   If you installed ``nextPYP`` using the ``PYP_SHARED_DATA`` and ``PYP_SHARED_EXEC`` options,
   you'll want to follow this step to connect ``nextPYP`` to your SLURM cluster.
+
+* :doc:`Enable multiple users </start/enable-login>`
+
+  If you need to allow different people to use the application, but want them to have
+  separate projects and storage locations, follow these instructions to set up multi-user mode.

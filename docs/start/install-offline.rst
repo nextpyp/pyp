@@ -2,9 +2,9 @@
 Installing without internet access
 ==================================
 
-Use this when the machine that will run nextPYP cannot reach the release server. Prerequisites are on :doc:`install-web`. The unpacked folder contains ``./install``. Run that copy. Do not download another one. The regular-account and administrator-account forms of the command are on :ref:`install-script`.
+Use this when the machine that will run nextPYP cannot reach the release server. Prerequisites are on :doc:`install-web`. That machine does not download ``./install``. The release tarball already contains it.
 
-``scripts/release-bundle.sh`` writes ``nextpyp-<version>-dist.tar.gz`` beside a release directory. The tarball holds the installer, ``nextPYP.sif``, the programs, the workflows, ``default.peb``, and ``SHA256SUMS``. ``pyp.sif`` is not inside it. Download that file next to the tarball and place it in the unpacked directory. Unpacking does not expand a 40 GB container.
+On a different machine, one that can reach the release server, ``scripts/release-bundle.sh`` writes ``nextpyp-<version>-dist.tar.gz`` beside a release directory. The tarball holds the installer, ``nextPYP.sif``, the programs, the workflows, ``default.peb``, and ``SHA256SUMS``. ``pyp.sif`` is not inside the tarball. Download ``pyp.sif`` on that connected machine, put it next to the tarball, and carry both to the offline machine. Unpacking does not expand a 40 GB container. On the offline machine, run the ``./install`` that came out of the tarball.
 
 .. code-block:: shell
 
