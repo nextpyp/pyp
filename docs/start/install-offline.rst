@@ -2,6 +2,8 @@
 Installing without internet access
 ==================================
 
+Use this when the machine that will run nextPYP cannot reach the release server. Prerequisites are on :doc:`install-web`.
+
 ``scripts/release-bundle.sh`` writes ``nextpyp-<version>-dist.tar.gz`` beside a release directory. The tarball holds the installer, ``nextPYP.sif``, the programs, the workflows, ``default.peb``, and ``SHA256SUMS``. ``pyp.sif`` is not inside it. Download that file next to the tarball and place it in the unpacked directory. Unpacking does not expand a 40 GB container.
 
 .. code-block:: shell
@@ -27,6 +29,8 @@ The folder needs these files, with ``pyp.sif`` beside the others:
 - ``uninstall``
 - ``install-rprox``
 - ``lib/nextpyp-ops.sh``
+- ``lib/nextpyp-phase2.sh``
+- ``nextpyp-config``
 - ``workflows/spr_tutorial.toml``
 - ``workflows/tomo_tutorial.toml``
 - ``workflows/class_tutorial.toml``

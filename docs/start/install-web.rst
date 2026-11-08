@@ -1,50 +1,52 @@
-
-========
-Overview
-========
-
+================
+Install nextPYP
+================
 
 .. info:: Upgrading from an older version of ``nextPYP``?
 
-  Skip down to the :ref:`instructions for upgrades<upgrade>`. They're a bit different than first-time installations.
+   Upgrades are on :doc:`upgrade`.
 
 
-Installer settings
-------------------
+Pick one way to install. Each path ends in the same place: a website on this machine, with data folders you bind in afterwards.
 
-On a terminal, with none of these settings already set, ``./install`` asks a short list of questions. ``./install --yes`` accepts the defaults. ``./install --non-interactive`` never asks. ``PYP_NONINTERACTIVE=1`` does the same. ``PYP_PROFILE=workstation`` or ``PYP_PROFILE=cluster`` selects the preset. ``PYP_YES=1`` accepts the defaults.
+.. grid:: 1 2 2 3
+   :gutter: 3
+   :class-container: nextpyp-cards
 
-The first question is the install directory, ``PYP_INSTALL_DIR`` (default ``/opt/nextpyp``). A folder under Downloads or ``/tmp`` is named as not permanent.
+   .. grid-item-card:: :fa:`box` From a package
+      :link: /start/install-package
+      :link-type: doc
 
-``PYP_STORAGE`` is the workstation data disk. ``PYP_BINDS`` is a colon-separated list of data folders (``pyp.binds``). ``PYP_REMOTE=true`` listens on the network and requires ``PYP_AUTH=login`` unless ``PYP_REMOTE_UNAUTHENTICATED_OK=true``. ``PYP_AUTH`` is ``none``, ``login``, or ``reverse-proxy``. ``PYP_WEBHOST`` is the URL the cluster uses. ``PYP_DOMAIN`` installs the HTTPS proxy and opens ports 80 and 443. ``PYP_SLURM_HOST`` and ``PYP_SLURM_PATH`` configure SLURM. ``PYP_SLURM_LOCAL=true`` means this machine is the controller, so no SSH key is generated. ``PYP_QUEUES`` and ``PYP_GPU_QUEUES`` are colon-separated partition names.
+      The usual install on Red Hat, Debian, and Ubuntu.
 
-``PYP_FETCH=background`` starts the website before the compute container finishes and enables the download unit. ``PYP_FETCH=foreground`` waits for that download. A fresh interactive install uses the background download. ``PYP_MIRROR`` is an alternate file server with the same layout. ``PYP_DOWNLOAD_LIMIT`` is passed to wget as ``--limit-rate``. ``PYP_SUDO=doas`` uses doas wherever the installer would call sudo. ``PYP_USER_SERVICE=true`` installs a systemd user unit and enables linger. ``PYP_CONTAINER_SOURCE`` is an existing ``pyp.sif`` to adopt. ``PYP_CLI_SHARE=true`` points a CLI install at the web copy. ``PYP_WEB_INSTALL`` is the web install a CLI install should share.
+   .. grid-item-card:: :fa:`magic` With the wizard
+      :link: /start/install-wizard
+      :link-type: doc
 
-Answers are written to ``install.env`` when you confirm them.
+      Download ``./install`` and answer its questions.
 
-Install from a package
-----------------------
+   .. grid-item-card:: :fa:`terminal` Manual install
+      :link: /start/install-manual
+      :link-type: doc
 
-On Rocky and other Red Hat systems, and on Debian and Ubuntu, a package is the usual install. The package contains the programs and the systemd units. It does not contain the containers, it does not use the network, and it does not start nextPYP.
+      Pass the service account and the data folders on the command line.
 
-.. code-block:: shell
+   .. grid-item-card:: :fa:`cogs` With Ansible
+      :link: /start/install-ansible
+      :link-type: doc
 
-   dnf config-manager --add-repo https://nextpyp.app/files/pyp/rpm/nextpyp.repo
-   dnf install nextpyp
+      The same settings as the wizard, written as a playbook.
 
-   # Debian and Ubuntu: install run/packaging/nextpyp.sources
-   # and the keyring, then:
-   apt install nextpyp
+   .. grid-item-card:: :fa:`hdd` Without internet
+      :link: /start/install-offline
+      :link-type: doc
 
-The signing key fingerprint is ``B718ABAD58A8687BF070E4EF6E7FB3FB9344BA32``. After the package is installed:
+      Install from a folder of release files on a machine that cannot download them.
 
-.. code-block:: shell
+These instructions install the web interface. To install the command line, follow :doc:`these instructions</cli/installation>`.
 
-   sudo nextpyp configure
-
-That writes ``/etc/nextpyp/install.env``, downloads the website container, and enables the website and the compute-container download. ``nextPYP-fetch`` does not start until that file names storage with at least 80 GiB free. An air-gapped host sets ``PYP_DIST`` in the same file. A later upgrade is ``dnf upgrade nextpyp`` or ``apt install nextpyp``, not ``./install`` and not ``nextpyp upgrade``.
-
-The script in this page remains the path for other systems and for an install without root.
+Before you install
+==================
 
 Supported operating systems
 ---------------------------
@@ -56,13 +58,18 @@ Supported operating systems
 * `Ubuntu 22.04.1 LTS <https://releases.ubuntu.com/22.04/>`_
 * `Debian 12 Bookworm <https://www.debian.org/releases/bookworm>`_
 
-These instructions refer to the installation of ``nextPYP``'s' web interface. If you want to install the ``PYP`` command line interface, follow :doc:`these instructions</cli/installation>` instead.
+.. _prerequisites:
 
-Step 1: Prerequisites for installation
---------------------------------------
+Prerequisites
+-------------
+
+* **A modern browser**
+
+  A current desktop browser: the current or previous major version of Chrome, Firefox, Edge, or Safari.
+  The website is what you use after the install. Internet Explorer is not supported.
 
 * **Service account**
-  
+
   ``nextPYP`` requires a service account to run the web server process.
   Because this user account runs a web server which may be exposed to external networks,
   like the public internet, the service account should not have administrative privileges.
@@ -82,7 +89,7 @@ Step 1: Prerequisites for installation
 * **Storage space**
 
   Cryo-ET and cryo-EM data requires significant amounts of storage space -- on the order of terabytes.
-  At the very least, you'll want to have access to a multi-terabyte partition (either an SSD mounted locally or a large capacity 
+  At the very least, you'll want to have access to a multi-terabyte partition (either an SSD mounted locally or a large capacity
   network-mounted share). nextPYP does best with fast local storage, but it can use slower remote storage as well.
   If you configure nextPYP to store its data on a typically-sized 10s of gigabyte operating system partition,
   you'll very quickly run out of space.
@@ -100,11 +107,10 @@ Step 1: Prerequisites for installation
 
   GPUs are only required to execute certain processing steps in ``nextPYP`` (e.g.: train neural networks for particle picking, run MotionCor3 for frame alignment or Aretomo for tilt-series alignment and reconstruction). ``nextPYP`` uses Apptainer_ and passes ``--nv`` for an NVIDIA GPU and ``--rocm`` for an AMD GPU. The installer records ``PYP_NV=true`` or ``PYP_ROCM=true`` in ``install.env``. MotionCor3, AreTomo, Relion's CUDA build, and the CUDA PyTorch steps remain NVIDIA-only. On an AMD-only machine those programs stop before they run.
 
+Operating system packages
+-------------------------
 
-Step 2: Install operating system packages
------------------------------------------
-
-The only packages needed are Apptainer_ (formerly Singularity) and ``wget``. The containers are built for ``x86_64`` only. ``./install`` and ``nextpyp upgrade`` refuse any other machine with ``This machine is aarch64.`` and ``nextPYP's containers are built for x86_64 only.`` Instructions for installing
+The wizard and the manual install need Apptainer_ (formerly Singularity) and a downloader on the machine first. A :doc:`package <install-package>` install does not use these steps. ``wget`` is used when it is installed. ``curl`` is used when ``wget`` is absent, and ``wget`` is not installed in that case. The containers are built for ``x86_64`` only. ``./install`` and ``nextpyp upgrade`` refuse any other machine with ``This machine is aarch64.`` and ``nextPYP's containers are built for x86_64 only.`` Instructions for installing
 then vary by operating system:
 
 .. _Apptainer: http://apptainer.org/
@@ -157,220 +163,18 @@ then vary by operating system:
       sudo dnf install -y apptainer wget
 
 ``PYP_INSTALL_DEPS=true`` runs those installs for you, before the download.
-On Red Hat systems the root steps are ``dnf install -y epel-release`` and ``dnf install -y apptainer wget``.
-On Debian and Ubuntu the root steps install ``wget``, then download and install ``apptainer_1.3.4_amd64.deb``.
+On Red Hat systems the root steps are ``dnf install -y epel-release`` and ``dnf install -y apptainer``. ``wget`` is added to that install only when neither ``wget`` nor ``curl`` is already present.
+On Debian and Ubuntu the root steps download and install ``apptainer_1.3.4_amd64.deb``. The download uses ``curl`` when ``wget`` is absent. ``wget`` itself is installed only when neither downloader is present.
 That package version is the one named ``NP_APPTAINER_VERSION`` in the installer.
 Ubuntu 23.10 and later also receive ``/etc/apparmor.d/apptainer`` and ``systemctl reload apparmor``.
-The commands are listed by ``./install --print-root-steps`` and skipped when Apptainer and wget are already installed.
+The commands are listed by ``./install --print-root-steps`` and skipped when Apptainer is already installed and ``wget`` or ``curl`` is present.
+``./install`` then runs ``apptainer --version``. A command that exists but cannot read ``/etc/apptainer/apptainer.conf`` stops the install. A root install also requires that directory to be searchable and that file to be readable by other accounts, because the account that runs nextPYP is not root.
 
-Step 3: Download and run the installation script
-------------------------------------------------
+After any install
+=================
 
-A machine without internet access uses a folder of release files instead of the download. See :doc:`install-offline`. ``PYP_CREATE=true`` creates a storage folder that is not there yet. A folder on a disk smaller than the installer's minimum is refused until you set ``PYP_HERE_OK=true`` for the install directory or ``PYP_STORAGE_OK=true`` for the storage directory.
-
-.. tab-set::
-  :sync-group: install_web_user
-
-  .. tab-item:: I'm using a regular user account
-    :sync: user
-
-    First, create the folder where ``nextPYP`` will be installed.
-    The location can be anywhere you have write access and also has lots of free space available.
-    You'll probably want at least one terabyte to start. Assuming you have a generous storage quota in
-    your home folder, try ``~/nextPYP``:
-
-    .. code-block:: bash
-
-      cd ~/
-      mkdir nextPYP
-      cd nextPYP
-
-    Then, download the installation script:
-
-    .. code-block:: bash
-
-      wget https://nextpyp.app/files/pyp/latest/install
-
-    Feel free to inspect the installation script. It's meant to be fairly readable. Once you're confident that
-    it does what you want, mark it executable:
-
-    .. code-block:: bash
-
-      chmod u+x install
-
-    Finally, run the installation script to install ``nextPYP``:
-
-    .. code-block:: bash
-
-      ./install
-
-
-  .. tab-item:: I'm using an administrator account
-    :sync: admin
-
-    First, create the folder where ``nextPYP`` will be installed. This folder should be on the local
-    filesystem of the web server machine. Something like ``/opt/nextPYP`` works well.
-
-    This folder won't need huge amounts of free space, but you'll need at least a few hundred megabytes or so
-    for the executable files.
-
-    .. warning::
-
-      While you can install ``nextPYP`` to a networked folder, doing so often comes with performance penalties,
-      since reading files from remote folders can be much slower than a local folder. For the best performance,
-      install ``nextPYP`` to a folder in the web server's local filesystem. A good choice is ``/opt`` which is
-      traditionally used in Linux for optional software.
-
-    This folder should be owned by `root` or your administrator account.
-    The installation folder should *not* be owned (or be writatble by) by the service account,
-    for security reasons.
-
-    Navigate to the folder in a shell session:
-
-    .. code-block:: bash
-
-      sudo mkdir -p /opt/nextPYP
-      cd /opt/nextPYP
-
-    Then, download the installation script:
-
-    .. code-block:: bash
-
-      sudo wget https://nextpyp.app/files/pyp/latest/install
-
-    .. note::
-
-      Other versions can be installed by downloading an installation script by its version number.
-      In the URL above, replace ``latest`` with the desired version number.
-      For example, if you wanted to specifically install version ``0.5.0``, you would download the
-      installation script at ``https://nextpyp.app/files/pyp/0.5.0/install``.
-
-    Feel free to inspect the installation script. It's meant to be fairly readable. Once you're confident that
-    it does what you want, mark it executable:
-
-    .. code-block:: bash
-
-      sudo chmod u+x install
-
-    The installation script has a few different settings, configured as environment variables, to handle different
-    needs during installation. Choose the scenario below that describes your computing hardware to
-    explain the settings you'll need for installation.
-
-    .. tab-set::
-      :sync-group: install_web_hardware
-
-      .. tab-item:: Desktop workstation
-        :sync: workstation
-
-        To install on a typical workstation, you'll need to set the ``PYP_USER`` and ``PYP_STORAGE`` settings.
-
-        * ``PYP_USER``
-            The name of the service account that you created in the prerequisites section, probably ``nextpyp``.
-
-        * ``PYP_STORAGE``
-            This folder will be used to hold all of nextPYP's data files and requires a lot of storage space.
-            Set this setting to a folder on storage device with at least a terabyte of capacity.
-            Ideally, this storage device is a large-capacity SSD or hard drive that is attached directly to your
-            workstation and mounted in the local filesystem.
-
-            This folder should exist, but it should be empty before installation. The installer will create
-            subfolders in this folder to hold different kinds of data.
-
-            The folder path might look something like: ``/large-storage/nextpyp``.
-
-            Finally, the folder should be owned by ``root``. If it doesn't exist already, you can create it with:
-
-            .. code-block:: bash
-
-              sudo mkdir -p "/large-storage/nextpyp"
-
-        Once you've decided what values to use for these settings, run the installer like this:
-
-        .. code-block:: bash
-
-          sudo PYP_USER="service_acct" PYP_STORAGE="/large-storage/nextpyp" ./install
-
-      .. tab-item:: Compute cluster
-        :sync: cluster
-
-        For a cluster installation, there are several required settings, and a few optional ones.
-        They're all described in detail below.
-
-        * ``PYP_USER`` (required)
-            The name of the service account. The service account should be an unprivileged user for security reasons.
-            This user should also have read and write access to any filesystems shared with the cluster.
-
-        * ``PYP_GROUP`` (optional)
-            The group of the service account. By default, the installer will try using a group with the same name as the
-            account. If the installer fails with an error like: ``$username is not a valid group``, then you'll need to
-            set ``PYP_GROUP`` explicitly: eg, ``PYP_GROUP=services``
-
-        * ``PYP_LOCAL`` (optional)
-            The local folder holds mainly the nextPYP database files, so it should be in fast local
-            storage. A storage device like an NVME or an SSD is ideal here.
-
-            Without this setting, the installer will place the local folder under the installation folder.
-            If the storage device serving your installation folder has at least a hundred gigabytes of space,
-            the default is probably fine.
-
-            If not, then you'll want to set this setting to a folder with more space.
-            In that case, set ``PYP_LOCAL`` to a folder that already exists and is owned
-            by the service account, eg, ``PYP_LOCAL="/nvme/nextPYP"``.
-
-        * ``PYP_SHARED_DATA`` (required)
-            This folder holds all the data that is shared between the web server and the compute nodes in the cluster.
-            Set this setting to a folder on your networked filesystem (e.g., NFS) that has lots of free space --
-            at least a few terabytes. Over time, this folder can grow very large --
-            potentially tens or hundreds of terabytes, or even more.
-
-            This folder should already exist and by owned by the service account,
-            eg, ``PYP_SHARED_DATA="/nfs/users/service_acct/nextPYP/data"``.
-
-        * ``PYP_SHARED_EXEC`` (required)
-            This folder holds executable files and configuration shared between the web server and the compute nodes.
-
-            This folder should already exist and be owned by an administrator account, *not* the service account.
-            The service account should have read-only access to this folder. For security, the service account must *not*
-            have write access to the executable and configuration files here.
-
-            Pick a folder on your networked filesystem that already exists and has at least a few tens of gigabytes
-            of space, eg, ``PYP_SHARED_EXEC="/nfs/nextPYP/exec"``. The executable files stored here are container images
-            which can get pretty big.
-
-        * ``PYP_SCRATCH`` (required)
-            This folder holds temporary data for computations on the compute nodes. It should be hosted on fast local
-            storage devices like NVME drives or SSDs *on each compute node, not networked storage*.
-            The web server has no need to access this folder.
-
-            This folder should have hundreds of gigabytes of free space.
-
-            .. warning::
-
-              On many systems, ``/tmp`` may not be large enough. If you want to use ``/tmp`` as scratch,
-              verify it has enough space first.
-
-            This folder should already exist and be writable by the service account,
-            eg, ``PYP_SCRATCH=/scratch/nextPYP``
-
-        Choose the settings according to your needs and then send them as environment variables to the installer.
-        For example, setting a couple of the settings for the installer would look like this:
-
-        .. code-block:: bash
-
-          sudo PYP_USER="service_acct" PYP_SHARED_DATA="/nfs/nextPYP/data" ./install
-
-        .. note::
-
-          Create any folders referenced by the installation settings before running the installer.
-          The installer will not create these folders for you.
-
-The install script will download the rest of the needed software components and set them up.
-Total download sizes are in the tens of gigabytes, so on a fast internet connection,
-the installation script would need at least a few minutes to finish.
-
-
-Step 4: Check installation results
-----------------------------------
+Check the website
+-----------------
 
 .. tab-set::
   :sync-group: install_web_user
@@ -478,11 +282,11 @@ remote desktop software like VNC), then you can visit the website in your browse
 
   If you're logged into the server remotely over SSH, you won't be able to visit the website in your browser just yet.
   Remote network access to the website is disabled by default.
-  To enable remote access, head to `Next steps`_ after you've finished the rest of the numbered steps.
+  To enable remote access, head to `Next steps`_ once the website is up.
 
 
-Step 5: Configure your data folders
------------------------------------
+Bind your data folders
+----------------------
 
 nextPYP uses `containerization`_ technology to help keep the install process as simple as we can make it,
 but that comes with some tradeoffs.
@@ -586,19 +390,10 @@ for the application, but you can enable other configurations using the linked in
 
 .. _upgrade:
 
-Upgrading to a new version
---------------------------
+Upgrading
+---------
 
-Once an install has written ``installed.toml``, upgrade with ``nextpyp upgrade``. Running ``./install`` again prints ``nextPYP is already installed. Nothing to do.`` and names ``nextpyp upgrade``. The full procedure, including jobs and rollback, is on :doc:`upgrade`. Database copies are on :doc:`backup-restore`.
-
-.. code-block:: shell
-
-   nextpyp upgrade 0.7.6
-
-That downloads the release while the website stays up, then stops the service, copies the database, swaps in the new files, runs ``nextpyp check``, and starts again. A failed check restores the previous files. ``nextpyp rollback`` restores the previous version.
-
-An install from v0.6.5 or earlier has no ``installed.toml``. Create the shared executables folder first (owned by the administrator, readable by the service account, not writable by it), set ``PYP_SHARED_EXEC`` to that folder, and run ``./install`` once from the install directory. If ``local`` or ``shared`` live outside that directory, symlink them to ``local`` and ``shared`` inside it before that run. When the old container layout is still present, the installer prints ``BUT WAIT`` and names the old ``pyp.sif`` to remove and the ``config.toml`` lines to update. After that run, ``installed.toml`` exists, and the next upgrade is ``nextpyp upgrade``.
-
+Upgrades are on :doc:`upgrade`.
 
 
 Getting Help

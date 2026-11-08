@@ -2,6 +2,20 @@
 Upgrade
 =======
 
+A package install upgrades with the package manager.
+
+.. code-block:: shell
+
+   dnf upgrade nextpyp
+   apt install nextpyp
+
+Every other install uses ``nextpyp upgrade``. Running ``./install`` again after ``installed.toml`` exists prints ``nextPYP is already installed. Nothing to do.`` and names ``nextpyp upgrade``.
+
+An install from v0.6.5 or earlier
+---------------------------------
+
+An install from v0.6.5 or earlier has no ``installed.toml``. Create the shared executables folder first (owned by the administrator, readable by the service account, not writable by it), set ``PYP_SHARED_EXEC`` to that folder, and run ``./install`` once from the install directory. If ``local`` or ``shared`` live outside that directory, symlink them to ``local`` and ``shared`` inside it before that run. When the old container layout is still present, the installer prints ``BUT WAIT`` and names the old ``pyp.sif`` to remove and the ``config.toml`` lines to update. After that run, ``installed.toml`` exists, and the next upgrade is ``nextpyp upgrade``.
+
 Upgrades are staged, checked, and swapped. A failed upgrade leaves the running version in place, and a bad new version can be undone with one command.
 
 .. code-block:: shell

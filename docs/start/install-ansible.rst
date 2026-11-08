@@ -2,6 +2,8 @@
 Installing with Ansible
 =======================
 
+Use this when you already install machines with Ansible: the role takes the same settings the wizard asks for, and the prerequisites are on :doc:`install-web`.
+
 The role is ``deploy/ansible/roles/nextpyp``. Its variables use the same names as the installer settings: storage, authentication, profile, fetch mode, binds, SLURM, and ``PYP_DIST``.
 
 .. code-block:: shell

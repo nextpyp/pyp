@@ -13,7 +13,7 @@ Start, stop, and restart
    nextpyp stop
    nextpyp restart
 
-``nextpyp restart`` runs ``nextpyp check`` first. If that check fails, the website is left running. ``nextpyp start`` undoes an interrupted upgrade before it launches the website, when a swap journal is still present.
+``nextpyp restart`` runs ``nextpyp check`` first. If that check fails, the website is left running. ``nextpyp start`` undoes an interrupted upgrade before it launches the website, when a swap journal is still present. When the account running the command is not the service account, start, stop, and restart continue as the service account, because that account owns the sockets and the log files.
 
 Check and doctor
 ----------------
