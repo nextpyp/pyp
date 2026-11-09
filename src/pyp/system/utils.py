@@ -294,9 +294,21 @@ def needs_gpu(parameters):
     ) 
 
 def get_gpu_queue(parameters):
-    # try to get the gpu partition
-    queue = ""
-    return queue
+    """GPU partition for a job: the job's own slurm_queue_gpu, else the first
+    entry of slurm.gpuQueues in config.toml, else empty (sbatch's default)."""
+    queue = parameters.get("slurm_queue_gpu") if parameters else None
+    if queue:
+        return queue
+    try:
+        config = get_pyp_configuration()
+        gpu_queues = config.get("slurm", {}).get("gpuQueues", [])
+        if isinstance(gpu_queues, str):
+            gpu_queues = [gpu_queues]
+        if gpu_queues:
+            return gpu_queues[0]
+    except Exception:
+        pass
+    return ""
 
 def get_relion_path():
     return "{0}/external/postproc".format(os.environ["PYP_DIR"])
