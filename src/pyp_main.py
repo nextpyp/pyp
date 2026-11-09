@@ -1058,10 +1058,13 @@ def parse_arguments(block):
                 # figure out which parameters need to be reset to their default values
                 for t in specifications["tabs"].keys():
                     if not t.startswith("_"):
-                        for p in specifications["tabs"][t].keys():
-                            if "copyToNewBlock" in specifications["tabs"][t][p] and not specifications["tabs"][t][p]["copyToNewBlock"]:
-                                if "default" in specifications["tabs"][t][p]:
-                                    parameters_existing[f"{t}_{p}"] = specifications["tabs"][t][p]["default"]
+                        for p, specs in specifications["tabs"][t].items():
+                            # skip tab metadata (_name/_description/_hidden) and non-parameter entries
+                            if p.startswith("_") or not isinstance(specs, dict):
+                                continue
+                            if "copyToNewBlock" in specs and not specs["copyToNewBlock"]:
+                                if "default" in specs:
+                                    parameters_existing[f"{t}_{p}"] = specs["default"]
                                 elif f"{t}_{p}" in parameters_existing:
                                     del parameters_existing[f"{t}_{p}"]
 

@@ -282,13 +282,16 @@ def pyp_daemon(args):
             # figure out which parameters need to be added and set as default values
             for t in specifications["tabs"].keys():
                 if not t.startswith("_"):
-                    for p in specifications["tabs"][t].keys():
-                        #if "copyToNewBlock" in specifications["tabs"][t][p] and not specifications["tabs"][t][p]["copyToNewBlock"]:
+                    for p, specs in specifications["tabs"][t].items():
+                        # skip tab metadata (_name/_description/_hidden) and non-parameter entries
+                        if p.startswith("_") or not isinstance(specs, dict):
+                            continue
+                        #if "copyToNewBlock" in specs and not specs["copyToNewBlock"]:
                         if f"{t}_{p}" not in new_parameters:
                             if f"{t}_{p}" in parameters:
                                 new_parameters[f"{t}_{p}"] = parameters[f"{t}_{p}"]
-                            elif "default" in specifications["tabs"][t][p]:
-                                new_parameters[f"{t}_{p}"] = specifications["tabs"][t][p]["default"]
+                            elif "default" in specs:
+                                new_parameters[f"{t}_{p}"] = specs["default"]
 
             for key in new_parameters:
                 if key.endswith("_force") and new_parameters[key]:
@@ -354,11 +357,14 @@ def pyp_daemon(args):
             # figure out which parameters need to be added and set as default values
             for t in specifications["tabs"].keys():
                 if not t.startswith("_"):
-                    for p in specifications["tabs"][t].keys():
-                        #if "copyToNewBlock" in specifications["tabs"][t][p] and not specifications["tabs"][t][p]["copyToNewBlock"]:
+                    for p, specs in specifications["tabs"][t].items():
+                        # skip tab metadata (_name/_description/_hidden) and non-parameter entries
+                        if p.startswith("_") or not isinstance(specs, dict):
+                            continue
+                        #if "copyToNewBlock" in specs and not specs["copyToNewBlock"]:
                         if f"{t}_{p}" not in new_parameters:
-                            if "default" in specifications["tabs"][t][p]:
-                                new_parameters[f"{t}_{p}"] = specifications["tabs"][t][p]["default"]
+                            if "default" in specs:
+                                new_parameters[f"{t}_{p}"] = specs["default"]
 
             different_values = {k for k in previous_parameters.keys() & new_parameters.keys() if previous_parameters[k] != new_parameters[k]}
 

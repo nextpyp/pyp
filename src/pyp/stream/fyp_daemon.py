@@ -961,12 +961,15 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
 
                         if not t.startswith("_"):
 
-                            for p in specifications["tabs"][t].keys():
+                            for p, specs in specifications["tabs"][t].items():
+                                # skip tab metadata (_name/_description/_hidden) and non-parameter entries
+                                if p.startswith("_") or not isinstance(specs, dict):
+                                    continue
 
                                 if f"{t}_{p}" not in new_parameters:
 
-                                    if "default" in specifications["tabs"][t][p]:
-                                        new_parameters[f"{t}_{p}"] = specifications["tabs"][t][p]["default"]
+                                    if "default" in specs:
+                                        new_parameters[f"{t}_{p}"] = specs["default"]
 
                     # restart won't consider data path and data mode parameters which should reset whole session
                     new_parameters["data_path"] = previous_parameters["data_path"]
@@ -1159,12 +1162,15 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
 
                         if not t.startswith("_"):
 
-                            for p in specifications["tabs"][t].keys():
+                            for p, specs in specifications["tabs"][t].items():
+                                # skip tab metadata (_name/_description/_hidden) and non-parameter entries
+                                if p.startswith("_") or not isinstance(specs, dict):
+                                    continue
 
                                 if f"{t}_{p}" not in new_parameters:
 
-                                    if "default" in specifications["tabs"][t][p]:
-                                        new_parameters[f"{t}_{p}"] = specifications["tabs"][t][p]["default"]
+                                    if "default" in specs:
+                                        new_parameters[f"{t}_{p}"] = specs["default"]
 
                     # restart won't consider data path and data mode parameters which should reset whole session
                     new_parameters["data_path"] = previous_parameters["data_path"]
