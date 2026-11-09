@@ -2,12 +2,12 @@
 Verify the install
 ==================
 
-Every install ends here: ``./install`` from the wizard, the command line, Ansible, or a folder of release files, and a package install once ``sudo nextpyp configure`` has run. Check that the website answers, bind your data folders, then log in.
+Every install ends here: ``./install`` from the wizard or the command line. Check that the website answers, bind your data folders, then log in.
 
 Which tab is mine?
 ------------------
 
-A ``./install`` run as your own account, without ``sudo``, is the **regular user account** tab. ``./install`` run with ``sudo`` or as root, a package install, and an Ansible install are the **administrator account** tab.
+A ``./install`` run as your own account, without ``sudo``, is the **regular user account** tab. ``./install`` run with ``sudo`` or as root is the **administrator account** tab.
 
 On a regular-account install the ``nextpyp`` command is not on ``PATH``. Run it as ``./nextpyp`` from the install folder (``~/nextPYP`` in the examples), or by its full path. On an administrator install ``nextpyp`` is in ``/usr/bin``; run it with ``sudo``.
 
@@ -59,8 +59,6 @@ Check the website
       sudo systemctl status nextPYP
 
     ``Active: active (running)`` means it is up. The process list shows an Apptainer instance named ``nextPYP``, ``mongod`` (the database), and a ``java`` process (the website). ``sudo nextpyp start``, ``stop``, and ``restart`` control it; ``sudo nextpyp logs`` shows the website log, and ``sudo journalctl -u nextPYP`` shows the service output.
-
-    On a package install, the service is enabled by ``sudo nextpyp configure``, not by the package itself.
 
 Then test the website from the shell:
 
@@ -124,8 +122,6 @@ Folders under ``/opt``, ``/usr``, ``/var``, ``/etc``, ``/srv``, ``/run``, and th
    nextpyp configure
    nextpyp config apply
    nextpyp restart
-
-On a package install, ``sudo nextpyp configure`` is the command that sets the storage folder and starts the website; it does not set ``pyp.binds``. Use ``sudo nextpyp config add`` for the data folders.
 
 ``nextpyp restart`` checks the configuration first and leaves the website running if the check fails. These commands edit ``config.toml`` for you. There are many other settings; see the :doc:`configuration file</reference/config>`.
 

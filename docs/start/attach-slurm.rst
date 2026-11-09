@@ -83,7 +83,7 @@ SLURM settings
     The folder that contains ``sbatch`` on the login node. SSH is non-interactive, so the login node's shell startup files do not put ``sbatch`` on ``PATH``. ``/usr/bin`` is the default.
 
 ``slurm.templatesDir``
-    The folder of :doc:`SLURM submission templates</reference/templates>`. ``./install`` places ``templates/default.peb`` in the install directory and the installer's ``[slurm]`` section points there; a package install has it at ``/usr/share/nextpyp/templates``. The folder should be readable, not writable, by the service account. An install that does not have the file can download it from ``https://nextpyp.app/files/pyp/<version>/default.peb``. Templates are how you add site-specific ``sbatch`` options.
+    The folder of :doc:`SLURM submission templates</reference/templates>`. ``./install`` places ``templates/default.peb`` in the install directory and the installer's ``[slurm]`` section points there. The folder should be readable, not writable, by the service account. An install that does not have the file can download it from ``https://nextpyp.app/files/pyp/<version>/default.peb``. Templates are how you add site-specific ``sbatch`` options.
 
 Partitions
 ~~~~~~~~~~

@@ -10,10 +10,10 @@ Get started
    :doc:`tutorial</tutorials/index>`. If something goes wrong during
    installation, see :doc:`/help/troubleshooting`.
 
-Before you install
-==================
+Install
+=======
 
-.. grid:: 1 1 1 1
+.. grid:: 1 2 3 3
    :gutter: 3
    :class-container: nextpyp-cards
 
@@ -23,60 +23,11 @@ Before you install
 
       Read first: supported operating systems, a current browser, a data disk, Apptainer, and what a service account is for.
 
-.. toctree::
-   :hidden:
-   :maxdepth: 2
-   :caption: Before you install
-
-   Prerequisites<install-web>
-
-Install
-=======
-
-.. grid:: 1 2 2 2
-   :gutter: 3
-   :class-container: nextpyp-cards
-
    .. grid-item-card:: :fa:`magic` With the wizard
       :link: /start/install-wizard
       :link-type: doc
 
-      Start here. Download ``./install`` and answer its questions. One machine or a cluster, your own account or an administrator's.
-
-   .. grid-item-card:: :fa:`box` From a package
-      :link: /start/install-package
-      :link-type: doc
-
-      An RPM or DEB for sites that track software with ``dnf`` or ``apt``. One machine, administrator only.
-
-   .. grid-item-card:: :fa:`cogs` With Ansible
-      :link: /start/install-ansible
-      :link-type: doc
-
-      A role that runs ``./install --non-interactive`` from a playbook.
-
-   .. grid-item-card:: :fa:`hdd` Without internet
-      :link: /start/install-offline
-      :link-type: doc
-
-      Run ``./install`` from a folder of release files on a machine that cannot download them.
-
-.. toctree::
-   :hidden:
-   :maxdepth: 2
-   :caption: Install
-
-   With the wizard<install-wizard>
-   From a package<install-package>
-   With Ansible<install-ansible>
-   Without internet<install-offline>
-
-Verify
-======
-
-.. grid:: 1 1 1 1
-   :gutter: 3
-   :class-container: nextpyp-cards
+      Download ``./install`` and answer its questions. One machine or a cluster, your own account or an administrator's.
 
    .. grid-item-card:: :fa:`clipboard-check` Verify the install
       :link: /start/verify
@@ -84,11 +35,18 @@ Verify
 
       Check the website, bind your data folders, and create the first account.
 
+..
+   Temporarily hidden: From a package (install-package), With Ansible
+   (install-ansible), Without internet (install-offline). Restore those
+   cards in this grid and the toctree when those paths are published again.
+
 .. toctree::
    :hidden:
    :maxdepth: 2
-   :caption: Verify
+   :caption: Install
 
+   Prerequisites<install-web>
+   With the wizard<install-wizard>
    Verify the install<verify>
 
 Set up

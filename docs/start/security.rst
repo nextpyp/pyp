@@ -15,7 +15,7 @@ A release note and its before-upgrade line are printed with terminal escapes and
 
 ``nextpyp upgrade`` copies itself into the install directory before it replaces any files. That copy is mode ``0600`` and is removed when the command finishes. It is not written under ``/tmp``.
 
-A machine without internet uses a local folder: see :doc:`install-offline`.
+A machine without internet points the installer at a local folder of release files with ``PYP_DIST``.
 
 Manifest signature
 ------------------

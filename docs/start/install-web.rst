@@ -29,7 +29,7 @@ Prerequisites
 
 * **Service account**
 
-  A separate service account is required only for an administrator install: ``./install`` run with ``sudo`` or as root, a package install, or Ansible. That account runs the website and should not have administrative privileges, because the website may be exposed to external networks. On a single machine you do not create it: the installer does, as a system account with no login shell. The default name is ``nextpyp``.
+  A separate service account is required only for an administrator install: ``./install`` run with ``sudo`` or as root. That account runs the website and should not have administrative privileges, because the website may be exposed to external networks. On a single machine you do not create it: the installer does, as a system account with no login shell. The default name is ``nextpyp``.
 
   A regular-account install does not need one. ``./install`` runs the website as the person who started it.
 
@@ -85,10 +85,7 @@ The website needs Apptainer_ (formerly Singularity), the program that runs nextP
 In most cases you do not install these yourself:
 
 * The **wizard** (``./install`` with no settings in front of it) asks ``Install Apptainer and wget now? [Y/n]`` when either is missing, and the default is yes. Those steps run as root. A regular-account install can take them only if the account can use ``sudo``; otherwise answer ``n`` and have an administrator install Apptainer and wget by hand (below) before running ``./install``.
-* A **package** install depends on ``apptainer``, ``wget``, and ``systemd``, so the package manager installs them. On Red Hat systems, enable EPEL first (below).
 * A **command-line** install (``./install`` with ``PYP_*`` settings or ``--non-interactive``) installs nothing unless you pass ``PYP_INSTALL_DEPS=true``.
-* **Ansible**: the shipped role runs ``dnf install`` or ``apt-get install`` itself; see :doc:`install-ansible` for what that does and does not cover.
-* An install **without internet** (:doc:`install-offline`) cannot download Apptainer. Install it on that machine first.
 
 .. _Apptainer: http://apptainer.org/
 
@@ -124,40 +121,10 @@ In most cases you do not install these yourself:
 
    These are the same commands ``PYP_INSTALL_DEPS=true`` runs, in the same order. They are listed by ``./install --print-root-steps`` and skipped when Apptainer is already installed and a downloader is present. ``./install`` then runs ``apptainer --version``. A command that exists but cannot read ``/etc/apptainer/apptainer.conf`` stops the install. A root install also requires that directory to be searchable and that file to be readable by other accounts, because the account that runs nextPYP is not root.
 
-Pick an install
-===============
+Install with the wizard
+=======================
 
-Pick one way to install. Each path ends on :doc:`verify`: a website on this machine, with data folders you bind in afterwards.
-
-.. grid:: 1 2 2 2
-   :gutter: 3
-   :class-container: nextpyp-cards
-
-   .. grid-item-card:: :fa:`magic` With the wizard
-      :link: /start/install-wizard
-      :link-type: doc
-
-      Start here. Download ``./install`` and answer its questions. One machine or a cluster, your own account or an administrator's.
-
-   .. grid-item-card:: :fa:`box` From a package
-      :link: /start/install-package
-      :link-type: doc
-
-      An RPM or DEB for sites that track software with ``dnf`` or ``apt``. One machine, administrator only.
-
-   .. grid-item-card:: :fa:`cogs` With Ansible
-      :link: /start/install-ansible
-      :link-type: doc
-
-      A role that runs ``./install --non-interactive`` from a playbook.
-
-   .. grid-item-card:: :fa:`hdd` Without internet
-      :link: /start/install-offline
-      :link-type: doc
-
-      Run ``./install`` from a folder of release files on a machine that cannot download them.
-
-If you are not sure, use the wizard. The command-line form of ``./install``, for scripted installs with every setting spelled out, is on the same page.
+Continue with :doc:`install-wizard`. Download ``./install`` and answer its questions. Each install ends on :doc:`verify`: a website on this machine, with data folders you bind in afterwards. The command-line form of ``./install``, for scripted installs with every setting spelled out, is on the same page.
 
 Whichever path you take, the installer remembers your answers:
 

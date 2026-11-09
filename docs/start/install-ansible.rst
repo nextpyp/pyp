@@ -1,6 +1,12 @@
+:orphan:
+
 =======================
 Installing with Ansible
 =======================
+
+.. note::
+
+   This page is temporarily unpublished. The Ansible install path is not listed on Get started.
 
 Use this when you already install machines with Ansible. The role is ``deploy/ansible/roles/nextpyp`` in the nextPYP repository, with two example playbooks, ``deploy/ansible/workstation.yml`` and ``deploy/ansible/cluster.yml``. Prerequisites are on :doc:`install-web`.
 

@@ -87,7 +87,7 @@ Instructions
 To allow people to access your app web site securely, we'll install the reverse proxy HTTP server
 that is bundled with ``nextPYP``. If you gave the wizard a public domain name, or passed ``PYP_DOMAIN`` on the command line, the installer already did this; check with ``sudo systemctl status nextPYP-rprox`` below.
 
-``install-rprox`` is downloaded by ``./install``. A :doc:`package <install-package>` install does not include it.
+``install-rprox`` is downloaded by ``./install``.
 
 First, navigate to the folder where you installed the application, e.g. ``/opt/nextpyp``:
 

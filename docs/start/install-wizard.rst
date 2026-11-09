@@ -17,8 +17,6 @@ With the wizard
 Download and run the installation script
 ----------------------------------------
 
-The same ``./install`` is used by the other install paths. :doc:`Ansible <install-ansible>` runs ``./install --non-interactive``. :doc:`An install without internet <install-offline>` runs the copy of ``./install`` in the release folder. A :doc:`package <install-package>` install does not use this script.
-
 .. tab-set::
    :sync-group: install_web_user
 
@@ -477,7 +475,7 @@ Every setting ``./install`` reads. *Wizard* is the value the questions default t
     Unset. Set it to an existing ``pyp.sif`` to adopt that file instead of downloading one.
 
 ``PYP_DIST``
-    Unset. A folder of release files for an :doc:`install without internet <install-offline>`.
+    Unset. A folder of release files instead of the public download URL.
 
 ``PYP_CLI_SHARE`` and ``PYP_WEB_INSTALL``
     Unset. For a :doc:`command-line install </cli/installation>` that shares the web install's container.

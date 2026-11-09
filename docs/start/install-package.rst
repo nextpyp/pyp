@@ -1,6 +1,12 @@
+:orphan:
+
 ==============
 From a package
 ==============
+
+.. note::
+
+   This page is temporarily unpublished. The package install path is not listed on Get started.
 
 An RPM for Rocky Linux and other Red Hat systems, and a DEB for Debian and Ubuntu, for sites that track software with ``dnf`` or ``apt``.
 

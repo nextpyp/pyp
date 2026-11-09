@@ -1,6 +1,12 @@
+:orphan:
+
 ==================================
 Installing without internet access
 ==================================
+
+.. note::
+
+   This page is temporarily unpublished. The offline install path is not listed on Get started.
 
 Use this when the machine that will run nextPYP cannot reach the release server. Prerequisites are on :doc:`install-web`. That machine does not download ``./install``. The release tarball already contains it.
 

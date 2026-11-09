@@ -54,7 +54,7 @@ Configuration and the container download
 
 ``nextpyp status`` prints one screen: the service, the version, pending ``.new`` files, maintenance, the container download, a pending configuration, free space, and the database size. ``nextpyp status --json`` prints the same facts as JSON.
 
-``nextpyp configure`` asks the post-install questions again and writes ``local/pending/config.toml``. It does not reinstall. On a package install it writes ``/etc/nextpyp/install.env``, downloads the website container, and enables the website and ``nextPYP-fetch``.
+``nextpyp configure`` asks the post-install questions again and writes ``local/pending/config.toml``. It does not reinstall.
 
 ``nextpyp config`` changes the live file without a hand edit:
 
