@@ -25,7 +25,7 @@ Prerequisites
 * **A modern browser**
 
   A current desktop browser: the current or previous major version of Chrome, Firefox, Edge, or Safari.
-  The website is what you use after the install. Internet Explorer is not supported.
+  The website is what you use after the install.
 
 * **Service account**
 

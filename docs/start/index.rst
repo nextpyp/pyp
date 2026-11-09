@@ -7,7 +7,7 @@ Get started
    ``nextPYP`` is a web application you install on your own hardware. Pick one install path, then open the optional setup you need. Upgrades, backups, and the day-to-day commands are under Maintain.
 
    Once ``nextPYP`` is running, the fastest way to learn it is to follow a
-   :doc:`tutorial</tutorials/index>` from beginning to end. If something goes wrong during
+   :doc:`tutorial</tutorials/index>`. If something goes wrong during
    installation, see :doc:`/help/troubleshooting`.
 
 Before you install
@@ -73,8 +73,6 @@ Install
 
 Verify
 ======
-
-Every install path ends here: check that the website answers, bind the data folders, and log in.
 
 .. grid:: 1 1 1 1
    :gutter: 3
