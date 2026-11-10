@@ -21,13 +21,13 @@ Install
       :link: /start/install
       :link-type: doc
 
-      Requirements, the two choices (account, workstation or cluster), the wizard, first login, and data folders.
+      Requirements, regular user or administrator, workstation or cluster, and data folders.
 
    .. grid-item-card:: :fa:`terminal` Installer settings
       :link: /start/install-settings
       :link-type: doc
 
-      Scripted installs: every ``PYP_*`` setting and the command-line defaults.
+      Advanced users: every ``PYP_*`` setting and the command-line defaults.
 
 ..
    Temporarily hidden: From a package (install-package), With Ansible
@@ -53,7 +53,7 @@ After installing
       :link: /start/enable-remote-access
       :link-type: doc
 
-      Workstation installs: reach the website from another computer. Cluster installs already listen on the network.
+      Reach the website from another computer through the local network or the internet.
 
    .. grid-item-card:: :fa:`server` Connect the SLURM cluster
       :link: /start/attach-slurm
@@ -61,7 +61,7 @@ After installing
 
       Cluster installs: authorize the SSH key and run the test job.
 
-   .. grid-item-card:: :fa:`users` Run jobs as each user
+   .. grid-item-card:: :fa:`users` Run jobs as each OS user
       :link: /start/linked-users
       :link-type: doc
 
@@ -93,7 +93,7 @@ Maintain
       :link: /start/operate
       :link-type: doc
 
-      Start, stop, and the other commands for an install that is already running.
+      Start, stop, and other commands for an install that is already running.
 
    .. grid-item-card:: :fa:`database` Backup and restore
       :link: /start/backup-restore
@@ -111,7 +111,7 @@ Maintain
       :link: /start/security
       :link-type: doc
 
-      What to check before you run the installer, and what it trusts after that.
+      What to check before you run the installer, and what it trusts.
 
 .. toctree::
    :hidden:

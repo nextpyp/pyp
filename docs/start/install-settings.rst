@@ -135,6 +135,9 @@ Every setting ``./install`` reads. *Wizard* is the value the questions default t
 ``PYP_REMOTE``
     Default ``false``: the website listens on this computer only. ``true`` listens on the network and requires ``PYP_AUTH=login`` unless ``PYP_REMOTE_UNAUTHENTICATED_OK=true``. The wizard asks this as *Will people use nextPYP only from this computer?*, where ``Y`` means ``false``.
 
+``PYP_HOST``
+    The address written to ``web.host``. Unset leaves that line out. ``PYP_REMOTE=true`` writes ``0.0.0.0`` instead. With ``PYP_AUTH=reverse-proxy``, the bind address is ``PYP_HOST`` when it is set, otherwise ``127.0.0.1``.
+
 ``PYP_AUTH``
     Wizard: ``login``. Command line: ``none``. Also ``reverse-proxy``.
 
