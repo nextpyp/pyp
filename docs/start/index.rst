@@ -4,7 +4,7 @@ Get started
 
 .. container:: nextpyp-hub-lede
 
-   ``nextPYP`` is a web application you install on your own hardware. Pick one install path, then open the optional setup you need. Upgrades, backups, and the day-to-day commands are under Maintain.
+   ``nextPYP`` is a web application you install on your own hardware. Install it once, then open the follow-up that matches your install. Upgrades, backups, and the day-to-day commands are under Maintain.
 
    Once ``nextPYP`` is running, the fastest way to learn it is to follow a
    :doc:`tutorial</tutorials/index>`. If something goes wrong during
@@ -13,27 +13,21 @@ Get started
 Install
 =======
 
-.. grid:: 1 2 3 3
+.. grid:: 1 2 2 2
    :gutter: 3
    :class-container: nextpyp-cards
 
-   .. grid-item-card:: :fa:`download` Prerequisites
-      :link: /start/install-web
+   .. grid-item-card:: :fa:`download` Install nextPYP
+      :link: /start/install
       :link-type: doc
 
-      Read first: supported operating systems, a current browser, a data disk, Apptainer, and what a service account is for.
+      Requirements, the two choices (account, workstation or cluster), the wizard, first login, and data folders.
 
-   .. grid-item-card:: :fa:`magic` Run the wizard
-      :link: /start/install-wizard
+   .. grid-item-card:: :fa:`terminal` Installer settings
+      :link: /start/install-settings
       :link-type: doc
 
-      Download ``./install`` and answer its questions. One machine or a cluster, your own account or an administrator's.
-
-   .. grid-item-card:: :fa:`clipboard-check` Verify the install
-      :link: /start/verify
-      :link-type: doc
-
-      Check the website, bind your data folders, and create the first account.
+      Scripted installs: every ``PYP_*`` setting and the command-line defaults.
 
 ..
    Temporarily hidden: From a package (install-package), With Ansible
@@ -45,12 +39,11 @@ Install
    :maxdepth: 2
    :caption: Install
 
-   Prerequisites<install-web>
-   Run the wizard<install-wizard>
-   Verify the install<verify>
+   Install nextPYP<install>
+   Installer settings<install-settings>
 
-Set up
-======
+After installing
+================
 
 .. grid:: 1 2 2 3
    :gutter: 3
@@ -60,28 +53,28 @@ Set up
       :link: /start/enable-remote-access
       :link-type: doc
 
-      Reach your instance from outside the machine it runs on. Do this before attaching a SLURM cluster.
+      Workstation installs: reach the website from another computer. Cluster installs already listen on the network.
 
-   .. grid-item-card:: :fa:`server` Attach a SLURM cluster
+   .. grid-item-card:: :fa:`server` Connect the SLURM cluster
       :link: /start/attach-slurm
       :link-type: doc
 
-      Scale processing onto an existing SLURM cluster. Remote access has to be on first.
+      Cluster installs: authorize the SSH key and run the test job.
 
-   .. grid-item-card:: :fa:`users` Enable multiple users
-      :link: /start/enable-login
+   .. grid-item-card:: :fa:`users` Run jobs as each user
+      :link: /start/linked-users
       :link-type: doc
 
-      Turn on login so several people can share one instance.
+      Administrator installs: link website users to operating-system users.
 
 .. toctree::
    :hidden:
    :maxdepth: 2
-   :caption: Set up
+   :caption: After installing
 
    enable-remote-access
    attach-slurm
-   enable-login
+   linked-users
 
 Maintain
 ========

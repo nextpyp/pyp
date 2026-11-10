@@ -8,7 +8,7 @@ Installing with Ansible
 
    This page is temporarily unpublished. The Ansible install path is not listed on Get started.
 
-Use this when you already install machines with Ansible. The role is ``deploy/ansible/roles/nextpyp`` in the nextPYP repository, with two example playbooks, ``deploy/ansible/workstation.yml`` and ``deploy/ansible/cluster.yml``. Prerequisites are on :doc:`install-web`.
+Use this when you already install machines with Ansible. The role is ``deploy/ansible/roles/nextpyp`` in the nextPYP repository, with two example playbooks, ``deploy/ansible/workstation.yml`` and ``deploy/ansible/cluster.yml``. Prerequisites are on :doc:`install`.
 
 What the role does
 ------------------
@@ -187,4 +187,4 @@ Checking a play
 
 The probe tasks (``recorded version``, ``current authentication``, ``current data folders``) run in ``--check`` mode too, so a host that is already converged reports no change. On a host that has never been installed, ``--check`` stops at the download, because the install directory was not created.
 
-When the playbook finishes, :doc:`verify the install <verify>` using the administrator tab. For a cluster, continue with :doc:`attach-slurm`: the SSH key the installer made for the service account still has to be authorized on the login node, and the login-node helper installed there.
+When the playbook finishes, continue with steps 4 and 5 on :doc:`install` using the administrator tab. For a cluster, continue with :doc:`attach-slurm`: the SSH key the installer made for the service account still has to be authorized on the login node, and the login-node helper installed there.

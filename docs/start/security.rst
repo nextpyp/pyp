@@ -39,12 +39,30 @@ The website runs as the service account. That account cannot turn maintenance on
 
 ``./install --print-root-steps`` prints those steps as a script you can review. ``./install --dry-run`` prints the plan and changes nothing. Direct root logins are asked which everyday account should own the program files. ``PYP_ADMIN`` is the non-interactive form. ``PYP_ALLOW_ROOT_OWNER=true`` keeps the program files owned by root. Otherwise the first upgrade of a root-owned install gives those program files to the administrator and says this happens once. It does not change ``local/`` or ``shared/``. ``nextpyp doctor`` reports ``layout: root-owned``, ``layout: admin-owned``, or mixed ownership. ``PYP_ADOPT_HARDLINK=true`` links a file the administrator already owns instead of copying it. ``PYP_RELEASE_FINGERPRINT`` replaces the embedded fingerprint; several fingerprints are separated by commas.
 
-Which account does what (administrator, service account, website user, root) is tabulated under *Which user runs what* on :doc:`install-web`.
+Which user runs what
+--------------------
+
+Four accounts show up in an administrator install. On a regular-account install they are all the same person.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Account
+     - What it does
+   * - Administrator
+     - The login that ran ``sudo ./install`` (or ``PYP_ADMIN``). Owns ``nextPYP.sif``, ``nextpyp``, and the containers. Runs ``nextpyp upgrade``, ``rollback``, ``maintenance``, ``prune``, ``backup-db``, and ``doctor``. The name is recorded in ``installed.toml``. Anyone in ``PYP_ADMIN_GROUP`` can run those same commands.
+   * - Service account
+     - The systemd unit runs the website as this account (``nextpyp`` by default). It owns ``local/`` (the database and the website logs) and the shared data folder. ``nextpyp start``, ``stop``, and ``restart`` also allow this account. On a cluster, the SSH connection to the login node is always made as this account.
+   * - Website user
+     - Uses the website and owns their own projects. Without a link to an operating-system user, their jobs run as the service account. On a cluster, ``sudo nextpyp user-add <username>`` lets the website become that person: with ``web.userSwitch = "sudo"`` the switch is ``sudo`` to the user, and the helper is ``/usr/libexec/nextpyp/user-processor``. An older install uses a setuid copy under ``shared/user-processors`` until ``nextpyp migrate-user-switch``. See :doc:`linked-users`.
+   * - Root
+     - Creates the service account and the folders it must own, copies ``nextpyp`` into ``/usr/bin``, and writes the systemd unit. ``user-add``, ``user-remove``, and ``upgrade-users`` run as root.
 
 Reverse-proxy login
 -------------------
 
-With ``web.auth`` set to reverse-proxy, the user header is honored only from addresses in ``web.trustedProxies``. The default is ``127.0.0.1`` and ``::1``. A config from before this entry existed has no ``trustedProxies`` line, so the same default applies and a reverse-proxy login says ``Not authenticated, access denied`` until the entry names the proxy. ``./install`` prints that when it keeps the older file. While that list is still the default, the installer binds the website to ``127.0.0.1``. With reverse-proxy login, ``PYP_REMOTE=true`` is refused until ``PYP_TRUSTED_PROXIES`` names the proxy. When the configured host is not loopback, ``nextpyp doctor`` requests the site from that host and from ``127.0.0.1`` and prints the HTTP status. An answer from an address outside the trusted list is reported.
+With ``web.auth`` set to reverse-proxy, the user header is honored only from addresses in ``web.trustedProxies``. The default is ``127.0.0.1`` and ``::1``. A config from before this entry existed has no ``trustedProxies`` line, so a reverse-proxy login says ``Not authenticated, access denied`` until the entry names the proxy. Setting the list, the doctor warning, and the nginx and Apache examples are on :doc:`enable-remote-access`.
 
 Support bundle
 --------------

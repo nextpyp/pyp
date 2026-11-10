@@ -13,7 +13,7 @@ Messages from the installer
 ``./install`` stops with one of these when something is missing. Each message says what to do; the notes below add the why.
 
 ``Apptainer is not installed.``
-    A command-line install (any ``PYP_*`` setting on the command line) does not install Apptainer. Add ``PYP_INSTALL_DEPS=true``, or install it by hand as shown on :doc:`/start/install-web`.
+    A command-line install (any ``PYP_*`` setting on the command line) does not install Apptainer. Add ``PYP_INSTALL_DEPS=true``, or install it by hand as shown on :doc:`/start/install`.
 
 ``The storage folder is owned by root, but it should be owned your account``
     A regular-account install needs the storage folder to be owned by you. ``sudo chown "$USER": <folder>``, then ``./install --interactive``.
@@ -34,7 +34,10 @@ Messages from the installer
     A previous run saved its answers. ``./install --interactive`` asks again with those answers as the defaults. Delete ``.wizard.env`` to start from scratch.
 
 ``nextPYP is already installed. Nothing to do.``
-    ``installed.toml`` exists, so the install finished. Change settings with ``nextpyp config set`` and upgrade with ``nextpyp upgrade``. ``./install --replace`` replaces the program files but keeps ``config.toml``. ``--force`` does the same. An install from before ``nextpyp upgrade`` exists is brought forward the same way.
+    ``installed.toml`` exists, so the install finished. Change settings with ``nextpyp config set`` and upgrade with ``nextpyp upgrade``. ``./install --replace`` replaces the program files but keeps ``config.toml``. ``--force`` does the same.
+
+``This folder already has an older nextPYP installation.``
+    The folder has program files such as ``nextPYP.sif`` and no ``installed.toml``, so ``nextpyp upgrade`` cannot take over. ``./install`` stops instead of leaving those files in place. Run ``./install --replace``. The existing ``config.toml`` is kept. ``--force`` does the same. The replaced files are kept in ``.previous/<process id>/``. Put them back with ``nextpyp rollback --accept-migrated-db``. That keeps the current database. An older replace that left ``name.previous-<process id>`` beside the live file is restored by the same command.
 
 ``This install is running as root, and no everyday login was named.``
     You ran ``./install`` as root directly rather than through ``sudo``. Add ``PYP_ADMIN=<your login>``, or ``PYP_ALLOW_ROOT_OWNER=true`` to keep root ownership.
@@ -208,12 +211,12 @@ These are the lines the installer and ``nextpyp doctor`` print. Search for the f
 .. admonition:: WARN: The website answers on 10.1.2.5, which is outside the trusted list.
   :collapsible:
 
-  Reverse-proxy login trusts the user header only from ``127.0.0.1`` and ``::1`` until ``web.trustedProxies`` names the proxy. Doctor prints this when the website answers on a host that is not in that list. A user header from that address is ignored. Set ``web.trustedProxies`` to the proxy address, or bind the website to ``127.0.0.1``. See :doc:`/start/security`.
+  Reverse-proxy login trusts the user header only from ``127.0.0.1`` and ``::1`` until ``web.trustedProxies`` names the proxy. Doctor prints this when the website answers on a host that is not in that list. A user header from that address is ignored. Set ``web.trustedProxies`` to the proxy address, or bind the website to ``127.0.0.1``. See :doc:`/start/enable-remote-access`.
 
 .. admonition:: Not authenticated, access denied
   :collapsible:
 
-  A config written before ``web.trustedProxies`` existed has no such entry. With ``web.auth`` set to ``reverse-proxy``, the website then trusts the user header only from ``127.0.0.1`` and ``::1``. A login from any other proxy is refused with ``Not authenticated, access denied``. ``./install`` prints this when it keeps that config, and the closing summary has a ``trustedProxies: missing`` line. Add the proxy address to ``web.trustedProxies`` in ``config.toml`` and restart nextPYP. See :doc:`/start/security`.
+  A config written before ``web.trustedProxies`` existed has no such entry. With ``web.auth`` set to ``reverse-proxy``, the website then trusts the user header only from ``127.0.0.1`` and ``::1``. A login from any other proxy is refused with ``Not authenticated, access denied``. ``./install`` prints this when it keeps that config, and the closing summary has a ``trustedProxies: missing`` line. Add the proxy address to ``web.trustedProxies`` in ``config.toml`` and restart nextPYP. See :doc:`/start/enable-remote-access`.
 
 .. admonition:: WARN: /data/shared is mounted nosuid
   :collapsible:

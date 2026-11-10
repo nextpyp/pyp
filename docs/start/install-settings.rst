@@ -1,0 +1,180 @@
+==================
+Installer settings
+==================
+
+The guided install is on :doc:`install`. This page is for scripted installs that pass every setting on the command line, and for the full list of ``PYP_*`` variables.
+
+.. _install-command-line:
+
+From the command line
+---------------------
+
+The same ``./install`` takes its answers as ``PYP_*`` variables. **Any ``PYP_*`` variable on the command line turns the questions off**, and the installer then uses different defaults from the wizard:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 24 52
+
+   * - Setting
+     - Wizard
+     - Command line, when not given
+   * - ``PYP_INSTALL_DEPS``
+     - asks, default yes
+     - Apptainer is **not** installed. The install stops with ``Apptainer is not installed.`` Pass ``PYP_INSTALL_DEPS=true``.
+   * - ``PYP_CREATE``
+     - ``true``
+     - unset: every folder you name must already exist. Pass ``PYP_CREATE=true`` to create them.
+   * - ``PYP_AUTH``
+     - ``login``
+     - ``none``: no login page, single-user mode. Pass ``PYP_AUTH=login``.
+   * - ``PYP_FETCH``
+     - ``background``
+     - foreground on a fresh directory: the installer waits for the 44 GiB download. Pass ``PYP_FETCH=background``. A directory that already has ``installed.toml``, ``local/``, ``shared/``, or ``config.toml`` downloads in the background. Pass ``PYP_FETCH=wait`` to wait.
+   * - ``PYP_PROFILE``
+     - ``cluster`` when ``sbatch`` is on ``PATH``, otherwise ``workstation``
+     - With ``./install --interactive``, ``cluster`` or ``workstation`` forces that question set (needed when ``sbatch`` is not on ``PATH``). Without ``--interactive``, the setting alone skips the questions; the layout then follows the folder variables (``PYP_STORAGE`` vs ``PYP_SHARED_DATA`` / ``PYP_SHARED_EXEC``), and ``[slurm]`` is written when ``PYP_SLURM_HOST`` or ``PYP_SLURM_LOCAL=true`` is set.
+
+A command-line run on a fresh directory prints the rows from this table that apply to it, under ``Command-line install. These defaults differ from the wizard's:``, before it changes anything. Set the variable, or stop the run with Ctrl-C, if a listed default is not what you want.
+
+A cluster install (``PYP_SLURM_HOST`` set) with ``PYP_REMOTE=false`` is refused: compute nodes could not reach a website bound to ``127.0.0.1``.
+
+* ``./install --yes`` keeps the wizard defaults and does not ask.
+* ``./install --non-interactive`` never asks and never reads a terminal.
+* A root run that is not under ``sudo`` must also pass ``PYP_ADMIN=<login>`` (or ``PYP_ALLOW_ROOT_OWNER=true``) to name who owns the program files.
+
+A regular account, accepting every wizard default. The download line is shown for ``wget``; with ``curl`` use ``curl -fsS -o install https://nextpyp.app/files/pyp/latest/install`` instead:
+
+.. code-block:: bash
+
+   mkdir -p ~/nextPYP
+   cd ~/nextPYP
+   wget -O install https://nextpyp.app/files/pyp/latest/install
+   chmod u+x install
+   ./install --yes
+
+An administrator account on a workstation:
+
+.. code-block:: bash
+
+   sudo mkdir -p /opt/nextpyp
+   cd /opt/nextpyp
+   sudo wget -O install https://nextpyp.app/files/pyp/latest/install
+   sudo chmod u+x install
+   sudo PYP_USER=nextpyp PYP_STORAGE=/large-storage/nextpyp \
+     PYP_INSTALL_DEPS=true PYP_CREATE=true PYP_AUTH=login PYP_FETCH=background \
+     ./install --non-interactive
+
+An administrator account on a web server that submits to a SLURM login node over SSH. ``PYP_STORAGE`` must **not** be set here: it would put every folder under one local path. The shared and scratch folders already exist (see :ref:`install-cluster-folders`). Partitions are colon-separated lists:
+
+.. code-block:: bash
+
+   sudo PYP_USER=nextpyp \
+     PYP_SHARED_DATA=/nfs/nextpyp/shared \
+     PYP_SHARED_EXEC=/nfs/nextpyp/sharedExec \
+     PYP_LOCAL=/opt/nextpyp/local \
+     PYP_SCRATCH=/scratch/nextpyp \
+     PYP_SLURM_HOST=slurm-login.example.org PYP_SLURM_PATH=/usr/bin \
+     PYP_QUEUES=common PYP_GPU_QUEUES=gpu-a100:gpu-h100 \
+     PYP_REMOTE=true PYP_AUTH=login \
+     PYP_WEBHOST=http://nextpyp-web.example.org:8080 \
+     PYP_INSTALL_DEPS=true PYP_CREATE=true PYP_FETCH=background \
+     ./install --non-interactive
+
+When the web server itself runs ``sbatch``, replace the two ``PYP_SLURM_*`` lines with ``PYP_SLURM_LOCAL=true``.
+
+Re-running ``./install`` after a finished install prints ``nextPYP is already installed. Nothing to do.`` and exits. A folder that already has program files such as ``nextPYP.sif`` but no ``installed.toml`` is an older installation: ``./install`` stops with ``This folder already has an older nextPYP installation.`` and tells you to run ``./install --replace``. That replaces the program files and keeps the existing ``config.toml``. Each replaced file is moved to ``.previous/<process id>/`` under the install directory, and a replaced compute container is moved to ``containers/.previous/<process id>/``. An existing regular ``pyp.sif`` is that previous container. ``--replace`` still downloads this version, then moves the old file aside when the download finishes. ``nextpyp rollback --accept-migrated-db`` puts those copies back and keeps the current database. The closing summary lists that command when ``./install --replace`` was used. ``PYP_*`` settings are not applied to an existing configuration. ``--force`` does the same. Change settings with ``nextpyp config set`` (:doc:`operate`) and upgrade with ``nextpyp upgrade`` (:doc:`upgrade`).
+
+Turn login on after a command-line install
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A wizard install already uses login. A command-line install that did not pass ``PYP_AUTH=login`` opens the website with no accounts. Check with ``nextpyp config get web.auth``. If it prints ``none``, set login and restart. Use ``sudo`` on an administrator install, or ``./nextpyp`` from the install folder on a regular-account install:
+
+.. code-block:: bash
+
+   sudo nextpyp config set web.auth login
+   sudo nextpyp restart
+
+Then open the website and create the administrator account as described on :doc:`install`. ``reverse-proxy`` is the other login mode; see :doc:`enable-remote-access`.
+
+
+Settings
+--------
+
+Every setting ``./install`` reads. *Wizard* is the value the questions default to; *Command line* is what applies when the variable is not given and the questions are off. When the two are the same, one value is shown.
+
+``PYP_INSTALL_DIR``
+    Default ``/opt/nextpyp`` when that directory is writable, otherwise the directory where ``./install`` was started. ``Downloads`` and ``/tmp`` are refused.
+
+``PYP_USER``
+    Wizard and command line: ``nextpyp`` when the installer is root. A regular account is not asked: the install runs as that login.
+
+``PYP_GROUP``
+    The service account's existing group, or a group of the same name. Asked only for a root install, and not asked when a group named after the account exists.
+
+``PYP_ADMIN`` and ``PYP_ADMIN_GROUP``
+    The login that owns the program files, and a group whose members may run ``nextpyp upgrade`` and the other administrator commands. Under ``sudo`` the administrator is the login that ran ``sudo``. A direct root login must set ``PYP_ADMIN`` or ``PYP_ALLOW_ROOT_OWNER=true``. See :doc:`security`.
+
+``PYP_INSTALL_DEPS``
+    Wizard: asks when Apptainer, or both ``wget`` and ``curl``, is missing; default yes. Command line: unset, nothing is installed.
+
+``PYP_CREATE``
+    Wizard: ``true``. Command line: unset, so every named folder must exist. A folder on a disk smaller than the installer's minimum is refused until ``PYP_HERE_OK=true`` (install directory) or ``PYP_STORAGE_OK=true`` (storage directory).
+
+``PYP_PROFILE``
+    Wizard: ``cluster`` when ``sbatch`` is on ``PATH``, otherwise ``workstation``. Set ``PYP_PROFILE=cluster`` with ``./install --interactive`` to get the cluster questions when ``sbatch`` is missing (for example on a web server that submits through a login node). ``PYP_SLURM_HOST``, ``PYP_SLURM_PATH``, or ``PYP_SLURM_LOCAL=true`` also force cluster; ``PYP_PROFILE=workstation`` forces workstation. Without ``--interactive``, any ``PYP_*`` setting turns the questions off.
+
+``PYP_STORAGE``
+    Workstation layout. The wizard default is the mount point of the largest filesystem of at least 1 TiB, skipping a root disk under 200 GiB; when none is that large, the install directory. Setting it on the command line puts ``local``, ``shared``, ``sharedExec``, and ``scratch`` under it and overrides the four cluster folder variables.
+
+``PYP_SHARED_DATA``, ``PYP_SHARED_EXEC``, ``PYP_LOCAL``, ``PYP_SCRATCH``
+    Cluster layout. Wizard defaults ``/opt/nextpyp/shared``, ``/opt/nextpyp/sharedExec``, ``/opt/nextpyp/local``, and ``/scratch/nextpyp``. See :ref:`install-cluster-folders`.
+
+``PYP_BINDS``
+    Default empty. A colon-separated list of data folders, written to ``pyp.binds``.
+
+``PYP_REMOTE``
+    Default ``false``: the website listens on this computer only. ``true`` listens on the network and requires ``PYP_AUTH=login`` unless ``PYP_REMOTE_UNAUTHENTICATED_OK=true``. The wizard asks this as *Will people use nextPYP only from this computer?*, where ``Y`` means ``false``.
+
+``PYP_AUTH``
+    Wizard: ``login``. Command line: ``none``. Also ``reverse-proxy``.
+
+``PYP_WEBHOST``
+    The URL compute jobs use to reach the website. Wizard default ``http://localhost:8080/`` on a workstation, ``http://`` plus this machine's hostname and ``:8080`` on a cluster.
+
+``PYP_DOMAIN``
+    Default empty. A name installs the HTTPS reverse proxy and opens ports 80 and 443. Asked only when the website listens on the network. A root install then prints ``sudo systemctl start``, ``stop``, ``status``, ``enable``, and ``disable`` for ``nextPYP-rprox``.
+
+``PYP_SLURM_LOCAL``
+    Wizard: ``true`` when you answer ``local`` to the login host question, meaning ``sbatch`` runs on this machine. Command line: unset. When both ``PYP_SLURM_LOCAL=true`` and ``PYP_SLURM_HOST`` are set, ``PYP_SLURM_LOCAL`` wins.
+
+``PYP_SLURM_HOST`` and ``PYP_SLURM_PATH``
+    The SLURM login node, and the folder that contains ``sbatch`` there. Wizard default for the path ``/usr/bin``. With ``PYP_SLURM_HOST`` set, the installer creates ``~<service account>/.ssh/id_ed25519`` and records the host key.
+
+``PYP_QUEUES`` and ``PYP_GPU_QUEUES``
+    Colon-separated partition lists, written to ``slurm.queues`` and ``slurm.gpuQueues``. The wizard asks only for one GPU partition, and only when ``sinfo`` on this machine lists a GPU; it never asks for ``PYP_QUEUES``. The first entry of ``slurm.queues`` is the partition jobs use when a block does not name one.
+
+``PYP_USER_SWITCH``, ``PYP_USERS_GROUP``, ``PYP_JOB_PATH``
+    How the website becomes a linked operating-system user (``sudo`` for a new install), the group of people it may become (``nextpyp-users``), and the ``PATH`` for commands the helper runs. See :doc:`linked-users` and :doc:`security`.
+
+``PYP_FETCH``
+    Wizard: ``background``. Command line on a fresh directory: unset, which downloads the compute container before the installer exits. On a directory that already has ``installed.toml``, ``local/``, ``shared/``, or ``config.toml``, unset downloads it in the background. ``background`` starts the website first and runs the download as a systemd unit. ``wait`` downloads it before the installer exits.
+
+``PYP_MIRROR`` and ``PYP_DOWNLOAD_LIMIT``
+    Unset. Downloads come from ``https://nextpyp.app/files/pyp/`` plus the version. A limit is passed to wget as ``--limit-rate``.
+
+``PYP_SUDO``
+    Default ``sudo``. ``doas`` uses doas wherever the installer would call sudo.
+
+``PYP_USER_SERVICE``
+    Default ``true``. A regular account gets a systemd user unit, plus ``loginctl enable-linger`` so it also starts at boot. A root install always writes the system unit. ``true`` enables that unit and starts it; ``false`` leaves it installed, disabled, and stopped. ``sudo systemctl enable --now nextPYP`` starts it later.
+
+``PYP_CONTAINER_SOURCE``
+    Unset. Set it to an existing ``pyp.sif`` to adopt that file instead of downloading one.
+
+``PYP_DIST``
+    Unset. A folder of release files instead of the public download URL.
+
+``PYP_CLI_SHARE`` and ``PYP_WEB_INSTALL``
+    Unset. For a :doc:`command-line install </cli/installation>` that shares the web install's container.
+
+``PYP_NONINTERACTIVE=1`` is the same as ``--non-interactive``. ``PYP_YES=1`` is the same as ``--yes``. Confirmed wizard answers are saved in ``.wizard.env`` in the directory where ``./install`` was started; a setting given on the command line wins over that file.

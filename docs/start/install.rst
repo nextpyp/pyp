@@ -1,0 +1,595 @@
+===============
+Install nextPYP
+===============
+
+These instructions install the web interface. To install the command line, follow :doc:`these instructions</cli/installation>`. Scripted installs that pass every setting on the command line are on :doc:`install-settings`. Words like *service account*, *container*, and *bind* are defined in the :ref:`glossary <install-glossary>` at the end of this page.
+
+
+Before you start
+----------------
+
+``nextPYP`` runs on Linux on ``x86_64`` only. ``./install`` and ``nextpyp upgrade`` refuse any other machine with ``This machine is aarch64.`` and ``nextPYP's containers are built for x86_64 only.``
+
+It has been tested on:
+
+* `Rocky Linux 8.6 <https://docs.rockylinux.org/release_notes/8_6>`_
+* `CentOS 7 <https://wiki.centos.org/action/show/Manuals/ReleaseNotes/CentOS7.2009>`_
+* `Ubuntu 22.04.1 LTS <https://releases.ubuntu.com/22.04/>`_
+* `Debian 12 Bookworm <https://www.debian.org/releases/bookworm>`_
+
+You also need:
+
+* **A current desktop browser**: the current or previous major version of Chrome, Firefox, Edge, or Safari.
+* **Storage space**: a multi-terabyte partition (local SSD or a network share). Cryo-ET and cryo-EM data grow to terabytes; a typical operating-system disk fills up quickly. ``df -h`` lists the disks and free space.
+* **A GPU (optional)**: only some steps need one (particle picking, MotionCor3, AreTomo). The NVIDIA driver must already be installed; ``nvidia-smi`` should list the GPU. ``nextPYP`` uses Apptainer_ and passes ``--nv`` for NVIDIA and ``--rocm`` for AMD. The installer records ``PYP_NV=true`` or ``PYP_ROCM=true`` in ``install.env``. MotionCor3, AreTomo, Relion's CUDA build, and the CUDA PyTorch steps remain NVIDIA-only.
+
+.. _prerequisites:
+
+The website needs Apptainer_ (formerly Singularity) and ``wget`` or ``curl``. In most cases you do not install these yourself: the wizard asks ``Install Apptainer and wget now? [Y/n]`` when either is missing, and the default is yes. Those steps run as root. A regular-account install can take them only if the account can use ``sudo``; otherwise answer ``n`` and have an administrator install them by hand before running ``./install``. A command-line install installs nothing unless you pass ``PYP_INSTALL_DEPS=true`` (:doc:`install-settings`).
+
+.. _Apptainer: http://apptainer.org/
+
+.. dropdown:: Installing Apptainer and wget by hand
+
+   .. tab-set::
+     :sync-group: install_web_os
+
+     .. tab-item:: Debian-based Linux (including Ubuntu)
+       :sync: debian
+
+       Apptainer is not in the Debian or Ubuntu repositories. Download the package from the Apptainer project and install it with ``apt-get``, which also installs its dependencies:
+
+       .. code-block:: bash
+
+         sudo apt-get install -y wget
+         wget https://github.com/apptainer/apptainer/releases/download/v1.3.4/apptainer_1.3.4_amd64.deb
+         sudo apt-get install -y ./apptainer_1.3.4_amd64.deb
+
+       Ubuntu 23.10 and later also need an AppArmor profile for Apptainer. ``PYP_INSTALL_DEPS`` writes ``/etc/apparmor.d/apptainer`` and reloads AppArmor; by hand, see :doc:`/help/troubleshooting`.
+
+     .. tab-item:: RedHat-based Linux (including CentOS and Rocky Linux)
+       :sync: rhel
+
+       Apptainer is in the EPEL_ repository. Enable it first, then install the packages:
+
+       .. _EPEL: https://www.redhat.com/en/blog/whats-epel-and-how-do-i-use-it
+
+       .. code-block:: bash
+
+         sudo dnf install -y epel-release
+         sudo dnf install -y apptainer wget
+
+   These are the same commands ``PYP_INSTALL_DEPS=true`` runs, in the same order. They are listed by ``./install --print-root-steps`` and skipped when Apptainer is already installed and a downloader is present. ``./install`` then runs ``apptainer --version``. A command that exists but cannot read ``/etc/apptainer/apptainer.conf`` stops the install. A root install also requires that directory to be searchable and that file to be readable by other accounts, because the account that runs nextPYP is not root.
+
+How the installer checks downloads, what runs as root, and which account does what are on :doc:`security`.
+
+
+Choose your install
+-------------------
+
+Two independent choices. The tabs below follow both of them.
+
+.. admonition:: Which account should I use?
+
+   **Regular user account**: you are installing for yourself and will start nextPYP from your own login. No ``sudo`` is needed once Apptainer is on the machine. Having ``sudo`` does not mean you have to pick the administrator tab.
+
+   **Administrator account**: several people will use this install, you want it to start at boot as a system service under its own :term:`service account`, or you want jobs to run as each person. Run the installer with ``sudo``.
+
+.. admonition:: Where will jobs run?
+
+   **Desktop workstation**: jobs run on the same machine as the website. One storage folder holds the data.
+
+   **Compute cluster**: jobs run on a SLURM cluster. The website, the shared folders, and the login node are separate pieces; create the shared folders before you run the installer.
+
+
+1. Make the folders
+-------------------
+
+.. tab-set::
+   :sync-group: install_web_user
+
+   .. tab-item:: I'm using a regular user account
+      :sync: user
+
+      .. tab-set::
+         :sync-group: install_profile
+
+         .. tab-item:: Desktop workstation
+            :sync: workstation
+
+            nextPYP stores its data in a *storage folder* that the wizard asks for. It should be on a disk with at least a terabyte free, in a folder you own. ``df -h`` lists the disks and their free space; ``ls -ld /PATH/TO/YOUR/DISK`` shows who owns a folder. If the disk already has a folder that belongs to you, or your home folder is on a large disk, use that:
+
+            .. code-block:: bash
+
+               df -h
+               mkdir -p /PATH/TO/YOUR/DISK/nextpyp
+
+            A freshly mounted disk is usually owned by ``root``, and ``mkdir`` there fails with ``Permission denied``. In that case ask your administrator to create the folder and make it yours:
+
+            .. code-block:: bash
+
+               sudo mkdir -p /PATH/TO/YOUR/DISK/nextpyp
+               sudo chown "<your login>": /PATH/TO/YOUR/DISK/nextpyp
+
+            Replace ``/PATH/TO/YOUR/DISK`` with the mount point ``df -h`` showed, for example ``/mnt/data``. Give that folder at the *Storage folder* question. Do not put data under ``/opt``, ``/srv``, ``/usr``, ``/var``, ``/etc``, or ``/tmp``: the configuration tool refuses system folders.
+
+            Make a folder for the program. This folder holds the installer, the website container, and the database. A few hundred megabytes is enough. Your home folder works:
+
+            .. code-block:: bash
+
+               mkdir -p ~/nextPYP
+               cd ~/nextPYP
+
+            Check that Apptainer is installed: ``apptainer --version`` prints a version when it is. If it prints ``command not found``, ask your administrator to install it (the commands are under `Before you start`_). The installer cannot do this for you without ``sudo``.
+
+         .. tab-item:: Compute cluster
+            :sync: cluster
+
+            A regular-account cluster install works, but everything runs as your login: the website, the SSH connection to the login node, ``sbatch``, and every job file. Jobs cannot run as other linked users. Your login also owns the shared programs folder. Port 8080 is not opened for you; compute nodes must still reach the website on it. The website runs as a systemd user service, so the machine must allow lingering and a long-running service.
+
+            The four folders are the ones under :ref:`install-cluster-folders`, owned by your login instead of a service account. Create them before you run the installer. Make a folder for the program as well:
+
+            .. code-block:: bash
+
+               mkdir -p ~/nextPYP
+               cd ~/nextPYP
+
+            Check that Apptainer is installed: ``apptainer --version`` prints a version when it is. If it prints ``command not found``, ask your administrator to install it.
+
+   .. tab-item:: I'm using an administrator account
+      :sync: admin
+
+      The program files go in a folder on the web server's local disk, owned by ``root`` or your administrator account, never by the service account. A few hundred megabytes is enough. The installer's canonical location is ``/opt/nextpyp``, and the wizard offers it as the default:
+
+      .. code-block:: bash
+
+         sudo mkdir -p /opt/nextpyp
+         cd /opt/nextpyp
+
+      .. warning::
+
+         Installing to a networked folder works but is slower, because the website reads its files from that folder. Keep the install folder on the local filesystem.
+
+      .. tab-set::
+         :sync-group: install_profile
+
+         .. tab-item:: Desktop workstation
+            :sync: workstation
+
+            One storage folder, on a disk with at least a terabyte free, owned by ``root``. The installer creates ``local``, ``shared``, ``sharedExec``, and ``scratch`` under it. A new disk still contains ``lost+found``; that is fine.
+
+            .. code-block:: bash
+
+               sudo mkdir -p /PATH/TO/YOUR/DISK/nextpyp
+
+         .. tab-item:: Compute cluster
+            :sync: cluster
+
+            Create the folders below before you run the installer, through your storage team if the filesystem is root-squashed. The installer refuses to create folders on a root-squashed export.
+
+            The service account must already exist in your directory service (LDAP or similar) with the same UID on the web server, the login nodes, and the shared filesystem, and with a shell that can run commands over SSH. If the account is not found, the installer creates a local system account that the cluster does not know.
+
+            .. _install-cluster-folders:
+
+            ``PYP_SHARED_DATA`` (required)
+                All data shared between the web server and the compute nodes, on the networked filesystem, mounted at the same path everywhere. Owned by the service account. It grows to tens or hundreds of terabytes. Example: ``/nfs/nextpyp/shared``.
+
+            ``PYP_SHARED_EXEC`` (required)
+                Executables and configuration shared with the compute nodes, including the 44 GiB compute container. On the networked filesystem, owned by an administrator account or ``root``, readable but not writable by the service account. Example: ``/nfs/nextpyp/sharedExec``.
+
+            ``PYP_SCRATCH`` (required)
+                Temporary space for jobs, on fast local disk **on each compute node**, at the same path on every node. Hundreds of gigabytes. The installer does not create or check it on the nodes. When jobs run as linked users (:doc:`linked-users`), every user writes here, so use mode ``1777`` or a per-job path. Example: ``/scratch/nextpyp``.
+
+            ``PYP_LOCAL`` (optional)
+                The database and website logs, on fast local disk on the web server. Defaults to ``local`` under the install folder. Example: ``/nvme/nextpyp/local``.
+
+            ``PYP_USER`` and ``PYP_GROUP``
+                The service account and its group. On a cluster the account must be a directory account with the same UID on every machine. ``PYP_GROUP`` is needed when the account's primary group does not share its name.
+
+
+2. Download the installer
+-------------------------
+
+``install`` is a readable shell script. Inspect it if you like, then mark it executable. ``-O install`` / ``-o install`` always writes the file named ``install``, so a second download does not leave ``install.1`` beside it. To install a specific version, replace ``latest`` in the URL with the version number, for example ``https://nextpyp.app/files/pyp/0.7.0/install``.
+
+.. tab-set::
+   :sync-group: install_web_user
+
+   .. tab-item:: I'm using a regular user account
+      :sync: user
+
+      .. tab-set::
+         :sync-group: install_download
+
+         .. tab-item:: wget
+            :sync: wget
+
+            .. code-block:: bash
+
+               wget -O install https://nextpyp.app/files/pyp/latest/install
+               chmod u+x install
+
+         .. tab-item:: curl
+            :sync: curl
+
+            .. code-block:: bash
+
+               curl -fsS -o install https://nextpyp.app/files/pyp/latest/install
+               chmod u+x install
+
+   .. tab-item:: I'm using an administrator account
+      :sync: admin
+
+      .. tab-set::
+         :sync-group: install_download
+
+         .. tab-item:: wget
+            :sync: wget
+
+            .. code-block:: bash
+
+               sudo wget -O install https://nextpyp.app/files/pyp/latest/install
+               sudo chmod u+x install
+
+         .. tab-item:: curl
+            :sync: curl
+
+            .. code-block:: bash
+
+               sudo curl -fsS -o install https://nextpyp.app/files/pyp/latest/install
+               sudo chmod u+x install
+
+
+3. Run it
+---------
+
+.. tab-set::
+   :sync-group: install_web_user
+
+   .. tab-item:: I'm using a regular user account
+      :sync: user
+
+      .. tab-set::
+         :sync-group: install_profile
+
+         .. tab-item:: Desktop workstation
+            :sync: workstation
+
+            .. code-block:: bash
+
+               ./install
+
+            On a machine that has ``sbatch`` on ``PATH``, force a workstation install:
+
+            .. code-block:: bash
+
+               PYP_PROFILE=workstation ./install --interactive
+
+         .. tab-item:: Compute cluster
+            :sync: cluster
+
+            .. code-block:: bash
+
+               PYP_PROFILE=cluster ./install --interactive
+
+            ``--interactive`` is required: any ``PYP_*`` setting alone turns the questions off. This command works whether or not ``sbatch`` is on ``PATH``.
+
+      Answer the questions in `What you'll be asked`_. With Apptainer already installed, nothing in the run needs ``sudo``. If Apptainer is missing, the first question is ``Install Apptainer and wget now? [Y/n]``: answer ``n`` unless you can use ``sudo``, and ask your administrator to install it. If ``./install`` stops with an error, fix the cause and run ``./install --interactive``: a plain ``./install`` would reuse the answers it saved, including the one that failed.
+
+   .. tab-item:: I'm using an administrator account
+      :sync: admin
+
+      Put nothing between ``sudo`` and ``./install``. ``sudo`` records your login as the administrator who owns the program files. If you are logged in as ``root`` directly, the installer asks which everyday login should own them. Any ``PYP_*`` setting on the command line turns the questions off; that mode is on :doc:`install-settings`.
+
+      .. tab-set::
+         :sync-group: install_profile
+
+         .. tab-item:: Desktop workstation
+            :sync: workstation
+
+            .. code-block:: bash
+
+               sudo ./install
+
+            On a machine that has ``sbatch`` on ``PATH``, force a workstation install:
+
+            .. code-block:: bash
+
+               sudo PYP_PROFILE=workstation ./install --interactive
+
+         .. tab-item:: Compute cluster
+            :sync: cluster
+
+            .. code-block:: bash
+
+               sudo PYP_PROFILE=cluster ./install --interactive
+
+            ``--interactive`` is required: any ``PYP_*`` setting alone turns the questions off. This command works whether or not ``sbatch`` is on ``PATH``. Setting ``PYP_SLURM_HOST``, ``PYP_SLURM_PATH``, or ``PYP_SLURM_LOCAL=true`` also forces a cluster install the same way.
+
+      Answer the questions in `What you'll be asked`_. If ``./install`` stops with an error, fix the cause and run ``sudo ./install --interactive``.
+
+The install script downloads the website container (about 400 MiB) and sets everything up, then starts a background download of the compute container (about 44 GiB). The website is usable before that download finishes. The wizard also installs Apptainer when it is missing, as a root step.
+
+.. _install-questions:
+
+What you'll be asked
+~~~~~~~~~~~~~~~~~~~~
+
+Press Enter to accept the default shown in brackets. The wizard asks only the questions that apply. The text in the first column is the prompt as it appears on the terminal.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 14 14 44
+
+   * - Prompt
+     - Default
+     - Asked on
+     - What to answer
+   * - ``Install Apptainer and wget now? [Y/n]``
+     - ``Y``
+     - everyone, when missing
+     - The install runs as root, so on a regular-account install it needs ``sudo``: keep ``Y`` if you can use ``sudo``, otherwise answer ``n`` and ask your administrator to install Apptainer first.
+   * - ``Install directory``
+     - ``/opt/nextpyp`` when you can write there, otherwise the current folder
+     - everyone
+     - Where the program files go. The folder you ran ``./install`` from is the usual answer. ``Downloads`` and ``/tmp`` are refused.
+   * - ``Service account``
+     - ``nextpyp``
+     - administrator
+     - The account that runs the website. The installer creates it when it does not exist. If the name is an existing login with a shell, the wizard warns and asks ``Use <name> anyway? [y/N]``; on a cluster with a directory account, answer ``y``.
+   * - ``Service group``
+     - the account's group, or a group with the same name
+     - administrator
+     - Skipped when a group named after the account already exists. When the group does not exist, the wizard asks ``Create the group <name>? [y/N]``.
+   * - ``Storage folder``
+     - the mount point of the largest filesystem with at least 1 TiB
+     - workstation
+     - Type the folder you created in step 1, not the bare mount point. ``/`` is refused. The wizard prints a ``Local filesystems:`` list with sizes in KiB first.
+   * - ``Shared data folder``
+     - ``/opt/nextpyp/shared``
+     - cluster
+     - A folder on the shared filesystem, owned by the service account (or your login on a regular-account install). Do not accept the default on a real cluster: ``/opt/nextpyp`` is local to the web server.
+   * - ``Shared programs folder``
+     - ``/opt/nextpyp/sharedExec``
+     - cluster
+     - A folder on the shared filesystem. On an administrator install it is owned by an administrator and readable by the service account; on a regular-account install it is owned by your login.
+   * - ``Local website folder``
+     - ``/opt/nextpyp/local``
+     - cluster
+     - Fast local storage on the web server for the database.
+   * - ``Scratch folder (must exist on every node)``
+     - ``/scratch/nextpyp``
+     - cluster
+     - Node-local fast storage on every compute node. The installer does not create or check it on the nodes. The next prompt, ``Confirm that path exists on every compute node? [y/N]``, defaults to ``Y``; answering ``N`` stops the install.
+   * - ``Data folders, separated by colons (blank for none)``
+     - blank
+     - everyone
+     - The folders that hold your microscope data, for example ``/mnt/data/raw:/mnt/data/projects``. You can add them later in step 5.
+   * - ``Will people use nextPYP only from this computer? [Y/n]``
+     - ``Y``
+     - workstation
+     - ``Y`` means the website listens on ``localhost``. Answer ``n`` if you will open the website from another computer. ``n`` turns on login and asks ``Public domain name for HTTPS (blank for none)``; leave that blank on a private network. A cluster install does not ask: it always listens on the network with login turned on.
+   * - ``SLURM login host, or 'local' if this machine is the controller``
+     - ``local``
+     - cluster
+     - ``local`` means ``sbatch`` runs on this machine. On a web server that submits through SSH, type the login node's hostname; the wizard then asks ``Folder containing sbatch`` (default ``/usr/bin``). When a login host is set, the installer later asks ``Record <host> in known_hosts now? [Y/n]``.
+   * - ``GPU partition (blank to skip)``
+     - ``gpu``
+     - cluster
+     - Only when ``sinfo`` on this machine lists a GPU. One partition name.
+   * - ``URL the cluster will use``
+     - ``http://<this hostname>:8080``
+     - cluster
+     - The address compute nodes use to call the website back. It must not be ``localhost``.
+   * - ``Start nextPYP now and at boot? [Y/n]``
+     - ``Y``
+     - administrator
+     - The systemd unit is installed either way. ``Y`` enables it and starts it. ``n`` leaves it installed, disabled, and stopped.
+   * - ``Start nextPYP when you log in? [Y/n]``
+     - ``Y``
+     - regular account
+     - Writes a systemd user unit and enables lingering, so the website is also started at boot.
+   * - ``Proceed? [Y/n]``
+     - ``Y``
+     - everyone
+     - Shown after the plan. ``n`` saves the answers and stops without installing.
+
+The answers are saved in ``.wizard.env`` in the folder where ``./install`` was started. They are used again only if the install did not finish. Once ``installed.toml`` exists, ``./install`` prints ``nextPYP is already installed. Nothing to do.`` and exits; change settings with ``nextpyp config set`` instead (see :doc:`operate`). Replacing program files on an older install is on :doc:`install-settings`.
+
+What a finished run prints
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The lines that matter are the plan, then ``Website is answering.`` and ``Finished installing``. The compute container keeps downloading after the installer exits; ``nextpyp fetch-status`` shows that download (``./nextpyp fetch-status`` from the install folder on a regular-account install).
+
+.. tab-set::
+   :sync-group: install_profile
+
+   .. tab-item:: Desktop workstation
+      :sync: workstation
+
+      .. code-block:: text
+
+         This is a workstation install. Cluster questions are skipped.
+         The installer will:
+         - Install nextPYP in ...
+         - Store data in ... (local, shared, and scratch under it)
+         - Open the website at http://localhost:8080/
+         - Listen on this computer only. Authentication: login
+         ...
+         Website is answering.
+         Finished installing nextPYP ...
+
+   .. tab-item:: Compute cluster
+      :sync: cluster
+
+      .. code-block:: text
+
+         This machine has sbatch, so this is a cluster install. SLURM and shared folders follow.
+         The installer will:
+         - Shared data: ...
+         - Shared programs: ...
+         - Website files: ...
+         - Scratch: ...
+         - Submit jobs to SLURM on ...
+         - Listen on the network. Authentication: login
+         ...
+         [root] Create an ed25519 key for ... so the website can reach ...
+         Add this public key to ... if it is not this machine.
+         Website is answering.
+         Finished installing nextPYP ...
+
+      Continue with :doc:`attach-slurm` to authorize the key on the login node and run the test job.
+
+
+4. Open the website and create the administrator account
+--------------------------------------------------------
+
+A wizard install uses login mode. The first page creates the administrator account.
+
+* **At the machine** (or a remote desktop): open http://localhost:8080 in a browser.
+* **Over SSH**: when the website listens only on this computer, forward the port:
+
+  .. code-block:: bash
+
+     ssh -L 8080:localhost:8080 <server>
+
+  then open http://localhost:8080 on your laptop. Or :doc:`enable remote access <enable-remote-access>`.
+* **On the network** (cluster installs, and workstation installs that answered ``n``): open http://hostname:8080, where ``hostname`` is the network name of the server.
+
+Fill out the form and click :bdg-primary:`Create Administrator`.
+
+.. figure:: ../images/first_time_setup.webp
+
+A command-line install that did not set ``PYP_AUTH=login`` opens the website with no accounts; see :doc:`install-settings`.
+
+
+5. Add your data folders
+------------------------
+
+nextPYP runs inside :term:`containers <container>`, which see only the folders they are given. Until you :term:`bind` your data folders, the website cannot see your microscope data, and the Projects page shows a banner saying no data folders are configured.
+
+Add each folder with ``nextpyp config add``. The command checks the path, writes the ``pyp.binds`` setting, and tells you to restart. On a regular-account install the ``nextpyp`` command is not on ``PATH``; run it as ``./nextpyp`` from the install folder. On an administrator install it is in ``/usr/bin``; run it with ``sudo``.
+
+.. tab-set::
+  :sync-group: install_web_user
+
+  .. tab-item:: I'm using a regular user account
+    :sync: user
+
+    .. code-block:: bash
+
+       cd ~/nextPYP
+       ./nextpyp config add pyp.binds /mnt/data/raw
+       ./nextpyp config add pyp.binds /mnt/data/projects
+       ./nextpyp restart
+
+  .. tab-item:: I'm using an administrator account
+    :sync: admin
+
+    .. code-block:: bash
+
+       sudo nextpyp config add pyp.binds /mnt/data/raw
+       sudo nextpyp config add pyp.binds /mnt/data/projects
+       sudo nextpyp restart
+
+    The website and its jobs run as the :term:`service account`, so that account must be able to read the folders. A home folder on Ubuntu is mode ``750`` and is not readable by other accounts; keep data outside ``/home``, or open it with ``setfacl -m u:nextpyp:rx <folder>`` on each folder on the path.
+
+Folders under ``/opt``, ``/usr``, ``/var``, ``/etc``, ``/srv``, ``/run``, and the other system directories are refused. ``nextpyp config get pyp.binds`` prints the list. ``nextpyp config remove pyp.binds /mnt/data/raw`` takes one folder back out. ``nextpyp configure`` asks for the data folders, remote access, and the authentication mode together; see :doc:`operate`.
+
+
+Next steps
+----------
+
+.. tab-set::
+   :sync-group: install_profile
+
+   .. tab-item:: Desktop workstation
+      :sync: workstation
+
+      The website is running on this machine and computing on this machine. That is the complete install for one person at a workstation.
+
+      * :doc:`Enable remote access </start/enable-remote-access>` if you will use the website from another computer.
+      * Add people on the :doc:`administration page</reference/admin>`. On an administrator install, :doc:`run jobs as each user <linked-users>`.
+      * :doc:`Operate </start/operate>` has the everyday commands: start, stop, restart, logs, and ``fetch-status``.
+      * :doc:`Follow a tutorial </tutorials/index>` to process a first dataset.
+
+   .. tab-item:: Compute cluster
+      :sync: cluster
+
+      * :doc:`Connect the SLURM cluster </start/attach-slurm>` to authorize the SSH key and run the test job. Do this before submitting real work.
+      * Add people on the :doc:`administration page</reference/admin>`. On an administrator install, :doc:`run jobs as each user <linked-users>`.
+      * :doc:`Operate </start/operate>` has the everyday commands: start, stop, restart, logs, and ``fetch-status``.
+      * :doc:`Follow a tutorial </tutorials/index>` to process a first dataset.
+
+
+If the website does not answer
+------------------------------
+
+.. tab-set::
+  :sync-group: install_web_user
+
+  .. tab-item:: I'm using a regular user account
+    :sync: user
+
+    Check the user service:
+
+    .. code-block:: bash
+
+      systemctl --user status nextpyp
+
+    ``Active: active (running)`` means it is up. If you answered ``n`` to *Start nextPYP when you log in*, or the service is not running, start it from the install folder:
+
+    .. code-block:: bash
+
+      cd ~/nextPYP
+      ./nextpyp start
+
+    ``./nextpyp logs`` shows the website log, and ``journalctl --user -u nextpyp`` shows the service output.
+
+  .. tab-item:: I'm using an administrator account
+    :sync: admin
+
+    Check the system service:
+
+    .. code-block:: bash
+
+      sudo systemctl status nextPYP
+
+    ``Active: active (running)`` means it is up. ``sudo systemctl start nextPYP``, ``stop``, and ``restart`` control the service. ``sudo nextpyp logs`` shows the website log, and ``sudo journalctl -u nextPYP`` shows the service output.
+
+Then test the website from the shell:
+
+.. code-block:: bash
+
+  wget http://localhost:8080 -O -
+
+A working website answers ``HTTP request sent, awaiting response... 200 OK`` followed by a short HTML page whose title is ``nextPYP``. If you get ``Connection refused`` or an error page instead, see :doc:`troubleshooting</help/troubleshooting>`.
+
+
+.. _install-glossary:
+
+Words used on these pages
+-------------------------
+
+.. glossary::
+
+   service account
+      A separate Linux user that runs the website, so the website cannot touch your own files. Only an administrator install has one. The default name is ``nextpyp``.
+
+   Apptainer
+      The program that runs nextPYP's software in sealed packages called containers. The wizard installs it when it is missing.
+
+   container
+      One file holding a program and everything it needs. nextPYP has two: the website container (``nextPYP.sif``, about 400 MiB) and the compute container (``pyp.sif``, about 44 GiB).
+
+   bind
+      Telling a container which of your folders it may see. nextPYP cannot see your data until its folders are bound. The list of bound folders is the ``pyp.binds`` setting.
+
+   systemd
+      The service manager on Linux. It starts nextPYP at boot and restarts it if it stops. An administrator install uses a system unit named ``nextPYP``; a regular-account install uses a user unit named ``nextpyp``.
+
+   config.toml
+      The settings file. You normally change it with ``nextpyp config set``, not by hand.
+
+   workstation and cluster
+      A workstation install runs jobs on the same machine. A cluster install submits jobs to a SLURM scheduler and needs the shared folders described under :ref:`install-cluster-folders`. Force the cluster questions with ``PYP_PROFILE=cluster ./install --interactive`` (or by setting ``PYP_SLURM_HOST``, ``PYP_SLURM_PATH``, or ``PYP_SLURM_LOCAL=true`` the same way).

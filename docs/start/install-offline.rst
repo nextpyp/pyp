@@ -8,7 +8,7 @@ Installing without internet access
 
    This page is temporarily unpublished. The offline install path is not listed on Get started.
 
-Use this when the machine that will run nextPYP cannot reach the release server. Prerequisites are on :doc:`install-web`. That machine does not download ``./install``. The release tarball already contains it.
+Use this when the machine that will run nextPYP cannot reach the release server. Prerequisites are on :doc:`install`. That machine does not download ``./install``. The release tarball already contains it.
 
 Build the bundle on a connected machine
 ---------------------------------------
@@ -81,4 +81,4 @@ If the machine uses a proxy for anything else, ``http_proxy`` and ``https_proxy`
 
 The ``nextPYP`` service and ``nextPYP-fetch`` load that file with ``EnvironmentFile=-``. A systemd service does not inherit the shell, and the leading hyphen means a missing file does not stop the service. The installer writes the file before it starts ``nextPYP``. It writes ``nextPYP-fetch`` and does not start it.
 
-When ``./install`` finishes, :doc:`verify the install <verify>`.
+When ``./install`` finishes, continue with steps 4 and 5 on :doc:`install`.

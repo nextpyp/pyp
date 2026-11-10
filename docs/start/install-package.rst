@@ -22,7 +22,7 @@ It does **not** contain the containers, contact the network, or start nextPYP. A
 
    The package path is new and narrower than ``./install``:
 
-   * It sets up a **workstation layout** only. ``sudo nextpyp configure`` asks for one storage folder and records it in ``/etc/nextpyp/install.env``. It does not ask for the shared, scratch, or SLURM settings, so a web server for a SLURM cluster should use :doc:`install-wizard` (the command-line form, with the cluster folders) and not the package.
+   * It sets up a **workstation layout** only. ``sudo nextpyp configure`` asks for one storage folder and records it in ``/etc/nextpyp/install.env``. It does not ask for the shared, scratch, or SLURM settings, so a web server for a SLURM cluster should use :doc:`install-settings` (the command-line form, with the cluster folders) and not the package.
    * ``dnf upgrade nextpyp`` and ``apt install nextpyp`` replace the programs and units. They do not download or swap the containers, and ``nextpyp upgrade`` refuses to run on a package host.
    * The reverse proxy (``install-rprox``) is not in this package. The SLURM login-node files are a separate package, ``nextpyp-login``, built from the same release (see :doc:`/reference/hpc-request`).
 
@@ -48,7 +48,7 @@ Install the package
   .. tab-item:: Debian-based Linux (including Ubuntu)
     :sync: debian
 
-    The package depends on ``apptainer``, which is not in the Debian or Ubuntu repositories. Install it first (see :doc:`install-web`), then add the repository and its key:
+    The package depends on ``apptainer``, which is not in the Debian or Ubuntu repositories. Install it first (see :doc:`install`), then add the repository and its key:
 
     .. code-block:: shell
 
@@ -107,4 +107,4 @@ The installer's transcript is in ``<storage>/logs/``.
 
 **No internet.** Set ``PYP_DIST`` in ``/etc/nextpyp/install.env`` to a folder of release files (see :doc:`install-offline`) before running ``configure``.
 
-When ``configure`` finishes, :doc:`verify the install <verify>` using the administrator tab. A later upgrade is ``dnf upgrade nextpyp`` or ``apt install nextpyp``, not ``./install`` and not ``nextpyp upgrade``; see :doc:`upgrade`. Other systems, and an install without root, use :doc:`install-wizard`.
+When ``configure`` finishes, continue with steps 4 and 5 on :doc:`install` using the administrator tab. A later upgrade is ``dnf upgrade nextpyp`` or ``apt install nextpyp``, not ``./install`` and not ``nextpyp upgrade``; see :doc:`upgrade`. Other systems, and an install without root, use :doc:`install`.
