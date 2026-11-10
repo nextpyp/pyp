@@ -52,13 +52,13 @@ Check the website
   .. tab-item:: I'm using an administrator account
     :sync: admin
 
-    The installer created a ``systemd`` service named ``nextPYP`` and started it. Check it with:
+    The installer created a ``systemd`` service named ``nextPYP``. When you answered ``Y`` to *Start nextPYP now and at boot*, it also started the service. Check it with:
 
     .. code-block:: bash
 
       sudo systemctl status nextPYP
 
-    ``Active: active (running)`` means it is up. The process list shows an Apptainer instance named ``nextPYP``, ``mongod`` (the database), and a ``java`` process (the website). ``sudo nextpyp start``, ``stop``, and ``restart`` control it; ``sudo nextpyp logs`` shows the website log, and ``sudo journalctl -u nextPYP`` shows the service output.
+    ``Active: active (running)`` means it is up. The process list shows an Apptainer instance named ``nextPYP``, ``mongod`` (the database), and a ``java`` process (the website). ``sudo systemctl start nextPYP``, ``stop``, and ``restart`` control the service. ``sudo systemctl disable nextPYP`` keeps it from starting at boot. ``sudo nextpyp stop`` only stops the Apptainer instance, and the service starts it again. ``sudo nextpyp logs`` shows the website log, and ``sudo journalctl -u nextPYP`` shows the service output.
 
 Then test the website from the shell:
 

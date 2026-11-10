@@ -202,6 +202,9 @@ On a web server that does not have ``sbatch`` on ``PATH`` (typical when jobs go 
    * - ``URL the cluster will use``
      - ``http://<this hostname>:8080``
      - Cluster only. The address compute nodes use to call the website back. It must not be ``localhost``.
+   * - ``Start nextPYP now and at boot? [Y/n]``
+     - ``Y``
+     - Administrator account only. The systemd unit is installed either way. ``Y`` enables it and starts it. ``n`` leaves it installed, disabled, and stopped.
    * - ``Start nextPYP when you log in? [Y/n]``
      - ``Y``
      - Regular account only. Writes a systemd user unit and enables lingering, so the website is also started at boot.
@@ -276,6 +279,7 @@ The output is long: the plan, the root steps, download progress bars, and a summ
          - Open the website at http://localhost:8080/
          - Listen on this computer only. Authentication: login
          - Download the containers in the background
+         - Start nextPYP now and at boot
          First login: open that address and create the administrator account.
          Proceed? [Y/n]
          Saved answers to /opt/nextpyp/.wizard.env.
@@ -284,7 +288,7 @@ The output is long: the plan, the root steps, download progress bars, and a summ
          Open: http://127.0.0.1:8080/
          If this is a new install, the first page creates the administrator account.
          ...   (systemctl status nextPYP)
-         To start nextPYP, run: sudo nextpyp start
+         To start nextPYP, run: sudo systemctl start nextPYP
          The compute container is about 44 GiB. This installer will not wait for it.
          Watch the download with: "/opt/nextpyp/nextpyp" fetch-status
 
@@ -469,7 +473,7 @@ Every setting ``./install`` reads. *Wizard* is the value the questions default t
     Default ``sudo``. ``doas`` uses doas wherever the installer would call sudo.
 
 ``PYP_USER_SERVICE``
-    Default ``true`` for a regular account: a systemd user unit, plus ``loginctl enable-linger`` so it also starts at boot. A root install uses the system unit and does not ask.
+    Default ``true``. A regular account gets a systemd user unit, plus ``loginctl enable-linger`` so it also starts at boot. A root install always writes the system unit. ``true`` enables that unit and starts it; ``false`` leaves it installed, disabled, and stopped. ``sudo systemctl enable --now nextPYP`` starts it later.
 
 ``PYP_CONTAINER_SOURCE``
     Unset. Set it to an existing ``pyp.sif`` to adopt that file instead of downloading one.
