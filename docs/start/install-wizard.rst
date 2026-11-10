@@ -449,7 +449,7 @@ Every setting ``./install`` reads. *Wizard* is the value the questions default t
     The URL compute jobs use to reach the website. Wizard default ``http://localhost:8080/`` on a workstation, ``http://`` plus this machine's hostname and ``:8080`` on a cluster.
 
 ``PYP_DOMAIN``
-    Default empty. A name installs the HTTPS reverse proxy and opens ports 80 and 443. Asked only when the website listens on the network.
+    Default empty. A name installs the HTTPS reverse proxy and opens ports 80 and 443. Asked only when the website listens on the network. A root install then prints ``sudo systemctl start``, ``stop``, ``status``, ``enable``, and ``disable`` for ``nextPYP-rprox``.
 
 ``PYP_SLURM_LOCAL``
     Wizard: ``true`` when you answer ``local`` to the login host question, meaning ``sbatch`` runs on this machine. Command line: unset. When both ``PYP_SLURM_LOCAL=true`` and ``PYP_SLURM_HOST`` are set, ``PYP_SLURM_LOCAL`` wins.
