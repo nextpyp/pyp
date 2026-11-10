@@ -2,15 +2,13 @@
 Install nextPYP
 ===============
 
-These instructions install the web interface. To install the command line, follow :doc:`these instructions</cli/installation>`. Scripted installs that pass every setting on the command line are on :doc:`install-settings`. Words like *service account*, *container*, and *bind* are defined in the :ref:`glossary <install-glossary>` at the end of this page.
+These instructions install the web interface. To install the command line interface (CLI), follow :doc:`these instructions</cli/installation>`. Scripted installs that pass every setting on the command line are described in :doc:`install-settings`. Words like *service account*, *container*, and *bind* are defined in the :ref:`glossary <install-glossary>` at the end of this page.
 
 
 Before you start
 ----------------
 
-``nextPYP`` runs on Linux on ``x86_64`` only. ``./install`` and ``nextpyp upgrade`` refuse any other machine with ``This machine is aarch64.`` and ``nextPYP's containers are built for x86_64 only.``
-
-It has been tested on:
+``nextPYP`` runs on Linux on ``x86_64`` only. It has been tested on the following distributions:
 
 * `Rocky Linux 8.6 <https://docs.rockylinux.org/release_notes/8_6>`_
 * `CentOS 7 <https://wiki.centos.org/action/show/Manuals/ReleaseNotes/CentOS7.2009>`_
@@ -21,11 +19,11 @@ You also need:
 
 * **A current desktop browser**: the current or previous major version of Chrome, Firefox, Edge, or Safari.
 * **Storage space**: a multi-terabyte partition (local SSD or a network share). Cryo-ET and cryo-EM data grow to terabytes; a typical operating-system disk fills up quickly. ``df -h`` lists the disks and free space.
-* **A GPU (optional)**: only some steps need one (particle picking, MotionCor3, AreTomo). The NVIDIA driver must already be installed; ``nvidia-smi`` should list the GPU. ``nextPYP`` uses Apptainer_ and passes ``--nv`` for NVIDIA and ``--rocm`` for AMD. The installer records ``PYP_NV=true`` or ``PYP_ROCM=true`` in ``install.env``. MotionCor3, AreTomo, Relion's CUDA build, and the CUDA PyTorch steps remain NVIDIA-only.
+* **GPU card(s) (optional)**: only some steps need one (particle picking, MotionCor3, AreTomo). The NVIDIA driver must already be installed; ``nvidia-smi`` should list the GPU. ``nextPYP`` uses Apptainer_ and passes ``--nv`` for NVIDIA and ``--rocm`` for AMD. The installer records ``PYP_NV=true`` or ``PYP_ROCM=true`` in ``install.env``. MotionCor3, AreTomo, Relion's CUDA build, and the CUDA PyTorch steps remain NVIDIA-only.
 
 .. _prerequisites:
 
-The website needs Apptainer_ (formerly Singularity) and ``wget`` or ``curl``. In most cases you do not install these yourself: the wizard asks ``Install Apptainer and wget now? [Y/n]`` when either is missing, and the default is yes. Those steps run as root. A regular-account install can take them only if the account can use ``sudo``; otherwise answer ``n`` and have an administrator install them by hand before running ``./install``. A command-line install installs nothing unless you pass ``PYP_INSTALL_DEPS=true`` (:doc:`install-settings`).
+The website needs Apptainer_ (formerly Singularity) and ``wget`` or ``curl``. In most cases you do not install these yourself: the installer will ask ``Install Apptainer and wget now? [Y/n]`` when either is missing, and the default is yes. Those steps run as root. A regular-account install can take them only if the account can use ``sudo``; otherwise answer ``n`` and have an administrator install them by hand before running ``./install``. A command-line install installs nothing unless you pass ``PYP_INSTALL_DEPS=true`` (:doc:`install-settings`).
 
 .. _Apptainer: http://apptainer.org/
 
@@ -67,7 +65,7 @@ How the installer checks downloads, what runs as root, and which account does wh
 Choose your install
 -------------------
 
-Two independent choices. The tabs below follow both of them.
+There are two independent choices. You can choose to install from a regular user account or from an administrator account. You can also choose to install on a desktop workstation or on a compute cluster. Follow the tabs below to choose your install.
 
 .. admonition:: Which account should I use?
 
@@ -97,7 +95,7 @@ Two independent choices. The tabs below follow both of them.
          .. tab-item:: Desktop workstation
             :sync: workstation
 
-            nextPYP stores its data in a *storage folder* that the wizard asks for. It should be on a disk with at least a terabyte free, in a folder you own. ``df -h`` lists the disks and their free space; ``ls -ld /PATH/TO/YOUR/DISK`` shows who owns a folder. If the disk already has a folder that belongs to you, or your home folder is on a large disk, use that:
+            nextPYP stores its data in a *storage folder* that the installer asks for. It should be on a disk with at least a terabyte free, in a folder you own. ``df -h`` lists the disks and their free space; ``ls -ld /PATH/TO/YOUR/DISK`` shows who owns a folder. If the disk already has a folder that belongs to you, or your home folder is on a large disk, use that:
 
             .. code-block:: bash
 
@@ -139,7 +137,7 @@ Two independent choices. The tabs below follow both of them.
    .. tab-item:: I'm using an administrator account
       :sync: admin
 
-      The program files go in a folder on the web server's local disk, owned by ``root`` or your administrator account, never by the service account. A few hundred megabytes is enough. The installer's canonical location is ``/opt/nextpyp``, and the wizard offers it as the default:
+      The program files go in a folder on the web server's local disk, owned by ``root`` or your administrator account, never by the service account. A few hundred megabytes is enough. The installer's canonical location is ``/opt/nextpyp``, and the installer offers it as the default:
 
       .. code-block:: bash
 
@@ -308,14 +306,14 @@ Two independent choices. The tabs below follow both of them.
 
       Answer the questions in `What you'll be asked`_. If ``./install`` stops with an error, fix the cause and run ``sudo ./install --interactive``.
 
-The install script downloads the website container (about 400 MiB) and sets everything up, then starts a background download of the compute container (about 44 GiB). The website is usable before that download finishes. The wizard also installs Apptainer when it is missing, as a root step.
+The install script downloads the website container (about 400 MiB) and sets everything up, then starts a background download of the compute container (about 44 GiB). The website is usable before that download finishes. The installer also installs Apptainer when it is missing, as a root step.
 
 .. _install-questions:
 
 What you'll be asked
 ~~~~~~~~~~~~~~~~~~~~
 
-Press Enter to accept the default shown in brackets. The wizard asks only the questions that apply. The text in the first column is the prompt as it appears on the terminal.
+Press Enter to accept the default shown in brackets. The installer asks only the questions that apply. The text in the first column is the prompt as it appears on the terminal.
 
 .. list-table::
    :header-rows: 1
@@ -336,15 +334,15 @@ Press Enter to accept the default shown in brackets. The wizard asks only the qu
    * - ``Service account``
      - ``nextpyp``
      - administrator
-     - The account that runs the website. The installer creates it when it does not exist. If the name is an existing login with a shell, the wizard warns and asks ``Use <name> anyway? [y/N]``; on a cluster with a directory account, answer ``y``.
+     - The account that runs the website. The installer creates it when it does not exist. If the name is an existing login with a shell, the installer warns and asks ``Use <name> anyway? [y/N]``; on a cluster with a directory account, answer ``y``.
    * - ``Service group``
      - the account's group, or a group with the same name
      - administrator
-     - Skipped when a group named after the account already exists. When the group does not exist, the wizard asks ``Create the group <name>? [y/N]``.
+     - Skipped when a group named after the account already exists. When the group does not exist, the installer asks ``Create the group <name>? [y/N]``.
    * - ``Storage folder``
      - the mount point of the largest filesystem with at least 1 TiB
      - workstation
-     - Type the folder you created in step 1, not the bare mount point. ``/`` is refused. The wizard prints a ``Local filesystems:`` list with sizes in KiB first.
+     - Type the folder you created in step 1, not the bare mount point. ``/`` is refused. The installer prints a ``Local filesystems:`` list with sizes in KiB first.
    * - ``Shared data folder``
      - ``/opt/nextpyp/shared``
      - cluster
@@ -372,7 +370,7 @@ Press Enter to accept the default shown in brackets. The wizard asks only the qu
    * - ``SLURM login host, or 'local' if this machine is the controller``
      - ``local``
      - cluster
-     - ``local`` means ``sbatch`` runs on this machine. On a web server that submits through SSH, type the login node's hostname; the wizard then asks ``Folder containing sbatch`` (default ``/usr/bin``). When a login host is set, the installer later asks ``Record <host> in known_hosts now? [Y/n]``.
+     - ``local`` means ``sbatch`` runs on this machine. On a web server that submits through SSH, type the login node's hostname; the installer then asks ``Folder containing sbatch`` (default ``/usr/bin``). When a login host is set, the installer later asks ``Record <host> in known_hosts now? [Y/n]``.
    * - ``GPU partition (blank to skip)``
      - ``gpu``
      - cluster
@@ -444,7 +442,7 @@ The lines that matter are the plan, then ``Website is answering.`` and ``Finishe
 4. Open the website and create the administrator account
 --------------------------------------------------------
 
-A wizard install uses login mode. The first page creates the administrator account.
+The installer uses login mode. The first page creates the administrator account.
 
 * **At the machine** (or a remote desktop): open http://localhost:8080 in a browser.
 * **Over SSH**: when the website listens only on this computer, forward the port:
@@ -509,7 +507,7 @@ Next steps
       The website is running on this machine and computing on this machine. That is the complete install for one person at a workstation.
 
       * :doc:`Enable remote access </start/enable-remote-access>` if you will use the website from another computer.
-      * Add people on the :doc:`administration page</reference/admin>`. On an administrator install, :doc:`run jobs as each user <linked-users>`.
+      * Add people on the :doc:`administration page</reference/admin>`. On an administrator install, :doc:`run jobs as each OS user <linked-users>`.
       * :doc:`Operate </start/operate>` has the everyday commands: start, stop, restart, logs, and ``fetch-status``.
       * :doc:`Follow a tutorial </tutorials/index>` to process a first dataset.
 
@@ -517,7 +515,7 @@ Next steps
       :sync: cluster
 
       * :doc:`Connect the SLURM cluster </start/attach-slurm>` to authorize the SSH key and run the test job. Do this before submitting real work.
-      * Add people on the :doc:`administration page</reference/admin>`. On an administrator install, :doc:`run jobs as each user <linked-users>`.
+      * Add people on the :doc:`administration page</reference/admin>`. On an administrator install, :doc:`run jobs as each OS user <linked-users>`.
       * :doc:`Operate </start/operate>` has the everyday commands: start, stop, restart, logs, and ``fetch-status``.
       * :doc:`Follow a tutorial </tutorials/index>` to process a first dataset.
 
@@ -577,7 +575,7 @@ Words used on these pages
       A separate Linux user that runs the website, so the website cannot touch your own files. Only an administrator install has one. The default name is ``nextpyp``.
 
    Apptainer
-      The program that runs nextPYP's software in sealed packages called containers. The wizard installs it when it is missing.
+      The program that runs nextPYP's software in sealed packages called containers. The installer installs it when it is missing.
 
    container
       One file holding a program and everything it needs. nextPYP has two: the website container (``nextPYP.sif``, about 400 MiB) and the compute container (``pyp.sif``, about 44 GiB).

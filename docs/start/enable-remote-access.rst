@@ -119,26 +119,44 @@ While that list is still the default, the installer binds the website to ``127.0
 
 Compute jobs call the website at ``/pyp``. That path uses its own token, not the browser login. The proxy must forward ``/pyp`` without an interactive login page. It must also drop any ``X-userid`` header the browser sent, and then set the header itself. A client that is allowed to supply the header can choose which account it uses.
 
-.. code-block:: nginx
+.. tab-set::
 
-   location /pyp {
-       proxy_pass http://127.0.0.1:8080;
-       proxy_set_header X-userid "";
-   }
+  .. tab-item:: Nginx
 
-   location / {
-       proxy_pass http://127.0.0.1:8080;
-       proxy_set_header X-userid $remote_user;
-   }
+      .. code-block:: nginx
 
-.. code-block:: apache
+         location /pyp {
+            proxy_pass http://127.0.0.1:8080;
+            proxy_set_header X-userid "";
+         }
 
-   <Location /pyp>
-       ProxyPass http://127.0.0.1:8080/pyp
-       RequestHeader unset X-userid
-   </Location>
+         location / {
+            proxy_pass http://127.0.0.1:8080;
+            proxy_set_header X-userid $remote_user;
+         }
 
-   <Location />
-       ProxyPass http://127.0.0.1:8080/
-       RequestHeader set X-userid expr=%{REMOTE_USER}
-   </Location>
+  .. tab-item:: Apache
+
+      .. code-block:: apache
+
+         <Location /pyp>
+            ProxyPass http://127.0.0.1:8080/pyp
+            RequestHeader unset X-userid
+         </Location>
+
+         <Location />
+            ProxyPass http://127.0.0.1:8080/
+            RequestHeader set X-userid expr=%{REMOTE_USER}
+         </Location>
+
+  .. tab-item:: Caddy
+
+      .. code-block:: caddy
+
+         reverse_proxy 127.0.0.1:8080 {
+            header_up X-userid ""
+         }
+
+         reverse_proxy 127.0.0.1:8080 {
+            header_up X-userid $remote_user
+         }

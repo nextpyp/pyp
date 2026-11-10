@@ -1,6 +1,6 @@
-======================
-Run jobs as each user
-======================
+========================
+Run jobs as each OS user
+========================
 
 On an administrator install, you can connect nextPYP user accounts to operating-system users. When a connected user runs a job:
 

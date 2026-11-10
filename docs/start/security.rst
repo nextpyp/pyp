@@ -13,7 +13,7 @@ Downloads use ``https://`` only. ``PYP_WWW`` or ``PYP_NOTES_URL`` set to ``http:
 
 A release note and its before-upgrade line are printed with terminal escapes and other control characters removed, and each line is limited to 500 characters. A comment in ``SHA256SUMS`` is not printed and is not used as a file name. ``version-info.js`` is accepted only as a list of version numbers, such as ``var versions = ["0.7.6", "latest"];``. It is never executed. A file that is not that list is ignored.
 
-``nextpyp upgrade`` copies itself into the install directory before it replaces any files. That copy is mode ``0600`` and is removed when the command finishes. It is not written under ``/tmp``.
+``nextpyp upgrade`` copies itself into the install directory before it replaces any files. That copy is mode ``0600`` and is removed when the command finishes. It is not written under ``/tmp``. A root upgrade gives the copy to the administrator and continues it with ``bash``, because that mode is not executable.
 
 A machine without internet points the installer at a local folder of release files with ``PYP_DIST``.
 
