@@ -29,9 +29,9 @@ Prerequisites
 
 * **Service account**
 
-  A separate service account is required only for an administrator install: ``./install`` run with ``sudo`` or as root. That account runs the website and should not have administrative privileges, because the website may be exposed to external networks. On a single machine you do not create it: the installer does, as a system account with no login shell. The default name is ``nextpyp``.
+  A separate service account is required only for an administrator install. That account runs the website and should not have administrative privileges, because the website may be exposed to external networks. If you do not already have a service account, the installer will offer to create one for you. The default name is ``nextpyp``.
 
-  A regular-account install does not need one. ``./install`` runs the website as the person who started it.
+  A regular-account install does not need a service account. The website will run as the person who installed it.
 
   .. note::
 

@@ -402,7 +402,7 @@ An administrator account on a web server that submits to a SLURM login node over
 
 When the web server itself runs ``sbatch``, replace the two ``PYP_SLURM_*`` lines with ``PYP_SLURM_LOCAL=true``.
 
-Re-running ``./install`` after a finished install prints ``nextPYP is already installed. Nothing to do.`` and exits. ``./install --replace`` replaces the program files and keeps the existing ``config.toml``; ``PYP_*`` settings are not applied to an existing configuration. ``--force`` does the same. Change settings with ``nextpyp config set`` (:doc:`operate`) and upgrade with ``nextpyp upgrade`` (:doc:`upgrade`). An install from before ``nextpyp upgrade`` exists is brought forward with ``./install --replace``.
+Re-running ``./install`` after a finished install prints ``nextPYP is already installed. Nothing to do.`` and exits. A folder that already has program files such as ``nextPYP.sif`` but no ``installed.toml`` is an older installation: ``./install`` stops with ``This folder already has an older nextPYP installation.`` and tells you to run ``./install --replace``. That replaces the program files and keeps the existing ``config.toml``. Each replaced file is moved to ``.previous/<process id>/`` under the install directory, and a replaced compute container is moved to ``containers/.previous/<process id>/``. ``nextpyp rollback --accept-migrated-db`` puts those copies back and keeps the current database. ``PYP_*`` settings are not applied to an existing configuration. ``--force`` does the same. Change settings with ``nextpyp config set`` (:doc:`operate`) and upgrade with ``nextpyp upgrade`` (:doc:`upgrade`).
 
 Settings
 --------

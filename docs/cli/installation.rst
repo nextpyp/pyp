@@ -137,7 +137,7 @@ The container file
 
 The compute container is stored as ``pyp-<version>.sif``, mode ``0444``, and ``pyp.sif`` is a symlink to that file. ``config.toml`` still names ``pyp.sif``, so the path does not change when you install another version. A job that already has the versioned file open keeps reading it.
 
-An existing regular ``pyp.sif`` (not a symlink) is moved aside to ``pyp-previous-<process id>.sif`` before the symlink is created. An existing regular ``pyp-<version>.sif`` is kept, and the new download stays in ``.staging/<version>/pyp.sif``. A second run leaves an existing ``config.toml`` in place.
+An existing regular ``pyp.sif`` (not a symlink) is moved aside to ``.previous/<process id>/pyp.sif`` before the symlink is created. An existing regular ``pyp-<version>.sif`` is kept, and the new download stays in ``.staging/<version>/pyp.sif``. A second run leaves an existing ``config.toml`` in place.
 
 
 Step 4: Review configuration
