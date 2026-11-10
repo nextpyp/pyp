@@ -19,7 +19,16 @@ Messages from the installer
     A regular-account install needs the storage folder to be owned by you. ``sudo chown "$USER": <folder>``, then ``./install --interactive``.
 
 ``Storage folder given by PYP_STORAGE not found``
-    The folder does not exist and ``PYP_CREATE`` was not ``true``, or its parent is not writable by the installing account. Create the folder (and make it yours on a regular-account install), then run ``./install --interactive``.
+    The folder does not exist and ``PYP_CREATE`` was not ``true``. Create the folder, or re-run with ``PYP_CREATE=true``.
+
+``Could not create /path/to/storage.``
+    ``PYP_CREATE=true`` was already set, and ``mkdir`` failed. The next line is the reason from ``mkdir``, usually permission denied. Create that folder as an account that can, give it to the installing account, then run ``./install`` again.
+
+``/opt/nextpyp/data is not allowed as a data folder.``
+    Data folders are extra microscopy directories opened inside the container. A path under ``/opt``, ``/usr``, ``/tmp``, or another system directory is refused, and ``config.toml`` is not written. Leave the question blank, or name the folder that holds the data.
+
+``nextpyp cannot enter /home/you.``
+    The storage folder is inside a directory the service account cannot search. A home directory is often mode ``750`` or ``700``, so only you can enter it. ``local``, ``shared``, and ``scratch`` are created by the service account, and ``mkdir`` then names that private directory instead of the folder it was asked to create. Choose a storage folder the account can enter, such as the install directory, or give the account search permission on the directory the message names.
 
 ``Using the answers saved in .wizard.env``
     A previous run saved its answers. ``./install --interactive`` asks again with those answers as the defaults. Delete ``.wizard.env`` to start from scratch.
@@ -168,7 +177,7 @@ These are the lines the installer and ``nextpyp doctor`` print. Search for the f
 .. admonition:: ERROR: alice cannot open /data/shared.
   :collapsible:
 
-  The full message continues: "A parent directory does not allow this account to search it, or the folder is missing." The account name and the path are the ones from your install. ``nextpyp doctor`` then prints ``path:`` and a ``namei -l`` walk of that folder.
+  The full message continues: "A parent directory does not allow this account to search it, or the folder is missing." Then: "Give alice search permission on each parent. To start anyway, re-run with PYP_SKIP_PERMS_CHECK=true." The account name and the path are the ones from your install. ``nextpyp doctor`` then prints ``path:`` and a ``namei -l`` walk of that folder.
 
   The check is whether that account can open the folder, including every parent directory. A mode bit on the folder itself can look fine while a parent of ``700`` still blocks the service account. Give the service account search permission on each parent, or put the shared folder somewhere that account can already open. ``PYP_SKIP_PERMS_CHECK=true`` skips the check.
 

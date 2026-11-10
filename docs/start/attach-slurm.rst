@@ -85,22 +85,6 @@ SLURM settings
 ``slurm.templatesDir``
     The folder of :doc:`SLURM submission templates</reference/templates>`. ``./install`` places ``templates/default.peb`` in the install directory and the installer's ``[slurm]`` section points there. The folder should be readable, not writable, by the service account. An install that does not have the file can download it from ``https://nextpyp.app/files/pyp/<version>/default.peb``. Templates are how you add site-specific ``sbatch`` options.
 
-Partitions
-~~~~~~~~~~
-
-.. code-block:: bash
-
-   sudo nextpyp config set slurm.queues common
-   sudo nextpyp config set slurm.gpuQueues gpu-a100:gpu-h100
-
-``slurm.queues``
-    CPU partitions. The first entry is used when a job's block does not name a partition. Without it, ``sbatch`` gets no ``-p`` and SLURM's default applies.
-
-``slurm.gpuQueues``
-    GPU partitions. The first entry is used when a block does not name a GPU partition.
-
-Both take colon-separated lists on the command line and are stored as TOML arrays. The installer writes them from ``PYP_QUEUES`` and ``PYP_GPU_QUEUES``. Steering individual job types to a partition, and anything else per site such as accounts or QOS, is done in the :doc:`template</reference/templates>`.
-
 More than one login node, a different SSH user or port, and the other ``[slurm]`` keys are in the :doc:`configuration reference </reference/config>`. ``nextpyp config set`` accepts the keys that ``nextpyp config show`` lists, including ``slurm.key``, ``slurm.port``, and ``slurm.userSwitch``; the rest, such as ``[[slurm.login]]``, are set with ``nextpyp config edit``.
 
 ``nextpyp restart`` checks the configuration first and leaves the website running if the check fails.

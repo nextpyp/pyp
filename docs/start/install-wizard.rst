@@ -1,6 +1,6 @@
-===============
-With the wizard
-===============
+==============
+Run the wizard
+==============
 
 ``./install`` is the installer. Run with nothing in front of it, it asks a short list of questions, shows a plan, and installs. Prerequisites are on :doc:`install-web`. Words like *service account*, *container*, and *bind* are defined in the :ref:`glossary <install-glossary>` at the end of this page.
 

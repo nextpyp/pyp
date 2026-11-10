@@ -23,7 +23,7 @@ Install
 
       Read first: supported operating systems, a current browser, a data disk, Apptainer, and what a service account is for.
 
-   .. grid-item-card:: :fa:`magic` With the wizard
+   .. grid-item-card:: :fa:`magic` Run the wizard
       :link: /start/install-wizard
       :link-type: doc
 
@@ -46,7 +46,7 @@ Install
    :caption: Install
 
    Prerequisites<install-web>
-   With the wizard<install-wizard>
+   Run the wizard<install-wizard>
    Verify the install<verify>
 
 Set up

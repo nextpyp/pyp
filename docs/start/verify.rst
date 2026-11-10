@@ -130,10 +130,10 @@ Next steps
 
 The website is running on this machine, computing on this machine, and reachable from this machine. That is the complete install for one person at a workstation.
 
-* :doc:`Follow a tutorial </tutorials/index>` to process a first dataset.
 * :doc:`Operate </start/operate>` has the everyday commands: start, stop, restart, logs, and ``fetch-status`` for the compute-container download.
 * :doc:`Enable remote access </start/enable-remote-access>` if you will use the website from another computer. Do this before attaching a SLURM cluster.
 * :doc:`Attach a SLURM cluster </start/attach-slurm>` to run jobs on a cluster. If you installed with the cluster folders (``PYP_SHARED_DATA`` and ``PYP_SHARED_EXEC``), finish that page.
 * :doc:`Enable multiple users </start/enable-login>` to give several people their own projects, and to run jobs as those people.
+* :doc:`Follow a tutorial </tutorials/index>` to process a first dataset.
 
 Which account owns what is described on :doc:`security`.
