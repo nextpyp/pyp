@@ -2,10 +2,11 @@
 Backup and restore
 ==================
 
-The live database is ``local/db``. An upgrade copies it after the website stops. ``nextpyp backup-db`` copies it while the website is running.
+The live database is ``local/db``. You can copy it while the website is running, or rely on the copy an upgrade makes before it starts the new version.
 
-A copy you make yourself
-------------------------
+
+Make a database copy
+--------------------
 
 .. code-block:: shell
 
@@ -16,10 +17,13 @@ With no path, the copy is ``local/db.manual-<timestamp>``. The copy uses a refli
 
 Keep that copy somewhere outside the install directory if you may run ``./uninstall --purge`` later. A plain uninstall leaves ``local/``, including ``local/db.previous-*``, ``local/db.failed-*``, and ``local/db.manual-*``. ``./uninstall --purge`` deletes those folders after you type ``purge``.
 
+
 The copy an upgrade makes
 -------------------------
 
 ``nextpyp upgrade`` copies ``local/db`` to ``local/db.previous-<old-version>`` after the website has stopped and before the new version starts. The copy is skipped when ``PYP_BACKUP_DB=false``, when there is not enough free space, or when the database is larger than ``PYP_BACKUP_DB_MAX_GB`` (50 by default) and nobody is at a terminal to accept it. In that last case, run ``nextpyp backup-db`` first.
+
+To put the upgrade's copy back:
 
 .. code-block:: shell
 
@@ -27,6 +31,7 @@ The copy an upgrade makes
    nextpyp rollback --accept-migrated-db
 
 ``--with-db`` puts ``local/db.previous-<old-version>`` back as ``local/db`` and moves the database written by the newer version aside to ``local/db.failed-<version>-<timestamp>``. With no snapshot, rollback refuses until you pass ``--accept-migrated-db``, which restores the program files and leaves the current database. See :doc:`upgrade`.
+
 
 What else to keep
 -----------------
