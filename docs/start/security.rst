@@ -44,7 +44,7 @@ Which account does what (administrator, service account, website user, root) is 
 Reverse-proxy login
 -------------------
 
-With ``web.auth`` set to reverse-proxy, the user header is honored only from addresses in ``web.trustedProxies``. The default is ``127.0.0.1`` and ``::1``. While that list is still the default, the installer binds the website to ``127.0.0.1``. With reverse-proxy login, ``PYP_REMOTE=true`` is refused until ``PYP_TRUSTED_PROXIES`` names the proxy. When the configured host is not loopback, ``nextpyp doctor`` requests the site from that host and from ``127.0.0.1`` and prints the HTTP status. An answer from an address outside the trusted list is reported.
+With ``web.auth`` set to reverse-proxy, the user header is honored only from addresses in ``web.trustedProxies``. The default is ``127.0.0.1`` and ``::1``. A config from before this entry existed has no ``trustedProxies`` line, so the same default applies and a reverse-proxy login says ``Not authenticated, access denied`` until the entry names the proxy. ``./install`` prints that when it keeps the older file. While that list is still the default, the installer binds the website to ``127.0.0.1``. With reverse-proxy login, ``PYP_REMOTE=true`` is refused until ``PYP_TRUSTED_PROXIES`` names the proxy. When the configured host is not loopback, ``nextpyp doctor`` requests the site from that host and from ``127.0.0.1`` and prints the HTTP status. An answer from an address outside the trusted list is reported.
 
 Support bundle
 --------------

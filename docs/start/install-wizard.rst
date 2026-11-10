@@ -349,7 +349,7 @@ The same ``./install`` takes its answers as ``PYP_*`` variables. **Any ``PYP_*``
      - ``none``: no login page, single-user mode. Pass ``PYP_AUTH=login``.
    * - ``PYP_FETCH``
      - ``background``
-     - foreground: the installer waits for the 44 GiB download. Pass ``PYP_FETCH=background``.
+     - foreground on a fresh directory: the installer waits for the 44 GiB download. Pass ``PYP_FETCH=background``. A directory that already has ``installed.toml``, ``local/``, ``shared/``, or ``config.toml`` downloads in the background. Pass ``PYP_FETCH=wait`` to wait.
    * - ``PYP_PROFILE``
      - ``cluster`` when ``sbatch`` is on ``PATH``, otherwise ``workstation``
      - With ``./install --interactive``, ``cluster`` or ``workstation`` forces that question set (needed when ``sbatch`` is not on ``PATH``). Without ``--interactive``, the setting alone skips the questions; the layout then follows the folder variables (``PYP_STORAGE`` vs ``PYP_SHARED_DATA`` / ``PYP_SHARED_EXEC``), and ``[slurm]`` is written when ``PYP_SLURM_HOST`` or ``PYP_SLURM_LOCAL=true`` is set.
@@ -402,7 +402,7 @@ An administrator account on a web server that submits to a SLURM login node over
 
 When the web server itself runs ``sbatch``, replace the two ``PYP_SLURM_*`` lines with ``PYP_SLURM_LOCAL=true``.
 
-Re-running ``./install`` after a finished install prints ``nextPYP is already installed. Nothing to do.`` and exits. ``./install --force`` (``--force`` must be the first argument) reinstalls the program files but keeps the existing ``config.toml``; ``PYP_*`` settings are not applied to an existing configuration. Change settings with ``nextpyp config set`` (:doc:`operate`) and upgrade with ``nextpyp upgrade`` (:doc:`upgrade`).
+Re-running ``./install`` after a finished install prints ``nextPYP is already installed. Nothing to do.`` and exits. ``./install --replace`` replaces the program files and keeps the existing ``config.toml``; ``PYP_*`` settings are not applied to an existing configuration. ``--force`` does the same. Change settings with ``nextpyp config set`` (:doc:`operate`) and upgrade with ``nextpyp upgrade`` (:doc:`upgrade`). An install from before ``nextpyp upgrade`` exists is brought forward with ``./install --replace``.
 
 Settings
 --------
@@ -464,7 +464,7 @@ Every setting ``./install`` reads. *Wizard* is the value the questions default t
     How the website becomes a linked operating-system user (``sudo`` for a new install), the group of people it may become (``nextpyp-users``), and the ``PATH`` for commands the helper runs. See :doc:`enable-login` and :doc:`security`.
 
 ``PYP_FETCH``
-    Wizard: ``background``. Command line: unset, which downloads the compute container before the installer exits. ``background`` starts the website first and runs the download as a systemd unit.
+    Wizard: ``background``. Command line on a fresh directory: unset, which downloads the compute container before the installer exits. On a directory that already has ``installed.toml``, ``local/``, ``shared/``, or ``config.toml``, unset downloads it in the background. ``background`` starts the website first and runs the download as a systemd unit. ``wait`` downloads it before the installer exits.
 
 ``PYP_MIRROR`` and ``PYP_DOWNLOAD_LIMIT``
     Unset. Downloads come from ``https://nextpyp.app/files/pyp/`` plus the version. A limit is passed to wget as ``--limit-rate``.

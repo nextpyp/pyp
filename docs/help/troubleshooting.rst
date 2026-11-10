@@ -34,7 +34,7 @@ Messages from the installer
     A previous run saved its answers. ``./install --interactive`` asks again with those answers as the defaults. Delete ``.wizard.env`` to start from scratch.
 
 ``nextPYP is already installed. Nothing to do.``
-    ``installed.toml`` exists, so the install finished. Change settings with ``nextpyp config set`` and upgrade with ``nextpyp upgrade``. ``./install --force`` (first argument) reinstalls the program files but keeps ``config.toml``.
+    ``installed.toml`` exists, so the install finished. Change settings with ``nextpyp config set`` and upgrade with ``nextpyp upgrade``. ``./install --replace`` replaces the program files but keeps ``config.toml``. ``--force`` does the same. An install from before ``nextpyp upgrade`` exists is brought forward the same way.
 
 ``This install is running as root, and no everyday login was named.``
     You ran ``./install`` as root directly rather than through ``sudo``. Add ``PYP_ADMIN=<your login>``, or ``PYP_ALLOW_ROOT_OWNER=true`` to keep root ownership.
@@ -209,6 +209,11 @@ These are the lines the installer and ``nextpyp doctor`` print. Search for the f
   :collapsible:
 
   Reverse-proxy login trusts the user header only from ``127.0.0.1`` and ``::1`` until ``web.trustedProxies`` names the proxy. Doctor prints this when the website answers on a host that is not in that list. A user header from that address is ignored. Set ``web.trustedProxies`` to the proxy address, or bind the website to ``127.0.0.1``. See :doc:`/start/security`.
+
+.. admonition:: Not authenticated, access denied
+  :collapsible:
+
+  A config written before ``web.trustedProxies`` existed has no such entry. With ``web.auth`` set to ``reverse-proxy``, the website then trusts the user header only from ``127.0.0.1`` and ``::1``. A login from any other proxy is refused with ``Not authenticated, access denied``. ``./install`` prints this when it keeps that config, and the closing summary has a ``trustedProxies: missing`` line. Add the proxy address to ``web.trustedProxies`` in ``config.toml`` and restart nextPYP. See :doc:`/start/security`.
 
 .. admonition:: WARN: /data/shared is mounted nosuid
   :collapsible:
