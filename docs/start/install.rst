@@ -370,11 +370,7 @@ Press Enter to accept the default shown in brackets. The installer asks only the
    * - ``SLURM login host, or 'local' if this machine is the controller``
      - ``local``
      - cluster
-     - ``local`` means ``sbatch`` runs on this machine. On a web server that submits through SSH, type the login node's hostname; the installer then asks ``Folder containing sbatch`` (default ``/usr/bin``). When a login host is set, the installer later asks ``Record <host> in known_hosts now? [Y/n]``.
-   * - ``GPU partition (blank to skip)``
-     - ``gpu``
-     - cluster
-     - Only when ``sinfo`` on this machine lists a GPU. One partition name.
+     - ``local`` means ``sbatch`` runs on this machine. On a web server that submits through SSH, type the login node's hostname; the installer then asks ``Folder containing sbatch`` (default ``/usr/bin``). When a login host is set, the installer later asks ``Record <host> in known_hosts now? [Y/n]``. Set the GPU partition in the :doc:`SLURM template </reference/templates>`.
    * - ``URL the cluster will use``
      - ``http://<this hostname>:8080``
      - cluster

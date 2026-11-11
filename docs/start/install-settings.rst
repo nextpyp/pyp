@@ -154,7 +154,7 @@ Every setting ``./install`` reads. *Wizard* is the value the questions default t
     The SLURM login node, and the folder that contains ``sbatch`` there. Wizard default for the path ``/usr/bin``. With ``PYP_SLURM_HOST`` set, the installer creates ``~<service account>/.ssh/id_ed25519`` and records the host key.
 
 ``PYP_QUEUES`` and ``PYP_GPU_QUEUES``
-    Colon-separated partition lists, written to ``slurm.queues`` and ``slurm.gpuQueues``. The wizard asks only for one GPU partition, and only when ``sinfo`` on this machine lists a GPU; it never asks for ``PYP_QUEUES``. The first entry of ``slurm.queues`` is the partition jobs use when a block does not name one.
+    Colon-separated partition lists, written to ``slurm.queues`` and ``slurm.gpuQueues``. A command-line install reads them from the environment. Name the partition for a job in the :doc:`SLURM template </reference/templates>`. The first entry of ``slurm.queues`` is the partition jobs use when a block does not name one.
 
 ``PYP_USER_SWITCH``, ``PYP_USERS_GROUP``, ``PYP_JOB_PATH``
     How the website becomes a linked operating-system user (``setuid`` for a new install; ``sudo`` is the other choice), the group of people it may become (``nextpyp-users``), and the ``PATH`` for commands the helper runs. See :doc:`linked-users` and :doc:`security`.

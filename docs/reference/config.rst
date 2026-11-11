@@ -408,12 +408,13 @@ login that does not override them.
 :Type: array of strings
 :Required: no
 :Description:
-	SLURM partitions that have GPUs. ``./install`` writes it from ``PYP_GPU_QUEUES``
-	and ``nextpyp config set slurm.gpuQueues`` accepts it. The first entry is the
-	partition a GPU job is submitted to when its block does not name one
-	(``slurm_queue_gpu``). Without it, ``sbatch`` is called with no ``-p`` for GPU
-	jobs and SLURM's default partition applies. Per-job steering is done in the
-	:doc:`template</reference/templates>`.
+	SLURM partitions that have GPUs. A command-line install writes it from
+	``PYP_GPU_QUEUES``. Name the partition in the
+	:doc:`cluster template</reference/templates>`. ``nextpyp config set slurm.gpuQueues``
+	accepts a colon-separated list. The first entry is the partition a GPU job
+	is submitted to when its block does not name one (``slurm_queue_gpu``).
+	Without it, ``sbatch`` is called with no ``-p`` for GPU jobs and SLURM's
+	default partition applies.
 :Examples:
 	``gpuQueues = ['gpu-a100', 'gpu-h100']``
 

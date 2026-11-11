@@ -15,7 +15,10 @@ On an administrator install use ``sudo``; on a regular-account install run ``./n
 .. code-block:: shell
 
    nextpyp version
+   nextpyp latest
    nextpyp upgrade 0.7.6
+
+``nextpyp latest`` prints the newest published version. Pass that version to ``nextpyp upgrade``.
 
 What happens, in order:
 
@@ -55,7 +58,7 @@ Flags for the same choices:
 
 Without a terminal, one of those is required when jobs may be running. On a terminal, a wait asks every 10 minutes, names each remaining job and its owner, and offers ``Keep waiting`` or ``upgrade now``. The same question is asked when ``--timeout`` is reached.
 
-``nextpyp activejobs`` lists running jobs and the container each one is pinned to. ``nextpyp maintenance on "upgrade"`` pauses new jobs by hand; ``nextpyp maintenance off`` clears that.
+``nextpyp activejobs`` lists jobs the database has not finished, and the container each one is pinned to. It does not ask SLURM. The first line is the count and how many jobs are in each status. Each row shows the status changes and when they were recorded. When none are recorded it prints ``No nextPYP jobs are running.`` ``nextpyp maintenance on "upgrade"`` pauses new jobs by hand; ``nextpyp maintenance off`` clears that.
 
 
 Rollback

@@ -17,8 +17,9 @@ Start, stop, and status
    nextpyp restart
    nextpyp status
    nextpyp version
+   nextpyp latest
 
-``nextpyp status`` prints one screen: the service, the version, pending ``.new`` files, maintenance, the container download, a pending configuration, free space, and the database size. ``nextpyp status --json`` prints the same facts as JSON. ``nextpyp version`` prints the version recorded in ``installed.toml``.
+``nextpyp status`` prints one screen: the service, the version, pending ``.new`` files, maintenance, the container download, a pending configuration, free space, and the database size. ``nextpyp status --json`` prints the same facts as JSON. ``nextpyp version`` prints the version recorded in ``installed.toml``. ``nextpyp latest`` prints the newest version number published in ``https://nextpyp.app/files/pyp/version-info.js``. The word ``latest`` in that file is the name of a directory, so the command prints the last version number in the list.
 
 ``nextpyp restart`` runs ``nextpyp check`` first. If that check fails, the website is left running. When the account running the command is not the service account, start, stop, and restart continue as the service account, because that account owns the sockets and the log files. ``nextpyp stop`` prints ``WARN: nextPYP is not running.`` when the website instance and its processors are already stopped. That warning is not an error, and ``nextpyp restart`` does not print it.
 
@@ -63,7 +64,7 @@ Jobs, maintenance, and the database
    nextpyp prune --when-idle
    nextpyp backup-db
 
-``nextpyp activejobs`` lists running and queued jobs and the container each one is pinned to, when the website can answer. ``maintenance on`` pauses new jobs and records who set it, when, and why. The website shows that text until ``maintenance off``. ``prune --when-idle`` deletes the previous container only when no job is still using it. ``backup-db`` copies ``local/db`` while the website stays up; see :doc:`backup-restore`.
+``nextpyp activejobs`` lists jobs the database has not finished, and the container each one is pinned to, when the website can answer. It does not ask SLURM, so a job stays listed until the website records an end. The first line is the count and how many jobs are in each status. Each row shows the status changes and when they were recorded. When none are recorded it prints ``No nextPYP jobs are running.`` ``maintenance on`` pauses new jobs and records who set it, when, and why. The website shows that text until ``maintenance off``. ``prune --when-idle`` deletes the previous container only when no job is still using it. ``backup-db`` copies ``local/db`` while the website stays up; see :doc:`backup-restore`.
 
 
 Configuration
@@ -85,7 +86,7 @@ Configuration
 
 ``set`` keeps comments and other lines. An invalid value leaves the file unchanged. ``diff`` compares the live configuration with ``local/pending/config.toml``; a changed secret is named and its value is hidden. ``apply`` prints who saved the pending file and when, then applies it. ``validate`` warns on an unknown key. ``configure`` asks the post-install questions again and writes the pending file; it does not reinstall. A secret such as ``web.sendmail`` is set from the shell, not from the Setup tab.
 
-The Setup tab is the first administration tab. It lists the items that are still manual, and a form for the common settings. Saving the form writes the pending file. Authentication ``none`` disables the forms. The projects page shows a banner when no data folders are configured. Dismiss hides it in this browser.
+The Setup tab is the first tab under Administration on your account page, and it stays there after installation. It lists the items that are still manual, including a newer release when one is published, and a form for the common settings. Saving the form writes the pending file. Authentication ``none`` disables the forms. The projects page shows a banner when no data folders are configured. Dismiss hides that banner in this browser.
 
 
 Compute container download
