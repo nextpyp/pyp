@@ -157,7 +157,7 @@ Every setting ``./install`` reads. *Wizard* is the value the questions default t
     Colon-separated partition lists, written to ``slurm.queues`` and ``slurm.gpuQueues``. The wizard asks only for one GPU partition, and only when ``sinfo`` on this machine lists a GPU; it never asks for ``PYP_QUEUES``. The first entry of ``slurm.queues`` is the partition jobs use when a block does not name one.
 
 ``PYP_USER_SWITCH``, ``PYP_USERS_GROUP``, ``PYP_JOB_PATH``
-    How the website becomes a linked operating-system user (``sudo`` for a new install), the group of people it may become (``nextpyp-users``), and the ``PATH`` for commands the helper runs. See :doc:`linked-users` and :doc:`security`.
+    How the website becomes a linked operating-system user (``setuid`` for a new install; ``sudo`` is the other choice), the group of people it may become (``nextpyp-users``), and the ``PATH`` for commands the helper runs. See :doc:`linked-users` and :doc:`security`.
 
 ``PYP_FETCH``
     Wizard: ``background``. Command line on a fresh directory: unset, which downloads the compute container before the installer exits. On a directory that already has ``installed.toml``, ``local/``, ``shared/``, or ``config.toml``, unset downloads it in the background. ``background`` starts the website first and runs the download as a systemd unit. ``wait`` downloads it before the installer exits.

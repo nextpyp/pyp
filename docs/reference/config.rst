@@ -809,12 +809,12 @@ in different directories on different servers, there are two ways to fix it:
 
 :Type: string
 :Required: no
-:Default: ``setuid`` when the key is absent. A new install writes ``sudo``.
+:Default: ``setuid`` when the key is absent. A new install writes ``setuid``.
 :Description:
 	How the website becomes a linked operating-system user on this machine.
-	A new install reads ``PYP_USER_SWITCH`` (``sudo`` or ``setuid``).
-	``sudo`` runs ``/usr/libexec/nextpyp/user-processor`` through sudo.
+	A new install reads ``PYP_USER_SWITCH`` (``setuid`` or ``sudo``; default ``setuid``).
 	``setuid`` keeps a per-user copy under ``shared/user-processors``.
+	``sudo`` runs ``/usr/libexec/nextpyp/user-processor`` through sudo.
 	``sshkey`` is not valid here. Set that on ``slurm.userSwitch``.
 
 ``jobPath``
