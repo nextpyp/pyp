@@ -130,10 +130,6 @@ Most playbooks only set a handful of these. The role variables are lowercase ``n
      - ``""``
      - ``PYP_SLURM_PATH``
      - Folder that contains ``sbatch`` on the login node.
-   * - ``nextpyp_queues``, ``nextpyp_gpu_queues``
-     - ``""``
-     - ``PYP_QUEUES``, ``PYP_GPU_QUEUES``
-     - Colon-separated partition lists.
    * - ``nextpyp_upgrade_options``
      - ``"--drain --timeout 2h"``
      - ``nextpyp upgrade``
@@ -160,24 +156,11 @@ The shipped ``cluster.yml`` is a web server that submits to a separate login nod
        nextpyp_scratch: /scratch/nextpyp
        nextpyp_slurm_host: login.cluster.example.edu
        nextpyp_slurm_path: /usr/bin
-       nextpyp_queues: common
-       nextpyp_gpu_queues: gpu
        nextpyp_webhost: http://nextpyp.cluster.example.edu:8080
        nextpyp_auth: login
        nextpyp_remote: "true"
 
-The service account must already exist in the directory with the same UID on the web server, the login nodes, and the shared filesystem, so create it before you run the play. Settings the role does not reconcile are changed later with ``nextpyp config set``:
-
-.. code-block:: yaml
-
-   - name: cluster settings
-     ansible.builtin.command: nextpyp config set {{ item.key }} {{ item.value | quote }}
-     loop:
-       - { key: slurm.queues,     value: "common:fast" }
-       - { key: slurm.gpuQueues,  value: "gpu-a100:gpu-h100" }
-     notify: restart nextPYP
-
-Every key ``nextpyp config set`` accepts is listed by ``nextpyp config show``. Keys that are not in that list, such as ``[[slurm.login]]``, need ``nextpyp config edit``.
+The service account must already exist in the directory with the same UID on the web server, the login nodes, and the shared filesystem, so create it before you run the play. Name CPU and GPU partitions in the :doc:`SLURM template </reference/templates>` after the install. Settings the role does not reconcile are changed later with ``nextpyp config set``. Every key ``nextpyp config set`` accepts is listed by ``nextpyp config show``. Keys that are not in that list, such as ``[[slurm.login]]``, need ``nextpyp config edit``.
 
 Checking a play
 ---------------

@@ -69,6 +69,8 @@ Here's an example of a minimal configuration to run ``nextPYP`` on the command l
 	[slurm]
 	user = 'pyp'
 	host = 'slurm-login-01.example.org'
+	queues = ['common']
+	gpuQueues = ['gpu']
 	templatesDir = '/opt/nextpyp/templates'
 
 Settings
@@ -392,13 +394,14 @@ login that does not override them.
 ~~~~~~~~~~
 
 :Type: array of strings
-:Required: no
+:Required: no (CLI mode); unused by the website
 :Description:
-	SLURM partitions for CPU jobs. The first entry is the partition a job is
-	submitted to when its block does not name one; without it, ``sbatch`` is
-	called with no ``-p`` and the cluster's default partition applies.
-	``./install`` writes it from ``PYP_QUEUES``; ``nextpyp config set slurm.queues a:b``
-	takes a colon-separated list.
+	SLURM partitions for CPU jobs on the **command line**. The first entry is
+	the partition a ``pyp`` job is submitted to when the job does not name one;
+	without it, ``sbatch`` is called with no ``-p`` and the cluster's default
+	partition applies. The website ignores this list and takes partitions from
+	the :doc:`SLURM templates</reference/templates>`.
+	``nextpyp config set slurm.queues a:b`` takes a colon-separated list.
 :Examples:
 	``queues = ['common', 'highmem']``
 
@@ -406,15 +409,13 @@ login that does not override them.
 ~~~~~~~~~~~~~
 
 :Type: array of strings
-:Required: no
+:Required: no (CLI mode); unused by the website
 :Description:
-	SLURM partitions that have GPUs. A command-line install writes it from
-	``PYP_GPU_QUEUES``. Name the partition in the
-	:doc:`cluster template</reference/templates>`. ``nextpyp config set slurm.gpuQueues``
-	accepts a colon-separated list. The first entry is the partition a GPU job
-	is submitted to when its block does not name one (``slurm_queue_gpu``).
-	Without it, ``sbatch`` is called with no ``-p`` for GPU jobs and SLURM's
-	default partition applies.
+	SLURM partitions that have GPUs for the **command line**. The first entry is
+	used when a GPU job does not set ``slurm_queue_gpu``. The website ignores
+	this list and takes GPU partitions from the
+	:doc:`SLURM templates</reference/templates>`.
+	``nextpyp config set slurm.gpuQueues a:b`` takes a colon-separated list.
 :Examples:
 	``gpuQueues = ['gpu-a100', 'gpu-h100']``
 

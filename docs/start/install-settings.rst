@@ -9,7 +9,7 @@ The guided install is on :doc:`install`, and that's the friendliest way in. This
 From the command line
 ---------------------
 
-The same ``./install`` takes its answers as ``PYP_*`` variables. **Any ``PYP_*`` variable on the command line turns the questions off**, and the installer then uses different defaults from the wizard. This surprises people, so have a look at the differences before you start:
+The same ``./install`` takes its answers as ``PYP_*`` variables. **Any** ``PYP_*`` **variable on the command line turns the questions off**, and the installer then uses different defaults from the wizard:
 
 .. list-table::
    :header-rows: 1
@@ -36,7 +36,7 @@ The same ``./install`` takes its answers as ``PYP_*`` variables. **Any ``PYP_*``
 
 .. tip::
 
-   You won't be caught off guard. A command-line run on a fresh directory prints the rows from this table that apply to it, under ``Command-line install. These defaults differ from the wizard's:``, before it changes anything. Set the variable, or stop the run with Ctrl-C, if a listed default is not what you want.
+   A command-line run on a fresh directory prints the rows from this table that apply to it, under ``Command-line install. These defaults differ from the wizard's:``, before it changes anything. Set the variable, or stop the run with Ctrl-C, if a listed default is not what you want.
 
 .. note::
 
@@ -70,7 +70,7 @@ An administrator account on a workstation:
      PYP_INSTALL_DEPS=true PYP_CREATE=true PYP_AUTH=login PYP_FETCH=background \
      ./install --non-interactive
 
-An administrator account on a web server that submits to a SLURM login node over SSH. ``PYP_STORAGE`` must **not** be set here: it would put every folder under one local path. The shared and scratch folders already exist (see :ref:`install-cluster-folders`). Partitions are colon-separated lists:
+An administrator account on a web server that submits to a SLURM login node over SSH. ``PYP_STORAGE`` must **not** be set here: it would put every folder under one local path. The shared and scratch folders already exist (see :ref:`install-cluster-folders`). Name CPU and GPU partitions in the :doc:`SLURM template </reference/templates>`, not in the installer:
 
 .. code-block:: bash
 
@@ -80,7 +80,6 @@ An administrator account on a web server that submits to a SLURM login node over
      PYP_LOCAL=/opt/nextpyp/local \
      PYP_SCRATCH=/scratch/nextpyp \
      PYP_SLURM_HOST=slurm-login.example.org PYP_SLURM_PATH=/usr/bin \
-     PYP_QUEUES=common PYP_GPU_QUEUES=gpu-a100:gpu-h100 \
      PYP_REMOTE=true PYP_AUTH=login \
      PYP_WEBHOST=http://nextpyp-web.example.org:8080 \
      PYP_INSTALL_DEPS=true PYP_CREATE=true PYP_FETCH=background \
@@ -164,10 +163,7 @@ Here is every setting ``./install`` reads, in roughly the order you'll meet them
     Wizard: ``true`` when you answer ``local`` to the login host question, meaning ``sbatch`` runs on this machine. Command line: unset. When both ``PYP_SLURM_LOCAL=true`` and ``PYP_SLURM_HOST`` are set, ``PYP_SLURM_LOCAL`` wins.
 
 ``PYP_SLURM_HOST`` and ``PYP_SLURM_PATH``
-    The SLURM login node, and the folder that contains ``sbatch`` there. Wizard default for the path ``/usr/bin``. With ``PYP_SLURM_HOST`` set, the installer creates ``~<service account>/.ssh/id_ed25519`` and records the host key.
-
-``PYP_QUEUES`` and ``PYP_GPU_QUEUES``
-    Colon-separated partition lists, written to ``slurm.queues`` and ``slurm.gpuQueues``. A command-line install reads them from the environment. Name the partition for a job in the :doc:`SLURM template </reference/templates>`. The first entry of ``slurm.queues`` is the partition jobs use when a block does not name one.
+    The SLURM login node, and the folder that contains ``sbatch`` there. Wizard default for the path ``/usr/bin``. With ``PYP_SLURM_HOST`` set, the installer creates ``~<service account>/.ssh/id_ed25519`` and records the host key. Name CPU and GPU partitions in the :doc:`SLURM template </reference/templates>`.
 
 ``PYP_USER_SWITCH``, ``PYP_USERS_GROUP``, ``PYP_JOB_PATH``
     How the website becomes a linked operating-system user (``setuid`` for a new install; ``sudo`` is the other choice), the group of people it may become (``nextpyp-users``), and the ``PATH`` for commands the helper runs. See :doc:`linked-users` and :doc:`security`.

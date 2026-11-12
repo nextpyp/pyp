@@ -182,10 +182,16 @@ Configure how to access system resources by specifying the following parameters:
     Path to the SLURM binaries on the login node.
 
 * ``slurm.queues`` (SLURM mode only)
-    The names of any SLURM partitions to which users can submit ``PYP`` jobs.
+    SLURM partitions for CPU jobs. The first entry is the default when a job
+    does not name a partition.
 
 * ``slurm.gpuQueues`` (SLURM mode only)
-    The names of any SLURM partitions with GPU hardware to which users can submit ``PYP`` jobs.
+    SLURM partitions that have GPUs. The first entry is the default for GPU
+    jobs that do not set ``slurm_queue_gpu``.
+
+* ``slurm.templatesDir`` (SLURM mode only)
+    Folder of SLURM submission templates (shared with the website when both
+    are installed).
 
 Here is an example of how to specify these options in the configuration file:
 
@@ -200,8 +206,9 @@ Here is an example of how to specify these options in the configuration file:
 
   host = 'slurm-login.myorganization.org'
   path = '/opt/slurm/bin'
-  queues = [ 'general', 'quick' ]
-  gpuQueue = [ 'gpu' ]
+  queues = [ 'normal' ]
+  gpuQueues = [ 'gpu' ]
+  templatesDir = '/nfs/data/apps/PYP/templates'
 
 
 Step 6: Add ``PYP`` to your shell

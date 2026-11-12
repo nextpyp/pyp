@@ -2,10 +2,10 @@
 Install nextPYP
 ===============
 
-These instructions install the web interface with an interactive wizard. You'll download a small script, answer a short list of questions, and end up with a website on this machine.
+These instructions install the web interface with an interactive wizard. You'll download a script, answer a short list of questions, and end up with a working instance of nextPYP.
 
 * To pass every setting on the command line instead, see :doc:`install-settings`.
-* To install the ``PYP`` command-line tools, follow :doc:`these instructions</cli/installation>`.
+* To install the ``PYP`` command-line tools (no web interface), follow :doc:`these instructions</cli/installation>`.
 * Words like *service account*, *container*, and *bind* are defined in the :ref:`glossary <install-glossary>` at the end of this page.
 
 
@@ -23,29 +23,29 @@ You'll also want:
 
 * **A current desktop browser**
 
-  Chrome, Firefox, Edge, or Safari — current or previous major version. The website is what you use after the install. Internet Explorer is not supported.
+  Current or previous major version of Chrome, Firefox, Edge, or Safari. You will use this to access nextPYP after the install.
 
 * **Plenty of storage**
 
-  Cryo-ET and cryo-EM data need significant space — on the order of terabytes. At the very least, plan on a multi-terabyte partition (a local SSD or a large network share). nextPYP does best with fast local storage, but slower remote storage works too. If you put the data on a typical tens-of-gigabytes OS disk, you'll run out of space quickly.
+  Cryo-EM and cryo-ET projects need significant space, on the order of terabytes. At the very least, plan on a multi-terabyte partition (a local SSD or a large network share). nextPYP does best with fast local storage, but slower remote storage works too. If you put the data on a typical tens-of-gigabytes OS disk, you'll run out of space quickly.
 
   .. tip::
 
-     See what disks you have and how much free space is left:
+     To see what disks you have and how much free space is left, run:
 
      .. code-block:: bash
 
         df -h
 
-  If the root filesystem is only a few tens of gigabytes (common on cloud images), mount a larger data disk first and put the install and storage folders there — do not download the 44 GiB compute container onto ``/``. An administrator install still copies ``nextpyp`` into ``/usr/bin`` on the OS disk, so leave a few hundred megabytes free on ``/`` even when the website and data live elsewhere. Command-line installs on a disk smaller than 1 TiB (storage) or 100 GiB (install folder) need ``PYP_STORAGE_OK=true`` / ``PYP_HERE_OK=true``; see :doc:`install-settings`.
+  If the root filesystem is only a few tens of gigabytes (common on cloud images), mount a larger data disk first and put the install and storage folders there. An administrator install still copies ``nextpyp`` into ``/usr/bin`` on the OS disk, so leave a few hundred megabytes free on ``/`` even when the website and data live elsewhere. Command-line installs on a disk smaller than 1 TiB (storage) or 100 GiB (install folder) need ``PYP_STORAGE_OK=true`` / ``PYP_HERE_OK=true``; see :doc:`install-settings`.
 
 * **GPU card(s) (optional)**
 
-  Only some processing steps need a GPU (for example particle picking, MotionCor3, or AreTomo). The NVIDIA driver must already be installed; ``nvidia-smi`` should list the GPU before you install nextPYP. ``nextPYP`` uses Apptainer_ and passes ``--nv`` for NVIDIA and ``--rocm`` for AMD. The installer records ``PYP_NV=true`` or ``PYP_ROCM=true`` in ``install.env``. MotionCor3, AreTomo, Relion's CUDA build, and the CUDA PyTorch steps remain NVIDIA-only; on an AMD-only machine those programs stop before they run.
+  Only some processing steps need a GPU (for example ML-based particle picking, MotionCor3, or AreTomo). The NVIDIA driver must already be installed; ``nvidia-smi`` should list the GPU before you install nextPYP. ``nextPYP`` uses Apptainer_ and passes ``--nv`` for NVIDIA and ``--rocm`` for AMD. The installer records ``PYP_NV=true`` or ``PYP_ROCM=true`` in ``install.env``. MotionCor3, AreTomo, Relion's CUDA build, and the CUDA PyTorch steps remain NVIDIA-only; on an AMD-only machine those programs will not run.
 
 .. _prerequisites:
 
-The website needs Apptainer_ (formerly Singularity) and ``wget`` or ``curl``. In most cases you do not install these yourself: when either is missing, the installer asks ``Install Apptainer and wget now? [Y/n]``, and the default is yes. Those steps run as root. On a regular-account install you can take them only if your account can use ``sudo``; otherwise answer ``n`` and have an administrator install them by hand before you run ``./install``. A command-line install installs nothing unless you pass ``PYP_INSTALL_DEPS=true`` (:doc:`install-settings`).
+The website needs Apptainer_ (formerly Singularity) and ``wget`` or ``curl``. In most cases you do not install these yourself: when either is missing, the installer asks ``Install Apptainer and wget now? [Y/n]``, and the default is yes. Those steps run as root. On a regular-account install you can install them only if your account can use ``sudo``; otherwise answer ``n`` and have an administrator install them by hand before you run ``./install``. A command-line install does not install anything unless you pass ``PYP_INSTALL_DEPS=true`` (:doc:`install-settings`).
 
 .. _Apptainer: http://apptainer.org/
 
@@ -81,7 +81,7 @@ The website needs Apptainer_ (formerly Singularity) and ``wget`` or ``curl``. In
 
    These are the same commands ``PYP_INSTALL_DEPS=true`` runs, in the same order. They are listed by ``./install --print-root-steps`` and skipped when Apptainer is already installed and a downloader is present. ``./install`` then runs ``apptainer --version``. A command that exists but cannot read ``/etc/apptainer/apptainer.conf`` stops the install. A root install also requires that directory to be searchable and that file to be readable by other accounts, because the account that runs nextPYP is not root.
 
-How the installer checks downloads, what runs as root, and which account does what are on :doc:`security`.
+How the installer checks downloads, what runs as root, and which account does what are described in the :doc:`security` page.
 
 
 Choose your install
@@ -102,9 +102,9 @@ The tabs below (and later on this page) follow those choices. Pick the combinati
 
 .. admonition:: Where will jobs run?
 
-   **Desktop workstation**: jobs run on the same machine as the website. One storage folder holds the data.
+   **Desktop workstation**: jobs run locally on the same machine as the website.
 
-   **Compute cluster**: jobs run on a SLURM cluster. The website, the shared folders, and the login node are separate pieces; create the shared folders before you run the installer.
+   **Compute cluster**: jobs are submitted to SLURM and run on compute nodes.
 
 
 1. Make the folders
@@ -185,7 +185,7 @@ The tabs below (and later on this page) follow those choices. Pick the combinati
          .. tab-item:: Desktop workstation
             :sync: workstation
 
-            One storage folder, on a disk with at least a terabyte free, owned by ``root``. The installer creates ``local``, ``shared``, ``sharedExec``, and ``scratch`` under it. A new disk still contains ``lost+found``; that is fine.
+            One storage folder, on a disk with at least a terabyte free, owned by ``root``. The installer creates ``local``, ``shared``, ``sharedExec``, and ``scratch`` under it.
 
             .. code-block:: bash
 
@@ -194,36 +194,38 @@ The tabs below (and later on this page) follow those choices. Pick the combinati
          .. tab-item:: Compute cluster
             :sync: cluster
 
-            Create the folders below before you run the installer — through your storage team if the filesystem is root-squashed. The installer refuses to create folders on a root-squashed export.
+            Create the folders under :ref:`install-cluster-folders` before you run the installer. If the filesystem is squashed, ask your storage team to create the folders. The installer refuses to create folders on a root-squashed export.
 
-            The service account must already exist in your directory service (LDAP or similar) with the same UID on the web server, the login nodes, and the shared filesystem, and with a shell that can run commands over SSH. That account is an ordinary directory login, not a local ``nologin`` system user. The installer accepts it when the install profile is cluster. If the account is not found, the installer creates a local system account that the cluster does not know — avoid that on a real cluster.
+            The service account must already exist in your directory service (LDAP or similar) with the same UID on the web server, the login nodes, and the shared filesystem, and with a shell that can run commands over SSH. That account is an ordinary directory login, not a local ``nologin`` system user. The installer accepts it when the install profile is cluster. If the account is not found, the installer creates a local system account that the cluster does not know, so avoid that on a real cluster.
 
-            .. _install-cluster-folders:
 
-            ``PYP_SHARED_DATA`` (required)
-                All data shared between the web server and the compute nodes, on the networked filesystem, mounted at the same path everywhere. Owned by the service account. It grows to tens or hundreds of terabytes. Example: ``/nfs/nextpyp/shared``.
+.. _install-cluster-folders:
 
-            ``PYP_SHARED_EXEC`` (required)
-                Executables and configuration shared with the compute nodes, including the 44 GiB compute container. On the networked filesystem, owned by an administrator account or ``root``, readable but not writable by the service account. Example: ``/nfs/nextpyp/sharedExec``.
+Cluster folders
+---------------
 
-            ``PYP_SCRATCH`` (required)
-                Temporary space for jobs, on fast local disk **on each compute node**, at the same path on every node. Hundreds of gigabytes. The installer does not create or check it on the nodes. When jobs run as linked users (:doc:`linked-users`), every user writes here, so use mode ``1777`` or a per-job path. Example: ``/scratch/nextpyp``.
+A cluster install separates the folders that a workstation install keeps under one storage folder. Create them before running the installer. The wizard asks for each one; the command line passes them as variables (see :doc:`install-settings`).
 
-            ``PYP_LOCAL`` (optional)
-                The database and website logs, on fast local disk on the web server. Defaults to ``local`` under the install folder. Example: ``/nvme/nextpyp/local``.
+``PYP_SHARED_DATA`` (required)
+    All data shared between the web server and the compute nodes, on the networked filesystem, mounted at the same path everywhere. Owned by the service account (or your login on a regular-account cluster install). It grows to tens or hundreds of terabytes. Example: ``/nfs/nextpyp/shared``.
 
-            ``PYP_USER`` and ``PYP_GROUP``
-                The service account and its group. On a cluster the account must be a directory account with the same UID on every machine. ``PYP_GROUP`` is needed when the account's primary group does not share its name.
+``PYP_SHARED_EXEC`` (required)
+    Executables and configuration shared with the compute nodes, including the 44 GiB compute container. On the networked filesystem, owned by an administrator account or ``root`` (or your login on a regular-account cluster install), readable but not writable by the service account on an administrator install. Example: ``/nfs/nextpyp/sharedExec``.
+
+``PYP_SCRATCH`` (required)
+    Temporary space for jobs, on fast local disk **on each compute node**, at the same path on every node. Hundreds of gigabytes at a minimum. The installer does not create or check it on the nodes. When jobs run as linked users (:doc:`linked-users`), every user writes here, so use mode ``1777`` or a per-job path. Example: ``/scratch/nextpyp``.
+
+``PYP_LOCAL`` (optional)
+    The database and website logs, on fast local disk on the web server. Defaults to ``local`` under the install folder. Example: ``/nvme/nextpyp/local``.
+
+``PYP_USER`` and ``PYP_GROUP``
+    The service account and its group. On a cluster the account must be a directory account with the same UID on every machine. ``PYP_GROUP`` is needed when the account's primary group does not share its name.
 
 
 2. Download the installer
 -------------------------
 
-``install`` is a readable shell script. Inspect it if you like, then mark it executable. ``-O install`` / ``-o install`` always writes the file named ``install``, so a second download does not leave ``install.1`` beside it.
-
-.. note::
-
-   To install a specific version, replace ``latest`` in the URL with the version number, for example ``https://nextpyp.app/files/pyp/0.7.0/install``.
+``install`` is a readable shell script. Download it, inspect it if you like, then mark it executable:
 
 .. tab-set::
    :sync-group: install_web_user
@@ -272,15 +274,24 @@ The tabs below (and later on this page) follow those choices. Pick the combinati
                sudo curl -fsS -o install https://nextpyp.app/files/pyp/latest/install
                sudo chmod u+x install
 
+``-O install`` / ``-o install`` always writes the file named ``install``, so a second download does not automatically create a copy named``install.1``.
+
+.. note::
+
+   To install a specific version, replace ``latest`` in the URL with the version number, for example ``https://nextpyp.app/files/pyp/0.7.0/install``.
 
 3. Run it
 ---------
+
+The install script downloads the website container (about 400 MiB) and sets everything up, then starts a background download of the compute container (about 44 GiB). The website is usable before that download finishes. When Apptainer is missing, the installer installs it as a root step (only when using an administrator account).
 
 .. tab-set::
    :sync-group: install_web_user
 
    .. tab-item:: I'm using a regular user account
       :sync: user
+
+      To start the wizard, run:
 
       .. tab-set::
          :sync-group: install_profile
@@ -316,7 +327,11 @@ The tabs below (and later on this page) follow those choices. Pick the combinati
    .. tab-item:: I'm using an administrator account
       :sync: admin
 
-      Put nothing between ``sudo`` and ``./install``. ``sudo`` records your login as the administrator who owns the program files. If you are logged in as ``root`` directly, the installer asks which everyday login should own them. Any ``PYP_*`` setting on the command line turns the questions off; that mode is on :doc:`install-settings`.
+      Run the installer as ``sudo ./install`` — your everyday login first, then ``sudo``, then ``./install``, with nothing in between. ``sudo`` tells the installer which login ran it; that login becomes the administrator who owns the program files (``nextPYP.sif``, ``nextpyp``, and the containers) and who can later run ``nextpyp upgrade`` and the other administrator commands.
+
+      If you are already logged in as ``root`` (no ``sudo``), the installer does not know which person should own those files and asks for an everyday login. You can also pass ``PYP_ADMIN=<login>`` or ``PYP_ALLOW_ROOT_OWNER=true``; see :doc:`install-settings`.
+
+      Any ``PYP_*`` setting in front of ``./install`` turns the questions off. For the wizard, leave them out. For a fully scripted install, see :doc:`install-settings`.
 
       .. tab-set::
          :sync-group: install_profile
@@ -344,8 +359,6 @@ The tabs below (and later on this page) follow those choices. Pick the combinati
             ``--interactive`` is required: any ``PYP_*`` setting alone turns the questions off. This command works whether or not ``sbatch`` is on ``PATH``. Setting ``PYP_SLURM_HOST``, ``PYP_SLURM_PATH``, or ``PYP_SLURM_LOCAL=true`` also forces a cluster install the same way.
 
       Answer the questions in `What you'll be asked`_. If ``./install`` stops with an error, fix the cause and run ``sudo ./install --interactive``.
-
-The install script downloads the website container (about 400 MiB) and sets everything up, then starts a background download of the compute container (about 44 GiB). The website is usable before that download finishes. When Apptainer is missing, the installer installs it as a root step.
 
 .. _install-questions:
 
@@ -475,13 +488,10 @@ The lines that matter are the plan, then ``Website is answering.`` and ``Finishe
          Website is answering.
          Finished installing nextPYP ...
 
-      Continue with :doc:`attach-slurm` to authorize the key on the login node and run the test job. The installer also wrote ``templates/default.peb``; adapt that :doc:`cluster template </reference/templates>` for your site before real jobs.
-
-
 4. Open the website and create the administrator account
 --------------------------------------------------------
 
-The wizard uses ``login`` mode, so the first page you see asks you to create the administrator account.
+The wizard uses ``login`` mode by default, so the first page you see asks you to create the administrator account.
 
 * **At the machine** (or a remote desktop): open http://localhost:8080 in a browser.
 * **Over SSH**: when the website listens only on this computer, forward the port for now:
@@ -559,8 +569,8 @@ Next steps
    .. tab-item:: Compute cluster
       :sync: cluster
 
-      * :doc:`Connect the SLURM cluster </start/attach-slurm>` to authorize the SSH key and run the test job. Do this before submitting real work.
-      * Edit the :doc:`SLURM cluster templates </reference/templates>` so jobs get your site's partitions, accounts, and other ``#SBATCH`` options. The installer places ``templates/default.peb`` in the install directory and points ``slurm.templatesDir`` there; change that file, or add more ``.peb`` files, before submitting real work.
+      * :doc:`Connect the SLURM cluster </start/attach-slurm>` to authorize the SSH key and run the test job. Do this before submitting any jobs.
+      * Edit the :doc:`SLURM cluster templates </reference/templates>` so jobs get your site's partitions, accounts, and other ``#SBATCH`` options. The installer places ``templates/default.peb`` in the install directory and points ``slurm.templatesDir`` there; change that file, or add more ``.peb`` files, before submitting any jobs.
       * Add people on the :doc:`administration page</reference/admin>`. On an administrator install, you can also :doc:`run jobs as each OS user <linked-users>`.
       * :doc:`Operate </start/operate>` has the everyday commands: start, stop, restart, logs, and ``fetch-status``.
       * :doc:`Follow a tutorial </tutorials/index>` to process a first dataset.
@@ -618,10 +628,10 @@ Words used on these pages
 .. glossary::
 
    service account
-      A separate Linux user that runs the website, so the website cannot touch your own files. Only an administrator install has one. The default name is ``nextpyp``.
+      A separate Linux user that runs the website, so the website cannot touch your own files. Only an administrator install needs one. The default name is ``nextpyp``.
 
    Apptainer
-      The program that runs nextPYP's software in sealed packages called containers. The installer installs it when it is missing.
+      The program that runs nextPYP's software in portable seld-contained images called containers. The installer installs it when it is missing.
 
    container
       One file holding a program and everything it needs. nextPYP has two: the website container (``nextPYP.sif``, about 400 MiB) and the compute container (``pyp.sif``, about 44 GiB).
