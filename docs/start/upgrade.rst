@@ -2,9 +2,17 @@
 Upgrade
 =======
 
-Use ``nextpyp upgrade`` to move a running install to a new version. Do **not** run ``./install`` again: after ``installed.toml`` exists it prints ``nextPYP is already installed. Nothing to do.`` and names ``nextpyp upgrade``.
+Use ``nextpyp upgrade`` to move a running install to a new version. Upgrades are staged, checked, and only then swapped in, so you can start one without holding your breath.
+
+.. warning::
+
+   Do **not** run ``./install`` again to upgrade. After ``installed.toml`` exists it stops with ``nextPYP is already installed. Nothing to do.`` and names ``nextpyp upgrade``. That is on purpose: it keeps the install script from overwriting a live container.
 
 How to check downloads and signatures is on :doc:`security`. Database copies are on :doc:`backup-restore`.
+
+.. tip::
+
+   If you want a safety net before a big jump, make a database copy first with ``nextpyp backup-db``. The upgrade makes its own copy too, but one you made yourself is easy to find.
 
 
 Upgrade to a new version
@@ -20,7 +28,7 @@ On an administrator install use ``sudo``; on a regular-account install run ``./n
 
 ``nextpyp latest`` prints the newest published version. Pass that version to ``nextpyp upgrade``.
 
-What happens, in order:
+Here is what you'll see, in order:
 
 #. The release is downloaded into a staging folder while the website stays up. Progress lines are numbered, for example ``[1/3] download 0.7.6``. Checksums are verified when the release includes ``SHA256SUMS``. A compute container already installed for this version is hashed against the ``pyp.sif`` line before it is kept. That match is stored beside the file. A later upgrade hashes it again only when the file or the checksum line changes. A file that does not match is downloaded again.
 #. Release notes for versions after the one installed are printed. A note marked breaking must be accepted (``--yes`` when there is no terminal).
@@ -30,7 +38,9 @@ What happens, in order:
 
 A failed upgrade leaves the running version in place. If the new version misbehaves after it starts, undo it with ``nextpyp rollback``.
 
-Useful forms that change nothing live until you are ready:
+.. tip::
+
+   Want to look before you leap? These forms change nothing live until you are ready. ``--prefetch`` is handy for getting the big download out of the way ahead of a maintenance window.
 
 .. code-block:: shell
 
@@ -41,7 +51,7 @@ Useful forms that change nothing live until you are ready:
 Running jobs
 ------------
 
-On a terminal the upgrade offers three choices:
+If jobs may be running, the upgrade won't surprise you. On a terminal it offers three choices:
 
 * ``Pause new jobs and wait for running ones to finish (recommended)``
 * ``Wait without pausing``
@@ -56,9 +66,19 @@ Flags for the same choices:
 * ``--no-wait`` — upgrade immediately.
 * ``--timeout 30m`` — required with a wait when there is no terminal.
 
-Without a terminal, one of those is required when jobs may be running. On a terminal, a wait asks every 10 minutes, names each remaining job and its owner, and offers ``Keep waiting`` or ``upgrade now``. The same question is asked when ``--timeout`` is reached.
+.. note::
 
-``nextpyp activejobs`` lists jobs the database has not finished, and the container each one is pinned to. It does not ask SLURM. Only the last 30 days are listed as running. Older unfinished records are counted in one line and are not listed. The first line is the count and how many jobs are in each status. Each row shows the status changes and when they were recorded. When none are recent it prints ``No nextPYP jobs are running.`` ``nextpyp maintenance on "upgrade"`` pauses new jobs by hand; ``nextpyp maintenance off`` clears that.
+   Without a terminal, one of those is required when jobs may be running (a script or a cron job, for example). A wait also needs ``--timeout``.
+
+On a terminal, a wait asks every 10 minutes, names each remaining job and its owner, and offers ``Keep waiting`` or ``upgrade now``. The same question is asked when ``--timeout`` is reached.
+
+To see what the upgrade sees, run ``nextpyp activejobs``. It lists jobs the database has not finished, and the container each one is pinned to. The first line is the count and how many jobs are in each status. Each row shows the status changes and when they were recorded. When none are recent it prints ``No nextPYP jobs are running.``
+
+.. note::
+
+   ``activejobs`` does not ask SLURM. Only the last 30 days are listed as running. Older unfinished records are counted in one line and are not listed.
+
+If you'd rather pause new jobs by hand, ``nextpyp maintenance on "upgrade"`` does that, and ``nextpyp maintenance off`` clears it.
 
 
 Rollback
@@ -69,15 +89,23 @@ Rollback
    nextpyp rollback                   # program files only
    nextpyp rollback --with-db         # also restore the database snapshot
 
-``--with-db`` puts back the database copy the upgrade made. Without a snapshot, rollback refuses unless you pass ``--accept-migrated-db``, because the database may have been migrated by the newer version. A downgrade to an older release is refused unless you set ``PYP_ALLOW_DOWNGRADE=true``.
+``--with-db`` puts back the database copy the upgrade made.
 
-``./install --replace`` is a different path: it does not record a previous version for a normal rollback. It keeps replaced files under ``.previous/``. ``nextpyp rollback --accept-migrated-db`` puts the newest of those copies back. ``--with-db`` is refused for that path because the replace did not snapshot the database. See :doc:`install-settings`.
+.. warning::
+
+   Without a snapshot, rollback refuses unless you pass ``--accept-migrated-db``. The refusal is there because the newer version may already have migrated the database, and rolling back the program files alone would not undo that.
+
+A downgrade to an older release is refused unless you set ``PYP_ALLOW_DOWNGRADE=true``.
+
+.. note::
+
+   ``./install --replace`` is a different path: it does not record a previous version for a normal rollback. It keeps replaced files under ``.previous/``. ``nextpyp rollback --accept-migrated-db`` puts the newest of those copies back. ``--with-db`` is refused for that path because the replace did not snapshot the database. See :doc:`install-settings`.
 
 
 Disk space and the previous container
 -------------------------------------
 
-The compute container is stored as ``containers/pyp-<version>.sif`` with ``pyp.sif`` as a symlink, so a job that already has the file open keeps it. Keeping that previous container needs about twice the new container free. On a terminal, when only the new container fits, the upgrade asks ``Continue without keeping the previous container? [y/N]``. The database snapshot is still kept. Without a terminal it exits 3 and says to re-run with ``PYP_KEEP_PREVIOUS=false``.
+The compute container is stored as ``containers/pyp-<version>.sif`` with ``pyp.sif`` as a symlink, so a job that already has the file open keeps it. Keeping that previous container needs about twice the new container free, so check your free space first. On a terminal, when only the new container fits, the upgrade asks ``Continue without keeping the previous container? [y/N]``. The database snapshot is still kept. Without a terminal it exits 3 and says to re-run with ``PYP_KEEP_PREVIOUS=false``.
 
 ``nextpyp prune --when-idle`` deletes the previous container only when no job is still using it. When the last job pinned to an older container finishes, the website runs that same command. Set ``PYP_PRUNE_TIMER=true`` before installing to add an hourly timer that does the same. ``PYP_KEEP_PREVIOUS=false`` removes the previous container at the end of a successful upgrade when no job is using it.
 
@@ -85,7 +113,7 @@ The compute container is stored as ``containers/pyp-<version>.sif`` with ``pyp.s
 An install from v0.6.5 or earlier
 ---------------------------------
 
-An install from v0.6.5 or earlier has no ``installed.toml``. Create the shared executables folder first (owned by the administrator, readable by the service account, not writable by it), set ``PYP_SHARED_EXEC`` to that folder, and run ``./install`` once from the install directory. If ``local`` or ``shared`` live outside that directory, symlink them to ``local`` and ``shared`` inside it before that run. When the old container layout is still present, the installer prints ``BUT WAIT`` and names the old ``pyp.sif`` to remove and the ``config.toml`` lines to update. After that run, ``installed.toml`` exists, and the next upgrade is ``nextpyp upgrade``.
+An install from v0.6.5 or earlier has no ``installed.toml``, so it needs one extra step before ``nextpyp upgrade`` will work. Create the shared executables folder first (owned by the administrator, readable by the service account, not writable by it), set ``PYP_SHARED_EXEC`` to that folder, and run ``./install`` once from the install directory. If ``local`` or ``shared`` live outside that directory, symlink them to ``local`` and ``shared`` inside it before that run. When the old container layout is still present, the installer prints ``BUT WAIT`` and names the old ``pyp.sif`` to remove and the ``config.toml`` lines to update. After that run, ``installed.toml`` exists, and the next upgrade is ``nextpyp upgrade``.
 
 
 Details
@@ -93,9 +121,9 @@ Details
 
 .. dropdown:: Interrupted downloads and swaps
 
-   Ctrl-C during a download exits 130 and prints ``paused at N GiB of M GiB; re-run the same command to resume``. The partial file is kept and the live files are not changed. If the window closes during the download, run the same command again. It resumes and prints ``resuming pyp.sif at N GiB of M GiB`` when the server told it the full size. A dropped download is retried 10 times, waiting 30 seconds between tries. If the server does not send ``Accept-Ranges: bytes``, the upgrade warns ``The release server does not advertise resume`` and ``A dropped connection will restart that file from byte 0.``
+   Don't worry if a download is interrupted. Ctrl-C during a download exits 130 and prints ``paused at N GiB of M GiB; re-run the same command to resume``. The partial file is kept and the live files are not changed. If the window closes during the download, run the same command again. It resumes and prints ``resuming pyp.sif at N GiB of M GiB`` when the server told it the full size. A dropped download is retried 10 times, waiting 30 seconds between tries. If the server does not send ``Accept-Ranges: bytes``, the upgrade warns ``The release server does not advertise resume`` and ``A dropped connection will restart that file from byte 0.``
 
-   If the window closes during the swap, run the upgrade again. An interrupted swap is finished when the staged release matches ``SHA256SUMS``. The message is ``The interrupted swap was completed.`` When the staged release is not verified, the previous version is restored.
+   The same goes for the swap: if the window closes during it, run the upgrade again. An interrupted swap is finished when the staged release matches ``SHA256SUMS``. The message is ``The interrupted swap was completed.`` When the staged release is not verified, the previous version is restored.
 
    A second install or upgrade is refused with ``Another install is in progress (pid N)``. On NFS the lock is the directory ``.install.lock.d``, because ``flock`` is unreliable there, and a lock whose process is gone is taken over.
 
@@ -105,7 +133,9 @@ Details
 
    An upgrade runs ``nextpyp doctor --smoke`` after the swap (website ``java -version``, compute ``pyp --version``, and ``nvidia-smi`` inside the compute container when this machine has it) and restores the previous version if a container does not start.
 
-   A database larger than 50 GiB is not copied during an unattended upgrade. Run ``nextpyp backup-db`` first, or set ``PYP_BACKUP_DB_MAX_GB``. See :doc:`backup-restore`.
+   .. note::
+
+      A database larger than 50 GiB is not copied during an unattended upgrade. Run ``nextpyp backup-db`` first, or set ``PYP_BACKUP_DB_MAX_GB``. See :doc:`backup-restore`.
 
    Before the copy, the upgrade writes a small probe file in the container directory and in the database directory. If that write fails, it says a disk quota is a likely cause, even when ``df`` still reports free space. ``quota -s`` or ``lfs quota``, when installed, is printed when the account is over quota.
 
@@ -115,7 +145,11 @@ Details
 
    ``containers/fetch-status.json`` records a container download (``downloading``, ``verifying``, ``verified``, or ``failed``). ``nextpyp fetch-status`` prints it. ``nextpyp start`` binds that file read-only, so the website can read the state and cannot change it.
 
-   Do not replace the compute container by hand with ``wget -O containers/pyp.sif``. That follows the symlink and truncates the live ``pyp-<version>.sif`` while jobs still have the file open. The versioned file is mode ``0444``. An account that can write the shared executables directory can still replace it that way. ``nextpyp doctor`` warns ``pyp.sif is a regular file. Do not replace it with wget -O.`` When the size is still changing it also says ``An old wget -O truncates the live container while jobs are using it.`` The container folder comes from ``pyp.container`` when that path is set. The website container reports it with the ``container`` command. A legacy install whose container is not in ``sharedExec/containers`` is staged and swapped at that path.
+   .. warning::
+
+      Do not replace the compute container by hand with ``wget -O containers/pyp.sif``. That follows the symlink and truncates the live ``pyp-<version>.sif`` while jobs still have the file open. The versioned file is mode ``0444``, but an account that can write the shared executables directory can still replace it that way.
+
+   If that happens by accident, ``nextpyp doctor`` will tell you. It warns ``pyp.sif is a regular file. Do not replace it with wget -O.`` When the size is still changing it also says ``An old wget -O truncates the live container while jobs are using it.`` The container folder comes from ``pyp.container`` when that path is set. The website container reports it with the ``container`` command. A legacy install whose container is not in ``sharedExec/containers`` is staged and swapped at that path.
 
    An ``installed.toml`` that cannot be parsed is treated as an unknown install, and ``nextpyp doctor`` says ``installed.toml could not be parsed``. ``installed.toml`` records a checksum for each file under ``workflows/``, ``templates/``, and ``cli/``. An upgrade that finds a different checksum leaves that file in place and writes the release copy next to it as ``<name>.new``. ``nextpyp doctor`` names those files. A file with no recorded checksum is replaced, which is what happens on the first upgrade after this record is added.
 

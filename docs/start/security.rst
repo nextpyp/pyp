@@ -2,13 +2,17 @@
 Security
 ========
 
-What to check before you run the installer, which accounts do what, and what the installer trusts after that.
+This page walks through what to check before you run the installer, which accounts do what, and what the installer trusts after that.
 
 
 Check the installer
 -------------------
 
-Before the first run, compare the installer with the SHA-256 published on the documentation site. That value is not published on the file server that hosts the installer.
+Before the first run, compare the installer with the SHA-256 published on the documentation site.
+
+.. warning::
+
+   Compare against the documentation site, not the file server. That value is not published on the file server that hosts the installer, so a hash from the same place as the file proves nothing.
 
 .. code-block:: shell
 
@@ -18,13 +22,15 @@ That prints ``Installer SHA-256`` for the file you have. When the release ``SHA2
 
 Downloads use ``https://`` only. ``PYP_WWW`` or ``PYP_NOTES_URL`` set to ``http://`` is refused with ``Refusing to download over a connection that is not HTTPS.``
 
-A machine without internet points the installer at a local folder of release files with ``PYP_DIST``.
+.. tip::
+
+   If your machine has no internet, point the installer at a local folder of release files with ``PYP_DIST``.
 
 
 Which user runs what
 --------------------
 
-Four accounts show up in an administrator install. On a regular-account install they are all the same person.
+Four accounts show up in an administrator install. On a regular-account install they are all the same person, so you can skip the table.
 
 .. list-table::
    :header-rows: 1
@@ -45,7 +51,7 @@ Four accounts show up in an administrator install. On a regular-account install 
 Manifest signature
 ------------------
 
-A published ``SHA256SUMS.asc`` is checked with ``gpg``. The installer trusts only the release-key fingerprint embedded in it. The public key is fetched from the release server next to the files, and a key whose fingerprint does not match the embedded one is refused.
+A published ``SHA256SUMS.asc`` is checked with ``gpg``. The installer trusts only the release-key fingerprint embedded in it. You don't have to import anything: the public key is fetched from the release server next to the files, and a key whose fingerprint does not match the embedded one is refused.
 
 The release key is
 
@@ -57,19 +63,35 @@ The release key is
 
 and is published at ``https://nextpyp.app/files/pyp/nextpyp-archive-keyring.gpg`` (binary keyring, for ``apt`` and the installer) and ``https://nextpyp.app/files/pyp/RPM-GPG-KEY-nextpyp`` (armored, for ``dnf``).
 
-On a host without network access, place the keyring beside ``SHA256SUMS`` in the ``PYP_DIST`` directory or set ``PYP_RELEASE_KEYRING=/path/to/nextpyp-archive-keyring.gpg``. ``PYP_REQUIRE_SIGNATURE=true`` refuses a missing signature, a missing ``gpg``, a missing public key, or a rejected signature. A signature from any other key is refused either way.
+.. tip::
+
+   On a host without network access, place the keyring beside ``SHA256SUMS`` in the ``PYP_DIST`` directory or set ``PYP_RELEASE_KEYRING=/path/to/nextpyp-archive-keyring.gpg``.
+
+If you want a missing signature to stop the install, set ``PYP_REQUIRE_SIGNATURE=true``. It refuses a missing signature, a missing ``gpg``, a missing public key, or a rejected signature. A signature from any other key is refused either way.
 
 
 Reverse-proxy login
 -------------------
 
-With ``web.auth`` set to reverse-proxy, the user header is honored only from addresses in ``web.trustedProxies``. The default is ``127.0.0.1`` and ``::1``. A config from before this entry existed has no ``trustedProxies`` line, so a reverse-proxy login says ``Not authenticated, access denied`` until the entry names the proxy. Setting the list, the doctor warning, and the nginx and Apache examples are on :doc:`enable-remote-access`.
+With ``web.auth`` set to reverse-proxy, the user header is honored only from addresses in ``web.trustedProxies``. The default is ``127.0.0.1`` and ``::1``. A config from before this entry existed has no ``trustedProxies`` line, so a reverse-proxy login says ``Not authenticated, access denied`` until the entry names the proxy.
+
+.. note::
+
+   If you see ``Not authenticated, access denied`` after setting up a reverse proxy, check ``web.trustedProxies`` first. Setting the list, the doctor warning, and the nginx and Apache examples are on :doc:`enable-remote-access`.
+
+.. warning::
+
+   Anyone who can supply the user header from a trusted address can choose which account they use. Only list proxies you control, and make sure the proxy drops any header the browser sent.
 
 
 Support bundle
 --------------
 
-``nextpyp support-bundle`` writes ``support-<timestamp>.tar.gz`` in the install directory and does not upload it. The archive is assembled in a private directory in that same folder, mode ``0700``, and that directory is removed after the archive is written. The archive contains ``installed.toml``, the doctor report, a redacted ``config.toml`` and ``install.env``, host and disk information, the status of the nextPYP units, and the last 2000 lines of each log. Passwords, mail settings, and proxy credentials are replaced with ``(redacted)``. Database backups and previous config files are named in ``backups.txt`` and are not included. Review the archive before you send it.
+``nextpyp support-bundle`` writes ``support-<timestamp>.tar.gz`` in the install directory and does not upload it. The archive is assembled in a private directory in that same folder, mode ``0700``, and that directory is removed after the archive is written. The archive contains ``installed.toml``, the doctor report, a redacted ``config.toml`` and ``install.env``, host and disk information, the status of the nextPYP units, and the last 2000 lines of each log. Passwords, mail settings, and proxy credentials are replaced with ``(redacted)``. Database backups and previous config files are named in ``backups.txt`` and are not included.
+
+.. tip::
+
+   Open the archive and review it before you send it to anyone.
 
 
 Details

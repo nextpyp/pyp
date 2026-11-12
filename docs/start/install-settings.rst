@@ -2,14 +2,14 @@
 Installer settings
 ==================
 
-The guided install is on :doc:`install`. This page is for scripted installs that pass every setting on the command line, and for the full list of ``PYP_*`` variables.
+The guided install is on :doc:`install`, and that's the friendliest way in. This page is for when you want to script the install, passing every setting on the command line, and it also has the full list of ``PYP_*`` variables for when you need to look one up.
 
 .. _install-command-line:
 
 From the command line
 ---------------------
 
-The same ``./install`` takes its answers as ``PYP_*`` variables. **Any ``PYP_*`` variable on the command line turns the questions off**, and the installer then uses different defaults from the wizard:
+The same ``./install`` takes its answers as ``PYP_*`` variables. **Any ``PYP_*`` variable on the command line turns the questions off**, and the installer then uses different defaults from the wizard. This surprises people, so have a look at the differences before you start:
 
 .. list-table::
    :header-rows: 1
@@ -34,15 +34,21 @@ The same ``./install`` takes its answers as ``PYP_*`` variables. **Any ``PYP_*``
      - ``cluster`` when ``sbatch`` is on ``PATH``, otherwise ``workstation``
      - With ``./install --interactive``, ``cluster`` or ``workstation`` forces that question set (needed when ``sbatch`` is not on ``PATH``). Without ``--interactive``, the setting alone skips the questions; the layout then follows the folder variables (``PYP_STORAGE`` vs ``PYP_SHARED_DATA`` / ``PYP_SHARED_EXEC``), and ``[slurm]`` is written when ``PYP_SLURM_HOST`` or ``PYP_SLURM_LOCAL=true`` is set.
 
-A command-line run on a fresh directory prints the rows from this table that apply to it, under ``Command-line install. These defaults differ from the wizard's:``, before it changes anything. Set the variable, or stop the run with Ctrl-C, if a listed default is not what you want.
+.. tip::
 
-A cluster install (``PYP_SLURM_HOST`` set) with ``PYP_REMOTE=false`` is refused: compute nodes could not reach a website bound to ``127.0.0.1``.
+   You won't be caught off guard. A command-line run on a fresh directory prints the rows from this table that apply to it, under ``Command-line install. These defaults differ from the wizard's:``, before it changes anything. Set the variable, or stop the run with Ctrl-C, if a listed default is not what you want.
+
+.. note::
+
+   A cluster install (``PYP_SLURM_HOST`` set) with ``PYP_REMOTE=false`` is refused: compute nodes could not reach a website bound to ``127.0.0.1``.
+
+A few things worth knowing:
 
 * ``./install --yes`` keeps the wizard defaults and does not ask.
 * ``./install --non-interactive`` never asks and never reads a terminal.
 * A root run that is not under ``sudo`` must also pass ``PYP_ADMIN=<login>`` (or ``PYP_ALLOW_ROOT_OWNER=true``) to name who owns the program files.
 
-A regular account, accepting every wizard default. The download line is shown for ``wget``; with ``curl`` use ``curl -fsS -o install https://nextpyp.app/files/pyp/latest/install`` instead:
+Here are some starting points you can adapt. First, a regular account, accepting every wizard default. The download line is shown for ``wget``; with ``curl`` use ``curl -fsS -o install https://nextpyp.app/files/pyp/latest/install`` instead:
 
 .. code-block:: bash
 
@@ -82,12 +88,16 @@ An administrator account on a web server that submits to a SLURM login node over
 
 When the web server itself runs ``sbatch``, replace the two ``PYP_SLURM_*`` lines with ``PYP_SLURM_LOCAL=true``.
 
-Re-running ``./install`` after a finished install prints ``nextPYP is already installed. Nothing to do.`` and exits. A folder that already has program files such as ``nextPYP.sif`` but no ``installed.toml`` is an older installation: ``./install`` stops with ``This folder already has an older nextPYP installation.`` and tells you to run ``./install --replace``. That replaces the program files and keeps the existing ``config.toml``. Each replaced file is moved to ``.previous/<process id>/`` under the install directory, and a replaced compute container is moved to ``containers/.previous/<process id>/``. An existing regular ``pyp.sif`` is that previous container. ``--replace`` still downloads this version, then moves the old file aside when the download finishes. ``nextpyp rollback --accept-migrated-db`` puts those copies back and keeps the current database. The closing summary lists that command when ``./install --replace`` was used. ``PYP_*`` settings are not applied to an existing configuration. ``--force`` does the same. Change settings with ``nextpyp config set`` (:doc:`operate`) and upgrade with ``nextpyp upgrade`` (:doc:`upgrade`).
+Don't worry about running ``./install`` twice by accident. Re-running it after a finished install prints ``nextPYP is already installed. Nothing to do.`` and exits. A folder that already has program files such as ``nextPYP.sif`` but no ``installed.toml`` is an older installation: ``./install`` stops with ``This folder already has an older nextPYP installation.`` and tells you to run ``./install --replace``. That replaces the program files and keeps the existing ``config.toml``. Each replaced file is moved to ``.previous/<process id>/`` under the install directory, and a replaced compute container is moved to ``containers/.previous/<process id>/``. An existing regular ``pyp.sif`` is that previous container. ``--replace`` still downloads this version, then moves the old file aside when the download finishes. ``nextpyp rollback --accept-migrated-db`` puts those copies back and keeps the current database. The closing summary lists that command when ``./install --replace`` was used.
+
+.. note::
+
+   ``PYP_*`` settings are not applied to an existing configuration. ``--force`` does the same. Change settings with ``nextpyp config set`` (:doc:`operate`) and upgrade with ``nextpyp upgrade`` (:doc:`upgrade`).
 
 Turn login on after a command-line install
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A wizard install already uses login. A command-line install that did not pass ``PYP_AUTH=login`` opens the website with no accounts. Check with ``nextpyp config get web.auth``. If it prints ``none``, set login and restart. Use ``sudo`` on an administrator install, or ``./nextpyp`` from the install folder on a regular-account install:
+A wizard install already uses login. A command-line install that did not pass ``PYP_AUTH=login`` opens the website with no login page at all, so it's worth a quick check. Run ``nextpyp config get web.auth``. If it prints ``none``, set login and restart. Use ``sudo`` on an administrator install, or ``./nextpyp`` from the install folder on a regular-account install:
 
 .. code-block:: bash
 
@@ -100,7 +110,7 @@ Then open the website and create the administrator account as described on :doc:
 Settings
 --------
 
-Every setting ``./install`` reads. *Wizard* is the value the questions default to; *Command line* is what applies when the variable is not given and the questions are off. When the two are the same, one value is shown.
+Here is every setting ``./install`` reads, in roughly the order you'll meet them. *Wizard* is the value the questions default to; *Command line* is what applies when the variable is not given and the questions are off. When the two are the same, one value is shown.
 
 ``PYP_INSTALL_DIR``
     Default ``/opt/nextpyp`` when that directory is writable, otherwise the directory where ``./install`` was started. ``Downloads`` and ``/tmp`` are refused.

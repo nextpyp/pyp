@@ -8,7 +8,7 @@ Installing without internet access
 
    This page is temporarily unpublished. The offline install path is not listed on Get started.
 
-Use this when the machine that will run nextPYP cannot reach the release server. Prerequisites are on :doc:`install`. That machine does not download ``./install``. The release tarball already contains it.
+Use this when the machine that will run nextPYP is air-gapped, or otherwise cannot reach the release server. Prerequisites are on :doc:`install`. That machine does not download ``./install``. The release tarball already contains it.
 
 Build the bundle on a connected machine
 ---------------------------------------
@@ -22,7 +22,7 @@ On a machine that can reach the release server, ``scripts/release-bundle.sh`` wr
 * ``default.peb``
 * ``SHA256SUMS``
 
-``pyp.sif`` is **not** inside the tarball. Download it on that connected machine, put it next to the tarball, and carry both to the offline machine. Unpacking does not expand a 40 GB container.
+``pyp.sif`` is **not** inside the tarball, so don't forget it. Download it on that connected machine, put it next to the tarball, and carry both to the offline machine. Unpacking does not expand a 40 GB container.
 
 On the offline machine
 ----------------------
@@ -47,7 +47,9 @@ On the offline machine
 * pass the other settings on the command line (``PYP_AUTH=login``, ``PYP_FETCH=background``, ``PYP_CREATE=true``, and the folders), as described in :ref:`install-command-line`, or
 * add ``--interactive`` to be asked.
 
-Apptainer cannot be downloaded on this machine; ``PYP_INSTALL_DEPS`` does not help here. An install from ``PYP_DIST`` records ``version = "testing"`` in ``installed.toml`` rather than the release number.
+.. note::
+
+   Apptainer cannot be downloaded on this machine; ``PYP_INSTALL_DEPS`` does not help here, so install Apptainer first. An install from ``PYP_DIST`` records ``version = "testing"`` in ``installed.toml`` rather than the release number.
 
 What ``PYP_DIST`` expects
 -------------------------
@@ -72,7 +74,7 @@ The folder needs these files, with ``pyp.sif`` beside the others:
 - ``workflows/tomo_tutorial.toml``
 - ``workflows/class_tutorial.toml``
 
-Put ``SHA256SUMS`` in that folder as well. ``nextpyp upgrade`` checks every file against it. ``SHA256SUMS.asc`` and the release keyring are how the signature is checked. On a machine with no network, place ``nextpyp-archive-keyring.gpg`` beside ``SHA256SUMS``, or set ``PYP_RELEASE_KEYRING`` to that file. See :doc:`security`.
+Put ``SHA256SUMS`` in that folder as well, so the check can run. ``nextpyp upgrade`` checks every file against it. ``SHA256SUMS.asc`` and the release keyring are how the signature is checked. On a machine with no network, place ``nextpyp-archive-keyring.gpg`` beside ``SHA256SUMS``, or set ``PYP_RELEASE_KEYRING`` to that file. See :doc:`security`.
 
 Proxies and services
 --------------------

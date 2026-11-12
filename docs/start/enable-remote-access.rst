@@ -2,9 +2,11 @@
 Enable remote access
 ====================
 
-A cluster install already listens on the network with login on, and so does a workstation install that answered ``n`` to *Will people use nextPYP only from this computer?* (or passed ``PYP_REMOTE=true``). Check with ``nextpyp config get web.host``: if it prints ``0.0.0.0``, you can skip this page.
+By default, a workstation install is private to the computer it runs on. This page is for when you want other people to reach the website over a network, and it walks you through doing that safely.
 
-Otherwise pick one of the three cases below. Run the commands with ``sudo`` on an administrator install, or as ``./nextpyp`` from the install folder on a regular-account install.
+A cluster install already listens on the network with login on, and so does a workstation install that answered ``n`` to *Will people use nextPYP only from this computer?* (or passed ``PYP_REMOTE=true``). Check with ``nextpyp config get web.host``: if it prints ``0.0.0.0``, you're already set and can skip this page.
+
+Otherwise pick the one of the three cases below that matches your network. Run the commands with ``sudo`` on an administrator install, or as ``./nextpyp`` from the install folder on a regular-account install.
 
 
 Private network
@@ -19,16 +21,16 @@ Choose this option if your server is not reachable from the internet, and you wa
    risk of a security compromise! Only choose this option if you're sure the server is not
    reachable from outside of your trusted private network.
 
-Set the website to listen on every network interface:
+First, tell the website to listen on every network interface:
 
 .. code-block:: bash
 
    sudo nextpyp config set web.host 0.0.0.0
    sudo nextpyp restart
 
-A website on the network needs login. Check with ``nextpyp config get web.auth``; it must print ``login``. If it prints ``none``, turn login on as described on :doc:`install-settings`.
+Next, make sure login is on. A website on the network without login lets anyone on that network use it. Check with ``nextpyp config get web.auth``; it must print ``login``. If it prints ``none``, turn login on as described on :doc:`install-settings`.
 
-If the machine runs a firewall, open port 8080:
+If the machine runs a firewall, open port 8080 so other computers can get in:
 
 .. tab-set::
   :sync-group: install_web_os
@@ -48,7 +50,11 @@ If the machine runs a firewall, open port 8080:
        sudo firewall-cmd --permanent --add-port=8080/tcp
        sudo firewall-cmd --reload
 
-When ``./install`` is given ``PYP_REMOTE=true``, it opens port 8080 itself (``firewalld`` when that is active, otherwise ``ufw``). Changing ``web.host`` afterwards does not re-run that step. Cloud security groups and a site firewall are separate from the machine's own firewall.
+When ``./install`` is given ``PYP_REMOTE=true``, it opens port 8080 itself (``firewalld`` when that is active, otherwise ``ufw``). Changing ``web.host`` afterwards does not re-run that step.
+
+.. note::
+
+   Cloud security groups and a site firewall are separate from the machine's own firewall. If the page won't load from another computer even after the commands above, check those too.
 
 Then open http://hostname:8080 in your web browser, where ``hostname`` is the network name of the server. The raw IP address works too, e.g. http://10.0.0.5:8080. If login was just turned on, the first page creates the administrator account.
 
@@ -58,10 +64,16 @@ Public internet with the bundled HTTPS proxy
 
 Choose this option if you want to use the website from an untrusted network, like the public internet.
 
+.. warning::
+
+   A website that anyone on the internet can reach will be probed by strangers. Keep login on and use this HTTPS proxy. Do not expose port 8080 to the public internet instead; that plain-HTTP setup is only for the private-network case above.
+
+Before you start, you'll need two things:
+
 * **Domain name.** The server needs a public domain name, e.g. ``myserver.myorganization.org``. Raw IP addresses do not work. If ``PYP_DOMAIN`` does not resolve, or every address it resolves to is private, ``./install`` and ``nextpyp doctor`` warn that Caddy cannot obtain a public certificate. Use the private-network option and port 8080 instead.
 * **Root access.** Installing the reverse proxy requires ``root`` on the web server.
 
-If you gave the wizard a public domain name, or passed ``PYP_DOMAIN`` on the command line, the installer already did this; check with ``sudo systemctl status nextPYP-rprox`` below.
+If you gave the wizard a public domain name, or passed ``PYP_DOMAIN`` on the command line, the installer already did this, so there's nothing to run. Check with ``sudo systemctl status nextPYP-rprox`` below.
 
 ``install-rprox`` is downloaded by ``./install``. Navigate to the install folder, inspect the script, mark it executable, and run it with the domain name:
 
@@ -97,15 +109,23 @@ A successful start looks like:
                  ├─3102 appinit "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" ""
                  └─3125 caddy run --config /var/www/reverse-proxy/Caddyfile
 
-Visit https://myserver.myorganization.org (``https``, no ``:8080``). If that fails, see :doc:`troubleshooting</help/troubleshooting>`.
+Now visit https://myserver.myorganization.org in your browser. If that fails, see :doc:`troubleshooting</help/troubleshooting>`.
 
-When ``./install`` is given ``PYP_DOMAIN``, it opens ports 80 and 443 (port 80 must be reachable for the certificate). Changing the configuration afterwards does not re-open them; open them yourself then. Cloud security groups and a site firewall are separate from the machine's own firewall.
+.. note::
+
+   Use ``https`` and leave off ``:8080``. The proxy answers on the standard HTTPS port, so the address is just the domain name.
+
+When ``./install`` is given ``PYP_DOMAIN``, it opens ports 80 and 443 (port 80 must be reachable for the certificate). Changing the configuration afterwards does not re-open them; open them yourself then.
+
+.. note::
+
+   Cloud security groups and a site firewall are separate from the machine's own firewall. If the certificate can't be issued or the page won't load, check those too.
 
 
 Your own proxy with single sign-on
 ----------------------------------
 
-Choose this option if an existing reverse proxy will authenticate users and forward a user header to nextPYP.
+Choose this option if your site already has a reverse proxy that signs people in (single sign-on) and forwards a user header to nextPYP.
 
 Set ``web.auth`` to ``reverse-proxy``. The website then trusts ``web.authHeader`` (``X-userid`` unless you change it) only from addresses in ``web.trustedProxies``. The default is ``127.0.0.1`` and ``::1``, which is a proxy running on this machine:
 
@@ -118,6 +138,10 @@ Set ``web.auth`` to ``reverse-proxy``. The website then trusts ``web.authHeader`
 While that list is still the default, the installer binds the website to ``127.0.0.1``. With ``PYP_AUTH=reverse-proxy``, ``PYP_REMOTE=true`` is refused until ``PYP_TRUSTED_PROXIES`` names the proxy. ``nextpyp doctor`` prints ``WARN: The website answers on 10.1.2.5, which is outside the trusted list.`` when the site answers on an address that is not in the list. A user header from that address is ignored. Set ``web.trustedProxies`` to the proxy address. See :doc:`security`.
 
 Compute jobs call the website at ``/pyp``. That path uses its own token, not the browser login. The proxy must forward ``/pyp`` without an interactive login page. It must also drop any ``X-userid`` header the browser sent, and then set the header itself. A client that is allowed to supply the header can choose which account it uses.
+
+.. warning::
+
+   Getting the header handling wrong lets any browser pick its own account, so test with a request that sends its own ``X-userid`` before you rely on this setup.
 
 .. tab-set::
 

@@ -4,7 +4,7 @@ Get started
 
 .. container:: nextpyp-hub-lede
 
-   ``nextPYP`` is a web application you install on your own hardware. Install it once, configure it, then start procesing data. Upgrades, backups, and the day-to-day commands are under :doc:`Maintain </start/maintain>`.
+   ``nextPYP`` is a web application you install on your own hardware. Install it once, configure it, then start procesing data. Upgrades, backups, and the day-to-day commands are under :ref:`maintain`.
 
    Once ``nextPYP`` is running, the fastest way to learn it is to follow a
    :doc:`tutorial</tutorials/index>`. If something goes wrong during
@@ -53,7 +53,7 @@ After installing
       :link: /start/enable-remote-access
       :link-type: doc
 
-      Reach the website from another computer through the local network or the internet.
+      Reach nextPYP from another computer through the local network or the internet.
 
    .. grid-item-card:: :fa:`server` Connect the SLURM cluster
       :link: /start/attach-slurm
@@ -76,6 +76,8 @@ After installing
    attach-slurm
    linked-users
 
+.. _maintain:
+
 Maintain
 ========
 
@@ -87,13 +89,19 @@ Maintain
       :link: /start/operate
       :link-type: doc
 
-      Start, stop, and other commands for an install that is already running.
+      Start, stop, check, and troubleshoot an install that is already running.
 
    .. grid-item-card:: :fa:`sync-alt` Upgrade
       :link: /start/upgrade
       :link-type: doc
 
       Move a running install to a new version, check it, and roll it back if needed.
+
+   .. grid-item-card:: :fa:`user-shield` Security
+      :link: /start/security
+      :link-type: doc
+
+      What to check before you run the installer, which accounts do what, and what the installer trusts.
 
    .. grid-item-card:: :fa:`database` Backup and restore
       :link: /start/backup-restore
@@ -105,13 +113,7 @@ Maintain
       :link: /start/move-server
       :link-type: doc
 
-      Copy an install and point it at the new folders if you move to a new server.
-
-   .. grid-item-card:: :fa:`user-shield` Security
-      :link: /start/security
-      :link-type: doc
-
-      What to check before you run the installer, and what the installer trusts.
+      Moving to a new server? Copy the install and point it at the new folders.
 
 .. toctree::
    :hidden:

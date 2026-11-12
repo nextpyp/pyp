@@ -8,7 +8,7 @@ From a package
 
    This page is temporarily unpublished. The package install path is not listed on Get started.
 
-An RPM for Rocky Linux and other Red Hat systems, and a DEB for Debian and Ubuntu, for sites that track software with ``dnf`` or ``apt``.
+If your site tracks software with ``dnf`` or ``apt``, this page is for you. There is an RPM for Rocky Linux and other Red Hat systems, and a DEB for Debian and Ubuntu.
 
 The package installs:
 
@@ -26,7 +26,7 @@ It does **not** contain the containers, contact the network, or start nextPYP. A
    * ``dnf upgrade nextpyp`` and ``apt install nextpyp`` replace the programs and units. They do not download or swap the containers, and ``nextpyp upgrade`` refuses to run on a package host.
    * The reverse proxy (``install-rprox``) is not in this package. The SLURM login-node files are a separate package, ``nextpyp-login``, built from the same release (see :doc:`/reference/hpc-request`).
 
-   If any of those apply to you, install with the wizard instead.
+   If any of those apply to you, no problem: install with the wizard instead.
 
 Install the package
 -------------------
@@ -77,7 +77,7 @@ Configure and start
 
    sudo nextpyp configure
 
-``configure`` asks for the storage folder (default ``/opt/nextpyp``). That folder needs at least 80 GiB free, or the command stops before anything is downloaded. Then it:
+``configure`` asks for the storage folder (default ``/opt/nextpyp``). Pick a disk with room to spare: that folder needs at least 80 GiB free, or the command stops before anything is downloaded. Then it:
 
 #. Writes ``/etc/nextpyp/install.env`` with ``PYP_STORAGE``, ``PYP_USER=nextpyp``, ``PYP_AUTH=login``, and ``PYP_FETCH=background``.
 #. Runs the packaged installer (``/usr/lib/nextpyp/install``) non-interactively with those answers.
@@ -99,12 +99,16 @@ Follow the compute download with:
 
 The installer's transcript is in ``<storage>/logs/``.
 
-**Storage on NFS.** A root-squashed export refuses root, so name the login that owns the download:
+.. tip::
 
-.. code-block:: shell
+   **Storage on NFS.** A root-squashed export refuses root, so name the login that owns the download:
 
-   sudo PYP_ADMIN="$USER" nextpyp configure
+   .. code-block:: shell
 
-**No internet.** Set ``PYP_DIST`` in ``/etc/nextpyp/install.env`` to a folder of release files (see :doc:`install-offline`) before running ``configure``.
+      sudo PYP_ADMIN="$USER" nextpyp configure
+
+.. tip::
+
+   **No internet.** Set ``PYP_DIST`` in ``/etc/nextpyp/install.env`` to a folder of release files (see :doc:`install-offline`) before running ``configure``.
 
 When ``configure`` finishes, continue with steps 4 and 5 on :doc:`install` using the administrator tab. A later upgrade is ``dnf upgrade nextpyp`` or ``apt install nextpyp``, not ``./install`` and not ``nextpyp upgrade``; see :doc:`upgrade`. Other systems, and an install without root, use :doc:`install`.

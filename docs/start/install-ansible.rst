@@ -8,12 +8,12 @@ Installing with Ansible
 
    This page is temporarily unpublished. The Ansible install path is not listed on Get started.
 
-Use this when you already install machines with Ansible. The role is ``deploy/ansible/roles/nextpyp`` in the nextPYP repository, with two example playbooks, ``deploy/ansible/workstation.yml`` and ``deploy/ansible/cluster.yml``. Prerequisites are on :doc:`install`.
+Use this when you already install your machines with Ansible and want nextPYP to fit into that workflow. The role is ``deploy/ansible/roles/nextpyp`` in the nextPYP repository, with two example playbooks, ``deploy/ansible/workstation.yml`` and ``deploy/ansible/cluster.yml``. Prerequisites are on :doc:`install`.
 
 What the role does
 ------------------
 
-Read this before you commit a playbook. The role is small, and the installer does most of the work.
+Read this before you commit a playbook. Good news: the role is small, and the installer does most of the work.
 
 * It creates ``nextpyp_install_dir``, reads the version recorded in ``installed.toml`` there, and, when none is recorded, downloads ``./install`` for ``nextpyp_version`` from ``nextpyp_www`` (or copies it from ``nextpyp_dist`` on an offline host) and runs ``./install --non-interactive`` in that directory.
 * The installer does the rest: it installs Apptainer and wget when ``nextpyp_install_deps`` is ``"true"`` (EPEL on Red Hat, the Apptainer ``.deb`` on Debian and Ubuntu), creates the service account and the folders, writes ``config.toml``, installs the systemd units, and starts the service. There is no separate ``useradd`` or package task in the role.
@@ -24,7 +24,7 @@ Read this before you commit a playbook. The role is small, and the installer doe
 Variables
 ---------
 
-The role variables are lowercase ``nextpyp_*`` names, not the ``PYP_*`` names. Each maps to one installer setting; an empty string leaves that setting unset so the installer's own default applies. Defaults are from ``defaults/main.yml``.
+Most playbooks only set a handful of these. The role variables are lowercase ``nextpyp_*`` names, not the ``PYP_*`` names. Each maps to one installer setting; an empty string leaves that setting unset so the installer's own default applies. Defaults are from ``defaults/main.yml``.
 
 .. list-table::
    :header-rows: 1
@@ -139,7 +139,9 @@ The role variables are lowercase ``nextpyp_*`` names, not the ``PYP_*`` names. E
      - ``nextpyp upgrade``
      - Options for the upgrade task. Empty disables it.
 
-Not exposed by the role: ``PYP_USER_SWITCH``, ``PYP_USERS_GROUP``, ``PYP_STORAGE_OK``, ``PYP_HERE_OK``, ``PYP_MIRROR``. Set them in the task's ``environment`` in a copy of the role if you need them.
+.. note::
+
+   Not exposed by the role: ``PYP_USER_SWITCH``, ``PYP_USERS_GROUP``, ``PYP_STORAGE_OK``, ``PYP_HERE_OK``, ``PYP_MIRROR``. Set them in the task's ``environment`` in a copy of the role if you need them.
 
 A cluster web server
 --------------------
@@ -164,7 +166,7 @@ The shipped ``cluster.yml`` is a web server that submits to a separate login nod
        nextpyp_auth: login
        nextpyp_remote: "true"
 
-The service account must already exist in the directory with the same UID on the web server, the login nodes, and the shared filesystem. Settings the role does not reconcile are changed later with ``nextpyp config set``:
+The service account must already exist in the directory with the same UID on the web server, the login nodes, and the shared filesystem, so create it before you run the play. Settings the role does not reconcile are changed later with ``nextpyp config set``:
 
 .. code-block:: yaml
 
@@ -185,6 +187,6 @@ Checking a play
    ansible-playbook --check deploy/ansible/workstation.yml
    ansible-playbook --check deploy/ansible/cluster.yml
 
-The probe tasks (``recorded version``, ``current authentication``, ``current data folders``) run in ``--check`` mode too, so a host that is already converged reports no change. On a host that has never been installed, ``--check`` stops at the download, because the install directory was not created.
+It's a good habit to dry-run a play before applying it. The probe tasks (``recorded version``, ``current authentication``, ``current data folders``) run in ``--check`` mode too, so a host that is already converged reports no change. On a host that has never been installed, ``--check`` stops at the download, because the install directory was not created.
 
 When the playbook finishes, continue with steps 4 and 5 on :doc:`install` using the administrator tab. For a cluster, continue with :doc:`attach-slurm`: the SSH key the installer made for the service account still has to be authorized on the login node, and the login-node helper installed there.
