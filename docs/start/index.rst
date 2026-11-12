@@ -4,7 +4,7 @@ Get started
 
 .. container:: nextpyp-hub-lede
 
-   ``nextPYP`` is a web application you install on your own hardware. Install it once, then open the follow-up that matches your install. Upgrades, backups, and the day-to-day commands are under Maintain.
+   ``nextPYP`` is a web application you install on your own hardware. Install it once, configure it, then start procesing data. Upgrades, backups, and the day-to-day commands are under :doc:`Maintain </start/maintain>`.
 
    Once ``nextPYP`` is running, the fastest way to learn it is to follow a
    :doc:`tutorial</tutorials/index>`. If something goes wrong during
@@ -59,13 +59,13 @@ After installing
       :link: /start/attach-slurm
       :link-type: doc
 
-      Cluster installs: authorize the SSH key and run the test job.
+      Cluster installs: authorize the SSH key and run the roundtrip test job.
 
    .. grid-item-card:: :fa:`users` Run jobs as each OS user
       :link: /start/linked-users
       :link-type: doc
 
-      Administrator installs: link website users to operating-system users.
+      Administrator installs: link website users to their operating-system accounts.
 
 .. toctree::
    :hidden:
@@ -83,35 +83,35 @@ Maintain
    :gutter: 3
    :class-container: nextpyp-cards
 
-   .. grid-item-card:: :fa:`sync-alt` Upgrade
-      :link: /start/upgrade
-      :link-type: doc
-
-      Move a running install to a new version, and roll it back.
-
    .. grid-item-card:: :fa:`terminal` Operate
       :link: /start/operate
       :link-type: doc
 
       Start, stop, and other commands for an install that is already running.
 
+   .. grid-item-card:: :fa:`sync-alt` Upgrade
+      :link: /start/upgrade
+      :link-type: doc
+
+      Move a running install to a new version, check it, and roll it back if needed.
+
    .. grid-item-card:: :fa:`database` Backup and restore
       :link: /start/backup-restore
       :link-type: doc
 
-      Copy the database, and put a snapshot back.
+      Copy the database, and restore it from a snapshot if something goes wrong.
 
    .. grid-item-card:: :fa:`exchange-alt` Moving to another server
       :link: /start/move-server
       :link-type: doc
 
-      Copy an install and point it at the new folders.
+      Copy an install and point it at the new folders if you move to a new server.
 
    .. grid-item-card:: :fa:`user-shield` Security
       :link: /start/security
       :link-type: doc
 
-      What to check before you run the installer, and what it trusts.
+      What to check before you run the installer, and what the installer trusts.
 
 .. toctree::
    :hidden:

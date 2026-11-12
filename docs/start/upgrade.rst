@@ -22,7 +22,7 @@ On an administrator install use ``sudo``; on a regular-account install run ``./n
 
 What happens, in order:
 
-#. The release is downloaded into a staging folder while the website stays up. Progress lines are numbered, for example ``[1/3] download 0.7.6``. Checksums are verified when the release includes ``SHA256SUMS``.
+#. The release is downloaded into a staging folder while the website stays up. Progress lines are numbered, for example ``[1/3] download 0.7.6``. Checksums are verified when the release includes ``SHA256SUMS``. A compute container already installed for this version is hashed against the ``pyp.sif`` line before it is kept. That match is stored beside the file. A later upgrade hashes it again only when the file or the checksum line changes. A file that does not match is downloaded again.
 #. Release notes for versions after the one installed are printed. A note marked breaking must be accepted (``--yes`` when there is no terminal).
 #. If jobs may be running, you choose how to handle them (see below).
 #. The website is stopped, the database is copied, and only then are the new files swapped in.
@@ -58,7 +58,7 @@ Flags for the same choices:
 
 Without a terminal, one of those is required when jobs may be running. On a terminal, a wait asks every 10 minutes, names each remaining job and its owner, and offers ``Keep waiting`` or ``upgrade now``. The same question is asked when ``--timeout`` is reached.
 
-``nextpyp activejobs`` lists jobs the database has not finished, and the container each one is pinned to. It does not ask SLURM. The first line is the count and how many jobs are in each status. Each row shows the status changes and when they were recorded. When none are recorded it prints ``No nextPYP jobs are running.`` ``nextpyp maintenance on "upgrade"`` pauses new jobs by hand; ``nextpyp maintenance off`` clears that.
+``nextpyp activejobs`` lists jobs the database has not finished, and the container each one is pinned to. It does not ask SLURM. Only the last 30 days are listed as running. Older unfinished records are counted in one line and are not listed. The first line is the count and how many jobs are in each status. Each row shows the status changes and when they were recorded. When none are recent it prints ``No nextPYP jobs are running.`` ``nextpyp maintenance on "upgrade"`` pauses new jobs by hand; ``nextpyp maintenance off`` clears that.
 
 
 Rollback

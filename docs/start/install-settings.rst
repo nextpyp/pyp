@@ -106,7 +106,10 @@ Every setting ``./install`` reads. *Wizard* is the value the questions default t
     Default ``/opt/nextpyp`` when that directory is writable, otherwise the directory where ``./install`` was started. ``Downloads`` and ``/tmp`` are refused.
 
 ``PYP_USER``
-    Wizard and command line: ``nextpyp`` when the installer is root. A regular account is not asked: the install runs as that login.
+    Wizard and command line: ``nextpyp`` when the installer is root. A regular account is not asked: the install runs as that login. On a cluster, this is usually an existing directory (LDAP) login with the same UID on every host; see ``PYP_ALLOW_LOGIN_SERVICE``.
+
+``PYP_ALLOW_LOGIN_SERVICE``
+    Default unset. When ``true``, a normal login UID may be the service account on a workstation install. ``PYP_PROFILE=cluster`` already allows that without this flag, because cluster installs need a directory account that can SSH to the login node.
 
 ``PYP_GROUP``
     The service account's existing group, or a group of the same name. Asked only for a root install, and not asked when a group named after the account exists.

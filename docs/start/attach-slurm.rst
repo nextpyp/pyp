@@ -63,9 +63,9 @@ If a value is empty, set it under `Changing SLURM settings later`_.
 2. Authorize the SSH key on the login node
 ------------------------------------------
 
-If the installer knew the login host (``PYP_SLURM_HOST``), it already created an ed25519 key for the account that runs the website, recorded the login node in ``known_hosts``, and wrote ``slurm.key``. It also added the public key to that account's own ``authorized_keys`` on the web server. When the account's home folder is on the shared filesystem, the login node already sees that key and needs no ``ssh-copy-id``.
+If the installer knew the login host (``PYP_SLURM_HOST``), it already created an ed25519 key for the account that runs the website, recorded the login node in ``known_hosts``, and wrote ``slurm.key``. It also added the public key to that account's own ``authorized_keys`` on the web server. When the account's home folder is on the shared filesystem **and** the login node reads ``~/.ssh/authorized_keys`` from that same home, the login node already sees that key and needs no ``ssh-copy-id``.
 
-Otherwise create a key, then install the public key on the login node and test the connection. On a cluster with a central login system or SSO, ask your IT staff how to install an SSH key for the account instead of ``ssh-copy-id``.
+Otherwise create a key, then install the public key on the login node and test the connection. On a cluster with a central login system, SSO, or ``AuthorizedKeysCommand`` (keys stored in LDAP or another directory), ``ssh-copy-id`` into ``~/.ssh/authorized_keys`` may have no effect. Ask your IT staff how to register an SSH public key for the service account (or your login, on a regular-account install) in that system, then re-run the ``ssh -o BatchMode=yes … sbatch --version`` check below.
 
 .. tab-set::
    :sync-group: install_web_user

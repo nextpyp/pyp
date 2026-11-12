@@ -2,7 +2,10 @@
 Install nextPYP
 ===============
 
-These instructions install the web interface. To install the command line interface (CLI), follow :doc:`these instructions</cli/installation>`. Scripted installs that pass every setting on the command line are described in :doc:`install-settings`. Words like *service account*, *container*, and *bind* are defined in the :ref:`glossary <install-glossary>` at the end of this page.
+These instructions install the web interface using an interactive wizard.
+- Manual installs that pass every setting on the command line are described in :doc:`install-settings`. 
+- To install the ``PYP`` command line interface (CLI), follow :doc:`these instructions</cli/installation>`. 
+- Words like *service account*, *container*, and *bind* are defined in the :ref:`glossary <install-glossary>` at the end of this page.
 
 
 Before you start
@@ -10,15 +13,15 @@ Before you start
 
 ``nextPYP`` runs on Linux on ``x86_64`` only. It has been tested on the following distributions:
 
-* `Rocky Linux 8.6 <https://docs.rockylinux.org/release_notes/8_6>`_
+* `Rocky Linux 9 <https://docs.rockylinux.org/release_notes/9_0/>`_ and `Rocky Linux 8.6 <https://docs.rockylinux.org/release_notes/8_6>`_
 * `CentOS 7 <https://wiki.centos.org/action/show/Manuals/ReleaseNotes/CentOS7.2009>`_
-* `Ubuntu 22.04.1 LTS <https://releases.ubuntu.com/22.04/>`_
+* `Ubuntu 24.04 LTS <https://releases.ubuntu.com/24.04/>`_ and `Ubuntu 22.04.1 LTS <https://releases.ubuntu.com/22.04/>`_
 * `Debian 12 Bookworm <https://www.debian.org/releases/bookworm>`_
 
 You also need:
 
 * **A current desktop browser**: the current or previous major version of Chrome, Firefox, Edge, or Safari.
-* **Storage space**: a multi-terabyte partition (local SSD or a network share). Cryo-ET and cryo-EM data grow to terabytes; a typical operating-system disk fills up quickly. ``df -h`` lists the disks and free space.
+* **Storage space**: a multi-terabyte partition (local SSD or a network share). Cryo-ET and cryo-EM data grow to terabytes; a typical operating-system disk fills up quickly. ``df -h`` lists the disks and free space. If the root filesystem is only a few tens of gigabytes (common on cloud images), mount a larger data disk first and put the install and storage folders there—do not download the 44 GiB compute container onto ``/``. An administrator install still copies ``nextpyp`` into ``/usr/bin`` on the OS disk; leave a few hundred megabytes free on ``/`` even when the website and data live elsewhere. Command-line installs on a disk smaller than 1 TiB (storage) or 100 GiB (install folder) need ``PYP_STORAGE_OK=true`` / ``PYP_HERE_OK=true``; see :doc:`install-settings`.
 * **GPU card(s) (optional)**: only some steps need one (particle picking, MotionCor3, AreTomo). The NVIDIA driver must already be installed; ``nvidia-smi`` should list the GPU. ``nextPYP`` uses Apptainer_ and passes ``--nv`` for NVIDIA and ``--rocm`` for AMD. The installer records ``PYP_NV=true`` or ``PYP_ROCM=true`` in ``install.env``. MotionCor3, AreTomo, Relion's CUDA build, and the CUDA PyTorch steps remain NVIDIA-only.
 
 .. _prerequisites:
@@ -65,7 +68,9 @@ How the installer checks downloads, what runs as root, and which account does wh
 Choose your install
 -------------------
 
-There are two independent choices. You can choose to install from a regular user account or from an administrator account. You can also choose to install on a desktop workstation or on a compute cluster. Follow the tabs below to choose your install.
+There are two independent choices:
+- You can choose to install from a regular user account or from an administrator account. 
+- You can also choose to install on a desktop workstation or on a compute cluster.
 
 .. admonition:: Which account should I use?
 
@@ -79,6 +84,7 @@ There are two independent choices. You can choose to install from a regular user
 
    **Compute cluster**: jobs run on a SLURM cluster. The website, the shared folders, and the login node are separate pieces; create the shared folders before you run the installer.
 
+ Follow the corresponding tabs below to choose your installation type.
 
 1. Make the folders
 -------------------
@@ -89,6 +95,8 @@ There are two independent choices. You can choose to install from a regular user
    .. tab-item:: I'm using a regular user account
       :sync: user
 
+      No ``sudo`` is needed for a regular user account install once Apptainer is installed.
+      
       .. tab-set::
          :sync-group: install_profile
 
@@ -165,7 +173,7 @@ There are two independent choices. You can choose to install from a regular user
 
             Create the folders below before you run the installer, through your storage team if the filesystem is root-squashed. The installer refuses to create folders on a root-squashed export.
 
-            The service account must already exist in your directory service (LDAP or similar) with the same UID on the web server, the login nodes, and the shared filesystem, and with a shell that can run commands over SSH. If the account is not found, the installer creates a local system account that the cluster does not know.
+            The service account must already exist in your directory service (LDAP or similar) with the same UID on the web server, the login nodes, and the shared filesystem, and with a shell that can run commands over SSH. That account is an ordinary directory login, not a local ``nologin`` system user. The installer accepts it when the install profile is cluster. If the account is not found, the installer creates a local system account that the cluster does not know—avoid that on a real cluster.
 
             .. _install-cluster-folders:
 
@@ -393,7 +401,7 @@ The answers are saved in ``.wizard.env`` in the folder where ``./install`` was s
 What a finished run prints
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The lines that matter are the plan, then ``Website is answering.`` and ``Finished installing``. The compute container keeps downloading after the installer exits; ``nextpyp fetch-status`` shows that download (``./nextpyp fetch-status`` from the install folder on a regular-account install).
+The lines that matter are the plan, then ``Website is answering.`` and ``Finished installing``. The compute container keeps downloading after the installer exits; ``nextpyp fetch-status`` shows that download (``./nextpyp fetch-status`` from the install folder on a regular-account install). The first ``systemctl start`` can take a couple of minutes while Apptainer loads the website container; the unit allows five minutes before it times out.
 
 .. tab-set::
    :sync-group: install_profile
@@ -432,13 +440,13 @@ The lines that matter are the plan, then ``Website is answering.`` and ``Finishe
          Website is answering.
          Finished installing nextPYP ...
 
-      Continue with :doc:`attach-slurm` to authorize the key on the login node and run the test job.
+      Continue with :doc:`attach-slurm` to authorize the key on the login node and run the test job. The installer also wrote ``templates/default.peb``; adapt that :doc:`cluster template </reference/templates>` for your site before real jobs.
 
 
 4. Open the website and create the administrator account
 --------------------------------------------------------
 
-The installer uses login mode. The first page creates the administrator account.
+The wizard uses ``login`` mode, which shows the administrator account creation page as the first step.
 
 * **At the machine** (or a remote desktop): open http://localhost:8080 in a browser.
 * **Over SSH**: when the website listens only on this computer, forward the port:
@@ -500,8 +508,6 @@ Next steps
    .. tab-item:: Desktop workstation
       :sync: workstation
 
-      The website is running on this machine and computing on this machine. That is the complete install for one person at a workstation.
-
       * :doc:`Enable remote access </start/enable-remote-access>` if you will use the website from another computer.
       * Add people on the :doc:`administration page</reference/admin>`. On an administrator install, :doc:`run jobs as each OS user <linked-users>`.
       * :doc:`Operate </start/operate>` has the everyday commands: start, stop, restart, logs, and ``fetch-status``.
@@ -511,6 +517,7 @@ Next steps
       :sync: cluster
 
       * :doc:`Connect the SLURM cluster </start/attach-slurm>` to authorize the SSH key and run the test job. Do this before submitting real work.
+      * Edit the :doc:`SLURM cluster templates </reference/templates>` so jobs get your site's partitions, accounts, and other ``#SBATCH`` options. The installer places ``templates/default.peb`` in the install directory and points ``slurm.templatesDir`` there; change that file, or add more ``.peb`` files, before submitting real work.
       * Add people on the :doc:`administration page</reference/admin>`. On an administrator install, :doc:`run jobs as each OS user <linked-users>`.
       * :doc:`Operate </start/operate>` has the everyday commands: start, stop, restart, logs, and ``fetch-status``.
       * :doc:`Follow a tutorial </tutorials/index>` to process a first dataset.

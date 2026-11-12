@@ -64,7 +64,7 @@ Jobs, maintenance, and the database
    nextpyp prune --when-idle
    nextpyp backup-db
 
-``nextpyp activejobs`` lists jobs the database has not finished, and the container each one is pinned to, when the website can answer. It does not ask SLURM, so a job stays listed until the website records an end. The first line is the count and how many jobs are in each status. Each row shows the status changes and when they were recorded. When none are recorded it prints ``No nextPYP jobs are running.`` ``maintenance on`` pauses new jobs and records who set it, when, and why. The website shows that text until ``maintenance off``. ``prune --when-idle`` deletes the previous container only when no job is still using it. ``backup-db`` copies ``local/db`` while the website stays up; see :doc:`backup-restore`.
+``nextpyp activejobs`` lists jobs the database has not finished, and the container each one is pinned to, when the website can answer. It does not ask SLURM, so a job stays recorded until the website writes an end. Only the last 30 days are listed as running. Older unfinished records are counted in one line and are not listed. The first line is the count and how many jobs are in each status. Each row shows the status changes and when they were recorded. When none are recent it prints ``No nextPYP jobs are running.`` ``maintenance on`` pauses new jobs and records who set it, when, and why. The website shows that text until ``maintenance off``. ``prune --when-idle`` deletes the previous container only when no job is still using it. ``backup-db`` copies ``local/db`` while the website stays up; see :doc:`backup-restore`.
 
 
 Configuration
