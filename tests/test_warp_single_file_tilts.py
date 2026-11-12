@@ -811,10 +811,11 @@ def test_relion_tomo_hand_follows_pyp_ctf_handedness():
     assert warptools._relion_tomo_hand({}) == -1.0
     # The refinement-side key is accepted when the UI key is absent.
     assert warptools._relion_tomo_hand({"csp_ctf_handedness": True}) == 1.0
-    assert (
-        warptools._relion_tomo_hand({"extract_ctf_handedness": False, "csp_ctf_handedness": True})
-        == -1.0
-    )
+    # Conflicting inherited choices must stop before CTF-premultiplied export.
+    with pytest.raises(ValueError, match="Conflicting"):
+        warptools._relion_tomo_hand(
+            {"extract_ctf_handedness": False, "csp_ctf_handedness": True}
+        )
 
 
 def test_set_warp_defocus_hand_uses_ctf_handedness(tmp_path, monkeypatch):
