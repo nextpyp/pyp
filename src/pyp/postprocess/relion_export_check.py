@@ -26,6 +26,11 @@ from pyp.analysis.geometry import (
     relion_rotation_matrix,
     rotation_geodesic_deg,
 )
+from pyp.postprocess.star_loop import read_star_loop_rows
+from pyp.postprocess.tomo_geometry import (
+    coordinate_grids_match, read_warp_geometry, relion_particle_pose,
+    warp_coordinate_grid, warp_ctf_uv,
+)
 from pyp.inout.metadata import cistem_star_file, frealign_parfile
 from pyp.inout.metadata.pyp_metadata import _tilt_from_extended
 from pyp.system.logging import logger
@@ -45,6 +50,8 @@ class SeriesCheck:
     matching_z_rms_px: float = float("nan")
     crop_frame_offset_px: tuple = (float("nan"), float("nan"))
     crop_frame_scatter_px: float = float("nan")
+    camera_max_error: float = float("nan")
+    ctf_baseline_max_error_angst: float = float("nan")
     notes: list = field(default_factory=list)
 
 
@@ -69,7 +76,9 @@ class ExportCheckReport:
                 f"pos_rms={s.position_rms_px:.3f}px  "
                 f"ori_spread={s.orientation_spread_deg:.3f}deg  "
                 f"ori_vs_star={s.orientation_vs_star_deg:.3f}deg  "
-                f"defocus_corr={s.defocus_depth_corr:.3f}  "
+                f"legacy_defocus_corr={s.defocus_depth_corr:.3f}  "
+                f"camera_err={s.camera_max_error:.3g}  "
+                f"ctf_baseline_err={s.ctf_baseline_max_error_angst:.3g}A  "
                 f"visible_agree={s.visible_frame_agree:.3f}  "
                 f"matching_z_rms={s.matching_z_rms_px:.3f}px  "
                 f"crop_frame=({s.crop_frame_offset_px[0]:+.2f},{s.crop_frame_offset_px[1]:+.2f})"
@@ -82,32 +91,8 @@ class ExportCheckReport:
 
 
 def _read_star_loop(path, block_name):
-    """Minimal STAR loop reader (columns without leading underscore)."""
-    lines = Path(path).read_text(encoding="utf-8").splitlines()
-    block = None
-    columns = None
-    in_loop = False
-    rows = []
-    header = None
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("data_"):
-            block = stripped[len("data_") :].split()[0] if stripped != "data_" else ""
-            columns = None
-            in_loop = False
-        elif stripped == "loop_":
-            in_loop = True
-            columns = []
-        elif in_loop and columns is not None and stripped.startswith("_"):
-            columns.append(stripped.split()[0][1:])
-        elif in_loop and columns and stripped and not stripped.startswith("#"):
-            if block == block_name:
-                header = columns
-                rows.append(stripped.split())
-        elif in_loop and not stripped:
-            in_loop = False
-            columns = None
-    return header, rows
+    """Read a STAR loop, returning column names without their leading underscore."""
+    return read_star_loop_rows(path, block_name)
 
 
 def _series_from_tomo_name(name):
@@ -143,7 +128,12 @@ def _parse_warp_xml_angles(xml_path):
             return []
         return [float(x) for x in node.text.split()]
 
+    cameras, offsets, _inverted = read_warp_geometry(xml_path)
+    uv = warp_ctf_uv(root)
     return {
+        "cameras": cameras,
+        "offsets": offsets,
+        "ctf_uv": uv,
         "are_angles_inverted": inverted,
         "angles": angles,
         "tilt_axis_angles": axes,
@@ -154,35 +144,23 @@ def _parse_warp_xml_angles(xml_path):
 
 
 def _warp_crop_positions_px(warp_meta, coords_angst, volume_angst, image_angst, tilt_pix):
-    """Where Warp centres the crops of one particle, per frame, in raw pixels.
+    """Original Warp crop centers in imported-image pixels, including movement.
 
-    Reproduces ``TiltSeries.GetPositionInAllTilts`` for a constant-grid series:
-    ``Rz(axis) · Ry(tilt) · (c - volume/2) + axis_offset + image/2`` (all Å).
-    ``coords_angst`` is the matching-STAR coordinate; ``ts_export_particles``
-    mirrors its Z about the volume centre before projecting (the inverse of
-    ``warptools._warp_matching_z``), which is applied here.
+    Matching coordinates already contain H r. Do not reflect them a second
+    time. P = H W H is converted back to the original W for this calculation.
     """
-    angles = warp_meta.get("angles") or []
-    axes = warp_meta.get("axis_angle") or []
-    off_x = warp_meta.get("axis_offset_x") or []
-    off_y = warp_meta.get("axis_offset_y") or []
-    if not angles or len(axes) != len(angles) or len(off_x) != len(angles) or len(off_y) != len(angles):
-        return {}
-    volume = np.asarray(volume_angst, dtype=float)
-    coords = np.asarray(coords_angst, dtype=float).copy()
-    coords[2] = volume[2] - coords[2]
-    centred = coords - volume / 2.0
-    positions = {}
-    for frame, (tilt, axis) in enumerate(zip(angles, axes)):
-        t, a = math.radians(tilt), math.radians(axis)
-        ct, st, ca, sa = math.cos(t), math.sin(t), math.cos(a), math.sin(a)
-        # Rz(a) · Ry(t) applied to centred; only the in-plane rows are needed.
-        x_rot = ct * centred[0] + st * centred[2]
-        y_rot = centred[1]
-        px = ca * x_rot - sa * y_rot + off_x[frame] + image_angst[0] / 2.0
-        py = sa * x_rot + ca * y_rot + off_y[frame] + image_angst[1] / 2.0
-        positions[frame] = np.array([px, py]) / tilt_pix
-    return positions
+    centered = np.asarray(coords_angst) - np.asarray(volume_angst) / 2
+    cameras = warp_meta.get("cameras")
+    offsets = warp_meta.get("offsets")
+    if cameras is None:
+        # Support caller-supplied zero-level rigid camera descriptions too.
+        h = np.diag([1., 1., -1.])
+        cameras = [h @ relion_rotation_matrix(0, tilt, -axis) @ h
+                   for tilt, axis in zip(warp_meta["angles"], warp_meta["axis_angle"])]
+        offsets = np.column_stack([warp_meta["axis_offset_x"], warp_meta["axis_offset_y"]])
+    h = np.diag([1., 1., -1.])
+    return {frame: ((h @ camera @ h @ centered)[:2] + offset + np.asarray(image_angst) / 2) / tilt_pix
+            for frame, (camera, offset) in enumerate(zip(cameras, offsets))}
 
 
 def _match_tilt_by_angle(query_deg, angles, used=None, tol=0.51):
@@ -287,10 +265,10 @@ def _load_series_cistem(unpacked):
     return result
 
 
-def _backprojected_positions(block, parameters, series, images):
+def _backprojected_positions(block, parameters, series, images, series_tilts=None):
     """Refined 3D positions implied by the per-image crops (unbinned px).
 
-    Uses ``warptools._backproject_particle_positions`` with the block's own
+    Uses ``warptools._backproject_warp_particle_positions`` with the block's own
     pickle metadata when present so the check works from any working directory.
     Returns ``{}`` when the metadata needed to invert the crop model is missing.
     """
@@ -304,8 +282,9 @@ def _backprojected_positions(block, parameters, series, images):
         if all(key in candidate.data for key in ("ali", "tlt", "tomo")):
             meta = candidate
     try:
-        return warptools._backproject_particle_positions(
-            parameters, series, images, meta=meta
+        return warptools._backproject_warp_particle_positions(
+            parameters, series, images, series_tilts=series_tilts, meta=meta,
+            xml_path=Path(block) / "warp/warp_tiltseries" / f"{series}.xml",
         )
     except (FileNotFoundError, KeyError, ValueError) as error:
         logger.warning(
@@ -418,63 +397,25 @@ def _detect_coordinate_convention(particles_star, tomograms_star, parameters):
     return "unknown"
 
 
-def _particle_orientation_from_rows(rows, images, proj_matrices, warp_angles, series_tilts=None):
-    """Recover A_i = mean_f(P_f^T R_f) and its per-tilt spread (degrees)."""
-    psi_c = _image_column(images, cistem_star_file.PSI)
-    theta_c = _image_column(images, cistem_star_file.THETA)
-    phi_c = _image_column(images, cistem_star_file.PHI)
-    tind_c = _image_column(images, cistem_star_file.TIND)
+def _particle_orientation_from_rows(rows, images, proj_matrices, warp_angles,
+                                    series_tilts=None, native_order=None):
+    """Recover the full particle basis using the exporter's frame association."""
+    from pyp.postprocess import warptools
 
-    recovered = []
-    used = set()
-    for row in rows:
-        tind = int(row[tind_c])
-        rot = float(row[phi_c])
-        tilt = float(row[theta_c])
-        psi = float(row[psi_c])
-        r_img = relion_rotation_matrix(rot, tilt, psi)
-
-        frame = None
-        stage_angle = None
-        if series_tilts:
-            tilt_obj = _tilt_from_extended(series_tilts, tind)
-            if tilt_obj is not None:
-                stage_angle = float(tilt_obj.angle)
-        if stage_angle is not None and warp_angles:
-            frame = _match_tilt_by_angle(stage_angle, warp_angles, used=used)
-        if frame is None and 0 <= tind < len(proj_matrices) and tind not in used:
-            frame = tind
-        if frame is None:
-            continue
-        used.add(frame)
-        if frame >= len(proj_matrices):
-            continue
-        p = proj_matrices[frame]
-        recovered.append(p.T @ r_img)
-
-    if not recovered:
-        return None, float("nan")
-    mean = mean_rotation_matrix(recovered)
-    spread = float(np.mean([rotation_geodesic_deg(mean, r) for r in recovered]))
-    return mean, spread
+    return warptools._orientation_from_image_rows(
+        rows, images, proj_matrices, warp_angles, series_tilts, native_order
+    )
 
 
 def _defocus_depth_correlation(
-    rows, images, star_positions_px, proj_matrices, warp_angles, series_tilts, hand
+    rows, images, star_positions_angst, proj_matrices, warp_angles, series_tilts, hand,
+    native_order=None,
 ):
-    """Correlation of pyp's per-image defocus with Relion's depth model.
+    """Legacy native defocus correlation with the exported physical depth (Å).
 
-    Relion evaluates ``defocus_f + hand * pixel * (P_f (pos - centre))_z``
-    (``Tomogram::getCtf``). For every image row this compares the cisTEM
-    defocus, with its per-frame mean removed, against ``hand * (P_f pos)_z``
-    for the centred STAR position of the particle, with the same per-frame
-    mean removed. A correlation near +1 means the exported ``rlnTomoHand``
-    reproduces pyp's CTF model; near -1 means the sign is wrong; near 0 that
-    neither hand reproduces it (pyp's model is not a rigid rotation of the
-    projection when ``csp_ctf_handedness`` is false).
-
-    ``tind`` is mapped to the STAR frame through the stage angle, because
-    pyp numbers tilts in acquisition order and may have dropped tilts.
+    This compares populations after removing per-tilt means, not absolute CTF
+    reference values. Native's inverted-hand Z term differs from the paired
+    rigid Warp/RELION model; this correlation cannot select the inherited hand.
     """
     def1 = _image_column(images, cistem_star_file.DEFOCUS_1)
     def2 = _image_column(images, cistem_star_file.DEFOCUS_2)
@@ -484,16 +425,18 @@ def _defocus_depth_correlation(
     per_frame = {}
     for row in rows:
         pind = int(row[pind_c])
-        pos = star_positions_px.get(pind)
+        pos = star_positions_angst.get(pind)
         if pos is None:
             continue
         tind = int(row[tind_c])
         frame = None
-        if series_tilts:
+        if native_order is not None:
+            frame = {int(value): i for i, value in enumerate(native_order)}.get(tind)
+        elif series_tilts:
             tilt_obj = _tilt_from_extended(series_tilts, tind)
             if tilt_obj is not None and warp_angles:
                 frame = _match_tilt_by_angle(float(tilt_obj.angle), warp_angles)
-        if frame is None and 0 <= tind < len(proj_matrices) and not series_tilts:
+        if frame is None and native_order is None and 0 <= tind < len(proj_matrices) and not series_tilts:
             frame = tind
         if frame is None or frame >= len(proj_matrices):
             continue
@@ -573,7 +516,6 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
             series = _series_from_tomo_name(tokens[name_at])
             by_series.setdefault(series, []).append(tokens)
 
-        hand_votes = []
         for series, tokens_list in sorted(by_series.items()):
             sc = SeriesCheck(name=series)
             if series not in cistem:
@@ -596,67 +538,76 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
             warp_angles = warp_meta.get("angles") or []
 
             groups = _group_image_rows_by_pind(images)
-            backprojected = _backprojected_positions(block, parameters, series, images)
-            binning = float(parameters.get("tomo_rec_binning") or 1)
-            pick_angpix = float(parameters.get("scope_pixel") or 1) * binning
-            output_angpix = pick_angpix / binning * float(
-                parameters.get("extract_bin") or 1
-            )
-            # output_angpix = scope * extract_bin
-            output_angpix = float(parameters.get("scope_pixel") or 1) * float(
-                parameters.get("extract_bin") or 1
-            )
+            backprojected = _backprojected_positions(block, parameters, series, images, bundle["tilts"])
+            binning = warptools._native_pick_binning(parameters)
+            pick_angpix = warptools._native_pick_coords_angpix(parameters)
+            native_pixel = warptools._native_alignment_angpix(parameters)
+            output_angpix = warptools._warp_export_output_angpix(parameters)
 
             pos_err = []
             ori_spread = []
             ori_vs_star = []
             vis_agree = []
             matching_err = []
-            matching_err_unmirrored = []
             matching = _matching_star_coords(block, series)
             series_meta = _global_tomo_meta(tomograms_star).get(series, {})
-            size_z = float(series_meta.get("rlnTomoSizeZ", 0) or 0)
-            # Warp mirrors Z about the volume named in its settings file, which
-            # is what the matching STAR must be written against; a settings file
-            # inherited from an older block can disagree with the tomograms STAR.
-            settings_dims = warptools._warp_settings_tomo_dimensions(
-                block / warptools.WARP_EXPORT_SETTINGS
-            )
-            if settings_dims:
-                settings_z = float(settings_dims.split("x")[2])
-                if size_z and abs(settings_z - size_z) > 0.5:
-                    sc.notes.append(
-                        f"warp_tiltseries.settings DimensionsZ={settings_z:g} but "
-                        f"rlnTomoSizeZ={size_z:g}: Warp cropped in a different "
-                        "volume than the tomograms STAR describes; re-run the export"
-                    )
-                size_z = settings_z
+            settings_path = block / warptools.WARP_EXPORT_SETTINGS
+            dimensions, coordinate_pixel = warp_coordinate_grid(settings_path)
+            expected_size = np.array([float(series_meta["rlnTomoSize" + axis]) for axis in "XYZ"])
+            if not coordinate_grids_match(dimensions, coordinate_pixel, expected_size,
+                                          float(series_meta["rlnTomoTiltSeriesPixelSize"])):
+                sc.notes.append("RELION coordinate grid disagrees with Warp settings")
+            xml_cameras = warp_meta.get("cameras", [])
+            if len(proj) != len(xml_cameras):
+                sc.notes.append("Warp/RELION camera counts disagree")
+            elif len(proj):
+                sc.camera_max_error = float(np.max(np.abs(np.asarray(proj) - xml_cameras)))
+                if sc.camera_max_error > 1e-6:
+                    sc.notes.append("RELION camera differs from the camera used for Warp crops")
+            tilt_columns, tilt_rows = _read_star_loop(tomograms_star, series + ".tomostar")
+            if not tilt_columns:
+                tilt_columns, tilt_rows = _read_star_loop(tomograms_star, series)
+            if tilt_columns and "rlnDefocusU" in tilt_columns and "rlnDefocusV" in tilt_columns:
+                uv = np.array([[float(row[tilt_columns.index("rlnDefocus" + axis)]) for axis in "UV"] for row in tilt_rows])
+                warp_uv = warp_meta.get("ctf_uv", np.empty((0, 2)))
+                if uv.shape == warp_uv.shape and uv.size:
+                    sc.ctf_baseline_max_error_angst = float(np.max(np.abs(uv - warp_uv)))
+                    if sc.ctf_baseline_max_error_angst > 0.02:
+                        sc.notes.append("RELION central CTF differs from Warp premultiplication CTF")
+                else:
+                    sc.notes.append("Warp/RELION CTF counts disagree")
             # Crop frame: Warp centres each crop on its projection model; pyp's
             # per-image position must sit there plus the binned-crop-frame
             # offset (see warptools._native_crop_frame_offset).
             crop_frame_err = []
-            coords_angpix = warptools._native_pick_coords_angpix(parameters)
-            tilt_pix = float(parameters.get("scope_pixel") or 0) * float(
-                parameters.get("data_bin") or 1
-            )
+            coords_angpix = pick_angpix
+            tilt_pix = native_pixel
             native_meta = None
             image_size = None
             try:
-                native_meta = warptools._load_native_tilt_series_metadata(parameters, series)
+                native_pkl = block / "pkl" / f"{series}.pkl"
+                native_meta = (warptools.LocalMetadata(str(native_pkl), is_spr=False)
+                               if native_pkl.is_file() else warptools._load_native_tilt_series_metadata(parameters, series))
+                if "tomo" not in native_meta.data:
+                    raise ValueError("Missing actual native tomogram grid")
                 image_size = warptools._native_image_size(parameters, series, native_meta)
             except Exception as exc:  # pragma: no cover - metadata missing
-                sc.notes.append(f"crop frame not checked: {exc}")
+                sc.notes.append(f"native geometry not checked: {exc}")
+                report.series.append(sc)
+                continue
             volume_angst = None
-            if settings_dims and image_size and tilt_pix > 0:
-                volume_angst = np.array([float(v) for v in settings_dims.split("x")]) * tilt_pix
+            if image_size:
+                volume_angst = dimensions * coordinate_pixel
                 image_angst = np.array(image_size[:2], dtype=float) * tilt_pix
             x_col = _image_column(images, cistem_star_file.ORIGINAL_X_POSITION)
             y_col = _image_column(images, cistem_star_file.ORIGINAL_Y_POSITION)
             sx_col = _image_column(images, cistem_star_file.X_SHIFT)
             sy_col = _image_column(images, cistem_star_file.Y_SHIFT)
 
+            native_dimensions = warptools._native_tomo_dimensions_pixels(parameters, native_meta)
+            native_order = warptools._native_scan_order(native_meta, len(warp_angles))
             sampled = 0
-            star_pos_px = {}
+            star_pos_angst = {}
             for tokens in tokens_list:
                 if sampled >= max_particles_per_series:
                     break
@@ -682,38 +633,9 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
                         )
                     )
                 if has_centered:
-                    # Convert centered Å back to output px from corner.
-                    global_meta = _global_tomo_meta(tomograms_star).get(series, {})
-                    size = np.array(
-                        [
-                            float(global_meta.get("rlnTomoSizeX", 0) or 0),
-                            float(global_meta.get("rlnTomoSizeY", 0) or 0),
-                            float(global_meta.get("rlnTomoSizeZ", 0) or 0),
-                        ]
-                    )
-                    tilt_pix = float(
-                        global_meta.get("rlnTomoTiltSeriesPixelSize")
-                        or parameters.get("scope_pixel")
-                        or 1
-                    )
-                    centered = np.array(
-                        [float(tokens[cx_at]), float(tokens[cy_at]), float(tokens[cz_at])]
-                    )
-                    star_pos_px[pind] = centered / tilt_pix
-                    star_pick = (centered / tilt_pix + size / 2.0) / (
-                        pick_angpix / tilt_pix
-                    )
-                    # The export writes native-frame coordinates through
-                    # spk2Relion, which mirrors Z about the tomogram centre;
-                    # accept whichever Z convention the STAR actually used.
-                    flipped = star_pick.copy()
-                    flipped[2] = (size[2] / 2.0 - centered[2] / tilt_pix) / (
-                        pick_angpix / tilt_pix
-                    )
-                    if np.linalg.norm(flipped - refined_pick) < np.linalg.norm(
-                        star_pick - refined_pick
-                    ):
-                        star_pick = flipped
+                    centered, _basis = relion_particle_pose(p_columns, tokens)
+                    star_pos_angst[pind] = centered
+                    star_pick = (centered + native_dimensions * native_pixel / 2) / pick_angpix
                 else:
                     star_pick = (
                         np.array(
@@ -731,19 +653,11 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
                 # Matching STAR (what Warp cropped on): Z must be mirrored about
                 # the tomogram centre relative to pyp's frame, see
                 # warptools._warp_matching_z. X/Y are compared as-is.
-                if size_z and pind in matching:
-                    expected_z = warptools._warp_matching_z(
-                        refined_pick[2], f"0x0x{size_z:g}", binning
-                    )
+                if pind in matching:
+                    refined_center = refined_pick * pick_angpix - native_dimensions * native_pixel / 2
+                    expected_matching = (dimensions * coordinate_pixel / 2 + refined_center * [1, 1, -1]) / pick_angpix
                     mx, my, mz = matching[pind]
-                    matching_err.append(
-                        math.sqrt(
-                            (mx - refined_pick[0]) ** 2
-                            + (my - refined_pick[1]) ** 2
-                            + (mz - expected_z) ** 2
-                        )
-                    )
-                    matching_err_unmirrored.append(abs(mz - refined_pick[2]))
+                    matching_err.append(float(np.linalg.norm(np.array([mx, my, mz]) - expected_matching)))
 
                 if volume_angst is not None and pind in matching:
                     warp_px = _warp_crop_positions_px(
@@ -754,7 +668,7 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
                         tilt_pix,
                     )
                     pairs = warptools._warp_frames_for_image_rows(
-                        rows, images, warp_angles, bundle["tilts"], len(warp_angles)
+                        rows, images, warp_angles, bundle["tilts"], len(warp_angles), native_order
                     )
                     for row, frame in pairs:
                         if frame not in warp_px:
@@ -768,15 +682,11 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
                         crop_frame_err.append(warp_px[frame] - u)
 
                 mean_r, spread = _particle_orientation_from_rows(
-                    rows, images, proj, warp_angles, series_tilts=bundle["tilts"]
+                    rows, images, proj, warp_angles, series_tilts=bundle["tilts"], native_order=native_order
                 )
                 if mean_r is not None:
                     ori_spread.append(spread)
-                    star_r = relion_rotation_matrix(
-                        float(tokens[rot_at]),
-                        float(tokens[tilt_at]),
-                        float(tokens[psi_at]),
-                    )
+                    _center, star_r = relion_particle_pose(p_columns, tokens)
                     ori_vs_star.append(rotation_geodesic_deg(mean_r, star_r))
 
                 if vis_at is not None:
@@ -785,7 +695,7 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
                         # Warp frames the cisTEM rows map to, matched by stage
                         # angle (TIND is acquisition order, not frame order).
                         pairs = warptools._warp_frames_for_image_rows(
-                            rows, images, warp_angles, bundle["tilts"], len(flags)
+                            rows, images, warp_angles, bundle["tilts"], len(flags), native_order
                         )
                         used_frames = {frame for _row, frame in pairs}
                         agree = sum(
@@ -806,15 +716,8 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
                 sc.visible_frame_agree = float(np.mean(vis_agree))
             if matching_err:
                 sc.matching_z_rms_px = float(np.sqrt(np.mean(np.square(matching_err))))
-                unmirrored = float(np.sqrt(np.mean(np.square(matching_err_unmirrored))))
-                if unmirrored < sc.matching_z_rms_px:
-                    sc.notes.append(
-                        "matching STAR Z is NOT mirrored about the tomogram centre "
-                        f"(unmirrored rms {unmirrored:.2f}px): Warp crops mirror pyp's "
-                        "crop model in Z; re-run the export"
-                    )
-            elif matching:
-                sc.notes.append("matching STAR present but rlnTomoSizeZ missing; Z not checked")
+                if sc.matching_z_rms_px > 0.25:
+                    sc.notes.append("Warp matching coordinates disagree with the intended physical centers")
             if crop_frame_err:
                 err = np.asarray(crop_frame_err)
                 mean = err.mean(axis=0)
@@ -840,19 +743,14 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
             # AreAnglesInverted, so that flag is checked against the same hand.
             hand = float(series_meta.get("rlnTomoHand", -1) or -1)
             flat_rows = []
-            for pind in star_pos_px:
+            for pind in star_pos_angst:
                 flat_rows.extend(groups.get(pind) or [])
             corr = _defocus_depth_correlation(
-                flat_rows, images, star_pos_px, proj, warp_angles, bundle["tilts"], hand
+                flat_rows, images, star_pos_angst, proj, warp_angles, bundle["tilts"], hand, native_order
             )
             sc.defocus_depth_corr = corr
             if not math.isnan(corr):
-                hand_votes.append((corr, hand))
-                if corr < 0:
-                    sc.notes.append(
-                        f"rlnTomoHand={hand:+.0f} has the wrong sign for pyp's per-image "
-                        f"defocus (corr={corr:.2f}); export with rlnTomoHand={-hand:+.0f}"
-                    )
+                sc.notes.append("Native defocus correlation is a legacy comparison; Warp/RELION hand and absolute CTF are checked separately")
             inverted = warp_meta.get("are_angles_inverted")
             if inverted is not None and inverted != (hand > 0):
                 sc.notes.append(
@@ -862,18 +760,7 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
                 )
             report.series.append(sc)
 
-        if hand_votes:
-            median = float(np.median([c for c, _h in hand_votes]))
-            hand = float(np.median([h for _c, h in hand_votes]))
-            recommended_hand = hand if median >= 0 else -hand
-            report.recommended_defocus_hand = (
-                "set_flip" if recommended_hand > 0 else "set_noflip"
-            )
-            report.summary_lines.append(
-                f"Median hand-signed defocus-depth correlation={median:.3f} with "
-                f"rlnTomoHand={hand:+.0f} => rlnTomoHand should be "
-                f"{recommended_hand:+.0f} ({report.recommended_defocus_hand} in Warp)"
-            )
+        report.summary_lines.append("CTF handedness is inherited at extraction; this checker does not recommend a late metadata-only hand change")
         spreads = [
             s.orientation_spread_deg
             for s in report.series
