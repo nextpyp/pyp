@@ -47,6 +47,7 @@ from pyp.postprocess.tomo_geometry import (
     warp_ctf_uv,
 )
 from pyp.refine.frealign import frealign
+from pyp.postprocess import mcore_weights
 from pyp.system.db_comm import save_reconstruction_to_website
 from pyp.system.logging import logger
 from pyp.system import local_run, mpi
@@ -184,7 +185,18 @@ def _mcore_perdevice_value(parameters):
     """Worker processes per GPU. MCore 2.0 has one --perdevice count."""
     perdevice = parameters.get("mcore_resources_perdevice_refine", 1)
     if perdevice in (None, "", "none"):
-        return 1
+        perdevice = 1
+    perdevice = int(perdevice)
+    if perdevice < 1:
+        raise ValueError("MCore processes per GPU must be at least 1")
+    for phase in ("preprocess", "postprocess"):
+        requested = parameters.get(f"mcore_resources_perdevice_{phase}")
+        if requested not in (None, "", "none") and int(requested) != perdevice:
+            raise ValueError(
+                f"MCore has one --perdevice setting; independent {phase} "
+                "process counts are unavailable. Leave that field blank or "
+                "use the refinement process count."
+            )
     return perdevice
 
 
@@ -3313,7 +3325,11 @@ def inherit_upstream_mcore_params(parameters):
         for key, value in parent_params.items():
             if not key.startswith(prefixes):
                 continue
-            if key not in parameters or parameters.get(key) in (None, 0, "", "none"):
+            if key.startswith("mcore_"):
+                # Loaded form values include False, zero and blank grid controls.
+                if parameters.get(key) is None and value is not None:
+                    parameters[key] = value
+            elif key not in parameters or parameters.get(key) in (None, 0, "", "none"):
                 if value not in (None, 0, "", "none"):
                     parameters[key] = value
 
@@ -5047,25 +5063,11 @@ def _mcore_species_name_placeholder(value):
 
 
 def _read_species_name_from_population(population_path):
-    """Return the species Name from a population XML file."""
-    population_path = Path(population_path)
-    if not population_path.is_file():
+    """Return the registered species' display Name."""
+    relative = _read_population_reference(population_path, "Species/Species")
+    if relative is None:
         return None
-
-    content = population_path.read_text(encoding="utf-8")
-    species_match = re.search(r'<Species GUID="[^"]*" Path="([^"]*)"', content)
-    if not species_match:
-        return None
-
-    species_file = (population_path.parent / species_match.group(1)).resolve()
-    if not species_file.is_file():
-        return None
-
-    name_match = re.search(
-        r'<Param Name="Name" Value="([^"]*)"',
-        species_file.read_text(encoding="utf-8"),
-    )
-    return name_match.group(1) if name_match else None
+    return _read_warp_xml_param(Path(population_path).parent / relative, "Name")
 
 
 def _resolve_mcore_species_name(parameters):
@@ -5122,7 +5124,11 @@ def _copy_mcore_entry(src, dst):
     if dst.exists() or dst.is_symlink():
         if not dst.is_symlink() and dst.is_file():
             try:
-                if dst.stat().st_mtime >= src.stat().st_mtime and dst.stat().st_size == src.stat().st_size:
+                if (
+                    dst.stat().st_nlink == 1
+                    and dst.stat().st_mtime >= src.stat().st_mtime
+                    and dst.stat().st_size == src.stat().st_size
+                ):
                     return
             except OSError:
                 pass
@@ -5156,7 +5162,8 @@ def _symlink_mcore_tree(src, dst, *, skip_names=MCORE_M_SKIP_NAMES):
         if src.parent.name == "m" and src.name.startswith(MCORE_M_SKIP_FILE_PREFIXES) and src.suffix == ".mrc":
             return
         # species/<name>/* live maps/metadata — copy, don't symlink.
-        if src.parent.parent.name == "species" or src.name == "mtools.settings":
+        if (src.parent.parent.name == "species"
+                or src.name in ("mtools.settings", mcore_weights.RECEIPT_NAME)):
             _copy_mcore_entry(src, dst)
         else:
             _symlink_mcore_entry(src, dst)
@@ -5234,13 +5241,8 @@ def _strip_inherited_mcore_versions():
         logger.info("Removed %d inherited M-core version symlink(s)", removed)
 
 
-def _stage_upstream_mcore_m_folder(upstream_root, parameters=None):
-    """Replicate upstream m/ under this block.
-
-    Live species working files and ``mtools.settings`` are copied; parent
-    version snapshots are omitted; other paths are linked file-by-file.
-    ``refinement_temp`` is copied as a real local tree (not symlinked).
-    """
+def _stage_upstream_mcore_m_folder(upstream_root):
+    """Stage inherited working state; native temporary work is rebuilt locally."""
     upstream_m = Path(upstream_root) / "m"
     if not upstream_m.is_dir():
         return False
@@ -5249,8 +5251,6 @@ def _stage_upstream_mcore_m_folder(upstream_root, parameters=None):
     for item in sorted(upstream_m.iterdir()):
         _symlink_mcore_tree(item, local_m / item.name)
     _strip_inherited_mcore_versions()
-    if parameters is not None:
-        _copy_upstream_refinement_temp(parameters, upstream_root=upstream_root)
     return True
 
 
@@ -5263,7 +5263,7 @@ def symlink_upstream_mcore_from_parent(parameters):
     upstream_root = _find_upstream_mcore_root(parameters)
     if upstream_root is None:
         return False
-    if not _stage_upstream_mcore_m_folder(upstream_root, parameters=parameters):
+    if not _stage_upstream_mcore_m_folder(upstream_root):
         return False
 
     # _symlink_mcore_tree skips .population files, so propagate the parent
@@ -5281,28 +5281,36 @@ def symlink_upstream_mcore_from_parent(parameters):
     return True
 
 
-def _read_population_source_path(population_path):
-    """Return the relative Source Path from a population XML file."""
-    import re
+def _read_population_reference(population_path, xml_path):
+    """Return the first registered Source/Species path, decoded from native XML."""
+    import xml.etree.ElementTree as ET
 
-    with open(population_path, encoding="utf-8") as handle:
-        content = handle.read()
-    match = re.search(r'<Source GUID="[^"]*" Path="([^"]*)"', content)
-    return match.group(1) if match else None
+    population = Path(population_path)
+    if not population.is_file():
+        return None
+    entry = ET.parse(population).find(xml_path)
+    return entry.get("Path") if entry is not None else None
 
 
-def _read_warp_xml_guid(path):
-    """Return the GUID param from a Warp .source or .species XML file."""
-    import re
+def _read_warp_xml_param(path, name):
+    """Read a native XML parameter when its file and value are present."""
+    import xml.etree.ElementTree as ET
 
     path = Path(path)
     if not path.is_file():
         return None
-    match = re.search(
-        r'<Param Name="GUID" Value="([^"]*)"',
-        path.read_text(encoding="utf-8"),
-    )
-    return match.group(1) if match else None
+    setting = ET.parse(path).find(f"Param[@Name='{name}']")
+    return setting.get("Value") if setting is not None else None
+
+
+def _read_population_source_path(population_path):
+    """Return the first registered Source path."""
+    return _read_population_reference(population_path, "Sources/Source")
+
+
+def _read_warp_xml_guid(path):
+    """Return the GUID parameter from a native .source or .species file."""
+    return _read_warp_xml_param(path, "GUID")
 
 
 def _resolve_population_relative_path(population_path, relative_path):
@@ -5311,298 +5319,73 @@ def _resolve_population_relative_path(population_path, relative_path):
 
 
 def _sync_population_guids(population_path):
-    """Align population Source/Species GUIDs with the files they reference."""
-    import re
+    """Align registered Source/Species GUIDs with their local native files."""
+    import xml.etree.ElementTree as ET
 
-    population_path = Path(population_path)
-    if not population_path.is_file():
+    population = Path(population_path)
+    if not population.is_file():
         return False
-
-    content = population_path.read_text(encoding="utf-8")
-    original = content
-
-    def _sync_tag(tag):
-        nonlocal content
-
-        def _replace(match):
-            prefix, pop_guid, path_mid, rel_path, suffix = match.groups()
-            target = _resolve_population_relative_path(population_path, rel_path)
-            file_guid = _read_warp_xml_guid(target)
-            if file_guid and file_guid != pop_guid:
-                logger.info(
-                    "Syncing population %s GUID for %s (%s -> %s)",
-                    tag.lower(),
-                    rel_path,
-                    pop_guid,
-                    file_guid,
-                )
-                return f"{prefix}{file_guid}{path_mid}{rel_path}{suffix}"
-            return match.group(0)
-
-        content = re.sub(
-            rf'(<{tag} GUID=")([^"]*)(" Path=")([^"]*)(" />)',
-            _replace,
-            content,
-        )
-
-    _sync_tag("Source")
-    _sync_tag("Species")
-
-    if content != original:
-        population_path.write_text(content, encoding="utf-8")
-        return True
-    return False
+    tree = ET.parse(population)
+    changed = False
+    entries = tree.findall("Sources/Source") + tree.findall("Species/Species")
+    for entry in entries:
+        relative = entry.attrib["Path"]
+        target = _resolve_population_relative_path(population, relative)
+        file_guid = _read_warp_xml_guid(target)
+        if file_guid and file_guid != entry.get("GUID"):
+            logger.info("Syncing population %s GUID for %s (%s -> %s)",
+                        entry.tag.lower(), relative, entry.get("GUID"), file_guid)
+            entry.set("GUID", file_guid)
+            changed = True
+    if changed:
+        tree.write(population, encoding="utf-8", xml_declaration=True)
+    return changed
 
 
 def _validate_population_guids(population_path):
-    """Raise when population Source/Species GUIDs do not match their files."""
-    import re
+    """Raise when registered Source/Species GUIDs disagree with their files."""
+    import xml.etree.ElementTree as ET
 
-    population_path = Path(population_path)
-    if not population_path.is_file():
+    population = Path(population_path)
+    if not population.is_file():
         return
-
-    content = population_path.read_text(encoding="utf-8")
-    for tag in ("Source", "Species"):
-        for match in re.finditer(
-            rf'<{tag} GUID="([^"]*)" Path="([^"]*)" />',
-            content,
-        ):
-            pop_guid, rel_path = match.groups()
-            target = _resolve_population_relative_path(population_path, rel_path)
-            file_guid = _read_warp_xml_guid(target)
-            if file_guid and file_guid != pop_guid:
-                raise ValueError(
-                    f"M population {tag} GUID {pop_guid} does not match "
-                    f"{target} ({file_guid})"
-                )
+    tree = ET.parse(population)
+    entries = tree.findall("Sources/Source") + tree.findall("Species/Species")
+    for entry in entries:
+        target = _resolve_population_relative_path(population, entry.attrib["Path"])
+        file_guid = _read_warp_xml_guid(target)
+        if file_guid and file_guid != entry.get("GUID"):
+            raise ValueError(
+                f"M population {entry.tag} GUID {entry.get('GUID')} does not match "
+                f"{target} ({file_guid})"
+            )
 
 
 def _adapt_population_for_block(content, population_name, source_path):
-    """Set population Name and point its data source at the local block.
+    """Keep population identity while pointing its source at this child's file."""
+    import xml.etree.ElementTree as ET
 
-    For chained M→M blocks, ``population_name`` is the parent's population
-    basename so the downstream block keeps the same population identity.
-    """
-    import re
-
-    content = re.sub(
-        r'(<Param Name="Name" Value=")[^"]*(" />)',
-        rf"\1{population_name}\2",
-        content,
-        count=1,
-    )
+    root = ET.fromstring(content)
+    root.find("Param[@Name='Name']").set("Value", str(population_name))
     if source_path:
-        content = re.sub(
-            r'(<Source GUID="[^"]*" Path=")[^"]*(" />)',
-            rf"\1{source_path}\2",
-            content,
-            count=1,
-        )
-    return content
-
-
-def _adapt_source_for_block(content, data_set, *, source_name=None):
-    """Rename the data source while preserving GUID and file lists.
-
-    ``source_name`` defaults to ``data_set``. When continuing from an upstream
-    M-core block, pass the parent's source Name so EstimateWeights and
-    ``refinement_temp/<name>/`` stay aligned with the inherited FSC products.
-    """
-    import re
-
-    name = source_name if source_name not in (None, "", "none") else data_set
-    return re.sub(
-        r'(<Param Name="Name" Value=")[^"]*(" />)',
-        rf"\1{name}\2",
-        content,
-        count=1,
-    )
+        source = root.find("Sources/Source")
+        if source is None:
+            raise ValueError("M population has no registered source to adapt")
+        source.set("Path", str(source_path))
+    return ET.tostring(root, encoding="unicode")
 
 
 def _read_source_name_from_population(population_path):
-    """Return the data source Name registered in a population's .source file."""
-    population_path = Path(population_path)
-    source_rel = _read_population_source_path(population_path)
-    if not source_rel:
-        return None
-    source_file = _resolve_population_relative_path(population_path, source_rel)
-    if not source_file.is_file():
-        return None
-    name_match = re.search(
-        r'<Param Name="Name" Value="([^"]*)"',
-        source_file.read_text(encoding="utf-8"),
-    )
-    return name_match.group(1) if name_match else None
-
-
-def _resolve_mcore_source_name(parameters):
-    """Return the M data source Name for EstimateWeights / refinement_temp.
-
-    Fresh blocks use ``data_set``. Chained blocks keep the immediate parent's
-    source Name so inherited FSC products under ``m/refinement_temp/<name>/``
-    remain addressable without renaming the folder.
-    """
-    upstream_root = _find_upstream_mcore_root(parameters)
-    if upstream_root is not None:
-        upstream_population = _find_upstream_mcore_population(upstream_root)
-        if upstream_population:
-            inherited = _read_source_name_from_population(upstream_population)
-            if inherited:
-                return inherited
-        parent_params = project_params.load_parameters(str(upstream_root))
-        if parent_params and parent_params != 0:
-            parent_data_set = parent_params.get("data_set")
-            if parent_data_set:
-                return parent_data_set
-    return parameters.get("data_set")
-
-
-def _set_local_source_name(parameters, source_name):
-    """Ensure the local population's .source Name matches ``source_name``."""
-    if not source_name:
-        return
-    population = _population_path(parameters)
-    source_rel = _read_population_source_path(population)
-    if not source_rel:
-        return
-    source_file = _resolve_population_relative_path(population, source_rel)
-    if not source_file.is_file():
-        return
-    content = source_file.read_text(encoding="utf-8")
-    updated = re.sub(
-        r'(<Param Name="Name" Value=")[^"]*(" />)',
-        rf"\1{source_name}\2",
-        content,
-        count=1,
-    )
-    if updated != content:
-        source_file.write_text(updated, encoding="utf-8")
-
-
-def _mcore_weight_fsc_dir(source_name, refinement_root=Path("m") / "refinement_temp"):
-    """Return ``refinement_temp/<source_name>`` where EstimateWeights reads FSC products."""
-    if not source_name:
-        return Path(refinement_root)
-    return Path(refinement_root) / str(source_name)
-
-
-def _has_mcore_weight_fsc_data(parameters, source_name=None):
-    """Check for the FSC product type required by the selected fitting mode.
-
-    EstimateWeights reads per-item products under ``m/refinement_temp/<source>/``,
-    not from the refinement_temp root.
-    """
-    if source_name is None:
-        source_name = _resolve_mcore_source_name(parameters)
-    fsc_dir = _mcore_weight_fsc_dir(source_name)
-    if not fsc_dir.is_dir():
-        return False
-    if parameters.get("mcore_estimate_weights_resolve_location"):
-        return any(
-            path.with_suffix(".star").is_file()
-            for path in fsc_dir.glob("*_fscparticles.mrc")
-        )
-    if parameters.get("mcore_estimate_weights_do_tiltframes"):
-        return any(fsc_dir.glob("*_tilt???_fsc.mrc"))
-    return any(
-        path.is_file() and not re.search(r"_tilt\d+_fsc\.mrc$", path.name)
-        for path in fsc_dir.glob("*_fsc.mrc")
-    )
-
-
-def _refinement_temp_fsc_source_name(refinement_root=Path("m") / "refinement_temp"):
-    """Return the first ``refinement_temp/<source>`` subdir that has ``*_fsc.mrc``."""
-    root = Path(refinement_root)
-    if not root.is_dir():
-        return None
-    for sub in sorted(path for path in root.iterdir() if path.is_dir()):
-        if any(
-            path.is_file() and not re.search(r"_tilt\d+_fsc\.mrc$", path.name)
-            for path in sub.glob("*_fsc.mrc")
-        ):
-            return sub.name
-    return None
-
-
-def _find_ancestor_with_weight_fsc(parameters):
-    """Return ``(upstream_root, source_name)`` for the nearest ancestor with weight FSC products."""
-    cwd = Path(os.getcwd()).resolve()
-    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
-        root_path = Path(root).resolve()
-        if root_path == cwd:
-            continue
-        if _find_upstream_mcore_population(root_path) is None:
-            continue
-        source_name = _refinement_temp_fsc_source_name(root_path / "m" / "refinement_temp")
-        if source_name:
-            return root_path, source_name
-    return None, None
-
-
-def _copy_upstream_refinement_temp(parameters, source_name=None, upstream_root=None):
-    """Copy parent ``m/refinement_temp`` into this block as a real local tree.
-
-    ``refinement_temp`` is excluded from bulk symlink staging so parent products
-    never arrive as links. Prefer an ancestor that already has per-item FSC
-    products for EstimateWeights; otherwise copy the immediate M parent.
-    """
-    fsc_root, fsc_source = _find_ancestor_with_weight_fsc(parameters)
-    if upstream_root is None and fsc_root is not None:
-        upstream_root = fsc_root
-        if source_name is None:
-            source_name = fsc_source
-    upstream_root = Path(upstream_root) if upstream_root else _find_upstream_mcore_root(parameters)
-    if upstream_root is None:
-        return False
-    src = Path(upstream_root) / "m" / "refinement_temp"
-    if not src.is_dir():
-        return False
-    if source_name is None:
-        source_name = (
-            _refinement_temp_fsc_source_name(src)
-            or _resolve_mcore_source_name(parameters)
-        )
-
-    dst = Path("m") / "refinement_temp"
-    dst_fsc = _mcore_weight_fsc_dir(source_name, refinement_root=dst)
-    # Keep this block's own FSC products if refinement already produced them.
-    if (
-        dst_fsc.is_dir()
-        and not dst_fsc.is_symlink()
-        and any(dst_fsc.glob("*_fsc*"))
-    ):
-        return True
-
-    if dst.exists() or dst.is_symlink():
-        if dst.is_symlink() or dst.is_file():
-            dst.unlink()
-        else:
-            shutil.rmtree(dst)
-    shutil.copytree(src, dst, symlinks=False)
-    logger.info(
-        "Copied upstream refinement_temp from %s%s",
-        upstream_root.name,
-        f" (source {source_name})" if source_name else "",
-    )
-    return True
-
-
-def _materialize_refinement_temp_source_if_linked(source_name):
-    """Replace a symlinked refinement_temp source dir with a local copy before MCore writes.
-
-    Kept as a safety net for older staged symlinks; new chains copy the whole
-    ``refinement_temp`` tree via :func:`_copy_upstream_refinement_temp`.
-    """
-    if not source_name:
-        return
-    path = Path("m") / "refinement_temp" / source_name
-    if not path.is_symlink():
-        return
-    target = path.resolve()
-    path.unlink()
-    shutil.copytree(target, path)
-    logger.info("Materialized local refinement_temp/%s for MCore writes", source_name)
+    """Read the first registered source's actual native Name."""
+    population = Path(population_path)
+    relative = _read_population_source_path(population)
+    if relative is None:
+        raise ValueError(f"M population has no registered source: {population}")
+    path = population.parent / relative
+    name = _read_warp_xml_param(path, "Name")
+    if not name:
+        raise ValueError(f"M source has no Name: {path}")
+    return name
 
 
 def _chained_mcore_source_rel(data_set):
@@ -5636,35 +5419,14 @@ def _write_adapted_mcore_population(parameters, upstream_population):
 
 
 def _materialize_chained_mcore_source(parameters, upstream_population):
-    """Copy the upstream M data source into this block's warp tree."""
-    data_set = parameters.get("data_set")
-    local_source = WARP_TILTSERIES_DIR / f"{data_set}.source"
-    if _is_materialized_file(local_source):
-        return str(local_source)
-
-    upstream_source_rel = _read_population_source_path(upstream_population)
-    if not upstream_source_rel:
-        raise FileNotFoundError(
-            f"Upstream M population has no data source: {upstream_population}"
-        )
-    upstream_source = (Path(upstream_population).parent / upstream_source_rel).resolve()
-    if not upstream_source.is_file():
-        raise FileNotFoundError(
-            f"Missing upstream M data source for chaining: {upstream_source}"
-        )
-
-    if _is_materialized_file(local_source):
-        return str(local_source)
-
-    # Keep the parent's source Name so EstimateWeights can address inherited
-    # FSC products under m/refinement_temp/<parent-source>/.
-    source_name = _resolve_mcore_source_name(parameters)
-    local_source.parent.mkdir(parents=True, exist_ok=True)
-    content = upstream_source.read_text(encoding="utf-8")
-    local_source.write_text(
-        _adapt_source_for_block(content, data_set, source_name=source_name),
-        encoding="utf-8",
-    )
+    """Copy the registered source, keeping its Name, GUID and item inventory intact."""
+    local_source = WARP_TILTSERIES_DIR / f"{parameters.get('data_set')}.source"
+    if not _is_materialized_file(local_source):
+        relative = _read_population_source_path(upstream_population)
+        if not relative:
+            raise FileNotFoundError(f"Upstream M population has no data source: {upstream_population}")
+        source = (Path(upstream_population).parent / relative).resolve()
+        _copy_mcore_entry(source, local_source)
     return str(local_source)
 
 
@@ -5674,10 +5436,6 @@ def link_upstream_mcore_state(parameters, upstream_root=None):
     population = _population_path(parameters)
     if _population_has_species(population):
         parameters["mcore_skip_mtools_setup"] = True
-        # Population may already be staged from Launch; still ensure the parent
-        # refinement_temp workspace is present for EstimateWeights / MCore.
-        if upstream_root is not None:
-            _copy_upstream_refinement_temp(parameters, upstream_root=upstream_root)
         return True
 
     if upstream_root is None:
@@ -5689,7 +5447,7 @@ def link_upstream_mcore_state(parameters, upstream_root=None):
 
     local_m = Path("m")
     local_m.mkdir(exist_ok=True)
-    _stage_upstream_mcore_m_folder(upstream_root, parameters=parameters)
+    _stage_upstream_mcore_m_folder(upstream_root)
 
     _write_adapted_mcore_population(parameters, upstream_population)
 
@@ -5711,6 +5469,48 @@ def link_upstream_mcore_state(parameters, upstream_root=None):
         prior_versions,
     )
     return True
+
+
+def _materialize_mcore_working_tree(path):
+    """Detach mutable working directories and files before native writes."""
+    path = Path(path)
+    _materialize_mcore_warp_path(path)
+    if path.is_dir():
+        for child in path.iterdir():
+            _materialize_mcore_working_tree(child)
+
+
+def _isolate_mcore_population_state(parameters):
+    """Detach every registered source/species file before native population writes."""
+    import xml.etree.ElementTree as ET
+
+    block = Path.cwd()
+
+    def local_file(path):
+        # Check the lexical path before following inherited links to the parent.
+        path = Path(os.path.abspath(path))
+        if not path.is_relative_to(block):
+            raise ValueError(f"M-core mutable state must be inside the child block: {path}")
+        for parent in reversed(path.parents):
+            if parent != block and parent.is_relative_to(block):
+                _materialize_mcore_warp_path(parent)
+        _materialize_mcore_warp_path(path)
+        return path
+
+    population = local_file(_population_path(parameters))
+    root = ET.parse(population).getroot()
+    for node in root.findall("Sources/Source"):
+        source = local_file(population.parent / node.attrib["Path"])
+        for item in ET.parse(source).findall("Files/File"):
+            item_path = local_file(source.parent / item.attrib["Name"])
+            local_file(item_path.with_suffix(".xml"))
+    for node in root.findall("Species/Species"):
+        species = local_file(population.parent / node.attrib["Path"])
+        # Live maps, particle trajectories, masks and denoiser files share this directory.
+        for path in species.parent.iterdir():
+            if path.is_file():
+                local_file(path)
+    _materialize_mcore_working_tree(Path("m/refinement_temp"))
 
 
 def validate_mcore_upstream(parameters, require_relion=True):
@@ -5763,15 +5563,14 @@ def prepare_mcore_refine(parameters):
         link_upstream_relion_refine3d(parameters)
     if chained and upstream_root is not None:
         link_upstream_warp_assets_from_mcore(parameters, upstream_root)
-        # Belt-and-suspenders: Launch must leave a local refinement_temp copy
-        # even when the population was already staged on a prior run.
-        _copy_upstream_refinement_temp(parameters, upstream_root=upstream_root)
     else:
         link_upstream_warp_assets(parameters)
     if chained and upstream_root is not None:
         upstream_population = _find_upstream_mcore_population(upstream_root)
         if upstream_population:
             _materialize_chained_mcore_source(parameters, upstream_population)
+    if chained:
+        _isolate_mcore_population_state(parameters)
     _sync_population_guids(_population_path(parameters))
     _validate_population_guids(_population_path(parameters))
     validate_mcore_upstream(parameters, require_relion=not chained)
@@ -5821,8 +5620,8 @@ def _select_mcore_mask(parameters):
 def _mcore_mask_reference(parameters):
     """Use the current M reference for continuation, otherwise the Relion map."""
     configured = parameters.get("mcore_refine_mask_reference")
-    if configured and Path(configured).is_file():
-        return str(configured)
+    if configured:
+        return str(project_params.resolve_path(configured))
 
     species_dir, species_name = _mcore_species_dir(parameters)
     if species_dir is not None:
@@ -5845,8 +5644,10 @@ def _mcore_mask_grid(path):
     """Read the centered grid written by nextPYP, RELION or M."""
     header = mrc.readHeaderFromFile(str(path))
     shape = tuple(header[f"n{axis}"] for axis in "zyx")
-    pixel_size = header["xlen"] / header["mx"]
-    return shape, pixel_size
+    pixels = [header[f"{axis}len"] / header[f"m{axis}"] for axis in "xyz"]
+    if not np.all(np.isfinite(pixels)) or min(pixels) <= 0 or not np.allclose(pixels, pixels[0]):
+        raise ValueError(f"M-core masks require positive isotropic sampling: {path}")
+    return shape, pixels[0]
 
 
 def _write_mcore_mask(source, destination):
@@ -5863,7 +5664,12 @@ def _write_mcore_mask(source, destination):
     if not np.any(mask):
         raise ValueError(f"M-core mask is empty: {source}")
 
-    pixel_header = {f"{axis}len": header[f"{axis}len"] for axis in "xyz"}
+    # mrc.write resets sampling counts to array dimensions; retain voxel spacing.
+    _mcore_mask_grid(source)
+    pixel_header = {
+        f"{axis}len": header[f"{axis}len"] / header[f"m{axis}"] * header[f"n{axis}"]
+        for axis in "xyz"
+    }
     with tempfile.TemporaryDirectory(prefix=".mcore-mask-", dir=destination.parent) as temporary:
         staged = Path(temporary) / "mask.mrc"
         mrc.write(mask, str(staged), header=pixel_header)
@@ -5895,24 +5701,23 @@ def create_mask(parameters):
     return mask_path
 
 
+def _write_mcore_species_xml(tree, path):
+    """Replace the local species file atomically after an editable setting changes."""
+    temporary = Path(path).with_suffix(".species.tmp")
+    tree.write(temporary, encoding="utf-8", xml_declaration=True)
+    temporary.replace(path)
+
+
 def _enable_species_manual_mask(species_file):
-    """Mark a species as using the manual mask file MTools already stores beside it."""
-    species_file = Path(species_file)
-    text = species_file.read_text(encoding="utf-8")
-    if 'Name="MaskUseManual"' in text:
-        text = re.sub(
-            r'(<Param Name="MaskUseManual" Value=")[^"]*(")',
-            r"\1True\2",
-            text,
-            count=1,
-        )
-    elif "</Species>" in text:
-        text = text.replace(
-            "</Species>",
-            '\t<Param Name="MaskUseManual" Value="True" />\n</Species>',
-            1,
-        )
-    species_file.write_text(text, encoding="utf-8")
+    """Enable the manual mask stored beside the species."""
+    import xml.etree.ElementTree as ET
+
+    tree = ET.parse(species_file)
+    setting = tree.find("Param[@Name='MaskUseManual']")
+    if setting is None:
+        setting = ET.SubElement(tree.getroot(), "Param", Name="MaskUseManual")
+    setting.set("Value", "True")
+    _write_mcore_species_xml(tree, species_file)
 
 
 def _apply_mcore_mask_to_species(parameters, mask_path=None):
@@ -6166,7 +5971,7 @@ def create_species(parameters):
     command = (
         f"{get_warptools_path()}MTools create_species"
         f" --population {_population_path(parameters)}"
-        f" --name {species_name}"
+        f" --name {shlex.quote(species_name)}"
         f" --diameter {diameter}"
         f" --sym {sym}"
         f" --temporal_samples {_mtools_cli_number(parameters.get('mcore_species_temporal_samples', 1))}"
@@ -6175,7 +5980,6 @@ def create_species(parameters):
         f" --particles_relion {particles}"
         f" --angpix_resample {angpix_resample}"
         f" --lowpass {lowpass}"
-        f" --ignore_unmatched"
     )
     if angpix_coords:
         command += f" --angpix_coords {_mtools_cli_number(angpix_coords)}"
@@ -6195,28 +5999,13 @@ def create_species(parameters):
         )
 
 def _mcore_species_dir(parameters):
-    """Return the local species directory and base species name from the population."""
+    """Return the registered species folder and native filename stem."""
     population = Path(_population_path(parameters))
-    if not population.is_file():
+    relative = _read_population_reference(population, "Species/Species")
+    if relative is None:
         return None, None
-
-    content = population.read_text(encoding="utf-8")
-    species_match = re.search(r'<Species GUID="[^"]*" Path="([^"]*)"', content)
-    if not species_match:
-        return None, None
-
-    species_rel = Path(species_match.group(1))
-    species_dir = (Path("m") / species_rel.parent).resolve()
-    species_name = _resolve_mcore_species_name(parameters)
-    species_file = species_dir / species_rel.name
-    if species_file.is_file():
-        name_match = re.search(
-            r'<Param Name="Name" Value="([^"]*)"',
-            species_file.read_text(encoding="utf-8"),
-        )
-        if name_match:
-            species_name = name_match.group(1)
-    return species_dir, species_name or _resolve_mcore_species_name(parameters)
+    species = population.parent / relative
+    return species.parent.resolve(), species.stem
 
 
 def _mcore_version_mtime(version_dir, species_name):
@@ -7036,7 +6825,14 @@ def mcore_iterate(parameters):
         f" --ctf_batch {parameters.get('mcore_ctf_batch', 32)}"
         f" --ctf_minresolution {parameters.get('mcore_ctf_minresolution', 8)}{binary_options}"
     )
-    return _run_mcore_with_publishing(parameters, command)
+    inventory = None
+    if int(parameters.get("mcore_refine_iter", 3)) > 0:
+        inventory = mcore_weights.producer_inventory(
+            population, parameters.get("mcore_refine_min_particles", 1))
+    result = _run_mcore_with_publishing(parameters, command)
+    if inventory is not None:
+        mcore_weights.save_producer(population, inventory)
+    return result
 
 def check_setup(parameters):
 
@@ -7050,39 +6846,22 @@ def check_setup(parameters):
     return _run_mcore_with_publishing(parameters, command)
 
 def _ensure_mcore_refinement_workspace(parameters):
-    """Stage parent FSC products so EstimateWeights can discover per-item data.
-
-    ``refinement_temp`` is excluded from bulk m/ staging (MCORE_STATE_SKIP_NAMES).
-    For chained blocks, copy an ancestor ``m/refinement_temp/`` tree that already
-    has per-item FSC products when available and keep the local source Name
-    aligned with that folder so ``EstimateWeights --source`` finds them.
-
-    Returns True when matching FSC products are available for EstimateWeights.
-    """
-    fsc_root, fsc_source = _find_ancestor_with_weight_fsc(parameters)
-    source_name = fsc_source or _resolve_mcore_source_name(parameters)
-    _set_local_source_name(parameters, source_name)
-    _copy_upstream_refinement_temp(parameters, source_name, upstream_root=fsc_root)
-
-    # Prefer whatever source subdir actually carries FSC after the copy.
-    discovered = _refinement_temp_fsc_source_name()
-    if discovered:
-        source_name = discovered
-        _set_local_source_name(parameters, source_name)
-
-    if _has_mcore_weight_fsc_data(parameters, source_name):
-        return True
-    # ``MCore --iter 0`` reconstructs references but does not write the per-item
-    # ``*_fsc.mrc`` products EstimateWeights needs; those come from a prior
-    # particle-refinement iteration. Skip weights rather than hard-failing.
-    logger.warning(
-        "Skipping EstimateWeights: no matching FSC products under "
-        "m/refinement_temp/%s. Run at least one MCore refinement iteration "
-        "(with particle refinement) before enabling weight estimation, or "
-        "chain from a parent that already has those products.",
-        source_name,
-    )
-    return False
+    """Stage recorded ordinary correlations into the already isolated workspace."""
+    population = _population_path(parameters)
+    inventory = mcore_weights.read_producer(population)
+    mcore_weights.require_producer_match(population, inventory)
+    source = Path(inventory["producer"]) / "m/refinement_temp"
+    destination = Path("m/refinement_temp")
+    products = mcore_weights.product_files(source, inventory)
+    if source.resolve() != destination.resolve():
+        for relative in products:
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source / relative, target)
+    mcore_weights.require_products(destination, inventory, inventory["products"])
+    logger.info("Using ordinary correlations from %s (min_particles=%s)",
+                inventory["producer"], inventory["min_particles"])
+    return True
 
 
 def first_refinement(parameters):
@@ -7110,60 +6889,35 @@ def fourth_refinement(parameters):
 
 # Weights (Per-Tilt Series)
 def estimate_weights(parameters):
-    
-    """
-    EstimateWeights 2.0.0+844343b6327c7775ae56e82e409e82da715c646d
-    Copyright (C) 2025 EstimateWeights
-    --population          Required. Path to the .population file.
-    --source              Required. Name of the data source.
-    --resolve_frames      Estimate weights per frame or tilt. Can be combined with 'resolve_items', resulting in Nitems*Nframes weights.
-    --resolve_items       Estimate weights per item, i.e. frame series or tilt series. Can be combined with 'resolve_frames', resulting in Nitems*Nframes weights.
-    --resolve_location    Estimate weights that depend on particle position within the image or volume. Cannot be combined with others.
-    --resolve_sources     Estimate weights per item, i.e. frame series or tilt series. Can be combined with 'resolve_frames', resulting in Nitems*Nframes weights.
-    --fit_anisotropy      Fit anisotropic B-factors. Only makes sense when fitting per-item, per-frame/tilt (except maybe in tilted data where BIM is perpendicular to tilt axis?).
-    --do_tiltframes       Estimate weights for tilt movies frames. Only works for tilt series where the original movies are available.
-    --grid_width          Width of the parameter grid when fitting spatially resolved weights.
-    --grid_height         Height of the parameter grid when fitting spatially resolved weights.
-    --min_resolution      (Default: 20) Minimum resolution to consider for estimation.
-    --reset               Resets all previously fitted weights for all items; not compatible with any other options.
-    --help                Display this help screen.
-    --version             Display version information.
-    """
-    
+    """Fit ordinary correlations, or reset every source/item without fitting inputs."""
+    reset = as_bool(parameters.get("mcore_estimate_weights_reset"))
+    if reset:
+        options = " --reset"
+    else:
+        if as_bool(parameters.get("mcore_estimate_weights_resolve_sources")):
+            # TODO: pinned native source-fit branches discard results without saving.
+            raise NotImplementedError("Per-source weight fitting is unavailable: the pinned M engine does not save the fit")
+        if any(as_bool(parameters.get("mcore_estimate_weights_" + mode))
+               for mode in ("resolve_location", "do_tiltframes")):
+            raise NotImplementedError("Spatial and tilt-movie-frame inputs are deferred; use ordinary per-tomogram/per-tilt fitting")
+        dimensions = [mode for mode in ("resolve_frames", "resolve_items")
+                      if as_bool(parameters.get("mcore_estimate_weights_" + mode))]
+        if not dimensions:
+            raise ValueError("Choose per-tomogram and/or per-tilt M weight fitting")
+        if as_bool(parameters.get("mcore_estimate_weights_fit_anisotropy")):
+            dimensions.append("fit_anisotropy")
+        options = "".join(f" --{mode}" for mode in dimensions)
+        options += f" --min_resolution {parameters.get('mcore_estimate_weights_min_resolution', 20)}"
+
+    _isolate_mcore_warp_state(parameters)
+    _isolate_mcore_population_state(parameters)
+    if not reset:
+        _ensure_mcore_refinement_workspace(parameters)
     population = _population_path(parameters)
-    source_name = _resolve_mcore_source_name(parameters)
-    command_prefix = f"{get_warptools_path()}EstimateWeights --population {population} --source {source_name}"
-
-    if parameters.get('mcore_estimate_weights_reset'):
-        _run_warptools_command(f"{command_prefix} --reset")
-        return
-
-    binary_options = ""
-    if parameters.get('mcore_estimate_weights_resolve_frames'):
-        binary_options += " --resolve_frames"
-    if parameters.get('mcore_estimate_weights_resolve_items'):
-        binary_options += " --resolve_items"
-    if parameters.get('mcore_estimate_weights_resolve_location'):
-        binary_options += " --resolve_location"
-    if parameters.get('mcore_estimate_weights_resolve_sources'):
-        binary_options += " --resolve_sources"
-    if parameters.get('mcore_estimate_weights_fit_anisotropy'):
-        binary_options += " --fit_anisotropy"
-    if parameters.get('mcore_estimate_weights_do_tiltframes'):
-        binary_options += " --do_tiltframes"
-
-    command = (
-        f"{command_prefix}{binary_options}"
-        f" --min_resolution {parameters.get('mcore_estimate_weights_min_resolution', 20)}"
-    )
-    if parameters.get('mcore_estimate_weights_resolve_location'):
-        grid_width = parameters.get('mcore_estimate_weights_grid_width')
-        grid_height = parameters.get('mcore_estimate_weights_grid_height')
-        if grid_width is not None:
-            command += f" --grid_width {grid_width}"
-        if grid_height is not None:
-            command += f" --grid_height {grid_height}"
-
+    source_name = _read_source_name_from_population(population)
+    command = (f"{get_warptools_path()}EstimateWeights"
+               f" --population {shlex.quote(str(population))}"
+               f" --source {shlex.quote(source_name)}{options}")
     _run_warptools_command(command)
 
 # Weights (Per-Tilt, Averaged over all Tilt Series)
@@ -7196,7 +6950,7 @@ def resample_trajectories(parameters):
         f" --species {shlex.quote(str(species_path))}"
         f" --samples {parameters.get('mcore_refine_resample_trajectories_samples', 2)}"
     )
-    local_run.stream_shell_command(command)    
+    _run_warptools_command(command)
 
 # tilt-series pre-processing
 def pre_processing(parameters):
@@ -7371,16 +7125,12 @@ def _update_mcore_species_settings(parameters):
         value = str(not as_bool(disabled))
         if setting.get("Value") != value:
             setting.set("Value", value)
-            temporary = path.with_suffix(".species.tmp")
-            tree.write(temporary, encoding="utf-8", xml_declaration=True)
-            temporary.replace(path)
+            _write_mcore_species_xml(tree, path)
             logger.info("M-core ApplyDenoising = %s", value)
 
-    samples = parameters.get("mcore_species_temporal_samples")
-    explicit = as_bool(parameters.get("mcore_refine_resample_trajectories"))
-    if explicit:
+    # The creation sample count must not undo an active trajectory resampling.
+    if as_bool(parameters.get("mcore_refine_resample_trajectories")):
         samples = parameters.get("mcore_refine_resample_trajectories_samples", 2)
-    if samples is not None:
         samples = int(samples)
         if samples < 1:
             raise ValueError("M-core temporal samples must be at least 1")
@@ -7418,6 +7168,8 @@ def refinement(parameters):
         _prepare_mcore_relion_geometry(parameters)
     else:
         _isolate_mcore_warp_state(parameters)
+        if reuse_species:
+            _isolate_mcore_population_state(parameters)
 
     if not reuse_species:
         if not os.path.exists(population):
@@ -7431,23 +7183,16 @@ def refinement(parameters):
             raise ValueError("First M-core setup requires Auto mask or a supplied Shape mask (*.mrc)")
         _write_mcore_mask(replacement_mask, Path("m/mask.mrc"))
         create_species(parameters)
-    _finish_mcore_relion_import(parameters)
+        _finish_mcore_relion_import(parameters)
 
     if reuse_species:
         logger.info("Using existing M population/species (skipping MTools setup)")
         _update_mcore_species_settings(parameters)
         _apply_mcore_mask_to_species(parameters, replacement_mask)
         _sync_population_guids(population)
-        # Always inherit the parent refinement_temp workspace when chaining,
-        # not only when weight estimation is enabled.
-        _copy_upstream_refinement_temp(parameters)
-        if parameters.get('mcore_estimate_weights_enable'):
-            logger.info("Estimating weights...")
-            if _ensure_mcore_refinement_workspace(parameters):
-                estimate_weights(parameters)
-        # refinement_temp is already a local copy from the parent (if chained);
-        # materialize any leftover source-level symlink before MCore writes.
-        _materialize_refinement_temp_source_if_linked(_resolve_mcore_source_name(parameters))
+        if (as_bool(parameters.get("mcore_estimate_weights_reset"))
+                or as_bool(parameters.get("mcore_estimate_weights_enable"))):
+            estimate_weights(parameters)
         logger.info("Refining...")
         mcore_iterate(parameters)
     else:

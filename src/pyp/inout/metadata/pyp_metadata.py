@@ -3505,7 +3505,7 @@ def merge_par_selection(input_folder, output_folder, films, selected, parameters
 ##############
 
 # Those functions from pyem by Daniel Asarnow, University of California, San Francisco
-def parse_star_table(starfile, offset=0, nrows=None, keep_index=False):
+def parse_star_table(starfile, offset=0, nrows=None, keep_index=False, dtype=None):
     headers = []
     foundheader = False
     ln = 0
@@ -3527,10 +3527,10 @@ def parse_star_table(starfile, offset=0, nrows=None, keep_index=False):
             ln += 1
         f.seek(offset)
         try:
-            df = pd.read_csv(f, delimiter='\\s+', header=None, skiprows=ln, nrows=nrows)
+            df = pd.read_csv(f, delimiter='\\s+', header=None, skiprows=ln, nrows=nrows, dtype=dtype)
         except pd.errors.EmptyDataError:
             logger.warning(f"Empty data in {starfile} at offset {offset}. Returning empty DataFrame.")
-            df = pd.DataFrame()
+            df = pd.DataFrame(columns=headers)
     df.columns = headers
     return df
 
@@ -3666,9 +3666,9 @@ def check_defaults(df, inplace=False):
     return df
 
 
-def parse_star_tables(starfile, keep_index=False, nrows=sys.maxsize):
+def parse_star_tables(starfile, keep_index=False, nrows=sys.maxsize, dtype=None):
     tables = star_table_offsets(starfile)
-    dfs = {t: parse_star_table(starfile, offset=tables[t][0], nrows=min(tables[t][3], nrows), keep_index=keep_index)
+    dfs = {t: parse_star_table(starfile, offset=tables[t][0], nrows=min(tables[t][3], nrows), keep_index=keep_index, dtype=dtype)
         for t in tables}
     return dfs
 
