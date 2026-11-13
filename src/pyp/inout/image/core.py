@@ -1602,6 +1602,27 @@ def generate_aligned_tiltseries(name, parameters, x, y):
     else:
         shutil.copy2(name+".ali",name+"_bin.ali")
 
+def _tomo_mask_cosine_lowpass(density, pixel_size, resolution):
+    """Prefilter a TOMO AutoMask input with the deployed CLI cosine width."""
+    edge_width = 5.0  # --automask_lp_edge_width default, in Fourier voxels.
+    shape = density.shape
+    radius = min(shape) * pixel_size / resolution
+    # Match the external SoftMask cutoff conventions; retain its morphology there.
+    if 0 < radius < 1:
+        radius *= min(shape) / 2
+    if 2 * radius > min(shape):
+        radius = (min(shape) - edge_width / 2) / 2
+    frequencies = [numpy.fft.fftfreq(size) * size for size in shape[:-1]]
+    frequencies.append(numpy.fft.rfftfreq(shape[-1]) * shape[-1])
+    axes = numpy.meshgrid(*frequencies, indexing="ij", sparse=True)
+    distance = numpy.sqrt(sum(axis * axis for axis in axes))
+    # Match external RadialIndices when the wide taper reaches DC.
+    distance[distance == 0] = 1e-3
+    phase = numpy.clip((distance - radius + edge_width / 2) / edge_width, 0, 1)
+    weights = (1 + numpy.cos(numpy.pi * phase)) / 2
+    return numpy.fft.irfftn(numpy.fft.rfftn(density) * weights, s=shape)
+
+
 def cistem_mask_create(parameters: dict, model: str, output: str):
     """
         **   Welcome to CreateMask   **
@@ -1637,15 +1658,19 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
     # choose full map if _crop version specified
     if model.endswith("_crop.mrc"):
         model = model.replace("_crop.mrc",".mrc")
-    density_map = mrc.read(model.replace(".mrc","_crop.mrc"))
-    density_min = density_map.min()
-    density_max = density_map.max()
-    if 'mask_normalized' in parameters and parameters['mask_normalized']:
-        threshold = density_min + parameters['mask_threshold'] * ( density_max - density_min )
-        logger.info(f"Applying normalized density threshold of {threshold} for masking")
-    else:
+    if parameters.get("data_mode") == "tomo" and not parameters.get("mask_normalized"):
         threshold = parameters['mask_threshold']
-        logger.info(f"Applying density threshold of {threshold} in range ({density_min},{density_max}) for masking")
+        logger.info(f"Applying density threshold of {threshold} for masking")
+    else:
+        density_map = mrc.read(model.replace(".mrc","_crop.mrc"))
+        density_min = density_map.min()
+        density_max = density_map.max()
+        if 'mask_normalized' in parameters and parameters['mask_normalized']:
+            threshold = density_min + parameters['mask_threshold'] * ( density_max - density_min )
+            logger.info(f"Applying normalized density threshold of {threshold} for masking")
+        else:
+            threshold = parameters['mask_threshold']
+            logger.info(f"Applying density threshold of {threshold} in range ({density_min},{density_max}) for masking")
 
     if False:
         sharpenlogfile = "/dev/null"
@@ -1693,18 +1718,35 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
     else:
         
         comm_exe = os.environ["PYP_DIR"] + "/external/postprocessing/postprocessing.py "
-        half1 = half2 = model
-        basic = f"{half1} {half2} --angpix {model_pixel} --out output --skip_fsc "
-        automask_lp = parameters["mask_lowpass"]
-
-        automask_threshold = f"--automask_threshold {threshold} "
-
-        automask = f"--automask --automask_input 1 --automask_lp {automask_lp} " + f"{automask_threshold} --lowpass -1 --highpass -1 --skip_fsc_weighting"
-
-        if binary:
-            automask += " --automask_expand_width 0 --automask_soft_width 0"
-        comm = comm_exe + basic + automask
-        run_shell_command(comm)
+        with tempfile.TemporaryDirectory(prefix="mask-prefilter-", dir=".") as temporary:
+            half1 = half2 = model
+            automask_lp = parameters["mask_lowpass"]
+            automask_threshold = threshold
+            if parameters.get("data_mode") == "tomo" and automask_lp > 0:
+                # Threshold in double precision before the temporary float32 MRC.
+                # AutoMask retains its expansion; native shaping uses the original map.
+                density = _tomo_mask_cosine_lowpass(mrc.read(model), model_pixel, automask_lp)
+                density = (density > threshold).astype(numpy.float32)
+                half1 = half2 = str(Path(temporary) / "prefiltered.mrc")
+                source_header = mrc.readHeaderFromFile(model)
+                # Retain the physical grid; derive mode, data offset and statistics from the new seeds.
+                seed_header = {
+                    key: source_header[key] for key in (
+                        "nxstart", "nystart", "nzstart", "mx", "my", "mz",
+                        "xlen", "ylen", "zlen", "alpha", "beta", "gamma",
+                        "mapc", "mapr", "maps", "xorigin", "yorigin", "zorigin", "ispg",
+                    )
+                }
+                mrc.write(density, half1, header=seed_header)
+                automask_lp = -1
+                automask_threshold = 0.5
+            basic = f"{half1} {half2} --angpix {model_pixel} --out output --skip_fsc "
+            automask_threshold = f"--automask_threshold {automask_threshold} "
+            automask = f"--automask --automask_input 1 --automask_lp {automask_lp} " + f"{automask_threshold} --lowpass -1 --highpass -1 --skip_fsc_weighting"
+            if binary:
+                automask += " --automask_expand_width 0 --automask_soft_width 0"
+            comm = comm_exe + basic + automask
+            run_shell_command(comm)
         
         mask_file = 'output-mask.mrc'
         output_file = output + '-mask.mrc'

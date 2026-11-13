@@ -3548,7 +3548,7 @@ def star_table_offsets(starfile):
         while l:
             if l.lstrip().startswith("data") and l.strip() != "data_general":
                 table_name = l.strip()
-                if in_table:
+                if in_table and blank_terminates:
                     tables[table_name] = (offset, lineno, ln - 1, ln - data_line - 1)
                 in_table = True
                 in_loop = False
@@ -3567,7 +3567,7 @@ def star_table_offsets(starfile):
                 tables[table_name] = (offset, lineno, ln - 1, ln - data_line)
             l = f.readline()  # Read next line.
             ln += 1  # Increment line number.
-        if in_table and table_name not in tables:
+        if in_table and blank_terminates and table_name not in tables:
             tables[table_name] = (offset, lineno, ln, ln - data_line)
         return tables
 

@@ -272,7 +272,7 @@ All fields are initialized to zeros.
 
 
 intbyteorder = {0x11110000: "big", 0x44440000: "little"}
-byteorderint = {"big": 0x11110000, "little": 0x44440000}
+byteorderint = {"big": 0x11110000, "little": 0x00004444}
 
 
 def isSwapped(headerbytes):
@@ -280,42 +280,36 @@ def isSwapped(headerbytes):
 Detect byte order (endianness) of MRC file based on one or more tests on
 the header data.
 	"""
-    ### check for a valid machine stamp in header, with or without byteswap
-    stampswapped = None
-    machstamp = headerbytes[212:216]
-    machstamp = numpy.fromstring(machstamp, dtype="int32", count=1)
-    machstampint = machstamp[0]
-    if machstampint in intbyteorder:
-        stampswapped = False
+    # The stamp is a byte sequence, not an integer in the file's byte order.
+    stamp = headerbytes[212:216]
+    if stamp[:2] in (b"\x44\x44", b"\x44\x41"):
+        stampswapped = sys.byteorder != "little"
+    elif stamp[:2] == b"\x11\x11":
+        stampswapped = sys.byteorder != "big"
+    elif stamp == b"\x00\x00\x44\x44":
+        # Files written by older little-endian versions of this module.
+        stampswapped = sys.byteorder != "little"
     else:
-        machstamp = machstamp.byteswap()
-        machstampint = machstamp[0]
-        if machstampint in intbyteorder:
-            stampswapped = True
+        stampswapped = None
 
-    ### check for valid mode, with or without byteswap
-    mode = headerbytes[12:16]
-    mode = numpy.fromstring(mode, dtype="int32", count=1)
-    modeint = mode[0]
-    modeswapped = None
-    if modeint in mrc2numpy:
+    mode = numpy.frombuffer(headerbytes[12:16], dtype="int32", count=1)
+    native_valid = mode[0] in mrc2numpy
+    swapped_valid = mode.byteswap()[0] in mrc2numpy
+    if native_valid and swapped_valid:
+        # Mode 0 has the same bytes in either order; use a recognized stamp.
+        return stampswapped if stampswapped is not None else False
+    if native_valid:
         modeswapped = False
+    elif swapped_valid:
+        modeswapped = True
     else:
-        mode = mode.byteswap()
-        modeint = mode[0]
-        if modeint in mrc2numpy:
-            modeswapped = True
+        modeswapped = None
 
-    ### final verdict on whether it is swapped
     if stampswapped is None:
-        swapped = modeswapped
-    elif modeswapped is None:
-        swapped = stampswapped
-    elif modeswapped == stampswapped:
-        swapped = modeswapped
-    else:
-        swapped = None
-    return swapped
+        return modeswapped
+    if modeswapped is None or modeswapped == stampswapped:
+        return stampswapped
+    return None
 
 
 def parseHeader(headerbytes):
