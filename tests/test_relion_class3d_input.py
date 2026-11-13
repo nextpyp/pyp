@@ -2,6 +2,9 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+import toml
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from pyp.refine.relion import relion5
@@ -38,77 +41,70 @@ def test_optimisation_set_iteration_prefers_final():
     assert relion5._optimisation_set_iteration("run_optimisation_set.star") > 100
 
 
-def test_latest_optimisation_set_in_family(tmp_path):
-    _write_opt_set(tmp_path / "InitialModel/job001/run_it010_optimisation_set.star", "x")
-    latest = _write_opt_set(tmp_path / "InitialModel/job001/run_it100_optimisation_set.star", "x")
-    _write_opt_set(tmp_path / "InitialModel/job001/run_it050_optimisation_set.star", "x")
-    assert relion5._latest_optimisation_set_in_family(tmp_path, "InitialModel") == latest
+def test_latest_upstream_family_iteration(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    _producer(parent, "InitialModel", 10)
+    latest, _ = _producer(parent, "InitialModel", 100)
+    _producer(parent, "InitialModel", 50)
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    assert relion5._tomo_particle_optimisation_set({"data_parent": str(parent)}) == latest
 
-    refine = _write_opt_set(tmp_path / "Refine3D/job001/run_optimisation_set.star", "y")
-    _write_opt_set(tmp_path / "Refine3D/job001/run_it019_optimisation_set.star", "y")
-    assert relion5._latest_optimisation_set_in_family(tmp_path, "Refine3D") == refine
+    final, _ = _producer(parent, "Refine3D", None)
+    _producer(parent, "Refine3D", 19)
+    assert relion5._tomo_particle_optimisation_set({"data_parent": str(parent)}) == final
 
 
-def test_choose_prefers_initial_model_over_matching_only(tmp_path, monkeypatch):
+def test_initial_model_producer_owns_particles(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    opt, _ = _producer(parent, "InitialModel", 100)
+    _write_opt_set(parent / "relion/matching_optimisation_set.star", "missing.star")
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    assert relion5._tomo_particle_optimisation_set({"data_parent": str(parent)}) == opt
+
+
+def test_nearer_refine3d_owns_latest_particles(tmp_path, monkeypatch):
+    initial = tmp_path / "initial"
+    _producer(initial, "InitialModel", 100)
+    refined = tmp_path / "refined"
+    opt, _ = _producer(refined, "Refine3D", None, parent=initial)
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    assert relion5._tomo_particle_optimisation_set({"data_parent": str(refined)}) == opt
+
+
+def test_running_class3d_output_is_not_an_input(tmp_path, monkeypatch):
+    initial = tmp_path / "initial"
+    opt, _ = _producer(initial, "InitialModel", 100)
+    child = tmp_path / "child"
+    _producer(child, "Class3D", 1, parent=initial)
+    monkeypatch.chdir(child / "relion")
+    assert relion5._tomo_particle_optimisation_set({"data_parent": str(initial)}) == opt
+
+
+def test_tomo_ios_materializes_upstream_initial_model_members(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    opt, data = _producer(parent, "InitialModel", 100)
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    ios = relion5._tomo_class3d_ios_arg({"data_parent": str(parent)})
+    members = relion5._resolved_tomo_ios_members(ios)
+    assert members["_rlnTomoParticlesFile"] == data.resolve()
+    assert members["_rlnTomoTomogramsFile"] == parent / "relion/tomograms.star"
+
+
+def test_tomo_ios_materializes_complete_local_matching_set(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    opt = _write_opt_set(
-        tmp_path / "InitialModel/job001/run_it100_optimisation_set.star",
-        "InitialModel/job001/run_it100_data.star",
-    )
-    _write_particles(tmp_path / "InitialModel/job001/run_it100_data.star")
-    chosen = relion5._choose_class3d_optimisation_set([opt])
-    assert chosen == opt
-
-
-def test_choose_prefers_refine3d_over_initial_model(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    initial = _write_opt_set(
-        tmp_path / "InitialModel/job001/run_it100_optimisation_set.star",
-        "InitialModel/job001/run_it100_data.star",
-    )
-    _write_particles(tmp_path / "InitialModel/job001/run_it100_data.star")
-    refine = _write_opt_set(
-        tmp_path / "Refine3D/job001/run_optimisation_set.star",
-        "Refine3D/job001/run_data.star",
-    )
-    _write_particles(tmp_path / "Refine3D/job001/run_data.star")
-    chosen = relion5._choose_class3d_optimisation_set([initial, refine])
-    assert chosen == refine
-
-
-def test_choose_skips_local_class3d_output(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    local = _write_opt_set(
-        tmp_path / "Class3D/job001/run_it001_optimisation_set.star",
-        "Class3D/job001/run_it001_data.star",
-    )
-    _write_particles(tmp_path / "Class3D/job001/run_it001_data.star")
-    initial = _write_opt_set(
-        tmp_path / "InitialModel/job001/run_it100_optimisation_set.star",
-        "InitialModel/job001/run_it100_data.star",
-    )
-    _write_particles(tmp_path / "InitialModel/job001/run_it100_data.star")
-    chosen = relion5._choose_class3d_optimisation_set([local, initial])
-    assert chosen == initial
-
-
-def test_tomo_ios_uses_initial_model_relative_path(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    _write_opt_set(
-        tmp_path / "InitialModel/job001/run_it100_optimisation_set.star",
-        "InitialModel/job001/run_it100_data.star",
-    )
-    _write_particles(tmp_path / "InitialModel/job001/run_it100_data.star")
-    Path(tmp_path / "matching_optimisation_set.star").write_text("data_\n", encoding="utf-8")
+    opt = _write_opt_set(tmp_path / "matching_optimisation_set.star", "set_particles.star")
+    particles = _write_particles(tmp_path / "set_particles.star")
+    (tmp_path / "tomograms.star").write_text("data_global\n")
     ios = relion5._tomo_class3d_ios_arg({"data_parent": str(tmp_path / "missing-parent")})
-    assert ios == "InitialModel/job001/run_it100_optimisation_set.star"
-
-
-def test_tomo_ios_falls_back_to_matching_set(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    Path(tmp_path / "matching_optimisation_set.star").write_text("data_\n", encoding="utf-8")
-    ios = relion5._tomo_class3d_ios_arg({"data_parent": str(tmp_path / "missing-parent")})
-    assert ios == "matching_optimisation_set.star"
+    assert relion5._resolved_tomo_ios_members(ios)["_rlnTomoParticlesFile"] == particles
 
 
 def test_resolve_optimisation_set_member_falls_back_to_basename(tmp_path):
@@ -128,54 +124,48 @@ def test_sanitize_optimisation_set_rewrites_stale_scratch_path(tmp_path):
     assert relion5._star_scalar(opt, ("_rlnTomoParticlesFile",)) == particles.name
 
 
-def test_tomo_ios_prefers_valid_working_set(tmp_path, monkeypatch):
+def test_newest_producer_overrides_old_working_set(tmp_path, monkeypatch):
+    # The newest ancestor's input now wins over an older local working sidecar.
+    parent = tmp_path / "parent"
+    _, latest = _producer(parent, "Refine3D", None)
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    stale = _write_particles(child / "old_particles.star")
+    _write_opt_set(child / relion5._WORKING_OPT_SET_NAME, str(stale))
+    (child / "tomograms.star").write_text("data_global\n")
+    ios = relion5._tomo_class3d_ios_arg({"data_parent": str(parent)})
+    assert relion5._resolved_tomo_ios_members(ios)["_rlnTomoParticlesFile"] == latest
+
+
+def test_tomo_ios_ignores_stale_working_sidecar(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    _write_opt_set(tmp_path / "matching_optimisation_set.star", "set_particles.star")
     particles = _write_particles(tmp_path / "set_particles.star")
-    Path(tmp_path / "matching_optimisation_set.star").write_text("data_\n", encoding="utf-8")
-    (tmp_path / relion5._WORKING_OPT_SET_NAME).write_text(
-        f"data_\n\n_rlnTomoParticlesFile   {particles}\n",
-        encoding="utf-8",
-    )
+    (tmp_path / "tomograms.star").write_text("data_global\n")
+    _write_opt_set(tmp_path / relion5._WORKING_OPT_SET_NAME, "/scratch/gone/missing.star")
     ios = relion5._tomo_class3d_ios_arg({"data_parent": str(tmp_path / "missing-parent")})
-    assert ios == relion5._WORKING_OPT_SET_NAME
+    assert relion5._resolved_tomo_ios_members(ios)["_rlnTomoParticlesFile"] == particles
 
 
-def test_tomo_ios_ignores_stale_working_set(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    Path(tmp_path / "matching_optimisation_set.star").write_text("data_\n", encoding="utf-8")
-    (tmp_path / relion5._WORKING_OPT_SET_NAME).write_text(
-        "data_\n\n_rlnTomoParticlesFile   /scratch/gone/set_particles.star\n",
-        encoding="utf-8",
-    )
-    ios = relion5._tomo_class3d_ios_arg({"data_parent": str(tmp_path / "missing-parent")})
-    assert ios == "matching_optimisation_set.star"
+def test_running_it000_does_not_hide_upstream_matching(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    _, particles = _producer(parent, None)
+    child = tmp_path / "child"
+    _producer(child, "Class3D", 0, parent=parent)
+    monkeypatch.chdir(child)
+    ios = relion5._tomo_class3d_ios_arg({"data_parent": str(parent)})
+    assert relion5._resolved_tomo_ios_members(ios)["_rlnTomoParticlesFile"] == particles
 
 
-def test_tomo_ios_skips_it000_class3d_and_uses_matching(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    opt = _write_opt_set(
-        tmp_path / "Class3D/job002/run_it000_optimisation_set.star",
-        "Class3D/job002/run_it000_data.star",
-    )
-    _write_particles(tmp_path / "Class3D/job002/run_it000_data.star")
-    Path(tmp_path / "matching_optimisation_set.star").write_text("data_\n", encoding="utf-8")
-    ios = relion5._tomo_class3d_ios_arg({"data_parent": str(tmp_path / "missing-parent")})
-    assert ios == "matching_optimisation_set.star"
-    assert relion5._choose_class3d_optimisation_set([opt]) is None
-
-
-def test_choose_skips_it000_but_keeps_completed_class3d(tmp_path):
-    it000 = _write_opt_set(
-        tmp_path / "Class3D/job002/run_it000_optimisation_set.star",
-        "Class3D/job002/run_it000_data.star",
-    )
-    _write_particles(tmp_path / "Class3D/job002/run_it000_data.star")
-    completed = _write_opt_set(
-        tmp_path / "Class3D/job003/run_it025_optimisation_set.star",
-        "Class3D/job003/run_it025_data.star",
-    )
-    _write_particles(tmp_path / "Class3D/job003/run_it025_data.star")
-    assert relion5._choose_class3d_optimisation_set([it000, completed]) == completed
+def test_latest_producer_skips_iteration_zero(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    _producer(parent, "Class3D", 0)
+    completed, _ = _producer(parent, "Class3D", 25)
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    assert relion5._tomo_particle_optimisation_set({"data_parent": str(parent)}) == completed
 
 
 def test_relion_ctf_scalefactor_is_cos_tilt():
@@ -237,19 +227,17 @@ def test_relion5_cistem_residuals_are_written_as_origins_not_baked():
     assert _relion5_origin_angst_from_cistem(dx, dy, dz) == (22.05, -7.10, 20.91)
 
 
-def test_sidecar_rewrites_class3d_particles(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    parent = tmp_path / "parent" / "relion"
-    opt = _write_opt_set(
-        parent / "Class3D/job001/run_it025_optimisation_set.star",
-        "Class3D/job001/run_it025_data.star",
-    )
-    particles = _write_particles(parent / "Class3D/job001/run_it025_data.star")
-    ios = relion5._materialize_class3d_ios_sidecar(opt)
-    assert ios == "class3d_input_optimisation_set.star"
-    text = Path(ios).read_text(encoding="utf-8")
-    assert "_rlnTomoParticlesFile               class3d_input_particles.star" in text
-    assert Path("class3d_input_particles.star").resolve() == particles.resolve()
+def test_tomo_sidecar_links_exact_source_members(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    opt, particles = _producer(parent, "Class3D", 25)
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    ios = relion5._materialize_tomo_ios(opt)
+    members = relion5._resolved_tomo_ios_members(ios)
+    assert members["_rlnTomoParticlesFile"] == particles
+    assert Path("class3d_input_particles.star").resolve() == particles
+    assert members["_rlnTomoTomogramsFile"] == parent / "relion/tomograms.star"
 
 
 def _write_movies_tomograms(relion, name="tilt7"):
@@ -425,3 +413,46 @@ def test_upstream_warp_assets_prefer_nearest_export(tmp_path, monkeypatch):
     warptools.link_upstream_warp_assets_for_relion({"data_parent": str(extract)})
 
     assert (job / "warp").resolve() == (extract / "warp").resolve()
+
+
+def _producer(root, family, iteration=7, parent=None):
+    root.mkdir(parents=True, exist_ok=True)
+    blocks = {"InitialModel": "tomo-initial-refine-relion",
+              "Refine3D": "tomo-relion-refinement", "Class3D": "tomo-relion-class3d"}
+    (root / ".pyp_config.toml").write_text(toml.dumps({
+        "data_parent": str(parent or ""), "micromon_block": blocks.get(family, "tomo-stack-extract"),
+        "data_mode": "tomo",
+    }))
+    relion = root / "relion"
+    if family:
+        stem = "run" if iteration is None else f"run_it{iteration:03d}"
+        data = relion / family / "job001" / (stem + "_data.star")
+        opt = data.with_name(stem + "_optimisation_set.star")
+    else:
+        data, opt = relion / "particles.star", relion / "matching_optimisation_set.star"
+    _write_particles(data)
+    _write_opt_set(opt, str(data.relative_to(relion)))
+    (relion / "tomograms.star").write_text("data_global\n")
+    return opt, data
+
+
+@pytest.mark.parametrize("label", ["_rlnTomoParticlesFile", "_rlnTomoTomogramsFile"])
+@pytest.mark.parametrize("state", ["missing_label", "missing_file", "empty_file"])
+def test_newest_ios_requires_nonempty_members(tmp_path, monkeypatch, label, state):
+    old = tmp_path / "old"
+    _producer(old, "InitialModel", 100)
+    parent = tmp_path / "new"
+    opt, data = _producer(parent, "Refine3D", None, parent=old)
+    target = data if label == "_rlnTomoParticlesFile" else parent / "relion/tomograms.star"
+    if state == "missing_label":
+        opt.write_text("".join(line for line in opt.read_text().splitlines(True)
+                               if not line.startswith(label)))
+    elif state == "missing_file":
+        target.unlink()
+    else:
+        target.write_bytes(b"")
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    with pytest.raises(FileNotFoundError, match=label):
+        relion5._tomo_class3d_ios_arg({"data_parent": str(parent)})

@@ -7351,7 +7351,8 @@ if __name__ == "__main__":
                         ):
                             from pyp.refine.relion import relion5
 
-                            parameters["refine_model"] = relion5._relion_reference_map(parameters)
+                            if not relion5.relion_continue_requested(parameters):
+                                parameters["refine_model"] = relion5._relion_reference_map(parameters)
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
                             parameters["reconstruct_export_enable"] = True
@@ -7457,6 +7458,12 @@ if __name__ == "__main__":
                             and warptools.extract_particle_export_method(parameters) == "warp"
                         )
 
+                        direct_relion_warp_export = False
+                        if launch_warp_export:
+                            from pyp.refine.relion import relion5
+
+                            direct_relion_warp_export = relion5._tomo_particle_optimisation_set(parameters) is not None
+
                         csp_job_id = ""
                         if parameters.get("micromon_block") == "tomo-initial-refine-relion":
                             from pyp.refine.relion import relion5
@@ -7469,7 +7476,8 @@ if __name__ == "__main__":
                             from pyp.refine.relion import relion5
 
                             relion5.prepare_tomo_relion_refine_upstream(parameters)
-                            parameters["refine_model"] = relion5._relion_reference_map(parameters)
+                            if not relion5.relion_continue_requested(parameters):
+                                parameters["refine_model"] = relion5._relion_reference_map(parameters)
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
                             parameters["reconstruct_export_enable"] = True
@@ -7487,7 +7495,8 @@ if __name__ == "__main__":
 
                             relion5.prepare_tomo_relion_refine_upstream(parameters)
                             os.makedirs("relion/Class3D/job001", exist_ok=True)
-                            parameters["refine_model"] = relion5._relion_reference_map(parameters)
+                            if not relion5.relion_continue_requested(parameters):
+                                parameters["refine_model"] = relion5._relion_reference_map(parameters)
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
                             parameters["reconstruct_export_enable"] = True
@@ -7539,6 +7548,10 @@ if __name__ == "__main__":
                             os.makedirs("relion/Polish/job001", exist_ok=True)
                             project_params.save_parameters(parameters)
                             slurm.launch_relion_polish(parameters)
+                        elif direct_relion_warp_export:
+                            from pyp.extract import tomo_extract
+
+                            tomo_extract.prepare_extract_launch(parameters)
                         elif parameters.get("refine_model") is None:
                             raise Exception(
                                 "No reference provided. Cannot run refinement without an initial reference."

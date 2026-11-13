@@ -470,7 +470,12 @@ def prepare_extract_launch(parameters):
     if not names:
         raise Exception("No tilt-series found for tomography extraction")
     if is_stack_extract_block(parameters):
-        _stage_refined_parfile_for_extract(parameters)
+        from pyp.refine.relion import relion5
+
+        direct_warp = (should_launch_warp_export(parameters)
+                       and relion5._tomo_particle_optimisation_set(parameters) is not None)
+        if not direct_warp:
+            _stage_refined_parfile_for_extract(parameters)
     return names
 
 

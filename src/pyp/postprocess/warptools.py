@@ -3374,7 +3374,7 @@ def _warp_original_visibility(flags, centered_warp_position, cameras, offsets, i
     return result, bool(result.any() and len(result) - result.sum() <= max_missing)
 
 
-def _warp_padding_required(parameters):
+def _warp_padding_required(parameters, series_names=None):
     import xml.etree.ElementTree as ET
 
     box = int(parameters.get("extract_box") or 64)
@@ -3382,7 +3382,7 @@ def _warp_padding_required(parameters):
         raise ValueError("Warp particle export requires a positive even box")
     pixel = _native_alignment_angpix(parameters)
     output = _warp_export_output_angpix(parameters)
-    for series in _read_native_imagelist(parameters):
+    for series in (series_names if series_names is not None else _read_native_imagelist(parameters)):
         root = ET.parse(WARP_TILTSERIES_DIR / f"{series}.xml").getroot()
         movie = root.findtext("MoviePath").split()[0]
         _, average, _ = _warp_lexical_image_paths(WARP_TOMOSTAR_DIR, movie)
@@ -3421,7 +3421,7 @@ def _write_warp_export_tables(path, tables, particles=False):
     Path(path).write_text(text, encoding="utf-8")
 
 
-def _export_padded_warp_particles(parameters):
+def _export_padded_warp_particles(parameters, series_names=None, coords_angpix=None):
     """Export one isolated series at a time, keeping original M assets intact."""
     import xml.etree.ElementTree as ET
 
@@ -3432,7 +3432,8 @@ def _export_padded_warp_particles(parameters):
     scratch = Path(os.environ.get("PYP_SCRATCH") or tempfile.gettempdir())
     # PYP_SCRATCH is the scheduler's job scratch, not a retained second set of
     # full tilt images. Only extracted stacks/STARs leave each temporary tree.
-    for series in _read_native_imagelist(parameters):
+    direct = series_names is not None
+    for series in (series_names if direct else _read_native_imagelist(parameters)):
         matching = WARP_MATCHING_DIR / f"{series}_{WARP_PICK_SUFFIX}.star"
         if not matching.is_file():
             continue  # Same empty-series policy as the native export manager.
@@ -3447,7 +3448,8 @@ def _export_padded_warp_particles(parameters):
             output = temporary / "relion" / "matching.star"
             output.parent.mkdir()
             ts_export_particles(parameters, settings=settings, input_pattern=matching.name,
-                                output_star=output, max_missing_tilts=count)
+                                output_star=output, max_missing_tilts=count,
+                                coords_angpix=coords_angpix)
             parts = _warp_export_tables(output)
             tomos = _warp_export_tables(output.with_name("matching_tomograms.star"))
             oc, optics = parts["optics"]
@@ -3466,9 +3468,13 @@ def _export_padded_warp_particles(parameters):
             globals_[0][gc.index("rlnTomoTiltSeriesName")] = dummy.name
 
             mc, matching_rows = _read_star_loop_rows(matching, "")
+            if direct:
+                _validate_relion_warp_crop_slots(output, {series: len(matching_rows)},
+                                                 temporary / "source" / "warp_tiltseries")
             matching_positions = np.array([[float(row[mc.index("rlnCoordinate" + axis)])
                                            for axis in "XYZ"] for row in matching_rows])
-            matching_positions *= _native_pick_coords_angpix(parameters)
+            matching_positions *= (coords_angpix if coords_angpix is not None
+                                   else _native_pick_coords_angpix(parameters))
             matching_positions -= source_dimensions * source_pixel / 2
             cameras, offsets, _ = read_warp_geometry(original_xml)
             image_at, mask_at = pc.index("rlnImageName"), pc.index("rlnTomoVisibleFrames")
@@ -3480,7 +3486,8 @@ def _export_padded_warp_particles(parameters):
                 old = _visible_frame_flags(row[mask_at])
                 flags, include = _warp_original_visibility(
                     old, matching_positions[index], cameras, offsets, image_size,
-                    native_pixel, int(round(_warp_export_diameter(parameters))))
+                    native_pixel, int(round(_warp_export_diameter(parameters))),
+                    max_missing=count if direct else 5)
                 if not include:
                     continue
                 original = Path(row[image_at])
@@ -3517,9 +3524,226 @@ def _export_padded_warp_particles(parameters):
     _write_warp_export_tables(WARP_INTERNAL_TOMOGRAMS_STAR, tomogram_tables)
 
 
+def _stage_relion_warp_assets(parameters, series_names):
+    """Own export metadata/output folders; reuse upstream frame pixels read-only."""
+    import xml.etree.ElementTree as ET
+
+    from pyp.refine.relion import relion5
+
+    # Child settings are derived output and may cover only an earlier selection.
+    source_settings = None
+    for root in relion5._tomo_data_ancestors(parameters):
+        candidate = root / WARP_EXPORT_SETTINGS
+        if candidate.is_file():
+            source_settings = candidate
+            break
+    if source_settings is None:
+        raise FileNotFoundError("RELION re-extraction requires upstream Warp settings")
+    source_settings = Path(source_settings).resolve()
+    source = source_settings.parent
+    tree = ET.parse(source_settings)
+    # Retain small source files before replacing inherited directory symlinks.
+    files = {Path("warp_tiltseries.settings"): source_settings.read_bytes()}
+    for series in series_names:
+        for relative in (Path("tomostar") / f"{series}.tomostar",
+                         Path("warp_tiltseries") / f"{series}.xml"):
+            files[relative] = (source / relative).read_bytes()
+    frames = (source / "warp_frameseries").resolve()
+    if not frames.is_dir():
+        raise FileNotFoundError(frames)
+    for path in (WARP_ROOT, WARP_TOMOSTAR_DIR, WARP_TILTSERIES_DIR):
+        if path.is_symlink():
+            path.unlink()
+        path.mkdir(parents=True, exist_ok=True)
+    for relative, content in files.items():
+        path = WARP_ROOT / relative
+        if path.is_symlink():
+            path.unlink()
+        path.write_bytes(content)
+    if not WARP_FRAMESERIES_DIR.exists():
+        WARP_FRAMESERIES_DIR.symlink_to(frames, target_is_directory=True)
+    outputs = WARP_TILTSERIES_DIR / "particleseries"
+    if outputs.is_symlink():
+        outputs.unlink()
+    for name, directory in (("DataFolder", WARP_TOMOSTAR_DIR),
+                            ("ProcessingFolder", WARP_TILTSERIES_DIR)):
+        node = tree.getroot().find(f".//Param[@Name='{name}']")
+        if node is None:
+            raise ValueError(f"Warp settings lack {name}: {source_settings}")
+        node.set("Value", str(directory.absolute()))
+    tree.write(WARP_EXPORT_SETTINGS, encoding="utf-8", xml_declaration=True)
+
+
+def _prepare_relion_warp_particles(parameters, opt_set):
+    """Create compact Warp crop slots from the selected latest RELION rows."""
+    import xml.etree.ElementTree as ET
+    from pyp.refine.relion import relion5
+
+    members = relion5._resolved_tomo_ios_members(opt_set)
+    source = members["_rlnTomoParticlesFile"]
+    columns, rows = _read_star_loop_rows(source, "particles")
+    if not rows:
+        raise ValueError(f"No selected tomography particles in {source}")
+    by_series, identities = {}, set()
+    for row in rows:
+        values = dict(zip(columns, row))
+        series = _series_from_tomo_name(values["rlnTomoName"])
+        particle_id = int(values["rlnTomoParticleId"])
+        identity = (series, particle_id)
+        if identity in identities or particle_id < 1:
+            raise ValueError(f"Invalid or duplicate source particle ID: {identity}")
+        identities.add(identity)
+        if float(values.get("rlnRandomSubset", "0")) not in (1, 2):
+            raise ValueError(f"Source particle {identity} requires a valid RELION half label")
+        center, _basis = relion_particle_pose(columns, row)
+        values.update({"rlnCenteredCoordinate" + axis + "Angst": f"{value:.12g}"
+                       for axis, value in zip("XYZ", center)})
+        values.update({"rlnOrigin" + axis + "Angst": "0" for axis in "XYZ"})
+        by_series.setdefault(series, []).append((values, center))
+    _stage_relion_warp_assets(parameters, list(by_series))
+    dimensions, coordinate_pixel = warp_coordinate_grid(WARP_EXPORT_SETTINGS)
+    WARP_MATCHING_DIR.mkdir(parents=True, exist_ok=True)
+    # A rerun's discarded series must not re-enter the input wildcard.
+    for path in WARP_MATCHING_DIR.glob(WARP_INPUT_PATTERN):
+        path.unlink()
+    frame_counts = []
+    for series, particles in by_series.items():
+        xml = WARP_TILTSERIES_DIR / f"{series}.xml"
+        count = len((ET.parse(xml).getroot().findtext("Angles") or "").split())
+        if count < 1:
+            raise ValueError(f"No Warp tilt frames for {series}")
+        frame_counts.append(count)
+        coords = []
+        for values, center in particles:
+            flags = _visible_frame_flags(values["rlnTomoVisibleFrames"])
+            if len(flags) != count:
+                raise ValueError(f"RELION/Warp frame count differs for {series}")
+            position = dimensions / 2 + center * [1, 1, -1] / coordinate_pixel
+            coords.append(dict(x=position[0], y=position[1], z=position[2],
+                               rot=float(values["rlnAngleRot"]),
+                               tilt=float(values["rlnAngleTilt"]),
+                               psi=float(values["rlnAnglePsi"]), score=1.0))
+        _write_warp_matching_star(WARP_MATCHING_DIR / f"{series}_{WARP_PICK_SUFFIX}.star",
+                                  coords, f"{series}.tomostar")
+    return columns, by_series, coordinate_pixel, max(frame_counts)
+
+
+def _validate_relion_warp_crop_slots(particles_star, counts, processing_dir):
+    """Only zero-visible worker rows may disappear in the Warp manager filter."""
+    columns, rows = _read_star_loop_rows(particles_star, "particles")
+    returned = {}
+    for row in rows:
+        series = _series_from_tomo_name(row[columns.index("rlnTomoName")])
+        returned.setdefault(series, set()).add(int(row[columns.index("rlnTomoParticleId")]))
+    for series, count in counts.items():
+        worker_star = Path(processing_dir) / "particleseries" / series / f"{series}_temp.star"
+        wc, worker_rows = _read_star_loop_rows(worker_star, "")
+        slots = {}
+        for row in worker_rows:
+            slot = int(row[wc.index("rlnTomoParticleId")])
+            if slot in slots:
+                raise ValueError(f"Duplicate Warp worker slot: {series}/{slot}")
+            slots[slot] = _visible_frame_flags(row[wc.index("rlnTomoVisibleFrames")])
+        if set(slots) != set(range(1, count + 1)):
+            raise ValueError(f"Warp worker did not report every selected crop slot: {series}")
+        actual = returned.get(series, set())
+        expected = {slot for slot, flags in slots.items() if any(flags)}
+        if actual != expected:
+            raise ValueError(f"Warp manager dropped eligible crop slots or added unknown rows: {series}; "
+                             f"missing={sorted(expected - actual)}, unexpected={sorted(actual - expected)}")
+
+
+def _restore_relion_warp_particles(parameters, source_columns, by_series):
+    """Pair Warp row slots to source identity, pose, half and compact frame bytes."""
+    path = Path("relion") / f"{parameters['data_set']}_particles.star"
+    tables = _warp_export_tables(path)
+    columns, rows = tables["particles"]
+    # Crop-dependent columns regenerate; source alignment/class data stay paired.
+    generated = {"rlnImageName", "rlnTomoVisibleFrames", "rlnOpticsGroup"}
+    redundant = {"rlnCoordinate" + axis for axis in "XYZ"}
+    output_columns = [name for name in columns if name not in redundant]
+    output_columns += [name for name in source_columns
+                       if name not in output_columns and name not in redundant]
+    output_columns += ["rlnOrigin" + axis + "Angst" for axis in "XYZ"
+                       if "rlnOrigin" + axis + "Angst" not in output_columns]
+    restored, seen, excluded = [], set(), []
+    for row in rows:
+        values = dict(zip(columns, row))
+        series = _series_from_tomo_name(values["rlnTomoName"])
+        slot = int(values["rlnTomoParticleId"]) - 1
+        if series not in by_series or slot < 0 or slot >= len(by_series[series]):
+            raise ValueError(f"Unknown Warp extraction slot: {series}/{slot + 1}")
+        key = (series, slot)
+        if key in seen:
+            raise ValueError(f"Duplicate Warp extraction slot: {key}")
+        seen.add(key)
+        original, _center = by_series[series][slot]
+        old_flags = _visible_frame_flags(values["rlnTomoVisibleFrames"])
+        allowed = _visible_frame_flags(original["rlnTomoVisibleFrames"])
+        if len(old_flags) != len(allowed):
+            raise ValueError(f"RELION/Warp frame count differs for {key}")
+        flags = [visible and keep for visible, keep in zip(old_flags, allowed)]
+        if not any(flags):
+            excluded.append(original.get("rlnTomoParticleName", f"{series}/{original['rlnTomoParticleId']}"))
+            continue  # Deliberate exclusion/zero full crops is an empty selection.
+        stack = (path.parent / values["rlnImageName"]).resolve()
+        if _mrc_stack_depth(stack) != sum(old_flags):
+            raise ValueError(f"Warp compact stack and visibility disagree: {stack}")
+        slices = [i for i, frame in enumerate(np.flatnonzero(old_flags)) if flags[frame]]
+        if len(slices) != sum(old_flags):
+            _keep_mrc_slices(stack, slices)
+        values.update({name: value for name, value in original.items() if name not in generated})
+        values["rlnTomoVisibleFrames"] = "[" + ",".join(str(int(f)) for f in flags) + "]"
+        restored.append([values.get(name, "0") for name in output_columns])
+    tables["particles"] = (output_columns, restored)
+    _write_warp_export_tables(path, tables, particles=True)
+    missing = [values.get("rlnTomoParticleName", f"{series}/{values['rlnTomoParticleId']}")
+               for series, particles in by_series.items()
+               for slot, (values, _center) in enumerate(particles) if (series, slot) not in seen]
+    if missing:
+        logger.info("Source particles excluded by Warp crop eligibility: %s", ", ".join(missing))
+    if excluded:
+        logger.info("Source particles excluded by retained frame selection: %s", ", ".join(excluded))
+    return len(restored)
+
+
+def export_relion_particles_to_warp(parameters, opt_set):
+    """Re-extract RELION centers with original Warp W and corrected P output."""
+    columns, by_series, coordinate_pixel, frame_count = _prepare_relion_warp_particles(parameters, opt_set)
+    series_names = list(by_series)
+    if _warp_padding_required(parameters, series_names=series_names):
+        _export_padded_warp_particles(parameters, series_names=series_names,
+                                      coords_angpix=coordinate_pixel)
+    else:
+        ts_export_particles(parameters, coords_angpix=coordinate_pixel,
+                            max_missing_tilts=frame_count)
+        _validate_relion_warp_crop_slots(WARP_INTERNAL_PARTICLES_STAR,
+                                         {name: len(rows) for name, rows in by_series.items()},
+                                         WARP_TILTSERIES_DIR)
+    _finalize_warp_export_native_outputs(parameters)
+    count = _restore_relion_warp_particles(parameters, columns, by_series)
+    particles = Path("relion") / f"{parameters['data_set']}_particles.star"
+    tomograms = Path("relion") / f"{parameters['data_set']}_tomograms.star"
+    _overwrite_tomograms_with_native_matrices(parameters, tomograms, {})
+    _reconcile_relion_coordinate_sampling(particles, tomograms)
+    from pyp.extract.tomo_extract import finalize_warp_stack_extract
+
+    if count:
+        finalize_warp_stack_extract(parameters)
+    logger.info("Warp re-extraction complete from latest RELION particles: %s", opt_set)
+
+
 def export_particles_relion(parameters):
     """Export particles to Relion STAR via Warp ts_export_particles."""
+    from pyp.extract.tomo_extract import should_launch_warp_export
+    from pyp.refine.relion import relion5
+
     _enable_cuda_cache_disable()
+    if should_launch_warp_export(parameters):
+        opt_set = relion5._tomo_particle_optimisation_set(parameters)
+        if opt_set is not None:
+            export_relion_particles_to_warp(parameters, opt_set)
+            return
     prepare_warp_export_particles(parameters)
     if _warp_padding_required(parameters):
         _export_padded_warp_particles(parameters)
@@ -3580,7 +3804,7 @@ def _resolve_warp_export_particles_star(expected_path):
 
 
 def ts_export_particles(parameters, *, settings=None, input_pattern=None,
-                        output_star=None, max_missing_tilts=None):
+                        output_star=None, max_missing_tilts=None, coords_angpix=None):
     
     """
     WarpTools - a collection of tools for EM data pre-processing
@@ -3629,7 +3853,8 @@ def ts_export_particles(parameters, *, settings=None, input_pattern=None,
     custom_output = output_star is not None
     output_star = Path(output_star or WARP_INTERNAL_PARTICLES_STAR)
     output_angpix = _warp_export_output_angpix(parameters)
-    coords_angpix = _native_pick_coords_angpix(parameters)
+    if coords_angpix is None:
+        coords_angpix = _native_pick_coords_angpix(parameters)
     box = int(parameters.get("extract_box") or 64)
     diameter = _warp_export_diameter(parameters)
     perdevice = _warp_export_perdevice(parameters)
