@@ -28,7 +28,7 @@ from pyp.analysis.geometry import (
 )
 from pyp.postprocess.star_loop import read_star_loop_rows
 from pyp.postprocess.tomo_geometry import (
-    coordinate_grids_match, read_warp_geometry, relion_particle_pose,
+    coordinate_grids_match, initial_native_image_positions, read_warp_geometry, relion_particle_pose,
     warp_coordinate_grid, warp_ctf_uv,
 )
 from pyp.inout.metadata import cistem_star_file, frealign_parfile
@@ -265,7 +265,7 @@ def _load_series_cistem(unpacked):
     return result
 
 
-def _backprojected_positions(block, parameters, series, images, series_tilts=None):
+def _backprojected_positions(block, parameters, series, images, series_tilts=None, archive=None):
     """Refined 3D positions implied by the per-image crops (unbinned px).
 
     Uses ``warptools._backproject_warp_particle_positions`` with the block's own
@@ -285,6 +285,7 @@ def _backprojected_positions(block, parameters, series, images, series_tilts=Non
         return warptools._backproject_warp_particle_positions(
             parameters, series, images, series_tilts=series_tilts, meta=meta,
             xml_path=Path(block) / "warp/warp_tiltseries" / f"{series}.xml",
+            selected_archive=archive,
         )
     except (FileNotFoundError, KeyError, ValueError) as error:
         logger.warning(
@@ -477,6 +478,7 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
     particles_star = _find_particles_star(block, data_set)
     tomograms_star = _find_tomograms_star(block, data_set)
     archive = _find_parfile_archive(block, parameters)
+    initial_bin = warptools._initial_native_image_binning(parameters, archive)
 
     report = ExportCheckReport(block=block)
     report.coordinate_convention = _detect_coordinate_convention(
@@ -538,7 +540,8 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
             warp_angles = warp_meta.get("angles") or []
 
             groups = _group_image_rows_by_pind(images)
-            backprojected = _backprojected_positions(block, parameters, series, images, bundle["tilts"])
+            backprojected = _backprojected_positions(
+                block, parameters, series, images, bundle["tilts"], archive=archive)
             binning = warptools._native_pick_binning(parameters)
             pick_angpix = warptools._native_pick_coords_angpix(parameters)
             native_pixel = warptools._native_alignment_angpix(parameters)
@@ -679,6 +682,10 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
                                 float(row[y_col]) + float(row[sy_col]) / tilt_pix,
                             ]
                         )
+                        if initial_bin is not None:
+                            u = initial_native_image_positions(
+                                [row[x_col], row[y_col]], [row[sx_col], row[sy_col]],
+                                tilt_pix, initial_bin)
                         crop_frame_err.append(warp_px[frame] - u)
 
                 mean_r, spread = _particle_orientation_from_rows(
@@ -723,7 +730,8 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
                 mean = err.mean(axis=0)
                 sc.crop_frame_offset_px = (float(mean[0]), float(mean[1]))
                 sc.crop_frame_scatter_px = float(np.sqrt(np.mean(np.sum((err - mean) ** 2, axis=1))))
-                expected = np.array(warptools._native_crop_frame_offset(parameters, image_size))
+                expected = (np.zeros(2) if initial_bin is not None else
+                            np.array(warptools._native_crop_frame_offset(parameters, image_size)))
                 if np.abs(mean - expected).max() > 0.25:
                     sc.notes.append(
                         f"Warp crops sit ({mean[0]:+.2f},{mean[1]:+.2f}) unbinned px from pyp's "
