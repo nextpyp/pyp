@@ -161,3 +161,12 @@ def ctf_at_tomogram_center(fitted_uv, camera, image_offset, specimen_height,
     reference[2] = height
     reference[:2] = np.linalg.solve(camera[:2, :2], fit - offset - camera[:2, 2] * height)
     return fitted_uv - depth_sign * (camera[2] @ reference)
+
+
+def initial_native_image_positions(original_xy, shifts_angst, pixel, producer_bin):
+    """Decode initial-producer floor errors into continuous raw-image pixels.
+
+    Initial coordinates store O=floor(t), shift=(O-t)*pixel*producer_bin.
+    This is not the convention of learned cisTEM shifts.
+    """
+    return np.asarray(original_xy, dtype=float) - np.asarray(shifts_angst) / (pixel * producer_bin)

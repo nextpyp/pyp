@@ -39,6 +39,7 @@ from pyp.postprocess.star_loop import (
 )
 from pyp.postprocess.tomo_geometry import (
     centered_native_position,
+    initial_native_image_positions,
     coordinate_grids_match,
     ctf_at_tomogram_center,
     read_warp_geometry,
@@ -1437,8 +1438,83 @@ def _backproject_particle_positions(parameters, micrograph, images, meta=None):
     return positions
 
 
+def _initial_native_image_binning(parameters, selected_archive=None):
+    """Return the matched initial producer's bin, or None for other sources."""
+    configs = [project_params.load_parameters(root) for root in
+               project_params.iter_data_ancestor_roots(parameters.get("data_parent"))]
+    if not any(config and config.get("micromon_block") == "tomo-initial-reconstruct"
+               for config in configs):
+        return None
+    if selected_archive is None:
+        try:
+            selected_archive = _warp_export_parfile(parameters, create_if_missing=False)
+        except FileNotFoundError:
+            return None
+    match = re.fullmatch(r'(.+)_r01_\d+\.bz2', Path(selected_archive).name)
+    if not match:
+        return None
+    producer_name = match.group(1)
+    matches = []
+    for config in configs:
+        if config and config.get('data_set') == producer_name:
+            matches.append(config)
+    if len(matches) > 1:
+        raise ValueError("Ambiguous parameter lineage for the selected CSP archive")
+    if not matches:
+        return None
+    config = matches[0]
+    if config.get('micromon_block') != 'tomo-initial-reconstruct':
+        return None
+    binning = float(config.get('extract_bin') or 0)
+    if not np.isfinite(binning) or binning < 1:
+        raise ValueError('Initial producer extract_bin must be positive and known')
+    return binning
+
+
+def _validate_initial_native_image_rows(images, particles, cameras, offsets,
+                                        order, image_dims, volume_dims, pixel,
+                                        producer_bin, max_error_px=0.05):
+    """Validate every parent observation against its stored raw 3D pose.
+
+    Cameras are physical native-frame cameras; offsets are raw, without the
+    inherited crop correction. image_dims/volume_dims are native pixels, offsets
+    and shifts are Angstrom. Raise rather than silently changing semantics when
+    a recognized initial parent fails its geometric contract.
+    """
+    if pixel <= 0 or producer_bin <= 0 or len(order) != len(cameras) or len(set(order)) != len(order):
+        raise ValueError('Invalid initial-producer geometry or native sampling')
+    frame_of = {int(t): n for n, t in enumerate(order)}
+    cols = [images.get_index_of_column(code) for code in
+            (cistem_star_file.PIND, cistem_star_file.TIND,
+             cistem_star_file.ORIGINAL_X_POSITION, cistem_star_file.ORIGINAL_Y_POSITION,
+             cistem_star_file.X_SHIFT, cistem_star_file.Y_SHIFT)]
+    largest = 0.0
+    count = 0
+    for row in images.get_data()[:, cols]:
+        p = particles.get(int(row[0]))
+        if p is None or int(row[1]) not in frame_of:
+            raise ValueError('Initial image row lacks its particle or tilt')
+        center = np.array([p.x_position_3d, p.y_position_3d, p.z_position_3d], dtype=float)
+        shift = np.array([p.shift_x, p.shift_y, p.shift_z], dtype=float)
+        if not np.all(shift == 0):
+            raise ValueError('Initial parent has nonzero 3D shifts; pose convention is unverified')
+        frame = frame_of[int(row[1])]
+        expected = initial_native_image_positions(row[2:4], row[4:6], pixel, producer_bin)
+        actual = (cameras[frame, :2] @ (center - np.asarray(volume_dims)/2)
+                  + offsets[frame]/pixel + np.asarray(image_dims)/2)
+        error = float(np.linalg.norm(actual-expected))
+        if not np.isfinite(error):
+            raise ValueError('Nonfinite initial-parent projection')
+        largest = max(largest, error)
+        count += 1
+    if not count or largest > max_error_px:
+        raise ValueError(f'Initial parent image geometry fails closure: rows={count}, max={largest:.6g} px')
+    return count, largest
+
+
 def _backproject_warp_particle_positions(
-    parameters, series, images, series_tilts=None, meta=None, xml_path=None
+    parameters, series, images, series_tilts=None, meta=None, xml_path=None,
+    selected_archive=None
 ):
     """Triangulate observed particle centers through the actual fresh Warp camera.
 
@@ -1467,7 +1543,9 @@ def _backproject_warp_particle_positions(
     if image_size is None:
         raise ValueError(f"Missing actual native image dimensions for {series}")
     image_center = np.asarray(image_size, dtype=float) * pixel / 2
-    crop_offset = np.array(_native_crop_frame_offset(parameters, image_size)) * pixel
+    initial_bin = _initial_native_image_binning(parameters, selected_archive)
+    crop_offset = (np.zeros(2) if initial_bin is not None else
+                   np.array(_native_crop_frame_offset(parameters, image_size)) * pixel)
     xy_at = [images.get_index_of_column(code) for code in
              (cistem_star_file.ORIGINAL_X_POSITION, cistem_star_file.ORIGINAL_Y_POSITION)]
     shift_at = [images.get_index_of_column(code) for code in
@@ -1481,6 +1559,9 @@ def _backproject_warp_particle_positions(
         ):
             position = np.array([float(row[index]) for index in xy_at]) * pixel
             shift = np.array([float(row[index]) for index in shift_at])
+            if initial_bin is not None:
+                position = initial_native_image_positions(position / pixel, shift, pixel, initial_bin) * pixel
+                shift = np.zeros(2)
             design.extend(cameras[frame][:2])
             observations.extend(position + shift + crop_offset - image_center - offsets[frame])
         if len(design) < 4:
@@ -1504,6 +1585,10 @@ def _backprojected_positions_by_series(parameters, refined, images_by_series, ti
     """
     result = {}
     if not images_by_series:
+        return result
+    if _initial_native_image_binning(parameters) is not None:
+        # Initial parent rows encode floor errors, not learned physical shifts.
+        # Their stored 3D poses also cover particles with rank-poor tilt views.
         return result
     pick_angpix = _native_pick_coords_angpix(parameters)
     binning = _native_pick_binning(parameters)
@@ -2071,6 +2156,57 @@ def _overwrite_tomograms_with_native_matrices(parameters, tomograms_star, tilts_
     _rewrite_star_loop_rows(tomograms_star, transform)
 
 
+def _reconcile_relion_coordinate_sampling(particles_star, tomograms_star):
+    """Set coordinate sampling and binning, checking microscope consistency."""
+    fields = ("rlnSphericalAberration", "rlnAmplitudeContrast", "rlnVoltage")
+    oc, optics = _read_star_loop_rows(particles_star, "optics")
+    pc, particles = _read_star_loop_rows(particles_star, "particles")
+    tc, tomograms = _read_star_loop_rows(tomograms_star, "global")
+    oi = _star_column_index(oc, "rlnOpticsGroup", particles_star)
+    pi = _star_column_index(pc, "rlnOpticsGroup", particles_star)
+    pn = _star_column_index(pc, "rlnTomoName", particles_star)
+    tn = _star_column_index(tc, "rlnTomoName", tomograms_star)
+    ps = _star_column_index(oc, "rlnImagePixelSize", particles_star)
+    tilt = "rlnTomoTiltSeriesPixelSize"
+    _star_column_index(oc, tilt, particles_star)
+    ti = _star_column_index(tc, tilt, tomograms_star)
+    by_optics = {row[oi]: row for row in optics}
+    by_tomo = {_series_from_tomo_name(row[tn]): row for row in tomograms}
+    if len(by_optics) != len(optics) or len(by_tomo) != len(tomograms):
+        raise ValueError("Duplicate optics group or tomogram name")
+
+    group_pixels = {}
+    pairs = {(row[pi], _series_from_tomo_name(row[pn])) for row in particles}
+    for group, name in sorted(pairs):
+        if group not in by_optics or name not in by_tomo:
+            raise ValueError(f"Unknown optics group {group} or tomogram {name}")
+        opt, tomo = by_optics[group], by_tomo[name]
+        pixel, image_pixel = float(tomo[ti]), float(opt[ps])
+        if not np.all(np.isfinite([pixel, image_pixel])) or min(pixel, image_pixel) <= 0:
+            raise ValueError(f"Invalid sampling for optics group {group}, tomogram {name}")
+        if group in group_pixels and abs(group_pixels[group] - pixel) >= 0.001:
+            raise ValueError(f"Optics group {group} has incompatible tomogram pixel sizes")
+        group_pixels.setdefault(group, pixel)
+        for field in fields:
+            if field in oc:
+                value = float(opt[oc.index(field)])
+                actual = float(tomo[_star_column_index(tc, field, tomograms_star)])
+                if not np.all(np.isfinite([value, actual])) or abs(value - actual) >= 0.001:
+                    raise ValueError(f"Optics group {group}, tomogram {name}: "
+                                     f"{field} particle={value:g}, tomogram={actual:g}")
+
+    def rewrite(block, columns, row):
+        group = row[oi]
+        if group not in group_pixels:
+            return row
+        pixel = group_pixels[group]
+        values = {tilt: f"{pixel:.9g}",
+                  "rlnTomoSubtomogramBinning": f"{float(row[ps]) / pixel:.9g}"}
+        return [values.get(column, value) for column, value in zip(columns, row)]
+
+    _rewrite_star_loop_rows(particles_star, rewrite, blocks=lambda block: block == "optics")
+
+
 def apply_native_poses_to_warp_export(parameters):
     """Write closed-form CSP poses into the Warp Relion export."""
     data_set = parameters["data_set"]
@@ -2099,6 +2235,7 @@ def apply_native_poses_to_warp_export(parameters):
             f"{particles_star} has no rows in its data_particles block, so no refined "
             "poses could be written; the Warp export produced an empty STAR"
         )
+    _reconcile_relion_coordinate_sampling(particles_star, tomograms_star)
 
 
 def write_native_picks_to_warp_matching(parameters):
@@ -2480,7 +2617,7 @@ def _native_pick_coords_angpix(parameters):
     return _native_alignment_angpix(parameters) * _native_pick_binning(parameters)
 
 
-def _warp_export_parfile(parameters):
+def _warp_export_parfile(parameters, *, create_if_missing=True):
     """Locate the CSP parfile holding the poses to export.
 
     Same convention as the native export in ``particle_cspt.csp_merge``: the
@@ -2517,7 +2654,7 @@ def _warp_export_parfile(parameters):
     if archives:
         return archives[-1]
 
-    if is_stack_extract_block(parameters):
+    if create_if_missing and is_stack_extract_block(parameters):
         return write_extract_parfile_from_volumes(parameters)
 
     raise FileNotFoundError(
@@ -2760,6 +2897,27 @@ def _apply_native_crop_frame_offset_to_warp(parameters):
     ``AxisOffset`` entries from the staged ``.xf`` every export.
     """
     imagelist = _read_native_imagelist(parameters)
+    initial_bin = _initial_native_image_binning(parameters)
+    if initial_bin is not None:
+        particles, tilts, images, _ = _read_refined_bundle(parameters)
+        for series in imagelist:
+            if not particles.get(series):
+                logger.info("%s: no initial parent poses; nothing to validate", series)
+                continue
+            if series not in images:
+                raise ValueError(f"Missing per-image metadata for initial native series {series}")
+            meta = _load_native_tilt_series_metadata(parameters, series)
+            cameras, offsets, _ = read_warp_geometry(WARP_TILTSERIES_DIR / f"{series}.xml")
+            count, largest = _validate_initial_native_image_rows(
+                images[series], particles[series], cameras, offsets,
+                _native_scan_order(meta, len(cameras)), _native_image_size(parameters, series, meta),
+                _native_tomo_dimensions_pixels(parameters, meta), _native_alignment_angpix(parameters),
+                initial_bin)
+            logger.info("%s: validated %d initial raw-image positions (max %.5g px)",
+                        series, count, largest)
+        # Fresh Warp images are cropped at raw geometric centres. Do not copy
+        # the old native stack's IMOD sampling phase into this extraction.
+        return
     pixel = float(parameters.get("scope_pixel") or 0) * float(
         parameters.get("data_bin") or 1
     )
@@ -2951,7 +3109,6 @@ def _sync_native_warp_sampling(parameters, imagelist):
     native_dimensions = []
     native_pixel = _native_alignment_angpix(parameters)
     detector_pixel = float(parameters["scope_pixel"])
-    output_pixel = _warp_export_output_angpix(parameters)
     for series in imagelist:
         meta = _load_native_tilt_series_metadata(parameters, series)
         native_dimensions.append(_native_tomo_dimensions_pixels(parameters, meta))
@@ -2977,9 +3134,6 @@ def _sync_native_warp_sampling(parameters, imagelist):
                 pixel = detector_pixel
             else:
                 raise ValueError(f"Warp movie/average physical extents disagree: {movie}")
-            scaled_size = raw_size * pixel / output_pixel
-            if not np.allclose(scaled_size / 2, np.round(scaled_size / 2), atol=1e-6, rtol=0):
-                raise ValueError(f"Warp loaded-image rounding needs an explicit resampling model: {movie}")
             pixels.add(pixel)
     if len(pixels) != 1:
         raise ValueError("One Warp/M source requires a consistent movie-header sampling")
@@ -3020,11 +3174,308 @@ def prepare_warp_export_particles(parameters):
     return parameters
 
 
+def _warp_lexical_image_paths(tomostar_dir, movie_path):
+    """Warp uses the lexical processing folder even when the movie is a symlink."""
+    movie = Path(os.path.abspath(os.path.join(str(tomostar_dir), movie_path)))
+    return movie, movie.parent / "average" / (movie.stem + ".mrc"), movie.parent / "mask" / (movie.stem + ".tif")
+
+
+def _warp_padded_size(size, native_pixel, output_pixel):
+    """Smallest nonshrinking native pixel width at an even Warp output size."""
+    if size <= 0 or not np.isfinite([native_pixel, output_pixel]).all() or min(native_pixel, output_pixel) <= 0:
+        raise ValueError("Image dimensions and sampling must be positive and finite")
+    ratio = output_pixel / native_pixel
+    # Integer UI bins are the ordinary case. Refuse fractional grids instead of
+    # searching potentially unboundedly or silently changing the requested FOV.
+    binning = round(ratio)
+    if binning < 1 or not math.isclose(ratio, binning, abs_tol=1e-8, rel_tol=0):
+        raise ValueError(f"Padded export requires integer native binning, got {ratio}")
+    step = 2 * binning
+    return ((size + step - 1) // step) * step
+
+
+def _stage_warp_padded_series(series, source_tomostar_dir, source_xml, source_settings,
+                 destination, native_pixel, output_pixel):
+    """Write one proxy source and return settings and original image dimensions.
+
+    Call one series at a time; don't reuse a destination. Original files are
+    never written. Masks retain their original physical image extent; masks
+    on a coarser grid are interpolated before adding the same image border.
+    """
+    import xml.etree.ElementTree as ET
+
+    root = Path(destination)
+    if root.exists():
+        raise FileExistsError(root)
+    read_warp_geometry(source_xml)  # Existing rigid native-geometry policy.
+    tree = ET.parse(source_xml)
+    tilt = tree.getroot()
+    originals = (tilt.findtext("MoviePath") or "").split()
+    if not originals:
+        raise ValueError(f"No movie paths for {series}")
+    originals_paths = [_warp_lexical_image_paths(source_tomostar_dir, item) for item in originals]
+    shape = None
+    for _, avg, mask in originals_paths:
+        if not avg.is_file():
+            raise FileNotFoundError(avg)
+        if mask.exists() and not mask.is_file():
+            raise ValueError(f"Invalid mask path {mask}")
+        with avg.open("rb") as f:
+            hdr = f.read(12)
+        if len(hdr) != 12:
+            raise ValueError(f"Short image header: {avg}")
+        nx, ny, nz = np.frombuffer(hdr, dtype="<i4")
+        if nz != 1 or min(nx, ny) <= 0:
+            raise ValueError(f"Expected a single native average: {avg}")
+        if shape is None:
+            shape = (int(ny), int(nx))
+        elif shape != (ny, nx):
+            raise ValueError(f"Average dimensions vary within {series}")
+    ny, nx = shape
+    target_y, target_x = _warp_padded_size(ny, native_pixel, output_pixel), _warp_padded_size(nx, native_pixel, output_pixel)
+    left, top = (target_x - nx) // 2, (target_y - ny) // 2
+    right, bottom = target_x - nx - left, target_y - ny - top
+    padding = ((top, bottom), (left, right))
+    frames = root / "warp_frameseries"
+    for directory in (frames, frames / "average", frames / "mask", root / "tomostar", root / "warp_tiltseries"):
+        directory.mkdir(parents=True, exist_ok=True)
+    proxy_movies = []
+    for index, (_, avg, mask) in enumerate(originals_paths):
+        proxy = frames / f"{series}_proxy_{index:05d}.mrc"
+        data = np.asarray(mrc.read(str(avg)), dtype=np.float32)
+        if data.shape != shape or not np.isfinite(data).all():
+            raise ValueError(f"Invalid average pixels: {avg}")
+        padded = np.pad(data, padding, mode="constant", constant_values=float(data.mean(dtype=np.float64)))
+        mrc.write(padded, str(proxy), header={"xlen": target_x * native_pixel,
+                                             "ylen": target_y * native_pixel,
+                                             "zlen": native_pixel})
+        os.link(proxy, frames / "average" / proxy.name)
+        if mask.is_file():
+            import tifffile
+            from scipy.signal import resample
+
+            image = np.asarray(tifffile.imread(mask), dtype=np.float32)
+            if image.ndim != 2 or not np.all(np.isfinite(image)):
+                raise ValueError(f"Expected a finite 2D Warp dirt mask: {mask}")
+            if image.shape != shape:
+                # Mask pixels span the original full-image physical extent.
+                # Interpolate that field before adding the same border; Warp
+                # retains its own final scaling and 0.7 binarization threshold.
+                image = resample(resample(image, ny, axis=0), nx, axis=1)
+            tifffile.imwrite(frames / "mask" / (proxy.stem + ".tif"), np.pad(image, padding))
+        proxy_movies.append(f"../warp_frameseries/{proxy.name}")
+    tilt.set("DataDirectory", str((root / "tomostar").absolute()))
+    tilt.find("MoviePath").text = "\n".join(proxy_movies)
+    for tag, delta in (("AxisOffsetX", (left - right) * native_pixel / 2),
+                       ("AxisOffsetY", (top - bottom) * native_pixel / 2)):
+        node = tilt.find(tag)
+        values = [float(v) + delta for v in (node.text or "").split()]
+        if len(values) != len(proxy_movies):
+            raise ValueError(f"Wrong {tag} count in {source_xml}")
+        node.text = "\n".join(f"{value:.9g}" for value in values)
+    tree.write(root / "warp_tiltseries" / f"{series}.xml", encoding="utf-8", xml_declaration=True)
+    original_star = Path(source_tomostar_dir) / f"{series}.tomostar"
+    content = original_star.read_text(encoding="utf-8")
+    for old, new in zip(originals, proxy_movies):
+        if content.count(old) != 1:
+            raise ValueError(f"Ambiguous tomostar path {old}")
+        content = content.replace(old, new)
+    (root / "tomostar" / original_star.name).write_text(content, encoding="utf-8")
+    settings = ET.parse(source_settings)
+    params = {node.get("Name"): node for node in settings.getroot().iter("Param")}
+    source_pixel = float(params["PixelSize"].get("Value"))
+    for axis in "XYZ":
+        node = params["Dimensions" + axis]
+        physical = float(node.get("Value")) * source_pixel
+        size = physical / native_pixel
+        integer = round(size)
+        if not math.isclose(size, integer, abs_tol=1e-5, rel_tol=0):
+            raise ValueError(f"Proxy volume {axis} is not integral: {size}")
+        node.set("Value", str(integer))
+    params["PixelSize"].set("Value", f"{native_pixel:.12g}")
+    for name in ("CorrectGain", "CorrectDefects"):
+        if name in params:
+            params[name].set("Value", "False")  # Native averages are already corrected.
+    params["DataFolder"].set("Value", str((root / "tomostar").absolute()))
+    params["ProcessingFolder"].set("Value", str((root / "warp_tiltseries").absolute()))
+    settings_path = root / "warp_tiltseries.settings"
+    settings.write(settings_path, encoding="utf-8", xml_declaration=True)
+    return settings_path, (nx, ny), (left, right, top, bottom)
+
+
+def _warp_original_visibility(flags, centered_warp_position, cameras, offsets, image_size,
+                        native_pixel, diameter, max_missing=5):
+    """Intersect proxy flags with original Warp physical image bounds.
+
+    cameras are P=HWH from read_warp_geometry; centered_warp_position is the
+    matching STAR's physical position minus the original volume center.
+    Apply before the cisTEM frame intersection. False means remove particle.
+    """
+    flags = np.asarray(flags, dtype=bool)
+    if len(flags) != len(cameras) or len(flags) != len(offsets):
+        raise ValueError("Tilt visibility and native geometry differ in length")
+    h = np.diag([1., 1., -1.])
+    center = np.asarray(image_size, dtype=float) * native_pixel / 2
+    radius = diameter / 2
+    valid = []
+    for camera, offset in zip(cameras, offsets):
+        xy = (h @ camera @ h @ centered_warp_position)[:2] + offset + center
+        valid.append(bool(np.all(xy > radius) and np.all(xy < 2 * center - radius)))
+    result = flags & valid
+    return result, bool(result.any() and len(result) - result.sum() <= max_missing)
+
+
+def _warp_padding_required(parameters):
+    import xml.etree.ElementTree as ET
+
+    box = int(parameters.get("extract_box") or 64)
+    if box <= 0 or box % 2:
+        raise ValueError("Warp particle export requires a positive even box")
+    pixel = _native_alignment_angpix(parameters)
+    output = _warp_export_output_angpix(parameters)
+    for series in _read_native_imagelist(parameters):
+        root = ET.parse(WARP_TILTSERIES_DIR / f"{series}.xml").getroot()
+        movie = root.findtext("MoviePath").split()[0]
+        _, average, _ = _warp_lexical_image_paths(WARP_TOMOSTAR_DIR, movie)
+        size = np.asarray(_mrc_header_dims(average)[:2]) * pixel / output
+        if not np.allclose(size / 2, np.rint(size / 2), atol=1e-6, rtol=0):
+            return True
+    return False
+
+
+def _warp_export_tables(path):
+    """Read Warp's loop tables, including empty per-series particle tables."""
+    tables, block, current = {}, None, None
+    for line in Path(path).read_text().splitlines():
+        value = line.strip()
+        if value.startswith("data_"):
+            block, current = value[5:], None
+        elif value == "loop_":
+            current = ([], [])
+            tables[block] = current
+        elif current is not None and value.startswith("_"):
+            current[0].append(value.split()[0][1:])
+        elif current is not None and value and not value.startswith("#"):
+            row = value.split()
+            if len(row) != len(current[0]):
+                raise ValueError(f"Malformed Warp table {block}: {path}")
+            current[1].append(row)
+    return tables
+
+
+def _write_warp_export_tables(path, tables, particles=False):
+    text = "data_general\n\n_rlnTomoSubTomosAre2DStacks 1\n\n" if particles else ""
+    for block, (columns, rows) in tables.items():
+        text += f"data_{block}\n\nloop_\n"
+        text += "".join(f"_{name} #{i + 1}\n" for i, name in enumerate(columns))
+        text += "\n".join("  ".join(row) for row in rows) + "\n\n"
+    Path(path).write_text(text, encoding="utf-8")
+
+
+def _export_padded_warp_particles(parameters):
+    """Export one isolated series at a time, keeping original M assets intact."""
+    import xml.etree.ElementTree as ET
+
+    particle_tables, tomogram_tables = {}, {}
+    source_dimensions, source_pixel = warp_coordinate_grid(WARP_EXPORT_SETTINGS)
+    native_pixel = _native_alignment_angpix(parameters)
+    output_pixel = _warp_export_output_angpix(parameters)
+    scratch = Path(os.environ.get("PYP_SCRATCH") or tempfile.gettempdir())
+    # PYP_SCRATCH is the scheduler's job scratch, not a retained second set of
+    # full tilt images. Only extracted stacks/STARs leave each temporary tree.
+    for series in _read_native_imagelist(parameters):
+        matching = WARP_MATCHING_DIR / f"{series}_{WARP_PICK_SUFFIX}.star"
+        if not matching.is_file():
+            continue  # Same empty-series policy as the native export manager.
+        original_xml = WARP_TILTSERIES_DIR / f"{series}.xml"
+        root = ET.parse(original_xml).getroot()
+        count = len(root.findtext("MoviePath").split())
+        with tempfile.TemporaryDirectory(prefix="warp-export-", dir=scratch) as temporary:
+            temporary = Path(temporary)
+            settings, image_size, _padding = _stage_warp_padded_series(
+                series, WARP_TOMOSTAR_DIR, original_xml, WARP_EXPORT_SETTINGS,
+                temporary / "source", native_pixel, output_pixel)
+            output = temporary / "relion" / "matching.star"
+            output.parent.mkdir()
+            ts_export_particles(parameters, settings=settings, input_pattern=matching.name,
+                                output_star=output, max_missing_tilts=count)
+            parts = _warp_export_tables(output)
+            tomos = _warp_export_tables(output.with_name("matching_tomograms.star"))
+            oc, optics = parts["optics"]
+            pc, rows = parts["particles"]
+            gc, globals_ = tomos["global"]
+            if len(optics) != 1 or len(globals_) != 1:
+                raise ValueError(f"Expected one Warp optics/tomogram group for {series}")
+            group = str(len(particle_tables.get("optics", ([], []))[1]) + 1)
+            optics[0][oc.index("rlnOpticsGroup")] = group
+            if "rlnOpticsGroupName" in oc:
+                optics[0][oc.index("rlnOpticsGroupName")] = "opticsGroup" + group
+            globals_[0][gc.index("rlnOpticsGroupName")] = "opticsGroup" + group
+            dummy = Path("relion/dummy_tiltseries.mrc")
+            dummy.parent.mkdir(exist_ok=True)
+            shutil.copyfile(output.parent / "dummy_tiltseries.mrc", dummy)
+            globals_[0][gc.index("rlnTomoTiltSeriesName")] = dummy.name
+
+            mc, matching_rows = _read_star_loop_rows(matching, "")
+            matching_positions = np.array([[float(row[mc.index("rlnCoordinate" + axis)])
+                                           for axis in "XYZ"] for row in matching_rows])
+            matching_positions *= _native_pick_coords_angpix(parameters)
+            matching_positions -= source_dimensions * source_pixel / 2
+            cameras, offsets, _ = read_warp_geometry(original_xml)
+            image_at, mask_at = pc.index("rlnImageName"), pc.index("rlnTomoVisibleFrames")
+            kept = []
+            for row in rows:
+                index = int(row[pc.index("rlnTomoParticleId")]) - 1
+                if index < 0 or index >= len(matching_positions):
+                    raise ValueError(f"Warp particle ID does not match native picks: {series}")
+                old = _visible_frame_flags(row[mask_at])
+                flags, include = _warp_original_visibility(
+                    old, matching_positions[index], cameras, offsets, image_size,
+                    native_pixel, int(round(_warp_export_diameter(parameters))))
+                if not include:
+                    continue
+                original = Path(row[image_at])
+                if not original.is_absolute():
+                    original = output.parent / original
+                destination = WARP_TILTSERIES_DIR / "particleseries" / series / original.name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                if _mrc_stack_depth(original) != sum(old):
+                    raise ValueError(f"Warp stack depth and visibility disagree: {original}")
+                shutil.copyfile(original, destination)
+                keep = [i for i, frame in enumerate(np.flatnonzero(old)) if flags[frame]]
+                if len(keep) != sum(old):
+                    _keep_mrc_slices(destination, keep)
+                row[mask_at] = "[" + ",".join("1" if f else "0" for f in flags) + "]"
+                row[image_at] = os.path.relpath(destination, Path(WARP_INTERNAL_PARTICLES_STAR).parent)
+                row[pc.index("rlnOpticsGroup")] = group
+                kept.append(row)
+            average = temporary / "source" / "warp_tiltseries" / "particleseries" / series
+            for path in average.glob(f"{series}_*_average.mrcs"):
+                destination = WARP_TILTSERIES_DIR / "particleseries" / series / path.name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, destination)
+            parts["particles"] = (pc, kept)
+            for incoming, accumulated in ((parts, particle_tables), (tomos, tomogram_tables)):
+                for block, (columns, values) in incoming.items():
+                    if block in accumulated and accumulated[block][0] != columns:
+                        raise ValueError(f"Warp STAR columns differ for block {block}")
+                    accumulated.setdefault(block, (columns, []))[1].extend(values)
+            logger.info("Padded Warp export %s: retained %d of %d particles in original bounds",
+                        series, len(kept), len(rows))
+    if not particle_tables:
+        raise ValueError("No native matching particles for padded Warp export")
+    _write_warp_export_tables(WARP_INTERNAL_PARTICLES_STAR, particle_tables, particles=True)
+    _write_warp_export_tables(WARP_INTERNAL_TOMOGRAMS_STAR, tomogram_tables)
+
+
 def export_particles_relion(parameters):
     """Export particles to Relion STAR via Warp ts_export_particles."""
     _enable_cuda_cache_disable()
     prepare_warp_export_particles(parameters)
-    ts_export_particles(parameters)
+    if _warp_padding_required(parameters):
+        _export_padded_warp_particles(parameters)
+    else:
+        ts_export_particles(parameters)
     _finalize_warp_export_native_outputs(parameters)
 
     data_set = parameters["data_set"]
@@ -3079,7 +3530,8 @@ def _resolve_warp_export_particles_star(expected_path):
     return None
 
 
-def ts_export_particles(parameters):
+def ts_export_particles(parameters, *, settings=None, input_pattern=None,
+                        output_star=None, max_missing_tilts=None):
     
     """
     WarpTools - a collection of tools for EM data pre-processing
@@ -3122,10 +3574,11 @@ def ts_export_particles(parameters):
     --workers                  List of remote workers to be used instead of locally spawned processes. Formatted as hostname:port, separated by spaces
     """
     
-    settings = WARP_EXPORT_SETTINGS
+    settings = settings or WARP_EXPORT_SETTINGS
     input_dir = WARP_MATCHING_DIR
-    input_pattern = WARP_INPUT_PATTERN
-    output_star = WARP_INTERNAL_PARTICLES_STAR
+    input_pattern = input_pattern or WARP_INPUT_PATTERN
+    custom_output = output_star is not None
+    output_star = Path(output_star or WARP_INTERNAL_PARTICLES_STAR)
     output_angpix = _warp_export_output_angpix(parameters)
     coords_angpix = _native_pick_coords_angpix(parameters)
     box = int(parameters.get("extract_box") or 64)
@@ -3137,12 +3590,12 @@ def ts_export_particles(parameters):
 
     command = (
         f"{get_warptools_path()}WarpTools ts_export_particles"
-        f" --settings {settings}"
-        f" --input_directory {input_dir}"
+        f" --settings {shlex.quote(str(settings))}"
+        f" --input_directory {shlex.quote(str(input_dir))}"
         f" --input_pattern {shlex.quote(input_pattern)}"
         f" --2d"
         f" --coords_angpix {float(coords_angpix)}"
-        f" --output_star {output_star}"
+        f" --output_star {shlex.quote(str(output_star))}"
         f" --output_angpix {float(output_angpix)}"
         f" --box {int(box)}"
         f" --diameter {diameter_int}"
@@ -3150,6 +3603,8 @@ def ts_export_particles(parameters):
         f" --device_list {_warp_device_list_arg(parameters)}"
         f" --perdevice {int(perdevice)}"
     )
+    if max_missing_tilts is not None:
+        command += f" --max_missing_tilts {int(max_missing_tilts)}"
     logger.info(
         "Warp ts_export_particles: box=%s output_angpix=%.6g coords_angpix=%.6g diameter=%s extract_bin=%s",
         box,
@@ -3161,7 +3616,8 @@ def ts_export_particles(parameters):
     logger.info("Warp ts_export_particles: %s", command)
     _proc, output = _run_warptools_command(command)
 
-    if not _resolve_warp_export_particles_star(output_star):
+    created = output_star.is_file() if custom_output else _resolve_warp_export_particles_star(output_star)
+    if not created:
         tail = output[-4000:] if output else "(no output)"
         raise RuntimeError(
             f"Warp ts_export_particles did not create {output_star}. Output tail:\n{tail}"
