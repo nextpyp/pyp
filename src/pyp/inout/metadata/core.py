@@ -2802,12 +2802,12 @@ EOF
                         fp[3] = tilt_X_err
                         fp[4] = tilt_Y_err
 
-                        # check if particle completely inside micrograph (skip if not inside)
+                        # tilt_X/Y are raw-image coordinates, whose lower limits are zero.
                         if (
-                            tilt_X - (cutboxsize / 2.0) < min_micrograph_x
+                            tilt_X - (cutboxsize / 2.0) < 0
                             or tilt_X - (cutboxsize / 2.0) + min_micrograph_x
                             >= max_micrograph_x
-                            or tilt_Y - (cutboxsize / 2.0) < min_micrograph_y
+                            or tilt_Y - (cutboxsize / 2.0) < 0
                             or tilt_Y - (cutboxsize / 2.0) + min_micrograph_y
                             >= max_micrograph_y
                         ):
