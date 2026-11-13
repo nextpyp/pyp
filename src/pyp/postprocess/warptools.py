@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pyp.inout.image import mrc, img2webp
 from pyp.inout.image.core import get_image_dimensions
-from pyp.inout.metadata import cistem_star_file, frealign_parfile
+from pyp.inout.metadata import cistem_star_file, frealign_parfile, pyp_metadata
 from pyp.inout.metadata.pyp_metadata import (
     LocalMetadata,
     _relion5_centered_coords_angst,
@@ -6670,9 +6670,9 @@ def _list_mcore_version_dirs(species_dir, species_name):
     return []
 
 
-def _mcore_map_radius(parameters):
-    """Radius in map voxels for Projection/Slices montages."""
-    angpix = float(_mcore_angpix_resample(parameters))
+def _mcore_map_radius(parameters, map_path):
+    """Radius in voxels on the actual reconstruction grid."""
+    _, angpix = _mcore_mask_grid(map_path)
     diameter = float(parameters.get("mcore_species_diameter") or 0)
     if diameter <= 0:
         diameter = 2 * float(parameters.get("particle_rad") or 65)
@@ -6763,6 +6763,8 @@ def _mcore_version_maps_ready(version_dir, species_name):
     return (
         half1.is_file()
         and half1.stat().st_size > 0
+        and (version_dir / f"{species_name}_half2.mrc").is_file()
+        and (version_dir / f"{species_name}_half2.mrc").stat().st_size > 0
         and sharp.is_file()
         and sharp.stat().st_size > 0
     )
@@ -6774,7 +6776,8 @@ def _mcore_root_map_state(species_dir, species_name):
     if species_dir is None or not species_dir.is_dir():
         return {}
     state = {}
-    for suffix in ("_half1.mrc", "_half2.mrc", "_filtsharp.mrc", "_filt.mrc"):
+    for suffix in ("_half1.mrc", "_half2.mrc", "_filtsharp.mrc", "_filt.mrc",
+                   ".species", "_fsc.star"):
         path = species_dir / f"{species_name}{suffix}"
         if path.is_file():
             stat = path.stat()
@@ -6783,19 +6786,16 @@ def _mcore_root_map_state(species_dir, species_name):
 
 
 def _mcore_root_maps_changed(species_dir, species_name, baseline):
-    """Return True when MCore rewrote both required species-root maps."""
+    """Require reconstructed maps and their resolution record to be rewritten."""
     if baseline is None:
         return False
     current = _mcore_root_map_state(species_dir, species_name)
     sharp_suffix = (
         "_filtsharp.mrc" if "_filtsharp.mrc" in current else "_filt.mrc"
     )
-    return (
-        "_half1.mrc" in current
-        and sharp_suffix in current
-        and current["_half1.mrc"] != baseline.get("_half1.mrc")
-        and current[sharp_suffix] != baseline.get(sharp_suffix)
-    )
+    required = ("_half1.mrc", "_half2.mrc", sharp_suffix, ".species", "_fsc.star")
+    return all(suffix in current and current[suffix] != baseline.get(suffix)
+               for suffix in required)
 
 
 def _mcore_files_nonempty(paths):
@@ -6822,22 +6822,52 @@ def _mcore_version_render_ready(version_dir, species_name):
         sharp = version_dir / f"{species_name}_filt.mrc"
     required = [
         version_dir / f"{species_name}_half1.mrc",
+        version_dir / f"{species_name}_half2.mrc",
         sharp,
+        version_dir / f"{species_name}.species",
         version_dir / f"{species_name}_particles.star",
         version_dir / f"{species_name}_fsc.star",
     ]
     if not _mcore_files_stable(required):
         return False
-    for path in required[:2]:
+    reference_grid = None
+    for path in required[:3]:
         try:
             header = mrc.readHeaderFromFile(str(path))
             voxels = np.prod([int(header[key]) for key in ("nx", "ny", "nz")])
             size = 1024 + int(header["nsymbt"]) + voxels * np.dtype(header["dtype"]).itemsize
             if voxels <= 0 or header["nsymbt"] < 0 or path.stat().st_size < size:
                 return False
-        except (OSError, KeyError, TypeError, ValueError):
+            shape, pixel = _mcore_mask_grid(path)
+            grid = (shape, pixel, tuple(header[k] for k in (
+                "mapc", "mapr", "maps", "nxstart", "nystart", "nzstart",
+                "xorigin", "yorigin", "zorigin"
+            )))
+            if grid[2][:3] != (1, 2, 3):
+                return False
+            if reference_grid is None:
+                reference_grid = grid
+            elif (grid[0] != reference_grid[0] or
+                  not np.isclose(grid[1], reference_grid[1]) or
+                  not np.allclose(grid[2], reference_grid[2])):
+                return False
+        except (OSError, KeyError, TypeError, ValueError, ZeroDivisionError):
             return False
     return True
+
+
+def _mcore_viewer_grid_matches(first, second):
+    """Compare centered isotropic grids used by the viewer crop."""
+    shape1, pixel1 = _mcore_mask_grid(first)
+    shape2, pixel2 = _mcore_mask_grid(second)
+    keys = ("mapc", "mapr", "maps", "nxstart", "nystart", "nzstart",
+            "xorigin", "yorigin", "zorigin")
+    first_header = mrc.readHeaderFromFile(str(first))
+    second_header = mrc.readHeaderFromFile(str(second))
+    return (shape1 == shape2 and np.isclose(pixel1, pixel2)
+            and tuple(first_header[k] for k in keys[:3]) == (1, 2, 3)
+            and np.allclose([first_header[k] for k in keys],
+                            [second_header[k] for k in keys]))
 
 
 def _mcore_publishable_version_dirs(
@@ -6900,54 +6930,13 @@ def _try_publish_newest_mcore_version(
 
 def _parse_mcore_fsc_star(star_path):
     """Convert a Warp/M FSC STAR file into frealign-style [resolution, fsc] rows."""
-    lines = Path(star_path).read_text(encoding="utf-8").splitlines()
-    headers = []
-    rows = []
-    in_loop = False
-    for line in lines:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped == "loop_":
-            headers = []
-            in_loop = True
-            continue
-        if stripped.startswith("data_"):
-            in_loop = False
-            continue
-        if stripped.startswith("_") and in_loop:
-            headers.append(stripped.split()[0])
-            continue
-        if in_loop and headers:
-            parts = stripped.split()
-            if len(parts) >= len(headers):
-                rows.append(dict(zip(headers, parts)))
-
-    res_key = next((key for key in headers if "Resolution" in key), None)
-    fsc_key = next(
-        (
-            key
-            for key in headers
-            if "FSCMasked" in key or "FSCCorrected" in key or "FSCUnmasked" in key
-        ),
-        None,
-    )
-    if not res_key or not fsc_key:
-        return np.array([[0, 0]], dtype=float)
-
-    data = []
-    for row in rows:
-        try:
-            resolution = float(row[res_key])
-            fsc_value = float(row[fsc_key])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if not np.isfinite(resolution) or resolution <= 0:
-            continue
-        data.append([resolution, fsc_value])
-    if not data:
-        return np.array([[0, 0]], dtype=float)
-    return np.array(data, dtype=float)
+    tables = pyp_metadata.parse_star_tables(str(star_path))
+    for table in tables.values():
+        if {"wrpResolution", "wrpFSCCorrected"}.issubset(table.columns):
+            values = table[["wrpResolution", "wrpFSCCorrected"]].to_numpy(dtype=float)
+            valid = np.isfinite(values).all(axis=1) & (values[:, 0] > 0)
+            return values[valid]
+    return np.empty((0, 2), dtype=float)
 
 
 def _read_mcore_global_resolution(species_path):
@@ -6968,17 +6957,9 @@ def _read_mcore_global_resolution(species_path):
 def _mcore_particle_count(star_path):
     if not star_path.is_file():
         return 0
-    count = 0
-    in_data = False
-    for line in star_path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if stripped.startswith("data_"):
-            in_data = True
-            continue
-        if not in_data or not stripped or stripped.startswith("#") or stripped.startswith("_"):
-            continue
-        count += 1
-    return count
+    tables = pyp_metadata.parse_star_tables(str(star_path))
+    table = pyp_metadata._mcore_warp_particle_table(tables)
+    return len(table) if table is not None else 0
 
 
 def _mcore_scope_optics_fallback(parameters):
@@ -7210,10 +7191,20 @@ def _publish_mcore_version(
     species_src = version_dir / f"{species_name}.species"
     particles_src = version_dir / f"{species_name}_particles.star"
 
-    if not half1_src.is_file() or not sharp_src.is_file():
+    if not _mcore_version_render_ready(version_dir, species_name):
         logger.warning(
             "Skipping M-core version %s: missing maps in %s", iteration, version_dir
         )
+        return False
+
+    try:
+        resolution = _read_mcore_global_resolution(species_src)
+        fsc = _parse_mcore_fsc_star(fsc_src)
+        particles = _mcore_particle_count(particles_src)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        logger.warning("Invalid M-core snapshot %s: %s", version_dir, exc)
+        return False
+    if not np.isfinite(resolution) or resolution <= 0 or not len(fsc) or not particles:
         return False
 
     for src, suffix in (
@@ -7226,10 +7217,11 @@ def _publish_mcore_version(
 
     full_dst = maps_dir / f"{name}.mrc"
     _symlink_mcore_map_to_frealign(sharp_src, full_dst)
+    _symlink_mcore_map_to_frealign(fsc_src, maps_dir / f"{name}_fsc.star")
 
     webp_path = maps_dir / f"{name}_map.webp"
     try:
-        radius = _mcore_map_radius(parameters)
+        radius = _mcore_map_radius(parameters, sharp_src)
         output_png = maps_dir / f"{name}_map.png"
         lim = frealign.build_map_montage(str(sharp_src), radius, str(output_png))
         img2webp(str(output_png), str(webp_path), "-resize 1024x")
@@ -7242,7 +7234,8 @@ def _publish_mcore_version(
     try:
         crop_path = maps_dir / f"{name}_crop.mrc"
         rec = mrc.read(str(sharp_src))
-        cropped = rec[lim:-lim, lim:-lim, lim:-lim]
+        crop = slice(lim, -lim if lim else None)
+        cropped = rec[crop, crop, crop]
         source = mrc.readHeaderFromFile(str(sharp_src))
 
         if any(source[f"m{axis}"] <= 0 for axis in "xyz"):
@@ -7264,11 +7257,10 @@ def _publish_mcore_version(
         if not mask_src.is_file():
             species_dir, _ = _mcore_species_dir(parameters)
             mask_src = species_dir / f"{species_name}_mask.mrc"
-        mask_shape, mask_pixel = _mcore_mask_grid(mask_src)
-        if mask_shape != rec.shape or not np.isclose(mask_pixel, pixels[0]):
+        if not _mcore_viewer_grid_matches(sharp_src, mask_src):
             raise ValueError("M-core viewer mask must match the reconstruction grid")
         mask = mrc.read(str(mask_src))
-        mrc.write(mask[lim:-lim, lim:-lim, lim:-lim], str(mask_crop_path), header=header)
+        mrc.write(mask[crop, crop, crop], str(mask_crop_path), header=header)
 
     except Exception as exc:
         logger.warning("M-core viewer volumes unavailable for %s (%s): %s", name, version_dir, exc)
@@ -7284,11 +7276,6 @@ def _publish_mcore_version(
     except Exception as exc:
         logger.warning("M-core BILD unavailable for %s (%s): %s", name, version_dir, exc)
 
-    species_path = species_src
-    if not species_path.is_file():
-        species_path = version_dir.parent / f"{species_name}.species"
-    resolution = _read_mcore_global_resolution(species_path)
-    particles = _mcore_particle_count(particles_src)
     plots, metadata = _load_mcore_reconstruction_plots(
         parameters, particles_src, name, resolution=resolution
     )
@@ -7299,16 +7286,14 @@ def _publish_mcore_version(
     if resolution:
         metadata["sigma"] = resolution
 
-    fsc = _parse_mcore_fsc_star(fsc_src)
-    if not np.any(fsc[:, 0] > 0):
-        return False
-
     log_path = log_dir / f"{name}_mreconst.log"
     log_path.write_text(
         "\n".join(
             [
                 f"M-core version {version_dir.name} (iteration {iteration})",
-                f"Global resolution: {resolution:.2f} A",
+                f"GlobalResolution (native species value, Å): {resolution}",
+                "FSC: wrpFSCCorrected; native STAR retains unmasked, "
+                "randomized, corrected and masked curves",
                 f"Particles: {particles}",
             ]
         )

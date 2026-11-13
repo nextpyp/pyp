@@ -904,6 +904,7 @@ def load_reconstruction_plots_from_star(
     angles=25,
     defocuses=25,
     optics_fallback=None,
+    class_num=None,
 ):
     """Convert Relion/M-core STAR metadata to cistem par data and build plot payloads."""
     if mcore:
@@ -920,6 +921,16 @@ def load_reconstruction_plots_from_star(
             tomograms_starfile=tomograms_starfile,
             optics_fallback=optics_fallback,
         )
+
+    if class_num is not None:
+        if mcore or not is_tomo:
+            raise ValueError("Class-specific plots require RELION tomography particles")
+        particles = pyp_metadata._particle_table_from_starfile(starfile)
+        if pyp_metadata.Relion.CLASS in particles.columns:
+            selected = particles[pyp_metadata.Relion.CLASS].to_numpy(dtype=int) == class_num
+            pardata = pardata[selected]
+        elif class_num != 1:
+            raise ValueError(f"Missing class assignments in {starfile}")
 
     if pardata is None or pardata.size == 0:
         return None, None

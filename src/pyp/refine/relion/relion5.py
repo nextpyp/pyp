@@ -6526,10 +6526,10 @@ def _write_relion_map(data, source, output):
     mrc.write(data, str(output), header=header)
 
 
-def _average_relion_half_maps(half1_path, half2_path, output_path):
+def _average_relion_half_maps(half1_path, half2_path, output_path, refresh=False):
     """Write the mean of two Relion half maps."""
     output_path = Path(output_path)
-    if output_path.exists() and _mrc_volume_is_complete(output_path):
+    if not refresh and output_path.exists() and _mrc_volume_is_complete(output_path):
         same_shape = (mrc.readHeaderFromFile(output_path)["shape"] == mrc.readHeaderFromFile(half1_path)["shape"])
         if same_shape and np.allclose(_relion_map_pixels(output_path), _relion_map_pixels(half1_path)):
             return str(output_path)
@@ -6720,7 +6720,7 @@ def _scope_optics_fallback(parameters):
         return None
 
 
-def _load_relion_reconstruction_plots(refine_star_file, name, parameters=None):
+def _load_relion_reconstruction_plots(refine_star_file, name, parameters=None, class_num=None):
     """Build orientation/statistics plot payloads from a Relion refine STAR file."""
     particles_star_file = _find_relion_tomo_particles_star(parameters)
     tomograms_star_file = _find_relion_tomograms_star(parameters)
@@ -6738,6 +6738,7 @@ def _load_relion_reconstruction_plots(refine_star_file, name, parameters=None):
             is_tomo=True,
             mcore=False,
             optics_fallback=_scope_optics_fallback(parameters),
+            **({"class_num": class_num} if class_num is not None else {}),
         )
         if plots is not None and metadata is not None:
             return plots, metadata
@@ -6748,7 +6749,7 @@ def _load_relion_reconstruction_plots(refine_star_file, name, parameters=None):
             exc,
         )
 
-    return _metadata_from_refine_star(refine_star_file)
+    return _metadata_from_refine_star(refine_star_file, class_num=class_num)
 
 
 def backfill_relion_reconstruction_plots(job_dir, reconstruction_id, iteration, job_kind="initial"):
@@ -6785,12 +6786,17 @@ def backfill_relion_reconstruction_plots(job_dir, reconstruction_id, iteration, 
         os.chdir(previous_dir)
 
 
-def _metadata_from_refine_star(refine_star_file):
+def _metadata_from_refine_star(refine_star_file, class_num=None):
     """Best-effort metadata when orientation plots cannot be generated."""
     consolidated_plot_outputs, consolidated_metadata, _ = _empty_reconstruction_payload()
     try:
         star_metadata = pyp_metadata.parse_star_tables(str(refine_star_file))
         refinemeta = pyp_metadata._particle_table_from_star_tables(star_metadata)
+        if class_num is not None:
+            if Relion.CLASS in refinemeta.columns:
+                refinemeta = refinemeta[refinemeta[Relion.CLASS].astype(int) == class_num]
+            elif class_num != 1:
+                raise ValueError(f"Missing particle class assignments in {refine_star_file}")
         particle_count = int(refinemeta.shape[0])
         consolidated_metadata["particles_used"] = particle_count
         consolidated_metadata["particles_total"] = particle_count
@@ -6799,21 +6805,161 @@ def _metadata_from_refine_star(refine_star_file):
     return consolidated_plot_outputs, consolidated_metadata
 
 
-def _load_auto_refine_plots_and_fsc(iteration, class_num, name, half1_path, parameters, job_dir="Refine3D/job001"):
-    """Build plots and metadata for one Refine3D / Class3D iteration."""
-    job_dir = Path(job_dir)
-    refine_star_file = _resolve_relion_refinement_star(job_dir, iteration)
-    block_params = project_params.load_parameters("..")
+def _relion_model_fsc(model_path, class_num):
+    """Read the native gold-standard FSC; omit DC from finite-resolution plots."""
+    tables = pyp_metadata.parse_star_tables(str(model_path))
+    table = tables.get(f"data_model_class_{class_num}")
+    fields = ["rlnAngstromResolution", "rlnGoldStandardFsc"]
+    if table is None or not set(fields + ["rlnResolution"]).issubset(table.columns):
+        raise ValueError(f"Missing split-half FSC for class {class_num}: {model_path}")
+    values = table[fields].to_numpy(dtype=float)
+    finite = np.isfinite(values).all(axis=1) & (values[:, 0] > 0)
+    finite &= table["rlnResolution"].to_numpy(dtype=float) > 0
+    if not finite.any():
+        raise ValueError(f"No finite split-half FSC: {model_path}")
+    return values[finite]
 
-    if refine_star_file is not None:
-        consolidated_plot_outputs, consolidated_metadata = _load_relion_reconstruction_plots(
-            refine_star_file, name, parameters=block_params
-        )
+
+def _relion_class_resolution(model_path, class_num, split_halves):
+    """Keep RELION's current bandwidth distinct from Class3D's class estimate."""
+    if split_halves:
+        value = _star_scalar(model_path, ("_rlnCurrentResolution",))
     else:
-        consolidated_plot_outputs, consolidated_metadata, _ = _empty_reconstruction_payload()
+        table = pyp_metadata.parse_star_tables(str(model_path)).get("data_model_classes")
+        if table is None or class_num > len(table):
+            raise ValueError(f"Missing class {class_num}: {model_path}")
+        value = table.iloc[class_num - 1]["rlnEstimatedResolution"]
+    if value is None or not np.isfinite(float(value)) or float(value) <= 0:
+        raise ValueError(f"Invalid RELION resolution: {model_path}")
+    return float(value)
 
-    _, _, fscs = _empty_reconstruction_payload()
-    return consolidated_plot_outputs, consolidated_metadata, fscs
+
+def _validate_relion_final_products(job_dir, class_num):
+    """Check one completed producer before replacing any current scientific links."""
+    job_dir = Path(job_dir)
+    full = job_dir / f"run_class{class_num:03d}.mrc"
+    halves = [job_dir / f"run_half{half}_class{class_num:03d}_unfil.mrc" for half in (1, 2)]
+    for path in [full] + halves:
+        if not _mrc_volume_is_complete(path):
+            raise FileNotFoundError(f"Missing/incomplete final RELION map: {path}")
+    source = mrc.readHeaderFromFile(str(full))
+    frame_keys = ("mapc", "mapr", "maps", "nxstart", "nystart", "nzstart",
+                  "xorigin", "yorigin", "zorigin")
+    for half in halves:
+        header = mrc.readHeaderFromFile(str(half))
+        if (header["shape"] != source["shape"]
+                or not np.allclose(_relion_map_pixels(half), _relion_map_pixels(full))
+                or not np.allclose([header[k] for k in frame_keys], [source[k] for k in frame_keys])):
+            raise ValueError("Final RELION full map and halves have different grids")
+    model_path = job_dir / "run_model.star"
+    tables = pyp_metadata.parse_star_tables(str(model_path))
+    classes = tables.get("data_model_classes")
+    if classes is None or class_num > len(classes):
+        raise ValueError(f"Missing final model class {class_num}: {model_path}")
+    reference = str(classes.iloc[class_num - 1]["rlnReferenceImage"])
+    if Path(reference).name != full.name:
+        raise ValueError(f"Final model references {reference}, expected {full}")
+    _relion_class_resolution(model_path, class_num, True)
+    _relion_model_fsc(model_path, class_num)
+    particles = pyp_metadata._particle_table_from_star_tables(
+        pyp_metadata.parse_star_tables(str(job_dir / "run_data.star"))
+    )
+    if Relion.CLASS in particles.columns:
+        particles = particles[particles[Relion.CLASS].astype(int) == class_num]
+    elif len(classes) != 1 or class_num != 1:
+        raise ValueError(f"Missing final particle class assignments: {job_dir / 'run_data.star'}")
+    if particles.empty:
+        raise ValueError(f"No final particles for RELION class {class_num}")
+    return full
+
+
+def _publish_final_auto_refine_maps(parameters, iteration, radius, resolution_tracker, log_state, job_dir):
+    """Replace the last display slot with the explicit final full-map product."""
+    job_dir = Path(job_dir)
+    finals = [_validate_relion_final_products(job_dir, c)
+              for c in range(1, _relion_class_count(parameters) + 1)]
+    for class_num, full in enumerate(finals, start=1):
+        _publish_auto_refine_map_assets(
+            str(full), class_num, iteration, parameters, radius,
+            resolution_tracker=resolution_tracker, log_state=log_state, job_dir=job_dir
+        )
+        name = f"{Path.cwd().parent.stem}_r{class_num:02d}_{iteration:02d}"
+        maps_dir = Path("../frealign/maps")
+        _link_refine3d_half_maps(
+            job_dir / f"run_half1_class{class_num:03d}_unfil.mrc",
+            job_dir / f"run_half2_class{class_num:03d}_unfil.mrc", maps_dir, name
+        )
+    _link_refine3d_current_half_maps(job_dir)
+
+
+def _write_relion_product_metadata(name, iteration, class_num, map_file, job_dir, metadata, fsc):
+    """Retain native definitions and producer tables beside the published map."""
+    job_dir = Path(job_dir)
+    final = Path(map_file).name == f"run_class{class_num:03d}.mrc"
+    prefix = "run" if final else f"run_it{iteration:03d}"
+    split = len(fsc) > 0
+    model_suffix = "_half1_model.star" if split and not final else "_model.star"
+    maps_dir = Path("../frealign/maps")
+    for source, suffix in ((job_dir / f"{prefix}{model_suffix}", "model"),
+                           (job_dir / f"{prefix}_data.star", "data")):
+        _replace_frealign_map_link(source, maps_dir / f"{name}_{suffix}.star")
+    if split:
+        np.savetxt(maps_dir / f"{name}_fsc.txt", fsc,
+                   header="rlnAngstromResolution rlnGoldStandardFsc (DC omitted)")
+        definition = "rlnGoldStandardFsc (native split-half curve)"
+        resolution_field = "rlnCurrentResolution (RELION current bandwidth)"
+    else:
+        definition = "unavailable for Class3D without independent split halves"
+        resolution_field = "rlnEstimatedResolution (class model estimate)"
+    log_dir = Path("../frealign/log")
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with open(log_dir / f"{name}_mreconst.log", "a") as handle:
+        handle.write(f"Scientific map: {map_file}\nFSC: {definition}\n")
+        handle.write(f"Resolution: {metadata['sigma']:.9g} A; {resolution_field}\n")
+
+
+def _load_auto_refine_plots_and_fsc(iteration, class_num, name, half1_path, parameters, job_dir="Refine3D/job001"):
+    """Use the exact map producer's particle/model tables for tomography."""
+    job_dir = Path(job_dir)
+    if parameters.get("data_mode") != "tomo":
+        refine_star_file = _resolve_relion_refinement_star(job_dir, iteration)
+        block_params = project_params.load_parameters("..")
+        if refine_star_file is not None:
+            plots, metadata = _load_relion_reconstruction_plots(
+                refine_star_file, name, parameters=block_params
+            )
+        else:
+            plots, metadata, _ = _empty_reconstruction_payload()
+        _, _, fscs = _empty_reconstruction_payload()
+        return plots, metadata, fscs
+
+    final = Path(half1_path).name == f"run_class{class_num:03d}.mrc"
+    prefix = "run" if final else f"run_it{iteration:03d}"
+    data_path = job_dir / f"{prefix}_data.star"
+    split_halves = final or (job_dir / f"{prefix}_half1_class{class_num:03d}.mrc").is_file()
+    model_path = job_dir / f"{prefix}{'' if final or not split_halves else '_half1'}_model.star"
+    if not data_path.is_file() or not model_path.is_file():
+        raise FileNotFoundError(f"Missing publication tables: {data_path}, {model_path}")
+    particles = pyp_metadata._particle_table_from_star_tables(pyp_metadata.parse_star_tables(str(data_path)))
+    classes = pyp_metadata.parse_star_tables(str(model_path)).get("data_model_classes")
+    if classes is None or (Relion.CLASS not in particles.columns and (len(classes) != 1 or class_num != 1)):
+        raise ValueError(f"Missing particle class assignments: {data_path}")
+    plots, metadata = _load_relion_reconstruction_plots(
+        data_path, name, parameters=parameters, class_num=class_num
+    )
+    metadata["sigma"] = _relion_class_resolution(model_path, class_num, split_halves)
+    fsc = _relion_model_fsc(model_path, class_num) if split_halves else np.empty((0, 2))
+    history = {"iterations": [], "resolutions": []}
+    suffix = "_half1_model.star" if split_halves else "_model.star"
+    for previous in range(1, iteration + 1):
+        previous_model = job_dir / f"run_it{previous:03d}{suffix}"
+        if previous_model.is_file():
+            history["iterations"].append(previous)
+            history["resolutions"].append(_relion_class_resolution(previous_model, class_num, split_halves))
+    if final and history["iterations"] and history["iterations"][-1] == iteration:
+        history["resolutions"][-1] = metadata["sigma"]
+    plots["relion_resolution_history"] = history
+    return plots, metadata, fsc
 
 
 def _is_refine3d_full_class_map(path):
@@ -6838,13 +6984,25 @@ def _publish_auto_refine_map_assets(
     maps_dir = Path("../frealign/maps")
     maps_dir.mkdir(parents=True, exist_ok=True)
 
+    if parameters.get("data_mode") == "tomo":
+        plots, metadata, fscs = _load_auto_refine_plots_and_fsc(
+            iteration, class_num, name, map_file, parameters, job_dir=job_dir
+        )
+
     output_png = maps_dir / f"{name}_map.png"
+    if parameters.get("data_mode") == "tomo":
+        pixels = _relion_map_pixels(map_file)
+        if not np.allclose(pixels, pixels[0]):
+            raise ValueError("Tomography map crops require isotropic sampling")
+        radius *= _relion_refine_angpix(parameters) / pixels[0]
     lim = frealign.build_map_montage(map_file, radius, str(output_png))
     img2webp(str(output_png), str(output_png).replace(".png", ".webp"), "-resize 1024x")
     os.remove(output_png)
 
     rec = mrc.read(map_file)
-    _write_relion_map(rec[lim:-lim, lim:-lim, lim:-lim], map_file, maps_dir / f"{name}_crop.mrc")
+    crop = slice(lim, -lim if lim else None)
+    cropped = rec[crop, crop, crop] if parameters.get("data_mode") == "tomo" else rec[lim:-lim, lim:-lim, lim:-lim]
+    _write_relion_map(cropped, map_file, maps_dir / f"{name}_crop.mrc")
 
     target_map = maps_dir / f"{name}.mrc"
     if target_map.exists():
@@ -6857,11 +7015,15 @@ def _publish_auto_refine_map_assets(
             os.remove(target_bld)
         symlink_relative(str(source_bld), str(target_bld))
 
-    plots, metadata, fscs = _load_auto_refine_plots_and_fsc(
-        iteration, class_num, name, map_file, parameters, job_dir=job_dir
-    )
-    plots = _attach_relion_resolution_history(plots, resolution_tracker)
+    if parameters.get("data_mode") != "tomo":
+        plots, metadata, fscs = _load_auto_refine_plots_and_fsc(
+            iteration, class_num, name, map_file, parameters, job_dir=job_dir
+        )
+    if parameters.get("data_mode") != "tomo":
+        plots = _attach_relion_resolution_history(plots, resolution_tracker)
     _write_relion_reconstruction_log(name, iteration, log_state)
+    if parameters.get("data_mode") == "tomo":
+        _write_relion_product_metadata(name, iteration, class_num, map_file, job_dir, metadata, fscs)
     save_reconstruction_to_website(
         name=name, fsc=fscs, plots=plots, metadata=metadata
     )
@@ -6940,7 +7102,10 @@ def _publish_auto_refine_class_map(
             resolution_tracker["resolutions"].append(float(resolution))
 
     avg_map_path = job_dir / f"run_it{iteration:03d}_avg_class{class_num:03d}.mrc"
-    avg_map = _average_relion_half_maps(str(half1_path), str(half2_path), avg_map_path)
+    avg_map = _average_relion_half_maps(
+        str(half1_path), str(half2_path), avg_map_path,
+        refresh=parameters.get("data_mode") == "tomo",
+    )
     source_bld = str(half1_path).replace(".mrc", "_angdist.bild")
     _publish_auto_refine_map_assets(
         avg_map,
@@ -6995,6 +7160,9 @@ def _publish_ready_auto_refine_iterations(
     num_classes = _relion_class_count(parameters)
     radius = _initial_model_map_radius(parameters)
     job_dir = Path(job_dir)
+    if final and parameters.get("data_mode") == "tomo" and job_dir.parent.name == "Refine3D":
+        for class_num in range(1, num_classes + 1):
+            _validate_relion_final_products(job_dir, class_num)
 
     half_iterations = sorted(
         {
@@ -7016,8 +7184,20 @@ def _publish_ready_auto_refine_iterations(
     use_half_maps = bool(half_iterations)
     iterations = half_iterations if use_half_maps else class_iterations
 
+    final_class_iteration = None
+    if final and parameters.get("data_mode") == "tomo" and job_dir.parent.name == "Class3D":
+        # Refresh the requested completed iteration even if a partial table was previewed.
+        final_class_iteration = _first_positive_param(parameters, RELION_ITER_KEYS, 25, cast=int)
+        final_class_maps = [
+            job_dir / f"run_it{final_class_iteration:03d}_class{class_num:03d}.mrc"
+            for class_num in range(1, num_classes + 1)
+        ]
+        incomplete = [str(path) for path in final_class_maps if not _mrc_volume_is_complete(path)]
+        if incomplete:
+            raise FileNotFoundError(f"Incomplete final Class3D maps: {incomplete}")
+
     for iteration in iterations:
-        if iteration in published_iterations:
+        if iteration in published_iterations and iteration != final_class_iteration:
             continue
 
         if use_half_maps:
@@ -7082,6 +7262,8 @@ def _publish_ready_auto_refine_iterations(
                         job_dir=job_dir,
                     )
         except Exception as exc:
+            if iteration == final_class_iteration:
+                raise
             # Relion may still be writing the MRC; retry on a later log line.
             logger.warning(
                 "Skipping incomplete Refine3D maps for iteration %s: %s",
@@ -7091,7 +7273,13 @@ def _publish_ready_auto_refine_iterations(
             continue
         published_iterations.add(iteration)
 
-    if final and use_half_maps:
+    if final and parameters.get("data_mode") == "tomo" and job_dir.name == "job001" and job_dir.parent.name == "Refine3D":
+        if not iterations:
+            raise FileNotFoundError(f"No RELION refinement iterations in {job_dir}")
+        _publish_final_auto_refine_maps(
+            parameters, iterations[-1], radius, resolution_tracker, log_state, job_dir
+        )
+    elif final and use_half_maps:
         _link_refine3d_current_half_maps(job_dir)
 
 
@@ -7913,7 +8101,13 @@ def auto_refine_relion(parameters):
     refine_outputs = _expected_refine3d_outputs(parameters)
     if continuing is None and all(Path(path).exists() for path in refine_outputs):
         logger.info("Refine3D outputs already exist; skipping auto-refine")
-        _link_existing_refine3d_half_maps()
+        if parameters.get("data_mode") == "tomo":
+            _publish_ready_auto_refine_iterations(
+                parameters, set(), final=True,
+                resolution_tracker=_new_relion_resolution_tracker(),
+            )
+        else:
+            _link_existing_refine3d_half_maps()
         return refine_outputs
 
     refine_launcher = relion_mpi_command(
@@ -8276,7 +8470,13 @@ def relion_refine(parameters):
     refine_outputs = _expected_refine3d_outputs(parameters)
     if continuing is None and all(Path(path).exists() for path in refine_outputs):
         logger.info("Refine3D outputs already exist; skipping auto-refine")
-        _link_existing_refine3d_half_maps()
+        if parameters.get("data_mode") == "tomo":
+            _publish_ready_auto_refine_iterations(
+                parameters, set(), final=True,
+                resolution_tracker=_new_relion_resolution_tracker(),
+            )
+        else:
+            _link_existing_refine3d_half_maps()
         return refine_outputs
 
     mpi_processes = _relion_refine_mpi_count(parameters)
