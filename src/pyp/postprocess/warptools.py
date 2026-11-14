@@ -1031,10 +1031,10 @@ def export_native_relion_metadata(parameters):
 
 
 def _warp_export_particle_radius(parameters):
-    """Particle radius (Å) for Warp export.
+    """Particle radius (Å) used when Warp export has no explicit diameter.
 
-    Stack extract does not show the Sample tab, so fall back to the picking
-    radius inherited from the parent block.
+    Particle Stack Extraction does not use this. Callers without the Particle
+    extraction diameter fall back to the Sample radius, then the picking radius.
     """
     for key in ("particle_rad", "tomo_pick_rad", "tomo_spk_rad", "tomo_vir_rad"):
         value = parameters.get(key)
@@ -1046,8 +1046,36 @@ def _warp_export_particle_radius(parameters):
     )
 
 
+def _configured_extract_particle_diameter(parameters):
+    """Particle diameter (Å) from the Particle extraction tab, or None if unset."""
+    value = parameters.get("extract_particle_diameter")
+    if value in (None, "", 0, "0"):
+        return None
+    try:
+        diameter = float(value)
+    except (TypeError, ValueError):
+        return None
+    if diameter <= 0:
+        return None
+    return diameter
+
+
 def _warp_export_diameter(parameters):
-    """Particle diameter (Å) from particle radius."""
+    """Particle diameter (Å) for Warp/M ts_export_particles --diameter.
+
+    Particle Stack Extraction requires the Particle extraction tab value.
+    Other Warp export callers still derive a diameter from the particle radius.
+    """
+    configured = _configured_extract_particle_diameter(parameters)
+    if configured is not None:
+        return configured
+    from pyp.extract.tomo_extract import is_stack_extract_block
+
+    if is_stack_extract_block(parameters):
+        raise ValueError(
+            "Particle diameter (Å) is required on the Particle extraction tab "
+            "for Warp/M particle export"
+        )
     return 2 * _warp_export_particle_radius(parameters)
 
 

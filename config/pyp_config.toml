@@ -3560,6 +3560,14 @@ default = "native"
 # Do not condition on extract.stacks (that checkbox is hidden here).
 visible = [ "tomo_stack_extract" ]
 
+[tabs.extract.particle_diameter]
+name = "Particle diameter (Å)"
+description = "Particle diameter in Angstroms. Passed to Warp/M ts_export_particles as --diameter"
+type = "float"
+required = true
+visible = [ "tomo_stack_extract" ]
+condition = { arg="particle_export", value="warp" }
+
 [tabs.extract.using_frames]
 name = "Using frames"
 description = "Perform csp using frame refinement method (legacy)"

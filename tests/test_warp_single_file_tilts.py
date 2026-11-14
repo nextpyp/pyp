@@ -144,6 +144,23 @@ def test_warp_export_diameter_prefers_particle_rad_over_pick():
     ) == 130
 
 
+def test_warp_export_diameter_uses_extract_particle_diameter():
+    assert warptools._warp_export_diameter(
+        {
+            "micromon_block": "tomo-stack-extract",
+            "extract_particle_diameter": 180,
+            "particle_rad": 65,
+        }
+    ) == 180
+
+
+def test_warp_export_diameter_requires_value_on_stack_extract():
+    with pytest.raises(ValueError, match="Particle diameter"):
+        warptools._warp_export_diameter(
+            {"micromon_block": "tomo-stack-extract", "particle_rad": 65}
+        )
+
+
 def test_native_tomo_dimensions_describe_the_reconstruction_not_the_images(
     tmp_path, monkeypatch
 ):
