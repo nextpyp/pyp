@@ -83,6 +83,28 @@ def test_reuse_average_only_for_single_section_mrc(tmp_path):
     assert not (tmp_path / "nope.mrc").exists()
 
 
+def test_stack_extract_warp_perdevice_uses_resources_field():
+    assert warptools._warp_export_perdevice(
+        {
+            "micromon_block": "tomo-stack-extract",
+            "slurm_warp_perdevice": 3,
+            "slurm_warp_tasks": 8,
+        }
+    ) == 3
+
+
+def test_stack_extract_warp_perdevice_defaults_to_one():
+    assert warptools._warp_export_perdevice(
+        {"micromon_block": "tomo-stack-extract", "slurm_warp_tasks": 8}
+    ) == 1
+
+
+def test_other_warp_export_perdevice_keeps_thread_count():
+    assert warptools._warp_export_perdevice(
+        {"slurm_warp_perdevice": 3, "slurm_warp_tasks": 4}
+    ) == 4
+
+
 def test_warp_perdevice_uses_job_resource_threads():
     assert warptools._warp_perdevice({}) == 1
     assert warptools._warp_perdevice({"slurm_tasks": 8}, "slurm_tasks") == 8

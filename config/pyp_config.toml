@@ -14904,6 +14904,14 @@ default = 1
 visible = [ "tomo_mcore_refine", "tomo_stack_extract" ]
 condition = { tab="extract", arg="particle_export", value="warp" }
 
+[tabs.slurm.warp_perdevice]
+name = "Warp/M, Processes per GPU for refinement"
+description = "Number of processes per GPU used for refinement; set to >1 to improve utilization if your GPUs have enough memory"
+type = "int"
+default = 1
+visible = [ "tomo_stack_extract" ]
+condition = { tab="extract", arg="particle_export", value="warp" }
+
 [tabs.slurm.warp_memory_per_task]
 name = "Warp/M, Memory per thread (GB)"
 description = "Amount of memory per thread to request for the Warp/M job"

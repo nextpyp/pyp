@@ -107,6 +107,8 @@ def _warp_perdevice(parameters, task_key=None):
     """Warp --perdevice from the Resources-tab thread count for this job.
 
     Warp/M jobs use slurm_warp_tasks; split/preprocess jobs use slurm_tasks.
+    Particle Stack Extraction uses slurm_warp_perdevice instead; see
+    _warp_export_perdevice.
     """
     keys = []
     if task_key:
@@ -125,6 +127,25 @@ def _warp_perdevice(parameters, task_key=None):
         except (TypeError, ValueError):
             continue
     return 1
+
+
+def _warp_export_perdevice(parameters):
+    """Processes per GPU for Warp/M ts_export_particles.
+
+    Particle Stack Extraction reads Processes per GPU from the Warp/M section
+    of the Resources tab. Other callers keep the thread-count fallback.
+    """
+    from pyp.extract.tomo_extract import is_stack_extract_block
+
+    if not is_stack_extract_block(parameters):
+        return _warp_perdevice(parameters, "slurm_warp_tasks")
+    value = parameters.get("slurm_warp_perdevice", 1)
+    if value in (None, "", "none"):
+        return 1
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return 1
 
 
 def _warp_devicelist_arg(parameters):
@@ -3253,7 +3274,7 @@ def ts_export_particles(parameters):
     coords_angpix = _native_pick_coords_angpix(parameters)
     box = int(parameters.get("extract_box") or 64)
     diameter = _warp_export_diameter(parameters)
-    perdevice = _warp_perdevice(parameters, "slurm_warp_tasks")
+    perdevice = _warp_export_perdevice(parameters)
 
     os.makedirs("relion", exist_ok=True)
     diameter_int = int(round(float(diameter)))
