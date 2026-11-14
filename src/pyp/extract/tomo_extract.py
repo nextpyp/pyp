@@ -355,6 +355,10 @@ def ensure_unbinned_ali(name, parameters, x, y, picking_root):
     Persisted preprocess output is usually mrc/{name}_bin.ali. extract_spk_direct
     reconstructs from the unbinned aligned tilt-series, so a binned stack here
     produces volumes at the wrong scale and SHIFT.
+
+    When preprocessing saved the unbinned frame averages (mrc/{name}.mrc) and the
+    tilt-series alignment ({name}.xf), apply that alignment only. Do not rebuild
+    the averages from raw movies and per-frame shifts.
     """
     from pyp.inout.image.core import generate_aligned_tiltseries, get_image_dimensions
 
@@ -377,9 +381,19 @@ def ensure_unbinned_ali(name, parameters, x, y, picking_root):
 
     _ensure_local_mrc(name, parameters, picking_root)
 
+    saved_average = os.path.exists(f"{name}.mrc") and os.path.exists(f"{name}.xf")
     frame_list = []
-    if os.path.exists("frame_list.txt") and not parameters.get("movie_no_frames"):
+    if (
+        not saved_average
+        and os.path.exists("frame_list.txt")
+        and not parameters.get("movie_no_frames")
+    ):
         frame_list = [line.strip() for line in open("frame_list.txt") if line.strip()]
+    if saved_average:
+        logger.info(
+            "Using saved frame averages %s.mrc; not recomputing them from frame shifts",
+            name,
+        )
     if frame_list:
         from pyp import preprocess
         import pyp.inout.image as imageio

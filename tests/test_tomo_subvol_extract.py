@@ -355,6 +355,49 @@ def test_ensure_unbinned_ali_uses_mrc_when_no_frames(tmp_path, monkeypatch):
     assert (tmp_path / "tilt1.mrc").exists()
 
 
+def test_ensure_unbinned_ali_uses_saved_averages_instead_of_frame_shifts(tmp_path, monkeypatch):
+    picking = tmp_path / "picking"
+    (picking / "mrc").mkdir(parents=True)
+    (picking / "mrc" / "tilt1.mrc").write_bytes(b"mrc")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "tilt1.xf").write_text("1 0 0 1 0 0\n")
+    (tmp_path / "frame_list.txt").write_text("tilt1_001.eer\n")
+
+    called = {}
+
+    def fail_regenerate(*args, **kwargs):
+        called["regenerate"] = True
+        raise AssertionError("saved frame averages should not be recomputed")
+
+    def fake_squares(*args, **kwargs):
+        called["squares"] = True
+
+    def fake_generate(name, parameters, x, y):
+        called["generate"] = (name, x, y)
+        open(f"{name}.ali", "wb").write(b"ali")
+
+    monkeypatch.setattr(
+        "pyp.inout.image.core.get_image_dimensions", lambda path: (4096, 4096, 41)
+    )
+    monkeypatch.setattr("pyp.preprocess.regenerate_average_quick", fail_regenerate)
+    monkeypatch.setattr("pyp.inout.image.tiltseries_to_squares", fake_squares)
+    monkeypatch.setattr(
+        "pyp.inout.image.core.generate_aligned_tiltseries", fake_generate
+    )
+
+    ali = tomo_extract.ensure_unbinned_ali(
+        "tilt1",
+        {"movie_no_frames": False, "tomo_ali_format": False, "data_parent": ""},
+        4096,
+        4096,
+        str(picking),
+    )
+    assert ali == "tilt1.ali"
+    assert "regenerate" not in called
+    assert called.get("squares")
+    assert called.get("generate") == ("tilt1", 4096, 4096)
+
+
 def _write_config(path, values):
     lines = []
     for key, value in values.items():
