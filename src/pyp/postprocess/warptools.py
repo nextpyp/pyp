@@ -40,6 +40,7 @@ from pyp.postprocess.star_loop import (
 from pyp.postprocess.tomo_geometry import (
     centered_native_position,
     initial_native_image_positions,
+    initial_native_particle_position,
     coordinate_grids_match,
     ctf_at_tomogram_center,
     read_warp_geometry,
@@ -1258,10 +1259,12 @@ def _warp_xml_tilt_angles(series):
     return [float(x) for x in node.text.split()]
 
 
-def _refined_position_pick_voxels(particle, binning, pick_angpix, include_shifts=True):
+def _refined_position_pick_voxels(particle, binning, pick_angpix, include_shifts=True,
+                                 initial_bin=None):
     """Refined 3D position in reconstructed-tomogram (pick) voxels.
 
-    Uses the extended-parfile ``x_position_3d - shift / pixel``: cisTEM's shift
+    With initial_bin, decode the initial producer's recentering in native
+    pixels. Otherwise use extended-parfile ``x_position_3d - shift / pixel``: cisTEM's shift
     is the translation that centres the particle, so the particle itself sits on
     the opposite side of the stored position (the same convention pyp applies in
     ``analysis/scores.py`` and that Relion's ``OriginAngst = +shift`` encodes).
@@ -1269,6 +1272,11 @@ def _refined_position_pick_voxels(particle, binning, pick_angpix, include_shifts
     per-image crop positions and does not depend on how a given pyp block stored
     the 3D position/shift pair.
     """
+    if include_shifts and initial_bin is not None:
+        return tuple(initial_native_particle_position(
+            (particle.x_position_3d, particle.y_position_3d, particle.z_position_3d),
+            (particle.shift_x, particle.shift_y, particle.shift_z), initial_bin,
+        ) / binning)
     x = float(particle.x_position_3d) / binning
     y = float(particle.y_position_3d) / binning
     z = float(particle.z_position_3d) / binning
@@ -1477,8 +1485,9 @@ def _validate_initial_native_image_rows(images, particles, cameras, offsets,
     """Validate every parent observation against its stored raw 3D pose.
 
     Cameras are physical native-frame cameras; offsets are raw, without the
-    inherited crop correction. image_dims/volume_dims are native pixels, offsets
-    and shifts are Angstrom. Raise rather than silently changing semantics when
+    inherited crop correction. image_dims/volume_dims and initial particle
+    shifts are native pixels; offsets and per-image shifts are Angstrom.
+    Raise rather than silently changing semantics when
     a recognized initial parent fails its geometric contract.
     """
     if pixel <= 0 or producer_bin <= 0 or len(order) != len(cameras) or len(set(order)) != len(order):
@@ -1494,10 +1503,10 @@ def _validate_initial_native_image_rows(images, particles, cameras, offsets,
         p = particles.get(int(row[0]))
         if p is None or int(row[1]) not in frame_of:
             raise ValueError('Initial image row lacks its particle or tilt')
-        center = np.array([p.x_position_3d, p.y_position_3d, p.z_position_3d], dtype=float)
-        shift = np.array([p.shift_x, p.shift_y, p.shift_z], dtype=float)
-        if not np.all(shift == 0):
-            raise ValueError('Initial parent has nonzero 3D shifts; pose convention is unverified')
+        center = initial_native_particle_position(
+            (p.x_position_3d, p.y_position_3d, p.z_position_3d),
+            (p.shift_x, p.shift_y, p.shift_z), producer_bin,
+        )
         frame = frame_of[int(row[1])]
         expected = initial_native_image_positions(row[2:4], row[4:6], pixel, producer_bin)
         actual = (cameras[frame, :2] @ (center - np.asarray(volume_dims)/2)
@@ -1639,7 +1648,8 @@ def _backprojected_positions_by_series(parameters, refined, images_by_series, ti
 
 
 def _refined_pick_position(
-    particle, pind, backprojected, binning, pick_angpix, include_shifts=True
+    particle, pind, backprojected, binning, pick_angpix, include_shifts=True,
+    initial_bin=None,
 ):
     """Refined position in pick voxels, from back-projection when available.
 
@@ -1651,7 +1661,8 @@ def _refined_pick_position(
         if entry is not None:
             return entry[0] / binning, entry[1] / binning, entry[2] / binning
     return _refined_position_pick_voxels(
-        particle, binning, pick_angpix, include_shifts=include_shifts
+        particle, binning, pick_angpix, include_shifts=include_shifts,
+        initial_bin=initial_bin,
     )
 
 
@@ -1873,6 +1884,7 @@ def _apply_native_poses_to_particles_star(
     proj_cache = {}
     angle_cache = {}
     native_meta_cache = {}
+    initial_bin = _initial_native_image_binning(parameters) if use_native_spk_coords else None
     image_rows_cache = {}
     binning = _native_pick_binning(parameters)
     pick_angpix = _native_pick_coords_angpix(parameters)
@@ -1922,6 +1934,7 @@ def _apply_native_poses_to_particles_star(
             binning,
             pick_angpix,
             include_shifts=bake_shifts_into_coords,
+            initial_bin=initial_bin,
         )
         # Tomogram size in unbinned tilt pixels.
         if series in sizes:
@@ -2257,6 +2270,7 @@ def write_native_picks_to_warp_matching(parameters):
     binning = _native_pick_binning(parameters)
     pick_angpix = _native_pick_coords_angpix(parameters)
     backprojected = _backprojected_positions_by_series(parameters, refined, images, tilts)
+    initial_bin = _initial_native_image_binning(parameters)
     # Z is mirrored about the volume Warp itself will crop in, so the settings
     # file is the authority; keep it in step with pyp's reconstruction first.
     matching_dir = WARP_MATCHING_DIR
@@ -2288,6 +2302,7 @@ def write_native_picks_to_warp_matching(parameters):
                     binning,
                     pick_angpix,
                     include_shifts=True,
+                    initial_bin=initial_bin,
                 )
                 score = float(particle.score) if particle.score is not None else row["score"]
             else:
@@ -3060,8 +3075,24 @@ def _inject_native_ctf_for_warp_export(parameters):
         _ali, original_tilts = _native_ali_tlt_arrays(meta)
         if native.ndim != 2 or len(native) != len(original_tilts) or native.shape[1] < 4:
             raise ValueError(f"Expected angle/U/V/astigmatism fits for every {series} tilt")
+        if not np.isfinite(native[:, :4]).all() or not np.isfinite(original_tilts).all():
+            raise ValueError(f"Original CTF fits and tilt angles must be finite for {series}")
         if not np.allclose(native[:, 0], original_tilts, atol=1e-5, rtol=0):
-            raise ValueError(f"Original CTF/tilt row order disagrees for {series}")
+            # Alignment can update tilt angles without changing image order.
+            # The original CTFFIND section counters identify the fitted images.
+            fits = meta.data.get("ctf_tilt", {})
+            if not isinstance(fits, dict) or set(fits) != set(range(len(native))):
+                raise ValueError(f"CTF/tilt angles differ and indexed original fits are missing for {series}")
+            rows = [np.asarray(fits[index], dtype=float) for index in range(len(native))]
+            if any(row.ndim != 2 or row.shape[0] != 1 or row.shape[1] < 4 for row in rows):
+                raise ValueError(f"Invalid indexed original CTF fits for {series}")
+            indexed = np.array([row[0, :4] for row in rows])
+            # The .def writer rounds these original fit values to six decimals.
+            if (not np.array_equal(indexed[:, 0], np.arange(len(native)))
+                    or not np.allclose(indexed[:, 1:4], native[:, 1:4], atol=1e-6, rtol=0)):
+                raise ValueError(f"Original CTF/frame identity disagrees for {series}")
+            logger.info("%s: verified original CTF fits by image index; tilt angles differ by up to %.4g deg",
+                        series, float(np.max(np.abs(native[:, 0] - original_tilts))))
         if "vir" in meta.data:
             coords = meta.data["vir"]
         else:

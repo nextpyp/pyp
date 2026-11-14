@@ -170,3 +170,20 @@ def initial_native_image_positions(original_xy, shifts_angst, pixel, producer_bi
     This is not the convention of learned cisTEM shifts.
     """
     return np.asarray(original_xy, dtype=float) - np.asarray(shifts_angst) / (pixel * producer_bin)
+
+
+def initial_native_particle_position(position, shifts_pixels, producer_bin):
+    """Decode the initial TXT producer's recentered 3D position, in native pixels.
+
+    That producer stores C=pick+B*t and shift=-t, while its image projections
+    use pick+t. Thus the projected center is C+(B-1)*shift. These stored shifts
+    are native pixels, unlike learned cisTEM shifts in Angstrom. The initial
+    export validator must verify this convention against every image row.
+    """
+    position = np.asarray(position, dtype=float)
+    shifts = np.asarray(shifts_pixels, dtype=float)
+    if (position.shape != (3,) or shifts.shape != (3,)
+            or not np.isfinite([*position, *shifts, producer_bin]).all()
+            or producer_bin < 1):
+        raise ValueError("Invalid initial native particle position, shifts or producer bin")
+    return position + (producer_bin - 1) * shifts

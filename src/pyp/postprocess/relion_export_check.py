@@ -632,7 +632,8 @@ def check_warp_export(block, parameters=None, max_particles_per_series=200):
                 else:
                     refined_pick = np.array(
                         warptools._refined_position_pick_voxels(
-                            particle, binning, pick_angpix, include_shifts=True
+                            particle, binning, pick_angpix, include_shifts=True,
+                            initial_bin=initial_bin,
                         )
                     )
                 if has_centered:
