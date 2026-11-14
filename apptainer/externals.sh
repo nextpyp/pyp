@@ -104,13 +104,17 @@ RELION_TORCH=/opt/miniforge3/envs/relion-5.1/lib/python3.10/site-packages/torch
 # Host Intel classic compiler. build.sh bind-mounts INTEL_ROOT at the prefix
 # recorded in compilervars.sh and passes that path as INTEL_VARS.
 INTEL_VARS=${INTEL_VARS:?Set INTEL_VARS to compilervars.sh inside the image}
-# AVX-512 baseline. Nodes that only have AVX2 need -xCORE-AVX2 instead.
+# Use -mavx2/-mfma, not -xCORE-AVX2 / -xCOMMON-AVX512. Intel's -x* options
+# embed a GenuineIntel CPU check that aborts on AMD even when the chip has
+# the same SIMD instructions ("Please verify that both the operating system
+# and the processor support Intel(R) ... AVX2"). Override with RELION_CPU_SIMD
+# when iterating via build_relion.sh / build-relion-test.sh.
 # icc 19.1 defines __GNUC__ as 11, and current glibc headers then use
 # __attribute__((malloc(free, 1))), which this compiler rejects. FindOpenMP
 # fails on that parse error. Reporting GCC 10 keeps the older header syntax.
 # GCC 12's libstdc++ writes "using type = unsigned __int128", which icc 19.1
 # cannot parse. Point both compilers at the GCC 11 headers instead.
-RELION_CPU_SIMD="-O3 -ip -g -xCOMMON-AVX512 -restrict -D__GNUC__=10 -D__GNUC_MINOR__=2 -gcc-name=gcc-11 -gxx-name=g++-11"
+RELION_CPU_SIMD="${RELION_CPU_SIMD:--O3 -ip -g -mavx2 -mfma -restrict -D__GNUC__=10 -D__GNUC_MINOR__=2 -gcc-name=gcc-11 -gxx-name=g++-11}"
 
 cd "$RELION_SRC"
 conda env create -f environment.yml
