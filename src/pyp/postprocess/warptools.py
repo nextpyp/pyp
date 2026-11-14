@@ -6962,6 +6962,76 @@ def _mcore_particle_count(star_path):
     return len(table) if table is not None else 0
 
 
+def _validate_mcore_scientific_outputs(version_dir, species_name):
+    """Require complete native maps and readable scientific metadata.
+
+    Website assets are deliberately excluded: a montage or viewer failure does
+    not invalidate M's reconstruction. Return the metadata used for publication.
+    """
+    import xml.etree.ElementTree as ET
+
+    version_dir = Path(version_dir)
+    if not _mcore_version_render_ready(version_dir, species_name):
+        raise ValueError(f"Missing, incomplete or inconsistent M-core outputs in {version_dir}")
+    full = version_dir / f"{species_name}_filtsharp.mrc"
+    if not full.is_file():
+        full = version_dir / f"{species_name}_filt.mrc"
+    for path in (version_dir / f"{species_name}_half1.mrc",
+                 version_dir / f"{species_name}_half2.mrc", full):
+        header = mrc.readHeaderFromFile(str(path))
+        plane_size = int(header["nx"]) * int(header["ny"])
+        has_signal = False
+        # Read one plane at a time to bound memory on large native volumes.
+        with path.open("rb") as handle:
+            handle.seek(1024 + int(header["nsymbt"]))
+            for _ in range(int(header["nz"])):
+                plane = np.fromfile(handle, dtype=header["dtype"], count=plane_size)
+                if plane.size != plane_size or not np.isfinite(plane).all():
+                    raise ValueError(f"Incomplete or nonfinite M-core map: {path}")
+                has_signal = has_signal or bool(np.any(plane != 0))
+        if not has_signal:
+            raise ValueError(f"Empty M-core map: {path}")
+    species_path = version_dir / f"{species_name}.species"
+    # Reject a partially written XML record even if its scalar was written first.
+    ET.parse(species_path)
+    resolution = _read_mcore_global_resolution(species_path)
+    fsc = _parse_mcore_fsc_star(version_dir / f"{species_name}_fsc.star")
+    particle_path = version_dir / f"{species_name}_particles.star"
+    particles = pyp_metadata._mcore_warp_particle_table(
+        pyp_metadata.parse_star_tables(str(particle_path))
+    )
+    if not np.isfinite(resolution) or resolution <= 0:
+        raise ValueError(f"Invalid M-core GlobalResolution in {species_path}")
+    if not len(fsc):
+        raise ValueError(f"No finite corrected M-core FSC samples in {version_dir}")
+    if particles is None or particles.empty:
+        raise ValueError(f"No M-core particles in {particle_path}")
+    pose_columns = []
+    for axes in (("_wrpCoordinateX", "_wrpCoordinateY", "_wrpCoordinateZ"),
+                 ("_wrpAngleRot", "_wrpAngleTilt", "_wrpAnglePsi")):
+        pattern = "(?:" + "|".join(axes) + r")([1-9]\d*)"
+        samples = set()
+        for column in particles.columns:
+            match = re.fullmatch(pattern, column)
+            if match:
+                samples.add(int(match.group(1)))
+        samples = sorted(samples)
+        if not samples or samples != list(range(1, len(samples) + 1)):
+            raise ValueError(f"Incomplete M-core trajectory columns in {particle_path}")
+        pose_columns.extend(axis + str(sample) for sample in samples for axis in axes)
+    required = pose_columns + ["_wrpRandomSubset", "_wrpSourceName", "_wrpSourceHash"]
+    if not set(required).issubset(particles.columns):
+        raise ValueError(f"Missing native M-core particle columns in {particle_path}")
+    if not np.isfinite(particles[pose_columns].to_numpy(dtype=float)).all():
+        raise ValueError(f"Nonfinite M-core particle poses in {particle_path}")
+    if not np.isin(particles["_wrpRandomSubset"].to_numpy(dtype=float), (1, 2)).all():
+        raise ValueError(f"Invalid M-core particle half labels in {particle_path}")
+    for column in ("_wrpSourceName", "_wrpSourceHash"):
+        if particles[column].isna().any() or particles[column].astype(str).str.strip().eq("").any():
+            raise ValueError(f"Missing M-core particle source values in {particle_path}")
+    return resolution, fsc, len(particles)
+
+
 def _mcore_scope_optics_fallback(parameters):
     try:
         return [
@@ -7188,23 +7258,14 @@ def _publish_mcore_version(
     if not sharp_src.is_file():
         sharp_src = version_dir / f"{species_name}_filt.mrc"
     fsc_src = version_dir / f"{species_name}_fsc.star"
-    species_src = version_dir / f"{species_name}.species"
     particles_src = version_dir / f"{species_name}_particles.star"
 
-    if not _mcore_version_render_ready(version_dir, species_name):
-        logger.warning(
-            "Skipping M-core version %s: missing maps in %s", iteration, version_dir
-        )
-        return False
-
     try:
-        resolution = _read_mcore_global_resolution(species_src)
-        fsc = _parse_mcore_fsc_star(fsc_src)
-        particles = _mcore_particle_count(particles_src)
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+        resolution, fsc, particles = _validate_mcore_scientific_outputs(
+            version_dir, species_name
+        )
+    except Exception as exc:
         logger.warning("Invalid M-core snapshot %s: %s", version_dir, exc)
-        return False
-    if not np.isfinite(resolution) or resolution <= 0 or not len(fsc) or not particles:
         return False
 
     for src, suffix in (
@@ -7312,7 +7373,7 @@ def publish_mcore_reconstructions(parameters, published_versions=None):
 
 
 def _run_mcore_with_publishing(parameters, command, published_versions=None):
-    """Publish M-core snapshots while the command runs and once it exits."""
+    """Require final native outputs and publish snapshots on a best-effort basis."""
     if published_versions is None:
         published_versions = set()
     species_dir, species_name = _mcore_species_dir(parameters)
@@ -7348,13 +7409,34 @@ def _run_mcore_with_publishing(parameters, command, published_versions=None):
     finally:
         stop.set()
         worker.join()
+
+    # Both native callers save the root after Commit, including unchanged
+    # versions. Re-resolve it because create_species registers during the call.
+    # Older snapshots cannot substitute for fresh, valid final root products.
+    try:
+        species_dir, species_name = _mcore_species_dir(parameters)
+        if species_dir is None:
+            raise ValueError("No registered M-core species")
+        if not _mcore_root_maps_changed(species_dir, species_name, root_map_baseline):
+            raise ValueError("M-core did not rewrite all required final maps and resolution records")
+        _validate_mcore_scientific_outputs(species_dir, species_name)
+    except Exception as exc:
+        raise RuntimeError(f"M-core final scientific outputs are invalid: {exc}") from exc
+
+    try:
         for attempt in range(3):
             publish(final=True)
-            dirs, _, _ = _mcore_publishable_version_dirs(parameters, version_baseline, root_map_baseline)
+            dirs, _, _ = _mcore_publishable_version_dirs(
+                parameters, version_baseline, root_map_baseline
+            )
             if not dirs or all(str(path.resolve()) in published_versions for path in dirs):
                 break
             if attempt < 2:
                 time.sleep(5)
+        else:
+            logger.warning("M-core scientific outputs are valid, but website publication is incomplete")
+    except Exception as exc:
+        logger.warning("M-core final website publication failed: %s", exc)
     return published_versions
 
 

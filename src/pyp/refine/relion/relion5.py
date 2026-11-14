@@ -6360,9 +6360,68 @@ def _initial_model_angdist_bild(class_num):
     return Path(f"InitialModel/job001/run_it000_class{class_num:03d}_angdist.bild")
 
 
-def _load_initial_model_plots_and_metadata(iteration, name, parameters=None):
+def _validate_tomo_initial_model_products(parameters, iteration):
+    """Require the requested unsplit InitialModel maps and their own tables."""
+    job_dir = Path("InitialModel/job001")
+    count = _spa_initial_num_classes(parameters)
+    maps = [job_dir / f"run_it{iteration:03d}_class{number:03d}.mrc"
+            for number in range(1, count + 1)]
+    incomplete = [str(path) for path in maps if not _mrc_volume_is_complete(path)]
+    if incomplete:
+        raise FileNotFoundError(f"Incomplete final InitialModel maps: {incomplete}")
+    data_path = job_dir / f"run_it{iteration:03d}_data.star"
+    model_path = job_dir / f"run_it{iteration:03d}_model.star"
+    if not data_path.is_file() or not model_path.is_file():
+        raise FileNotFoundError(f"Missing final InitialModel tables: {data_path}, {model_path}")
+    classes = pyp_metadata.parse_star_tables(str(model_path)).get("data_model_classes")
+    if classes is None or len(classes) != count or "rlnReferenceImage" not in classes.columns:
+        raise ValueError(f"Incomplete final InitialModel classes: {model_path}")
+    for number, path in enumerate(maps, start=1):
+        reference = str(classes.iloc[number - 1]["rlnReferenceImage"])
+        if Path(reference).name != path.name:
+            raise ValueError(f"InitialModel references {reference}, expected {path}")
+        header = mrc.readHeaderFromFile(str(path))
+        if any(int(header[axis]) <= 0 for axis in ("nx", "ny", "nz")):
+            raise ValueError(f"Invalid InitialModel map dimensions: {path}")
+        _relion_map_pixels(path)
+        if not np.isfinite(mrc.read(str(path))).all():
+            raise ValueError(f"Nonfinite InitialModel map: {path}")
+        _relion_class_resolution(model_path, number, False)
+    _validate_tomo_initial_model_particles(parameters, iteration)
+
+
+def _validate_tomo_initial_model_particles(parameters, iteration):
+    """Reject incomplete pose/class rows before publishing or regenerating plots."""
+    data_path = Path("InitialModel/job001") / f"run_it{iteration:03d}_data.star"
+    count = _spa_initial_num_classes(parameters)
+    particles = pyp_metadata._particle_table_from_star_tables(
+        pyp_metadata.parse_star_tables(str(data_path))
+    )
+    if particles.empty:
+        raise ValueError(f"No final InitialModel particles: {data_path}")
+    angles = [Relion.ANGLEROT, Relion.ANGLETILT, Relion.ANGLEPSI]
+    if (not set(angles).issubset(particles.columns)
+            or not np.isfinite(particles[angles].to_numpy(dtype=float)).all()):
+        raise ValueError(f"Incomplete final InitialModel orientations: {data_path}")
+    if Relion.CLASS not in particles.columns:
+        if count != 1:
+            raise ValueError(f"Missing final InitialModel class assignments: {data_path}")
+    elif not np.isin(
+        particles[Relion.CLASS].to_numpy(dtype=float), np.arange(1, count + 1)
+    ).all():
+        raise ValueError(f"Invalid final InitialModel class assignments: {data_path}")
+
+
+def _load_initial_model_plots_and_metadata(iteration, name, parameters=None, class_num=1):
     """Build orientation plots/metadata for one InitialModel iteration."""
     job_dir = Path("InitialModel/job001")
+    if parameters and parameters.get("data_mode") == "tomo":
+        _validate_tomo_initial_model_particles(parameters, iteration)
+        map_path = job_dir / f"run_it{iteration:03d}_class{class_num:03d}.mrc"
+        plots, metadata, _ = _load_auto_refine_plots_and_fsc(
+            iteration, class_num, name, map_path, parameters, job_dir=job_dir
+        )
+        return plots, metadata
     refine_star_file = _resolve_relion_refinement_star(job_dir, iteration)
 
     if refine_star_file is None:
@@ -6374,14 +6433,26 @@ def _load_initial_model_plots_and_metadata(iteration, name, parameters=None):
 
 def _publish_initial_model_map(
     map_file, class_num, iteration, radius, resolution_tracker=None, log_state=None,
-    plots=None, metadata=None,
+    plots=None, metadata=None, parameters=None,
 ):
     """Build webp/map assets and notify the website for one de novo class map."""
+    if parameters is None:
+        parameters = project_params.load_parameters("..")
+    tomo = bool(parameters and parameters.get("data_mode") == "tomo")
     dataset_name = Path.cwd().parent.stem
     name = f"{dataset_name}_r{class_num:02d}_{iteration:02d}"
 
     maps_dir = Path("../frealign/maps")
     maps_dir.mkdir(parents=True, exist_ok=True)
+
+    if plots is None or metadata is None:
+        loaded_plots, loaded_metadata = _load_initial_model_plots_and_metadata(
+            iteration, name, parameters=parameters, class_num=class_num
+        )
+        if plots is None:
+            plots = loaded_plots
+        if metadata is None:
+            metadata = loaded_metadata
 
     output_png = maps_dir / f"{name}_map.png"
     lim = frealign.build_map_montage(map_file, radius, str(output_png))
@@ -6389,7 +6460,8 @@ def _publish_initial_model_map(
     os.remove(output_png)
 
     rec = mrc.read(map_file)
-    cropped_volume = rec[lim:-lim, lim:-lim, lim:-lim]
+    crop = slice(lim, -lim if lim else None)
+    cropped_volume = rec[crop, crop, crop] if tomo else rec[lim:-lim, lim:-lim, lim:-lim]
     _write_relion_map(cropped_volume, map_file, maps_dir / f"{name}_crop.mrc")
 
     target_map = maps_dir / f"{name}.mrc"
@@ -6404,17 +6476,16 @@ def _publish_initial_model_map(
             os.remove(target_bld)
         symlink_relative(str(source_bld), str(target_bld))
 
-    if plots is None or metadata is None:
-        loaded_plots, loaded_metadata = _load_initial_model_plots_and_metadata(
-            iteration, name, parameters=project_params.load_parameters("..")
-        )
-        if plots is None:
-            plots = loaded_plots
-        if metadata is None:
-            metadata = loaded_metadata
     _, _, fsc = _empty_reconstruction_payload()
-    plots = _attach_relion_resolution_history(plots, resolution_tracker)
+    if tomo:
+        fsc = np.empty((0, 2))
+    else:
+        plots = _attach_relion_resolution_history(plots, resolution_tracker)
     _write_relion_reconstruction_log(name, iteration, log_state)
+    if tomo:
+        _write_relion_product_metadata(
+            name, iteration, class_num, map_file, Path("InitialModel/job001"), metadata, fsc
+        )
     save_reconstruction_to_website(name=name, fsc=fsc, plots=plots, metadata=metadata)
 
 
@@ -6447,6 +6518,10 @@ def _publish_ready_initial_model_iterations(
     num_classes = _spa_initial_num_classes(parameters)
     radius = _initial_model_map_radius(parameters)
     job_dir = Path("InitialModel/job001")
+    tomo = parameters.get("data_mode") == "tomo"
+    final_iteration = _spa_initial_iter_count(parameters) if tomo and final else None
+    if final_iteration is not None:
+        _validate_tomo_initial_model_products(parameters, final_iteration)
 
     iterations = sorted(
         {
@@ -6457,7 +6532,7 @@ def _publish_ready_initial_model_iterations(
     )
 
     for iteration in iterations:
-        if iteration in published_iterations:
+        if iteration in published_iterations and iteration != final_iteration:
             continue
 
         class_files = [
@@ -6481,16 +6556,25 @@ def _publish_ready_initial_model_iterations(
         if not iteration_finished:
             continue
 
-        for map_path in existing:
-            class_num = int(map_path.stem.split("_class")[-1])
-            _publish_initial_model_map(
-                str(map_path),
-                class_num,
-                iteration,
-                radius,
-                resolution_tracker=resolution_tracker,
-                log_state=log_state,
-            )
+        try:
+            if tomo and iteration != final_iteration:
+                _validate_tomo_initial_model_products(parameters, iteration)
+            for map_path in existing:
+                class_num = int(map_path.stem.split("_class")[-1])
+                _publish_initial_model_map(
+                    str(map_path),
+                    class_num,
+                    iteration,
+                    radius,
+                    resolution_tracker=resolution_tracker,
+                    log_state=log_state,
+                    **({"parameters": parameters} if tomo else {}),
+                )
+        except Exception as exc:
+            if not tomo or iteration == final_iteration:
+                raise
+            logger.warning("InitialModel iteration %s is not ready to publish: %s", iteration, exc)
+            continue
         published_iterations.add(iteration)
 
 
@@ -6771,11 +6855,27 @@ def backfill_relion_reconstruction_plots(job_dir, reconstruction_id, iteration, 
     else:
         star_job_dir = relion_dir / "InitialModel" / "job001"
 
+    parameters = project_params.load_parameters(str(job_dir))
+    if job_kind == "initial" and parameters and parameters.get("data_mode") == "tomo":
+        match = re.search(r"_r(\d+)_\d+$", reconstruction_id)
+        if not match:
+            raise ValueError(f"Cannot determine InitialModel class from {reconstruction_id}")
+        previous_dir = os.getcwd()
+        try:
+            os.chdir(str(relion_dir))
+            return _load_initial_model_plots_and_metadata(
+                iteration, reconstruction_id, parameters, class_num=int(match.group(1))
+            )
+        except (OSError, ValueError, KeyError) as exc:
+            logger.warning("InitialModel plots unavailable for %s: %s", reconstruction_id, exc)
+            return None, None
+        finally:
+            os.chdir(previous_dir)
+
     refine_star_file = _resolve_relion_refinement_star(star_job_dir, iteration)
     if refine_star_file is None:
         return None, None
 
-    parameters = project_params.load_parameters(str(job_dir))
     previous_dir = os.getcwd()
     try:
         os.chdir(str(relion_dir))
@@ -6909,7 +7009,7 @@ def _write_relion_product_metadata(name, iteration, class_num, map_file, job_dir
         definition = "rlnGoldStandardFsc (native split-half curve)"
         resolution_field = "rlnCurrentResolution (RELION current bandwidth)"
     else:
-        definition = "unavailable for Class3D without independent split halves"
+        definition = "unavailable without independent split halves"
         resolution_field = "rlnEstimatedResolution (class model estimate)"
     log_dir = Path("../frealign/log")
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -6954,8 +7054,15 @@ def _load_auto_refine_plots_and_fsc(iteration, class_num, name, half1_path, para
     for previous in range(1, iteration + 1):
         previous_model = job_dir / f"run_it{previous:03d}{suffix}"
         if previous_model.is_file():
+            try:
+                resolution = _relion_class_resolution(previous_model, class_num, split_halves)
+            except (OSError, ValueError, KeyError, IndexError) as exc:
+                if job_dir.parent.name != "InitialModel" or previous == iteration:
+                    raise
+                logger.warning("Skipping unavailable InitialModel history %s: %s", previous_model, exc)
+                continue
             history["iterations"].append(previous)
-            history["resolutions"].append(_relion_class_resolution(previous_model, class_num, split_halves))
+            history["resolutions"].append(resolution)
     if final and history["iterations"] and history["iterations"][-1] == iteration:
         history["resolutions"][-1] = metadata["sigma"]
     plots["relion_resolution_history"] = history
@@ -7545,6 +7652,7 @@ def _initial_refine_relion_tomo(parameters):
     os.makedirs("InitialModel/job001", exist_ok=True)
 
     if not relion_continue_requested(parameters) and Path(initial_model).exists():
+        _publish_ready_initial_model_iterations(parameters, set(), final=True)
         logger.info("Initial model already exists: %s", initial_model)
         return initial_model
 
