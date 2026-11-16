@@ -890,18 +890,30 @@ button.copybtn:hover {
 	margin: 0;
 }
 
+/*
+ * line-height 1.35 + overflow:hidden on .md-ellipsis clipped glyph bottoms
+ * (Inter ink sits slightly outside the em box). A flush active fill on the
+ * next item then painted over that overflow, so "Download the installer"
+ * looked truncated along the top edge of "Run it". Give the line box and
+ * the inter-item gap enough room that neighboring fills cannot cover ink.
+ */
 .md-sidebar--secondary .md-nav--secondary .md-nav__link {
-	margin: 0;
-	padding-block: 0.2rem;
+	margin-block: 0.05rem;
+	margin-inline: 0;
+	padding-block: 0.25rem;
 	padding-inline: 0.5rem 0.35rem;
 	border-inline-start: 2px solid transparent;
 	border-radius: 0 var(--nextpyp-radius) var(--nextpyp-radius) 0;
-	line-height: 1.35;
+	line-height: 1.45;
 	box-sizing: border-box;
 	transition:
 		background-color var(--nextpyp-motion),
 		border-color var(--nextpyp-motion),
 		color var(--nextpyp-motion);
+}
+
+.md-sidebar--secondary .md-nav--secondary .md-nav__link .md-ellipsis {
+	overflow: visible;
 }
 
 .md-sidebar--secondary .md-nav--secondary .md-nav__link:is(:hover, :focus) {
@@ -937,7 +949,7 @@ button.copybtn:hover {
 @media screen and (min-width: 60em) {
 	.md-sidebar--primary .md-nav--primary :is(.md-nav__title, .md-nav__item) {
 		font-size: 0.7rem;
-		line-height: 1.35;
+		line-height: 1.45;
 	}
 
 	.md-sidebar--primary .md-nav--primary .md-nav__item {
@@ -945,17 +957,22 @@ button.copybtn:hover {
 	}
 
 	.md-sidebar--primary .md-nav--primary .md-nav__link {
-		margin: 0;
-		padding-block: 0.2rem;
+		margin-block: 0.05rem;
+		margin-inline: 0;
+		padding-block: 0.25rem;
 		padding-inline: 0.5rem 0.35rem;
 		border-inline-start: 2px solid transparent;
 		border-radius: 0 var(--nextpyp-radius) var(--nextpyp-radius) 0;
-		line-height: 1.35;
+		line-height: 1.45;
 		box-sizing: border-box;
 		transition:
 			background-color var(--nextpyp-motion),
 			border-color var(--nextpyp-motion),
 			color var(--nextpyp-motion);
+	}
+
+	.md-sidebar--primary .md-nav--primary .md-nav__link .md-ellipsis {
+		overflow: visible;
 	}
 
 	.md-sidebar--primary .md-nav--primary .md-nav__link:is(:hover, :focus) {

@@ -103,6 +103,10 @@ Maintain
 
       What to check before you run the installer, which accounts do what, and what the installer trusts.
 
+.. grid:: 1 2 2 2
+   :gutter: 3
+   :class-container: nextpyp-cards
+
    .. grid-item-card:: :fa:`database` Backup and restore
       :link: /start/backup-restore
       :link-type: doc

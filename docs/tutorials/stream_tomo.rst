@@ -28,9 +28,15 @@ Step 1: Create a new session
 
   * From **Projects**, click :bdg-primary:`Go to Sessions`
 
+    .. figure:: ../images/tutorial_stream_tomo_sessions_list.webp
+      :alt: Sessions list
+
   * Start a tomography session with :bdg-primary:`Start Tomography`
 
   * Open the **Parameters** tab. On the ``Session`` tab, set ``Name`` and ``Group`` (see :doc:`Administration</reference/admin>` to create and assign users to groups). *Optional*: change ``Location`` and ``Folder name`` for where session files are stored (these cannot be changed after the session is created)
+
+    .. figure:: ../images/tutorial_stream_tomo_parameters.webp
+      :alt: Session parameters
 
   * Configure processing under the remaining parameter tabs:
 
@@ -85,10 +91,43 @@ Step 2: Launch the session
 
   * Use :fa:`ban` **Cancel** on the status bar to cancel all daemons (the chip shows **Canceling…** until they finish). Use :bdg-danger:`Stop` on a **Daemons** track to stop that track only
 
+    .. figure:: ../images/tutorial_stream_tomo_daemons_view.webp
+      :alt: View tab with Daemons panel
+
   * Open the **Data I/O** tab to monitor **Storage**, **File Transfers**, **Transfer Speeds**, and **Exports**
+
+    .. figure:: ../images/tutorial_stream_tomo_data_io.webp
+      :alt: Data I/O tab
 
   * Inspect results under **View** using the **Plots**, **Table**, **Gallery**, **Tilt Series**, and **2D Classes** tabs.
     On **Tilt Series**, nested tabs include ``Tilts``, ``Alignment``, ``CTF``, and ``Tomogram``, plus ``Half 1`` / ``Half 2`` / ``Denoised`` / ``Segmentation`` when those products exist
+
+    .. md-tab-set::
+
+      .. md-tab-item:: Plots
+
+        .. figure:: ../images/tutorial_stream_tomo_plots.webp
+          :alt: Plots view
+
+      .. md-tab-item:: Table
+
+        .. figure:: ../images/tutorial_stream_tomo_table.webp
+          :alt: Table view
+
+      .. md-tab-item:: Gallery
+
+        .. figure:: ../images/tutorial_stream_tomo_gallery.webp
+          :alt: Gallery view
+
+      .. md-tab-item:: Tilt Series
+
+        .. figure:: ../images/tutorial_stream_tomo_detail.webp
+          :alt: Tilt Series view
+
+      .. md-tab-item:: 2D Classes
+
+        .. figure:: ../images/tutorial_stream_tomo_classes2d.webp
+          :alt: 2D Classes view
 
 Step 3 (optional): Change processing parameters
 -----------------------------------------------
@@ -119,5 +158,8 @@ Step 5 (optional): Filter and export tilt-series
   :collapsible: open
 
   * Under **View** → **Table**, build a filter with :bdg-primary:`Add filter` (live match; see :doc:`/guide/filters`). Type a filter name and click :bdg-primary:`Save`. Use the **Status** column or **Detail** pane to include/exclude rows as needed, then :bdg-primary:`Save` again
+
+    .. figure:: ../images/tutorial_stream_tomo_filter_export.webp
+      :alt: Table filters and export
 
   * Click :bdg-primary:`Export` to export in ``star`` format. A dialog asks for resource parameters for the export job. After you confirm with :bdg-primary:`Export`, the job appears under **Data I/O** → **Exports**. Use the location icon :fa:`location-arrow` to open the exported path

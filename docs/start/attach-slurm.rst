@@ -2,7 +2,7 @@
 Connect the SLURM cluster
 =========================
 
-You're nearly there. This page finishes a :term:`cluster <workstation and cluster>` install. The installer already wrote the shared folders, listened on the network with login on, and asked the SLURM questions. What remains is authorizing the SSH key on the login node and running a test job, and that usually takes just a few minutes.
+This page finishes a :term:`cluster <workstation and cluster>` install. The installer already wrote the shared folders, listened on the network with login on, and asked the SLURM questions. What remains is authorizing the SSH key on the login node and running a test job, and that usually takes just a few minutes.
 
 .. _SLURM: https://slurm.schedmd.com/overview.html
 

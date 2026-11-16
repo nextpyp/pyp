@@ -21,11 +21,11 @@ End-to-end, step-by-step procedures
 
       End-to-end single-particle analysis using EMPIAR-10025 (T20S).
 
-   .. grid-item-card:: :fa:`cubes` Single-particle tomography
+   .. grid-item-card:: :fa:`cubes` Constrained single-particle tomography
       :link: /tutorials/tomo_empiar_10164
       :link-type: doc
 
-      Single-particle tomography using EMPIAR-10164 (HIV-1 Gag).
+      Constrained single-particle tomography using EMPIAR-10164 (HIV-1 Gag).
 
    .. grid-item-card:: :fa:`th-large` 3D classification
       :link: /tutorials/tomo_empiar_10304
@@ -50,7 +50,7 @@ End-to-end, step-by-step procedures
    :maxdepth: 2
 
    Single-particle analysis<spa_empiar_10025>
-   Single-particle tomography<tomo_empiar_10164>
+   Constrained single-particle tomography<tomo_empiar_10164>
    3D classification<tomo_empiar_10304>
    Lamellae ribosome<tomo_empiar_11306>
    Relion helical reconstruction<spa_relion_helical>
@@ -83,15 +83,53 @@ Sessions process data on the fly while it is still being collected.
    Single-particle session<stream_spr>
    Tomography session<stream_tomo>
 
+.. _tutorials-workshops:
+
 Workshops
 =========
 
-Walk-throughs written for in-person workshops. They assume a specific dataset and file
-locations, so treat them as worked examples rather than general instructions.
-See :doc:`/workshops/index`.
+Walk-throughs written for specific in-person workshops. Each one assumes a particular dataset at
+a particular filesystem location, so the parameter values and paths will not apply to your own
+data. Treat them as worked examples of complete protocols rather than general instructions.
+
+.. grid:: 1 2 2 2
+   :gutter: 3
+   :class-container: nextpyp-cards
+
+   .. grid-item-card:: :fa:`chalkboard-teacher` UW walk through
+      :link: /workshops/uw
+      :link-type: doc
+
+      Pre-processing, segmentation, denoising, MiLoPYP-2 pattern mining, sub-tomogram averaging,
+      and constrained single-particle tomography.
+
+   .. grid-item-card:: :fa:`chalkboard-teacher` DHVI workshop
+      :link: /workshops/dhvi_day1
+      :link-type: doc
+
+      Four-day workshop covering tomography from raw data to high-resolution refinement.
+
+   .. grid-item-card:: :fa:`chalkboard-teacher` NYSBC course
+      :link: /workshops/nysbc_day1
+      :link-type: doc
+
+      Two-day practical on the ``nextPYP`` tomography pipeline.
+
+   .. grid-item-card:: :fa:`exchange-alt` Import/export projects
+      :link: /workshops/pre_processing
+      :link-type: doc
+
+      Moving projects between instances during a workshop.
 
 .. toctree::
    :hidden:
-   :maxdepth: 2
+   :maxdepth: 1
 
-   /workshops/index
+   /workshops/uw
+   /workshops/dhvi_day1
+   /workshops/dhvi_day2
+   /workshops/dhvi_day3
+   /workshops/dhvi_day4
+   /workshops/nysbc_day1
+   /workshops/nysbc_day2
+   /workshops/pre_processing

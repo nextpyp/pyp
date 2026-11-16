@@ -91,6 +91,8 @@ redirects = {
     "workshop/nysbc_day1": "../workshops/nysbc_day1.html",
     "workshop/nysbc_day2": "../workshops/nysbc_day2.html",
     "workshop/pre_processing": "../workshops/pre_processing.html",
+    # workshops hub moved into the Tutorials page
+    "workshops/index": "../tutorials/index.html#workshops",
     # surface-constrained MiLoPYP reads as picking guidance rather than a dataset
     # walk-through, so it moved from tutorials/ into the guide's picking section
     "tutorials/surface_milo": "../guide/surface_milo.html",
@@ -132,6 +134,9 @@ exclude_patterns = [
     # rewritten. Excluding it, rather than deleting it, preserves the source text;
     # the page has never been published, so no URL or redirect depends on it.
     "reference/conventions.rst",
+    # workshops/index was the hub; cards now live on tutorials/index. Keep the
+    # file for history, but exclude it so the redirect owns that URL.
+    "workshops/index.rst",
 ]
 
 

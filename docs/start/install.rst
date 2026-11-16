@@ -202,7 +202,7 @@ The tabs below (and later on this page) follow those choices. Pick the combinati
 .. _install-cluster-folders:
 
 Cluster folders
----------------
+~~~~~~~~~~~~~~~
 
 A cluster install separates the folders that a workstation install keeps under one storage folder. Create them before running the installer. The wizard asks for each one; the command line passes them as variables (see :doc:`install-settings`).
 

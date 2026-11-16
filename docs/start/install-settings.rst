@@ -48,27 +48,63 @@ A few things worth knowing:
 * ``./install --non-interactive`` never asks and never reads a terminal.
 * A root run that is not under ``sudo`` must also pass ``PYP_ADMIN=<login>`` (or ``PYP_ALLOW_ROOT_OWNER=true``) to name who owns the program files.
 
-Here are some starting points you can adapt. First, a regular account, accepting every wizard default. The download line is shown for ``wget``; with ``curl`` use ``curl -fsS -o install https://nextpyp.app/files/pyp/latest/install`` instead:
+Here are some starting points you can adapt. First, a regular account, accepting every wizard default:
 
-.. code-block:: bash
+.. tab-set::
+   :sync-group: install_download
 
-   mkdir -p ~/nextPYP
-   cd ~/nextPYP
-   wget -O install https://nextpyp.app/files/pyp/latest/install
-   chmod u+x install
-   ./install --yes
+   .. tab-item:: wget
+      :sync: wget
+
+      .. code-block:: bash
+
+         mkdir -p ~/nextPYP
+         cd ~/nextPYP
+         wget -O install https://nextpyp.app/files/pyp/latest/install
+         chmod u+x install
+         ./install --yes
+
+   .. tab-item:: curl
+      :sync: curl
+
+      .. code-block:: bash
+
+         mkdir -p ~/nextPYP
+         cd ~/nextPYP
+         curl -fsS -o install https://nextpyp.app/files/pyp/latest/install
+         chmod u+x install
+         ./install --yes
 
 An administrator account on a workstation:
 
-.. code-block:: bash
+.. tab-set::
+   :sync-group: install_download
 
-   sudo mkdir -p /opt/nextpyp
-   cd /opt/nextpyp
-   sudo wget -O install https://nextpyp.app/files/pyp/latest/install
-   sudo chmod u+x install
-   sudo PYP_USER=nextpyp PYP_STORAGE=/large-storage/nextpyp \
-     PYP_INSTALL_DEPS=true PYP_CREATE=true PYP_AUTH=login PYP_FETCH=background \
-     ./install --non-interactive
+   .. tab-item:: wget
+      :sync: wget
+
+      .. code-block:: bash
+
+         sudo mkdir -p /opt/nextpyp
+         cd /opt/nextpyp
+         sudo wget -O install https://nextpyp.app/files/pyp/latest/install
+         sudo chmod u+x install
+         sudo PYP_USER=nextpyp PYP_STORAGE=/large-storage/nextpyp \
+           PYP_INSTALL_DEPS=true PYP_CREATE=true PYP_AUTH=login PYP_FETCH=background \
+           ./install --non-interactive
+
+   .. tab-item:: curl
+      :sync: curl
+
+      .. code-block:: bash
+
+         sudo mkdir -p /opt/nextpyp
+         cd /opt/nextpyp
+         sudo curl -fsS -o install https://nextpyp.app/files/pyp/latest/install
+         sudo chmod u+x install
+         sudo PYP_USER=nextpyp PYP_STORAGE=/large-storage/nextpyp \
+           PYP_INSTALL_DEPS=true PYP_CREATE=true PYP_AUTH=login PYP_FETCH=background \
+           ./install --non-interactive
 
 An administrator account on a web server that submits to a SLURM login node over SSH. ``PYP_STORAGE`` must **not** be set here: it would put every folder under one local path. The shared and scratch folders already exist (see :ref:`install-cluster-folders`). Name CPU and GPU partitions in the :doc:`SLURM template </reference/templates>`, not in the installer:
 
@@ -87,7 +123,8 @@ An administrator account on a web server that submits to a SLURM login node over
 
 When the web server itself runs ``sbatch``, replace the two ``PYP_SLURM_*`` lines with ``PYP_SLURM_LOCAL=true``.
 
-Don't worry about running ``./install`` twice by accident. Re-running it after a finished install prints ``nextPYP is already installed. Nothing to do.`` and exits. A folder that already has program files such as ``nextPYP.sif`` but no ``installed.toml`` is an older installation: ``./install`` stops with ``This folder already has an older nextPYP installation.`` and tells you to run ``./install --replace``. That replaces the program files and keeps the existing ``config.toml``. Each replaced file is moved to ``.previous/<process id>/`` under the install directory, and a replaced compute container is moved to ``containers/.previous/<process id>/``. An existing regular ``pyp.sif`` is that previous container. ``--replace`` still downloads this version, then moves the old file aside when the download finishes. ``nextpyp rollback --accept-migrated-db`` puts those copies back and keeps the current database. The closing summary lists that command when ``./install --replace`` was used.
+* Re-running ``./install`` after a finished install prints ``nextPYP is already installed. Nothing to do.`` and exits. 
+* A folder that already has program files such as ``nextPYP.sif`` but no ``installed.toml`` is an older installation: ``./install`` stops with ``This folder already has an older nextPYP installation.`` and tells you to run ``./install --replace``. That replaces the program files and keeps the existing ``config.toml``. Each replaced file is moved to ``.previous/<process id>/`` under the install directory, and a replaced compute container is moved to ``containers/.previous/<process id>/``. An existing regular ``pyp.sif`` is that previous container. ``--replace`` still downloads this version, then moves the old file aside when the download finishes. ``nextpyp rollback --accept-migrated-db`` puts those copies back and keeps the current database. The closing summary lists that command when ``./install --replace`` was used.
 
 .. note::
 
@@ -96,7 +133,7 @@ Don't worry about running ``./install`` twice by accident. Re-running it after a
 Turn login on after a command-line install
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A wizard install already uses login. A command-line install that did not pass ``PYP_AUTH=login`` opens the website with no login page at all, so it's worth a quick check. Run ``nextpyp config get web.auth``. If it prints ``none``, set login and restart. Use ``sudo`` on an administrator install, or ``./nextpyp`` from the install folder on a regular-account install:
+A wizard install already uses ``login`` mode. A command-line install that did not pass ``PYP_AUTH=login`` opens the website with no login page at all, so it's worth a quick check. Run ``nextpyp config get web.auth``. If it prints ``none``, set login and restart. Use ``sudo`` on an administrator install, or ``./nextpyp`` from the install folder on a regular-account install:
 
 .. code-block:: bash
 
@@ -109,7 +146,7 @@ Then open the website and create the administrator account as described on :doc:
 Settings
 --------
 
-Here is every setting ``./install`` reads, in roughly the order you'll meet them. *Wizard* is the value the questions default to; *Command line* is what applies when the variable is not given and the questions are off. When the two are the same, one value is shown.
+Here is every setting ``./install`` accepts. *Wizard* is the value the questions default to; *Command line* is what applies when the variable is not given and the questions are off. When the two are the same, one value is shown.
 
 ``PYP_INSTALL_DIR``
     Default ``/opt/nextpyp`` when that directory is writable, otherwise the directory where ``./install`` was started. ``Downloads`` and ``/tmp`` are refused.

@@ -2,7 +2,7 @@
 Upgrade
 =======
 
-Use ``nextpyp upgrade`` to move a running install to a new version. Upgrades are staged, checked, and only then swapped in, so you can start one without holding your breath.
+Use ``nextpyp upgrade`` to move a running install to a new version. Upgrades are staged, checked, and only then swapped in.
 
 .. warning::
 
@@ -121,7 +121,7 @@ Details
 
 .. dropdown:: Interrupted downloads and swaps
 
-   Don't worry if a download is interrupted. Ctrl-C during a download exits 130 and prints ``paused at N GiB of M GiB; re-run the same command to resume``. The partial file is kept and the live files are not changed. If the window closes during the download, run the same command again. It resumes and prints ``resuming pyp.sif at N GiB of M GiB`` when the server told it the full size. A dropped download is retried 10 times, waiting 30 seconds between tries. If the server does not send ``Accept-Ranges: bytes``, the upgrade warns ``The release server does not advertise resume`` and ``A dropped connection will restart that file from byte 0.``
+   Ctrl-C during a download exits 130 and prints ``paused at N GiB of M GiB; re-run the same command to resume``. The partial file is kept and the live files are not changed. If the window closes during the download, run the same command again. It resumes and prints ``resuming pyp.sif at N GiB of M GiB`` when the server told it the full size. A dropped download is retried 10 times, waiting 30 seconds between tries. If the server does not send ``Accept-Ranges: bytes``, the upgrade warns ``The release server does not advertise resume`` and ``A dropped connection will restart that file from byte 0.``
 
    The same goes for the swap: if the window closes during it, run the upgrade again. An interrupted swap is finished when the staged release matches ``SHA256SUMS``. The message is ``The interrupted swap was completed.`` When the staged release is not verified, the previous version is restored.
 

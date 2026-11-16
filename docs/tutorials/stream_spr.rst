@@ -28,9 +28,15 @@ Step 1: Create a new session
 
   * Go to **Projects** and click :bdg-primary:`Go to Sessions`
 
+    .. figure:: ../images/tutorial_stream_spa_sessions_list.webp
+      :alt: Sessions list
+
   * Start a single-particle session with :bdg-primary:`Start Single-Particle`
 
   * Open the **Parameters** tab. On the ``Session`` tab, set ``Name`` and ``Group`` (see :doc:`Administration</reference/admin>` to create and manage user groups). *Optional*: change ``Location`` and ``Folder name`` for where session files are stored (these cannot be changed after the session is created)
+
+    .. figure:: ../images/tutorial_stream_spa_parameters.webp
+      :alt: Session parameters
 
   * Configure processing under the remaining parameter tabs:
 
@@ -85,10 +91,43 @@ Step 2: Launch the session
 
   * Use :fa:`ban` **Cancel** on the status bar to cancel all daemons (the chip shows **Canceling…** until they finish). Use :bdg-danger:`Stop` on a **Daemons** track to stop that track only
 
+    .. figure:: ../images/tutorial_stream_spa_daemons_view.webp
+      :alt: View tab with Daemons panel
+
   * Open the **Data I/O** tab to monitor **Storage**, **File Transfers**, **Transfer Speeds**, and **Exports**
+
+    .. figure:: ../images/tutorial_stream_spa_data_io.webp
+      :alt: Data I/O tab
 
   * Inspect results under **View** using the **Plots**, **Table**, **Gallery**, **Micrographs**, and **2D Classes** tabs.
     On **Micrographs**, open nested tabs such as ``Half 1`` / ``Half 2`` (if ``Generate half-micrographs`` is on) or ``Denoised`` when those products exist
+
+    .. md-tab-set::
+
+      .. md-tab-item:: Plots
+
+        .. figure:: ../images/tutorial_stream_spa_plots.webp
+          :alt: Plots view
+
+      .. md-tab-item:: Table
+
+        .. figure:: ../images/tutorial_stream_spa_table.webp
+          :alt: Table view
+
+      .. md-tab-item:: Gallery
+
+        .. figure:: ../images/tutorial_stream_spa_gallery.webp
+          :alt: Gallery view
+
+      .. md-tab-item:: Micrographs
+
+        .. figure:: ../images/tutorial_stream_spa_detail.webp
+          :alt: Micrographs view
+
+      .. md-tab-item:: 2D Classes
+
+        .. figure:: ../images/tutorial_stream_spa_classes2d.webp
+          :alt: 2D Classes view
 
 Step 3 (optional): Change processing parameters
 -----------------------------------------------
@@ -119,5 +158,8 @@ Step 5 (optional): Filter and export micrographs
   :collapsible: open
 
   * Under **View** → **Table**, build a filter with :bdg-primary:`Add filter` (live match; see :doc:`/guide/filters`). Type a filter name and click :bdg-primary:`Save`. Use the **Status** column or **Detail** pane to include/exclude rows as needed, then :bdg-primary:`Save` again
+
+    .. figure:: ../images/tutorial_stream_spa_filter_export.webp
+      :alt: Table filters and export
 
   * Click :bdg-primary:`Export` to export in ``star`` format. A dialog asks for resource parameters for the export job. After you confirm with :bdg-primary:`Export`, the job appears under **Data I/O** → **Exports**. Use the location icon :fa:`location-arrow` to open the exported path
