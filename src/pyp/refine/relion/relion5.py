@@ -6391,7 +6391,7 @@ def _validate_tomo_initial_model_products(parameters, iteration):
 
 
 def _validate_tomo_initial_model_particles(parameters, iteration):
-    """Reject incomplete pose/class rows before publishing or regenerating plots."""
+    """Allow unvisited VDAM rows in intermediate snapshots; require final assignments."""
     data_path = Path("InitialModel/job001") / f"run_it{iteration:03d}_data.star"
     count = _spa_initial_num_classes(parameters)
     particles = pyp_metadata._particle_table_from_star_tables(
@@ -6407,7 +6407,10 @@ def _validate_tomo_initial_model_particles(parameters, iteration):
         if count != 1:
             raise ValueError(f"Missing final InitialModel class assignments: {data_path}")
     elif not np.isin(
-        particles[Relion.CLASS].to_numpy(dtype=float), np.arange(1, count + 1)
+        # VDAM writes the full table while visiting only a mini-batch. Class 0
+        # marks rows not visited yet; class-specific plots already exclude them.
+        particles[Relion.CLASS].to_numpy(dtype=float),
+        np.arange(0 if iteration < _spa_initial_iter_count(parameters) else 1, count + 1),
     ).all():
         raise ValueError(f"Invalid final InitialModel class assignments: {data_path}")
 
@@ -6512,9 +6515,10 @@ def _mrc_volume_is_complete(path):
 
 
 def _publish_ready_initial_model_iterations(
-    parameters, published_iterations, final=False, resolution_tracker=None, log_state=None
+    parameters, published_iterations, final=False, resolution_tracker=None, log_state=None,
+    pending_iterations=None,
 ):
-    """Publish class maps for each finished de novo iteration."""
+    """Publish class maps; retry unavailable tomography products when files change."""
     num_classes = _spa_initial_num_classes(parameters)
     radius = _initial_model_map_radius(parameters)
     job_dir = Path("InitialModel/job001")
@@ -6556,9 +6560,38 @@ def _publish_ready_initial_model_iterations(
         if not iteration_finished:
             continue
 
+        if tomo:
+            signature = None
+            if pending_iterations is not None and not final:
+                paths = class_files + [
+                    job_dir / f"run_it{iteration:03d}_data.star",
+                    job_dir / f"run_it{iteration:03d}_model.star",
+                ]
+                signatures = []
+                for path in paths:
+                    try:
+                        info = path.stat()
+                        signatures.append((info.st_ino, info.st_size, info.st_mtime_ns,
+                                           info.st_ctime_ns))
+                    except OSError:
+                        signatures.append(None)
+                signature = tuple(signatures)
+                if pending_iterations.get(iteration) == signature:
+                    continue
+            try:
+                if iteration != final_iteration:
+                    _validate_tomo_initial_model_products(parameters, iteration)
+            except Exception as exc:
+                if signature is not None:
+                    # Remember the files attempted, not a newer snapshot written
+                    # while validation was running. Final publication always retries.
+                    pending_iterations[iteration] = signature
+                logger.warning("InitialModel iteration %s is not ready to publish: %s", iteration, exc)
+                continue
+            if pending_iterations is not None:
+                pending_iterations.pop(iteration, None)
+
         try:
-            if tomo and iteration != final_iteration:
-                _validate_tomo_initial_model_products(parameters, iteration)
             for map_path in existing:
                 class_num = int(map_path.stem.split("_class")[-1])
                 _publish_initial_model_map(
@@ -7660,6 +7693,7 @@ def _initial_refine_relion_tomo(parameters):
     logger.info("Initial model (de novo): %s", command)
 
     published_iterations = set()
+    pending_iterations = {}
     resolution_tracker = _new_relion_resolution_tracker()
     log_state = _new_relion_command_log_state()
 
@@ -7670,6 +7704,7 @@ def _initial_refine_relion_tomo(parameters):
             final=False,
             resolution_tracker=resolution_tracker,
             log_state=log_state,
+            pending_iterations=pending_iterations,
         )
 
     _stream_relion_shell_command(
@@ -7681,6 +7716,7 @@ def _initial_refine_relion_tomo(parameters):
         final=True,
         resolution_tracker=resolution_tracker,
         log_state=log_state,
+        pending_iterations=pending_iterations,
     )
 
     if not Path(initial_model).exists():
