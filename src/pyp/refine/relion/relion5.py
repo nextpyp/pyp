@@ -17,6 +17,7 @@ from pyp import analysis
 from pyp.analysis import plot
 from pyp.system.utils import get_gpu_ids, get_imod_path, relion_build_uses_gpu, relion_wants_gpu, require_cuda_program
 from pyp.refine.frealign import frealign
+from . import initial_model
 from pyp.refine.relion.resources import (
     class2d_refine_launcher,
     class2d_refine_mpi_ranks,
@@ -95,6 +96,39 @@ def _param_enabled(value):
     if isinstance(value, str):
         return value.strip().lower() in ("1", "true", "yes", "on")
     return bool(value)
+
+
+def _tomo_initial_model_settings(parameters):
+    """Resolve the effective settings used by TOMO InitialModel VDAM/alignment."""
+    return {
+        "iteration": _spa_initial_iter_count(parameters),
+        "classes": _spa_initial_num_classes(parameters),
+        "diameter": _spa_initial_particle_diameter(parameters),
+        "symmetry": _spa_initial_symmetry(parameters).upper(),
+        "run_c1": _param_enabled(
+            parameters.get("relion_initial_optimize_run_c1", True)
+        ),
+    }
+
+
+def _tomo_initial_model_memory_bytes(cpus):
+    """Best available per-job memory estimate for the native symmetry worker."""
+    try:
+        per_node_mb = int(os.environ.get("SLURM_MEM_PER_NODE", ""))
+    except ValueError:
+        per_node_mb = 0
+    if per_node_mb > 0:
+        return per_node_mb * 1024 * 1024
+    try:
+        per_cpu_mb = int(os.environ.get("SLURM_MEM_PER_CPU", ""))
+    except ValueError:
+        per_cpu_mb = 0
+    if per_cpu_mb > 0:
+        return per_cpu_mb * max(1, int(cpus)) * 1024 * 1024
+    try:
+        return int(os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
+    except (ValueError, OSError, AttributeError):
+        return 0
 
 
 def _select_filaments_value(parameters, key, default=None):
@@ -2615,6 +2649,17 @@ def prepare_relion_continue(parameters, out_dir):
     )
     out = Path(out_dir).resolve()
     if optimiser.parent.resolve() == out:
+        is_tomo_initial_model = (
+            is_tomo
+            and out.parts[-2:] == ("InitialModel", "job001")
+        )
+        if is_tomo_initial_model:
+            initial_model.validate_continue(
+                optimiser,
+                initial_model.effective_symmetry(
+                    _tomo_initial_model_settings(parameters)
+                ),
+            )
         if is_tomo and out.parent.name == "Class3D":
             _tomo_class3d_correction_options(parameters, optimiser)
         drop_later_relion_iterations(optimiser)
@@ -5253,6 +5298,151 @@ def _tomo_data_ancestors(parameters):
             yield root
 
 
+def _resolve_tomo_initial_model_handoff(root, raw_ios, parameters):
+    """Resolve a ready aligned map/IOS pair for one InitialModel producer."""
+    job_dir = Path(root) / "relion/InitialModel/job001"
+    state = job_dir / initial_model.STATE
+    # A state-less producer is legacy; its raw map/IOS fallback does not have
+    # settings provenance to compare. New producers must match effective
+    # settings, including values inherited through schema/legacy aliases.
+    settings = _tomo_initial_model_settings(parameters) if state.is_file() else None
+    return initial_model.resolve(job_dir, raw_ios, settings)
+
+
+def _tomo_angular_policy(command):
+    """Effective fresh-search support, using native sigma_ang precedence."""
+    tokens = shlex.split(command)
+
+    def number(flag, default):
+        positions = [index for index, token in enumerate(tokens) if token == flag]
+        if any(index + 1 == len(tokens) for index in positions):
+            raise ValueError(f"Missing angular-search value for {flag}")
+        values = [tokens[index + 1] for index in positions]
+        if len(set(values)) > 1:
+            raise ValueError(f"Conflicting angular-search options for {flag}")
+        value = float(values[0]) if values else default
+        if not math.isfinite(value):
+            raise ValueError(f"Invalid angular-search option {flag}")
+        return value
+
+    common = number("--sigma_ang", -1)
+    widths = [number("--sigma_" + angle, -1) for angle in ("rot", "tilt", "psi")]
+    active = [axis for axis, width in zip(("Rot", "Tilt", "Psi"), widths)
+              if common > 0 or width > 0]
+    automatic = any(flag in tokens for flag in ("--auto_refine", "--auto_sampling"))
+    auto_local = (automatic and
+                  number("--healpix_order", 2) >= number("--auto_local_healpix_order", 4))
+    if auto_local or "--relax_sym" in tokens:
+        active = ["Rot", "Tilt", "Psi"]
+    # These modes select native NOPRIOR even when width flags remain present.
+    # They are still restricted starts for a new reference.
+    if any(flag in tokens for flag in ("--skip_align", "--skip_rotate", "--only_sample_tilt")):
+        active = []
+    return {"tokens": tokens, "active": active,
+            "automatic": automatic,
+            "fixed": "--keep_priors_fixed" in tokens,
+            "restricted": any(flag in tokens for flag in (
+                "--skip_align", "--skip_rotate", "--only_sample_tilt", "--relax_sym",
+            ))}
+
+
+def _validate_tomo_reference_start(parameters, reference, command, source_ios=None):
+    """Register a new reference with free spin and the original normal priors.
+
+    Membrane priors assume the reference's directed +Z is the intended normal.
+    The user inspects/corrects that orientation; symmetry alone cannot select it.
+    """
+    if not _is_tomo_relion_context(parameters):
+        return
+    policy = _tomo_angular_policy(command)
+    tokens = policy["tokens"]
+    command_ios = None
+    if "--ios" in tokens:
+        ios_index = tokens.index("--ios") + 1
+        if ios_index == len(tokens):
+            raise ValueError("Missing tomography --ios input")
+        command_ios = tokens[ios_index]
+        _validate_tomo_fixed_priors(parameters, command_ios, policy=policy)
+    if not reference:
+        return
+    reference = Path(reference).resolve()
+    job_dir = next(
+        (parent for parent in reference.parents
+         if parent.parent.name == "InitialModel"
+         and (parent / initial_model.STATE).is_file()),
+        None,
+    )
+    # A separately saved/rotated reference has no InitialModel path. Its
+    # particle input still identifies the source, including before recentering.
+    prepared_ios = source_ios or command_ios
+    if job_dir is None and prepared_ios and Path(prepared_ios).is_file():
+        particles = _resolved_tomo_ios_members(prepared_ios)["_rlnTomoParticlesFile"]
+        job_dir = next(
+            (parent for parent in Path(particles).resolve().parents
+             if parent.parent.name == "InitialModel"
+             and (parent / initial_model.STATE).is_file()),
+            None,
+        )
+    import json
+
+    if job_dir is None:
+        return
+    state = json.loads((job_dir / initial_model.STATE).read_text())
+    if state.get("particle_policy") != "reference_only":
+        return
+    # A new upright reference may still differ by a spin around its normal.
+    # Tilt/Psi priors remain meaningful; Rot must be free for registration.
+    if "Rot" in policy["active"] or policy["restricted"]:
+        raise ValueError(
+            "This ab-initio block supplies a new reference and the original particle inputs. "
+            "Start with a global angular search that leaves Rot free. Membrane Tilt/Psi priors "
+            "may be retained when the reference's +Z matches the directed membrane normal. "
+            "Use fitted downstream poses and their matching reference for later local or fixed-pose searches."
+        )
+    # Native auto-local sampling later activates Rot. A defined fixed centre
+    # from the original spin frame would then override the fitted Rot, even
+    # though Rot is unconstrained at the start of this run.
+    if policy["fixed"] and policy["automatic"] and command_ios:
+        data = _resolved_tomo_ios_members(command_ios)["_rlnTomoParticlesFile"]
+        particles = pyp_metadata._particle_table_from_star_tables(
+            pyp_metadata.parse_star_tables(str(data))
+        )
+        if "rlnAngleRotPrior" in particles:
+            values = particles["rlnAngleRotPrior"].to_numpy(dtype=float)
+            if not ((values > 998.99) & (values < 999.01)).all():
+                raise ValueError(
+                    "Fixed auto-refinement/auto-sampling against a new reference requires "
+                    "rlnAngleRotPrior to be absent or 999, so later local searches use the fitted Rot. "
+                    "Prepare a separate compatible input without old Rot centres, or first register "
+                    "globally in Class3D and supply Rot centres in that registered frame. "
+                    "Original priors were not changed."
+                )
+
+
+def _published_aligned_initial_model_dir(maps_dir, job_dir, name, class_num, iteration):
+    """Return a prior aligned directory only when its published map/data pair matches."""
+    maps_dir = Path(maps_dir)
+    job_dir = Path(job_dir).resolve()
+    map_link = maps_dir / f"{name}.mrc"
+    data_link = maps_dir / f"{name}_data.star"
+    try:
+        published_map = map_link.resolve(strict=True)
+        published_data = data_link.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+
+    symmetry_root = job_dir / "symmetry"
+    try:
+        published_data.relative_to(symmetry_root)
+    except ValueError:
+        return None
+    expected_data = published_data.parent / f"run_it{iteration:03d}_data.star"
+    expected_map = published_data.parent / f"run_it{iteration:03d}_class{class_num:03d}.mrc"
+    if published_data != expected_data or published_map != expected_map:
+        return None
+    return published_data.parent
+
+
 def _owned_tomo_outputs(root, pattern):
     """Ignore inherited symlink trees when identifying a block's own output."""
     return [path for path in root.glob(pattern)
@@ -5279,10 +5469,12 @@ def _tomo_class3d_data_star(parameters, iteration):
 
 
 def _tomo_particle_optimisation_set(parameters):
-    """Nearest supported TOMO producer owns membership, images and latest poses.
+    """Nearest supported TOMO producer owns membership, images and particle input.
 
     Block type resolves inherited family folders. An incomplete newest producer
     stops here; it must never expose a distant older population as a fallback.
+    InitialModel supplies its preserved input poses/priors with a new reference;
+    other 3D producers supply their latest fitted poses.
     """
     for root in _tomo_data_ancestors(parameters):
         parent = _load_block_parameters(root) or {}
@@ -5321,6 +5513,19 @@ def _tomo_particle_optimisation_set(parameters):
             chosen = matching
         else:
             continue
+        if family == "InitialModel" or families == ["InitialModel"]:
+            job_dir = root / "relion/InitialModel/job001"
+            input_settings = (
+                _tomo_initial_model_settings(parent)
+                if (job_dir / initial_model.STATE).is_file()
+                else None
+            )
+            raw_ios = chosen
+            chosen = initial_model.particle_input(
+                job_dir,
+                raw_ios,
+                input_settings,
+            )
         _resolved_tomo_ios_members(chosen)
         return chosen
     return None
@@ -5400,6 +5605,32 @@ def _materialize_tomo_ios(opt_set):
     return _CLASS3D_IOS_NAME
 
 
+def _validate_tomo_fixed_priors(parameters, ios, command=None, *, policy=None):
+    """Check provided fixed centres, preserving native missing/999 fallback."""
+    if not parameters.get("micromon_block"):
+        return
+    if policy is None:
+        if command is None:
+            command = _merge_relion_schema_flags("relion_refine", parameters)
+        policy = _tomo_angular_policy(command)
+    if not policy["fixed"] or not policy["active"]:
+        return
+    required = ["rlnAngle" + angle + "Prior" for angle in policy["active"]]
+    data = _resolved_tomo_ios_members(ios)["_rlnTomoParticlesFile"]
+    particles = pyp_metadata._particle_table_from_star_tables(
+        pyp_metadata.parse_star_tables(str(data))
+    )
+    for column in required:
+        if column not in particles:
+            continue
+        values = particles[column].to_numpy(dtype=float)
+        if not np.isfinite(values).all():
+            raise ValueError(
+                f"Fixed angular priors require finite {column} centres when provided. "
+                "Missing or 999 centres use the native current-angle fallback."
+            )
+
+
 def _tomo_latest_ios_arg(parameters):
     chosen = _tomo_particle_optimisation_set(parameters)
     if chosen is not None:
@@ -5423,6 +5654,12 @@ def _discover_tomo_reference_map(parameters):
         outputs = [path for path in outputs if not _is_relion_iteration_zero(path)]
         if outputs:
             chosen = max(outputs, key=_optimisation_set_iteration)
+            if family == "InitialModel":
+                aligned_map, aligned_ios = _resolve_tomo_initial_model_handoff(
+                    root, chosen, parent
+                )
+                _resolved_tomo_ios_members(aligned_ios)
+                return str(aligned_map)
             _resolved_tomo_ios_members(chosen)
             ref = chosen.with_name(chosen.name.replace("_optimisation_set.star", "_class001.mrc"))
             if not ref.is_file() or not ref.stat().st_size:
@@ -5430,6 +5667,13 @@ def _discover_tomo_reference_map(parameters):
                     f"Reference for the newest particle state is missing: {ref}"
                 )
             return str(ref)
+        if family == "InitialModel":
+            state = root / "relion/InitialModel/job001" / initial_model.STATE
+            if state.is_file() and root in state.resolve().parents:
+                raise FileNotFoundError(
+                    "InitialModel has a state record but no completed optimisation "
+                    f"set to pair with a reference map: {state}"
+                )
         for pattern in _relion_family_map_patterns(family, parameters):
             matches = [path for path in _owned_tomo_outputs(root, pattern)
                        if not _is_relion_iteration_zero(path)]
@@ -5663,8 +5907,8 @@ def _relion_family_map_patterns(family, parameters=None):
         "relion/InitialModel/job001/initial_model.mrc",
         "InitialModel/job001/initial_model.mrc",
     ]
-    # Tomography initial reference has no align_symmetry step, so the last
-    # run_itXXX_class001.mrc is the reference. SPA still prefers initial_model.mrc.
+    # Legacy TOMO maps keep their native iteration order. Ready C1-derived
+    # TOMO results are resolved as a map/particle pair before this fallback.
     if _is_tomo_relion_context(parameters):
         return last_iter + aligned
     return aligned + last_iter
@@ -6515,9 +6759,11 @@ def _validate_tomo_initial_model_products(parameters, iteration):
     _validate_tomo_initial_model_particles(parameters, iteration)
 
 
-def _validate_tomo_initial_model_particles(parameters, iteration):
+def _validate_tomo_initial_model_particles(
+    parameters, iteration, job_dir="InitialModel/job001"
+):
     """Allow unvisited VDAM rows in intermediate snapshots; require final assignments."""
-    data_path = Path("InitialModel/job001") / f"run_it{iteration:03d}_data.star"
+    data_path = Path(job_dir) / f"run_it{iteration:03d}_data.star"
     count = _spa_initial_num_classes(parameters)
     particles = pyp_metadata._particle_table_from_star_tables(
         pyp_metadata.parse_star_tables(str(data_path))
@@ -6540,14 +6786,18 @@ def _validate_tomo_initial_model_particles(parameters, iteration):
         raise ValueError(f"Invalid final InitialModel class assignments: {data_path}")
 
 
-def _load_initial_model_plots_and_metadata(iteration, name, parameters=None, class_num=1):
+def _load_initial_model_plots_and_metadata(
+    iteration, name, parameters=None, class_num=1, job_dir="InitialModel/job001",
+    history_dir=None,
+):
     """Build orientation plots/metadata for one InitialModel iteration."""
-    job_dir = Path("InitialModel/job001")
+    job_dir = Path(job_dir)
     if parameters and parameters.get("data_mode") == "tomo":
-        _validate_tomo_initial_model_particles(parameters, iteration)
+        _validate_tomo_initial_model_particles(parameters, iteration, job_dir=job_dir)
         map_path = job_dir / f"run_it{iteration:03d}_class{class_num:03d}.mrc"
         plots, metadata, _ = _load_auto_refine_plots_and_fsc(
-            iteration, class_num, name, map_path, parameters, job_dir=job_dir
+            iteration, class_num, name, map_path, parameters, job_dir=job_dir,
+            history_dir=history_dir,
         )
         return plots, metadata
     refine_star_file = _resolve_relion_refinement_star(job_dir, iteration)
@@ -6562,6 +6812,7 @@ def _load_initial_model_plots_and_metadata(iteration, name, parameters=None, cla
 def _publish_initial_model_map(
     map_file, class_num, iteration, radius, resolution_tracker=None, log_state=None,
     plots=None, metadata=None, parameters=None,
+    job_dir="InitialModel/job001", history_dir=None,
 ):
     """Build webp/map assets and notify the website for one de novo class map."""
     if parameters is None:
@@ -6575,7 +6826,8 @@ def _publish_initial_model_map(
 
     if plots is None or metadata is None:
         loaded_plots, loaded_metadata = _load_initial_model_plots_and_metadata(
-            iteration, name, parameters=parameters, class_num=class_num
+            iteration, name, parameters=parameters, class_num=class_num,
+            job_dir=job_dir, history_dir=history_dir,
         )
         if plots is None:
             plots = loaded_plots
@@ -6599,10 +6851,13 @@ def _publish_initial_model_map(
 
     source_bld = _initial_model_angdist_bild(class_num)
     target_bld = maps_dir / f"{name}.bild"
-    if source_bld.exists():
+    is_derived_tomo = tomo and Path(map_file).resolve().parent != Path("InitialModel/job001").resolve()
+    if source_bld.exists() and not is_derived_tomo:
         if target_bld.exists():
             os.remove(target_bld)
         symlink_relative(str(source_bld), str(target_bld))
+    elif is_derived_tomo and (target_bld.exists() or target_bld.is_symlink()):
+        target_bld.unlink()
 
     _, _, fsc = _empty_reconstruction_payload()
     if tomo:
@@ -6612,7 +6867,7 @@ def _publish_initial_model_map(
     _write_relion_reconstruction_log(name, iteration, log_state)
     if tomo:
         _write_relion_product_metadata(
-            name, iteration, class_num, map_file, Path("InitialModel/job001"), metadata, fsc
+            name, iteration, class_num, map_file, Path(job_dir), metadata, fsc
         )
     save_reconstruction_to_website(name=name, fsc=fsc, plots=plots, metadata=metadata)
 
@@ -6641,14 +6896,16 @@ def _mrc_volume_is_complete(path):
 
 def _publish_ready_initial_model_iterations(
     parameters, published_iterations, final=False, resolution_tracker=None, log_state=None,
-    pending_iterations=None,
+    pending_iterations=None, defer_final_tomo=False,
 ):
     """Publish class maps; retry unavailable tomography products when files change."""
     num_classes = _spa_initial_num_classes(parameters)
     radius = _initial_model_map_radius(parameters)
     job_dir = Path("InitialModel/job001")
     tomo = parameters.get("data_mode") == "tomo"
+    configured_terminal = _spa_initial_iter_count(parameters) if tomo else None
     final_iteration = _spa_initial_iter_count(parameters) if tomo and final else None
+    deferred_iteration = _spa_initial_iter_count(parameters) if tomo and defer_final_tomo else None
     if final_iteration is not None:
         _validate_tomo_initial_model_products(parameters, final_iteration)
 
@@ -6661,17 +6918,35 @@ def _publish_ready_initial_model_iterations(
     )
 
     for iteration in iterations:
+        if iteration == deferred_iteration:
+            continue
         if iteration in published_iterations and iteration != final_iteration:
             continue
 
+        product_dir = (
+            Path(initial_model.products(job_dir, iteration))
+            if tomo else job_dir
+        )
         class_files = [
-            job_dir / f"run_it{iteration:03d}_class{class_num:03d}.mrc"
+            product_dir / f"run_it{iteration:03d}_class{class_num:03d}.mrc"
             for class_num in range(1, num_classes + 1)
         ]
         existing = [
             path for path in class_files
             if path.exists() and _mrc_volume_is_complete(path)
         ]
+        if tomo and iteration != configured_terminal:
+            dataset_name = Path.cwd().parent.stem
+            existing = [
+                path for path in existing
+                if _published_aligned_initial_model_dir(
+                    "../frealign/maps",
+                    job_dir,
+                    f"{dataset_name}_r{int(path.stem.split('_class')[-1]):02d}_{iteration:02d}",
+                    int(path.stem.split("_class")[-1]),
+                    iteration,
+                ) is None
+            ]
         if not existing:
             continue
 
@@ -6726,6 +7001,8 @@ def _publish_ready_initial_model_iterations(
                     radius,
                     resolution_tracker=resolution_tracker,
                     log_state=log_state,
+                    job_dir=product_dir,
+                    history_dir=job_dir,
                     **({"parameters": parameters} if tomo else {}),
                 )
         except Exception as exc:
@@ -7018,11 +7295,29 @@ def backfill_relion_reconstruction_plots(job_dir, reconstruction_id, iteration, 
         match = re.search(r"_r(\d+)_\d+$", reconstruction_id)
         if not match:
             raise ValueError(f"Cannot determine InitialModel class from {reconstruction_id}")
+        class_num = int(match.group(1))
+        raw_job_dir = (relion_dir / "InitialModel" / "job001").resolve()
+        maps_dir = (job_dir / "frealign" / "maps").resolve()
+        published_dir = _published_aligned_initial_model_dir(
+            maps_dir, raw_job_dir, reconstruction_id, class_num, iteration
+        )
+        # A current READY result is convenient for immediate backfill. For an
+        # older iteration, retain the published map/data symlink pair above;
+        # its request folder remains the authoritative aligned snapshot after
+        # the job's single READY state advances.
+        if published_dir is not None:
+            product_dir = published_dir
+        else:
+            try:
+                product_dir = Path(initial_model.products(raw_job_dir, iteration))
+            except (OSError, ValueError, KeyError):
+                product_dir = raw_job_dir
         previous_dir = os.getcwd()
         try:
             os.chdir(str(relion_dir))
             return _load_initial_model_plots_and_metadata(
-                iteration, reconstruction_id, parameters, class_num=int(match.group(1))
+                iteration, reconstruction_id, parameters, class_num=class_num,
+                job_dir=product_dir, history_dir=raw_job_dir,
             )
         except (OSError, ValueError, KeyError) as exc:
             logger.warning("InitialModel plots unavailable for %s: %s", reconstruction_id, exc)
@@ -7176,7 +7471,10 @@ def _write_relion_product_metadata(name, iteration, class_num, map_file, job_dir
         handle.write(f"Resolution: {metadata['sigma']:.9g} A; {resolution_field}\n")
 
 
-def _load_auto_refine_plots_and_fsc(iteration, class_num, name, half1_path, parameters, job_dir="Refine3D/job001"):
+def _load_auto_refine_plots_and_fsc(
+    iteration, class_num, name, half1_path, parameters, job_dir="Refine3D/job001",
+    history_dir=None,
+):
     """Use the exact map producer's particle/model tables for tomography."""
     job_dir = Path(job_dir)
     if parameters.get("data_mode") != "tomo":
@@ -7209,13 +7507,14 @@ def _load_auto_refine_plots_and_fsc(iteration, class_num, name, half1_path, para
     fsc = _relion_model_fsc(model_path, class_num) if split_halves else np.empty((0, 2))
     history = {"iterations": [], "resolutions": []}
     suffix = "_half1_model.star" if split_halves else "_model.star"
+    history_dir = Path(history_dir) if history_dir is not None else job_dir
     for previous in range(1, iteration + 1):
-        previous_model = job_dir / f"run_it{previous:03d}{suffix}"
+        previous_model = history_dir / f"run_it{previous:03d}{suffix}"
         if previous_model.is_file():
             try:
                 resolution = _relion_class_resolution(previous_model, class_num, split_halves)
             except (OSError, ValueError, KeyError, IndexError) as exc:
-                if job_dir.parent.name != "InitialModel" or previous == iteration:
+                if history_dir.parent.name != "InitialModel" or previous == iteration:
                     raise
                 logger.warning("Skipping unavailable InitialModel history %s: %s", previous_model, exc)
                 continue
@@ -7664,10 +7963,15 @@ def _initial_refine_relion_command(parameters, *, spa):
     num_classes = _spa_initial_num_classes(parameters)
     particle_diameter = _spa_initial_particle_diameter(parameters)
     sym = _spa_initial_symmetry(parameters)
-    run_c1 = parameters.get("relion_initial_optimize_run_c1", True)
-    # SPA Relion GUI: VDAM in C1, then relion_align_symmetry. Tomo has no
-    # align_symmetry step, so --sym must be the form value on relion_refine.
-    refine_sym = "C1" if spa and run_c1 else sym
+    run_c1 = _param_enabled(parameters.get("relion_initial_optimize_run_c1", True))
+    # SPA and TOMO both run VDAM in C1 when requested; TOMO then applies the
+    # symmetry in the separate pose-consistent native finalization step.
+    if spa:
+        refine_sym = "C1" if run_c1 else sym
+    else:
+        refine_sym = initial_model.effective_symmetry(
+            _tomo_initial_model_settings(parameters)
+        )
     tau2 = relion_schema_value(parameters, "--tau2_fudge")
     if not _param_is_set(tau2):
         tau2 = parameters.get("relion_initial_optimize_tau2_fudge")
@@ -7709,11 +8013,11 @@ def _initial_refine_relion_command(parameters, *, spa):
         offset_range = parameters.get("relion_refine_orientations_offset_range", 5)
         offset_step = parameters.get("relion_refine_orientations_offset_step", 1)
         oversampling = parameters.get("relion_refine_orientations_oversampling", 1)
-        ios = _tomo_relion_ios_arg(parameters)
         if not relion_continue_requested(parameters):
+            ios = _tomo_relion_ios_arg(parameters)
             ios, _ = _recenter_relion_input(parameters, ios, "InitialModel/job001")
+            command += f" --ios {ios}"
         command += (
-            f" --ios {ios}"
             f" --healpix_order {healpix}"
             f" --offset_range {offset_range}"
             f" --offset_step {offset_step}"
@@ -7803,54 +8107,103 @@ def _initial_refine_relion_spa(parameters):
 
 
 def _initial_refine_relion_tomo(parameters):
-    """Tomography InitialModel from the Relion initial Optimisation / Compute tabs."""
+    """Run/resume VDAM; publish aligned audit poses and preserve source input."""
     _ensure_tomo_relion_runtime_stacks(parameters)
-    iter_count = _spa_initial_iter_count(parameters)
-    initial_model = f"InitialModel/job001/run_it{iter_count:03d}_class001.mrc"
-    os.makedirs("InitialModel/job001", exist_ok=True)
+    settings = _tomo_initial_model_settings(parameters)
+    iteration = settings["iteration"]
+    job_dir = Path("InitialModel/job001")
+    if job_dir.is_symlink() or job_dir.parent.is_symlink():
+        raise ValueError("InitialModel output must be owned by this block, not an upstream symlink")
+    job_dir.mkdir(parents=True, exist_ok=True)
+    with initial_model.output_lock(job_dir):
+        raw_map = job_dir / f"run_it{iteration:03d}_class001.mrc"
+        continuing = relion_continue_requested(parameters)
+        request = initial_model.vdam_request(parameters, RELION_CONTINUE_ARG)
+        extension_grant = None
+        alignment_only = False
+        alignment_needed = settings["run_c1"] and settings["symmetry"].upper() != "C1"
 
-    if not relion_continue_requested(parameters) and Path(initial_model).exists():
-        _publish_ready_initial_model_iterations(parameters, set(), final=True)
-        logger.info("Initial model already exists: %s", initial_model)
-        return initial_model
+        if (not continuing and raw_map.is_file() and not alignment_needed
+                and not (job_dir / initial_model.STATE).exists()
+                and not (job_dir / initial_model.VDAM_REQUEST).exists()):
+            # Preserve pre-patch, unaligned producers; no new frame is claimed.
+            _publish_ready_initial_model_iterations(parameters, set(), final=True)
+            return str(raw_map)
 
-    command = _initial_refine_relion_command(parameters, spa=False)
-    logger.info("Initial model (de novo): %s", command)
+        if not continuing and not raw_map.is_file():
+            native_outputs = [path for path in job_dir.iterdir()
+                              if re.match(r"run_it\d{3,}_", path.name)]
+            if native_outputs:
+                raise ValueError(
+                    "Existing InitialModel iteration outputs require explicit Continue or a fresh block; "
+                    "a fresh VDAM launch would replace checkpoint evidence."
+                )
 
-    published_iterations = set()
-    pending_iterations = {}
-    resolution_tracker = _new_relion_resolution_tracker()
-    log_state = _new_relion_command_log_state()
+        if continuing or raw_map.is_file():
+            # Continue preparation can prune later iterations. Validate the
+            # immutable source-particle snapshot before that mutation occurs.
+            initial_model.input_record(job_dir)
 
-    def obs(line):
-        _publish_ready_initial_model_iterations(
-            parameters,
-            published_iterations,
-            final=False,
-            resolution_tracker=resolution_tracker,
-            log_state=log_state,
-            pending_iterations=pending_iterations,
+        if continuing:
+            checkpoint = validate_relion_continue(parameters.get(RELION_CONTINUE_ARG), tomo=True)
+            if checkpoint.parent.resolve() != job_dir.resolve():
+                raise ValueError(f"InitialModel Continue must be inside {job_dir.resolve()}")
+            initial_model.validate_continue(checkpoint, initial_model.effective_symmetry(settings))
+            checkpoint_iteration = int(_CONTINUE_OPTIMISER.match(checkpoint.name).group(1))
+            alignment_only = checkpoint_iteration == iteration and raw_map.is_file()
+            extension_grant = str(checkpoint.resolve()) + f"::iteration-{iteration}"
+
+        if raw_map.is_file() and (not continuing or alignment_only):
+            initial_model.check_vdam_request(
+                job_dir, request,
+                require_record=alignment_needed,
+            )
+
+        published, pending = set(), {}
+        tracker, log_state = _new_relion_resolution_tracker(), _new_relion_command_log_state()
+        if (continuing and not alignment_only) or not raw_map.is_file():
+            # Invalidate before command preparation can prune later checkpoints.
+            initial_model.begin(job_dir, settings)
+            command = _initial_refine_relion_command(parameters, spa=False)
+            if not continuing:
+                argv = shlex.split(command)
+                ios_positions = [index for index, value in enumerate(argv) if value == "--ios"]
+                if len(ios_positions) != 1 or ios_positions[0] + 1 >= len(argv):
+                    raise ValueError("Fresh TOMO InitialModel command must contain exactly one --ios input")
+                source_ios = Path(argv[ios_positions[0] + 1]).resolve()
+                initial_model.capture_input(job_dir, source_ios, _resolved_tomo_ios_members(source_ios))
+            initial_model.save_vdam_request(job_dir, request)
+            logger.info("Initial model (de novo): %s", command)
+
+            def obs(line):
+                _publish_ready_initial_model_iterations(
+                    parameters, published, final=False, resolution_tracker=tracker,
+                    log_state=log_state, pending_iterations=pending, defer_final_tomo=True,
+                )
+
+            _stream_relion_shell_command(command, obs, tracker, log_state)
+
+        _validate_tomo_initial_model_products(parameters, iteration)
+        initial_model.validate_continue(
+            job_dir / f"run_it{iteration:03d}_optimiser.star",
+            initial_model.effective_symmetry(settings),
         )
-
-    _stream_relion_shell_command(
-        command, obs, resolution_tracker, log_state
-    )
-    _publish_ready_initial_model_iterations(
-        parameters,
-        published_iterations,
-        final=True,
-        resolution_tracker=resolution_tracker,
-        log_state=log_state,
-        pending_iterations=pending_iterations,
-    )
-
-    if not Path(initial_model).exists():
-        raise FileNotFoundError(f"Initial model not created: {initial_model}")
-    return initial_model
+        cpus = _relion_initial_model_threads(parameters)
+        final_map = initial_model.finish(
+            job_dir, settings, get_relion_path(parameters), cpus,
+            _tomo_initial_model_memory_bytes(cpus), _resolved_tomo_ios_members,
+            extension_grant=extension_grant,
+        )
+        _publish_ready_initial_model_iterations(
+            parameters, published, final=True, resolution_tracker=tracker,
+            log_state=log_state, pending_iterations=pending,
+        )
+        return str(final_map)
 
 
 def initial_refine_relion(parameters):
     """Run Relion de novo 3D reference generation (InitialModel only)."""
+    print("AB_INITIO_PATCH: simple-symmetry-v6", flush=True)
     _enable_cuda_cache_disable()
     apply_relion_gui_aliases(parameters)
     inherit_upstream_tomo_relion_params(parameters)
@@ -8390,8 +8743,10 @@ def auto_refine_relion(parameters):
                 "(set the I/O reference or run Relion 3D initial reference first)"
             )
         initial_model = project_params.resolve_path(initial_model)
+        source_reference = initial_model
+        source_ios = _tomo_relion_ios_arg(parameters)
         ios, initial_model = _recenter_relion_input(
-            parameters, _tomo_relion_ios_arg(parameters), "Refine3D/job001", initial_model
+            parameters, source_ios, "Refine3D/job001", initial_model
         )
         command = (
             f"{refine_launcher}"
@@ -8409,6 +8764,9 @@ def auto_refine_relion(parameters):
             f" --pipeline_control Refine3D/job001/",
             continuing,
         )
+
+    if continuing is None:
+        _validate_tomo_reference_start(parameters, source_reference, command, source_ios=source_ios)
 
     published_iterations = set()
     resolution_tracker = _new_relion_resolution_tracker()
@@ -8510,6 +8868,7 @@ def class3d_relion(parameters):
     ini_high = _first_positive_param(parameters, RELION_INI_HIGH_KEYS, 60)
 
     refine_model = None
+    source_ios = None
     if continuing is None:
         refine_model = _relion_reference_map(parameters)
         if not refine_model or not Path(project_params.resolve_path(refine_model)).exists():
@@ -8518,9 +8877,11 @@ def class3d_relion(parameters):
                 "(set the I/O reference or run Relion 3D initial reference first)"
             )
         refine_model = project_params.resolve_path(refine_model)
+        source_reference = refine_model
         if not is_spa_relion_refine(parameters):
+            source_ios = _tomo_class3d_ios_arg(parameters)
             ios, refine_model = _recenter_relion_input(
-                parameters, _tomo_class3d_ios_arg(parameters), "Class3D/job001", refine_model
+                parameters, source_ios, "Class3D/job001", refine_model
             )
     particle_sym = _relion_symmetry(parameters)
     mpi_j = parameters.get("slurm_relion_j") or 4
@@ -8620,6 +8981,8 @@ def class3d_relion(parameters):
             f" --o Class3D/job001/run --ios {ios} --ref {refine_model}"
             f"{options} --pipeline_control Class3D/job001/"
         )
+    if continuing is None:
+        _validate_tomo_reference_start(parameters, source_reference, command, source_ios=source_ios)
     logger.info("Class3D: %s", command)
 
     published_iterations = set()
@@ -8782,6 +9145,8 @@ def relion_refine(parameters):
                 f" --o Refine3D/job001/run --ios {_tomo_relion_ios_arg(parameters)} --ref {refine_model}"
                 f"{options} --pipeline_control Refine3D/job001/"
             )
+
+        _validate_tomo_reference_start(parameters, refine_model, command)
 
     # define observer to intersect relion standard output
     published_iterations = set()
