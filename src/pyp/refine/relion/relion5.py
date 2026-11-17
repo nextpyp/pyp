@@ -936,11 +936,10 @@ def find_amyloid_fom(parameters,name,project_folder):
     # --i CtfFind/job017/micrographs_ctf.star  
     # --pipeline_control AutoPick/job018/
 
-    pixel = parameters["scope_pixel"]
-    voltage = parameters["scope_voltage"]
-    cs = parameters["scope_cs"]
-    wgh = parameters["scope_wgh"]
-    
+    pixel, voltage, cs, wgh = _required_scope_optics(
+        parameters, context="amyloid AutoPick micrographs_ctf.star"
+    )
+
     ctf = np.loadtxt(f"{name}.ctf")
     df1 = ctf[2]
     df2 = ctf[3]
@@ -1029,7 +1028,44 @@ def find_amyloid_trace(parameters,name,project_folder):
     
     return coordinates
 
-def merge(micrographs):
+def _required_scope_optics(parameters, context="Relion optics"):
+    """Return (pixel, voltage, cs, wgh) or raise if any scope optics param is missing."""
+    if not parameters or parameters == 0:
+        raise Exception(f"Cannot build {context}: project parameters are not available")
+    missing = []
+    values = {}
+    for key in ("scope_pixel", "scope_voltage", "scope_cs", "scope_wgh"):
+        try:
+            number = float(parameters.get(key))
+        except (TypeError, ValueError):
+            number = None
+        if number is None or number <= 0:
+            missing.append(key)
+        else:
+            values[key] = number
+    if missing:
+        raise Exception(
+            f"Cannot build {context}; missing or invalid parameter(s): "
+            + ", ".join(missing)
+        )
+    return (
+        values["scope_pixel"],
+        values["scope_voltage"],
+        values["scope_cs"],
+        values["scope_wgh"],
+    )
+
+
+def merge(micrographs, parameters=None):
+
+    if parameters is None:
+        parameters = project_params.load_parameters(".") or {}
+        if parameters == 0:
+            parameters = {}
+
+    pixel, voltage, cs, wgh = _required_scope_optics(
+        parameters, context="AutoPick micrographs_autopick.star"
+    )
 
     autopick_star_file = f"""
 # version 50001
@@ -1061,7 +1097,7 @@ _rlnVoltage #4
 _rlnSphericalAberration #5 
 _rlnAmplitudeContrast #6 
 _rlnMicrographPixelSize #7 
-opticsGroup1            1     0.840000   300.000000     2.700000     0.100000     0.840000 
+opticsGroup1            1     {pixel:.6f}   {voltage:.6f}     {cs:.6f}     {wgh:.6f}     {pixel:.6f} 
  
 
 # version 50001
@@ -1590,10 +1626,9 @@ def write_autopick_from_metadata(parameters, names=None):
     autopick_dir.mkdir(parents=True, exist_ok=True)
     micrographs_dir.mkdir(parents=True, exist_ok=True)
 
-    pixel = _positive_param(parameters, "scope_pixel", 0.0)
-    voltage = _positive_param(parameters, "scope_voltage", 300.0)
-    cs = _positive_param(parameters, "scope_cs", 2.7)
-    amplitude = _positive_param(parameters, "scope_wgh", 0.1)
+    pixel, voltage, cs, amplitude = _required_scope_optics(
+        parameters, context="AutoPick stars from metadata"
+    )
 
     written = []
     coord_rows = []
@@ -1612,8 +1647,6 @@ def write_autopick_from_metadata(parameters, names=None):
         centers = _box_centers_from_metadata(data)
         if not centers:
             continue
-        if pixel <= 0:
-            pixel = _metadata_ctf_value(data, "pixel_size", 1.0)
         lines = [
             "# version 50001",
             "",
@@ -1647,8 +1680,6 @@ def write_autopick_from_metadata(parameters, names=None):
 
     if not written:
         return []
-    if pixel <= 0:
-        pixel = 1.0
 
     (autopick_dir / "autopick.star").write_text(
         "# version 50001\n\n"
@@ -1956,6 +1987,23 @@ def _build_extract_optics_text(parameters):
     raise Exception("Cannot build Extract optics; missing AutoPick/micrographs_autopick.star")
 
 
+def _required_star_optics_value(row, index, label, path):
+    if index is None or index >= len(row):
+        raise Exception(f"Cannot build Extract optics from {path}: missing {label}")
+    raw = row[index]
+    try:
+        number = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise Exception(
+            f"Cannot build Extract optics from {path}: invalid {label} ({raw!r})"
+        ) from exc
+    if number <= 0:
+        raise Exception(
+            f"Cannot build Extract optics from {path}: invalid {label} ({raw!r})"
+        )
+    return raw if isinstance(raw, str) else f"{number:.6f}"
+
+
 def _optics_from_micrographs_star(path, extract_size, scale):
     labels, _rows, values = _read_star_loop(path, ("optics",))
     if not values:
@@ -1985,18 +2033,27 @@ def _optics_from_micrographs_star(path, extract_size, scale):
         "_rlnCtfDataAreCtfPremultiplied #10 ",
     ]
     for row in values:
-        mic_angpix = float(row[pix_i]) if pix_i is not None and pix_i < len(row) else 1.0
+        mic_angpix = float(
+            _required_star_optics_value(
+                row, pix_i, "_rlnMicrographPixelSize/_rlnImagePixelSize", path
+            )
+        )
         image_angpix = mic_angpix * (float(extract_size) / float(scale)) if scale else mic_angpix
-        orig = row[orig_i] if orig_i is not None and orig_i < len(row) else f"{mic_angpix:.6f}"
+        if orig_i is not None and orig_i < len(row):
+            orig = _required_star_optics_value(
+                row, orig_i, "_rlnMicrographOriginalPixelSize", path
+            )
+        else:
+            orig = f"{mic_angpix:.6f}"
         lines.append(
             " ".join(
                 [
                     row[name_i] if name_i is not None and name_i < len(row) else "opticsGroup1",
                     row[group_i] if group_i is not None and group_i < len(row) else "1",
                     orig,
-                    row[volt_i] if volt_i is not None and volt_i < len(row) else "300.000000",
-                    row[cs_i] if cs_i is not None and cs_i < len(row) else "2.700000",
-                    row[ac_i] if ac_i is not None and ac_i < len(row) else "0.100000",
+                    _required_star_optics_value(row, volt_i, "_rlnVoltage", path),
+                    _required_star_optics_value(row, cs_i, "_rlnSphericalAberration", path),
+                    _required_star_optics_value(row, ac_i, "_rlnAmplitudeContrast", path),
                     f"{image_angpix:.6f}",
                     str(int(scale)),
                     "2",
@@ -2367,7 +2424,7 @@ def prepare_class2d_workspace(parameters):
         (Path(autopick_dir) / "micrographs_autopick.star").exists()
         and (Path(autopick_dir) / "autopick.star").exists()
     ):
-        merge(imagelist)
+        merge(imagelist, parameters)
     return imagelist
 
 
@@ -6888,13 +6945,13 @@ def _initial_model_map_radius(parameters):
             radius_a = 100.0
     extract_bin = float(parameters.get("extract_bin") or 1)
     data_bin = float(parameters.get("data_bin") or 1)
-    pixel = float(parameters.get("scope_pixel") or 1)
+    pixel, _, _, _ = _required_scope_optics(
+        parameters, context="initial model map radius"
+    )
     if extract_bin <= 0:
         extract_bin = 1
     if data_bin <= 0:
         data_bin = 1
-    if pixel <= 0:
-        pixel = 1
     return radius_a / extract_bin / data_bin / pixel
 
 
@@ -7188,11 +7245,9 @@ def _publish_ready_initial_model_iterations(
 
 
 def _relion_refine_angpix(parameters):
-    pixel = float(parameters.get("scope_pixel") or 1)
+    pixel, _, _, _ = _required_scope_optics(parameters, context="Relion refine angpix")
     data_bin = float(parameters.get("data_bin") or 1)
     extract_bin = float(parameters.get("extract_bin") or 1)
-    if pixel <= 0:
-        pixel = 1
     if data_bin <= 0:
         data_bin = 1
     if extract_bin <= 0:
@@ -7400,17 +7455,13 @@ def _find_relion_tomograms_star(parameters=None):
 
 
 def _scope_optics_fallback(parameters):
+    """Scope optics for reconstruction plots; errors if parameters are incomplete."""
     if not parameters:
         return None
-    try:
-        return [
-            float(parameters.get("scope_pixel") or 1.0),
-            float(parameters.get("scope_voltage") or 300.0),
-            float(parameters.get("scope_cs") or 2.7),
-            float(parameters.get("scope_ac") or 0.07),
-        ]
-    except (TypeError, ValueError):
-        return None
+    pixel, voltage, cs, wgh = _required_scope_optics(
+        parameters, context="reconstruction plot optics"
+    )
+    return [pixel, voltage, cs, wgh]
 
 
 def _load_relion_reconstruction_plots(refine_star_file, name, parameters=None, class_num=None):
@@ -9795,23 +9846,19 @@ def _spa_motion_optics(parameters, meta=None):
             pixel = _meta_table_value(ctf, "pixel_size")
         if not _param_is_set(voltage):
             voltage = _meta_table_value(ctf, "voltage")
-    try:
-        pixel = float(pixel)
-    except (TypeError, ValueError):
-        pixel = 1.0
-    try:
-        voltage = float(voltage)
-    except (TypeError, ValueError):
-        voltage = 300.0
-    try:
-        cs = float(cs)
-    except (TypeError, ValueError):
-        cs = 2.7
-    try:
-        ac = float(ac)
-    except (TypeError, ValueError):
-        ac = 0.1
-    return pixel, voltage, cs, ac
+        if not _param_is_set(cs):
+            cs = _meta_table_value(ctf, "cs")
+        if not _param_is_set(ac):
+            ac = _meta_table_value(ctf, "wgh")
+            if not _param_is_set(ac):
+                ac = _meta_table_value(ctf, "ac")
+    merged = {
+        "scope_pixel": pixel,
+        "scope_voltage": voltage,
+        "scope_cs": cs,
+        "scope_wgh": ac,
+    }
+    return _required_scope_optics(merged, context="SPA motion/micrograph optics")
 
 
 def _spa_dose_per_frame(parameters, nframes):

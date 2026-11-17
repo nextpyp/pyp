@@ -1559,7 +1559,7 @@ def spr_merge(parameters, check_for_missing_files=True):
     if os.path.exists('relion/AutoPick') and not os.path.exists('relion/AutoPick/micrographs_autopick.star'):
         # merge relion metadata
         from pyp.refine.relion import relion5
-        relion5.merge(inputlist)        
+        relion5.merge(inputlist, parameters)        
 
     # use given naming convention when extracting frames for relion
     if False:

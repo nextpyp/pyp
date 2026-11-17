@@ -13615,7 +13615,7 @@ default = -1
 
 [tabs.image_handler.new_box]
 name = "New box size"
-description = "Resize the box to this many pixels (-1 to skip)"
+description = "Resize the box to this many pixels (-1 to skip). Must be even; odd sizes break Relion helical initial model."
 type = "int"
 default = -1
 
