@@ -37,6 +37,31 @@ def test_require_relion_success_raises_on_exit_failure_file(tmp_path, monkeypatc
         )
 
 
+def test_require_relion_success_ok_when_success_and_failure_both_exist(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    control = Path("HelixInimodel2d")
+    control.mkdir(parents=True)
+    (control / "RELION_JOB_EXIT_FAILURE").write_text("", encoding="utf-8")
+    (control / "RELION_JOB_EXIT_SUCCESS").write_text("", encoding="utf-8")
+    relion5._require_relion_success(
+        _Proc(0),
+        "relion_helix_inimodel2d --pipeline_control HelixInimodel2d/",
+    )
+
+
+def test_clear_relion_pipeline_control_removes_exit_markers(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    control = Path("HelixInimodel2d")
+    control.mkdir(parents=True)
+    (control / "RELION_JOB_EXIT_FAILURE").write_text("", encoding="utf-8")
+    (control / "RELION_JOB_EXIT_SUCCESS").write_text("", encoding="utf-8")
+    (control / "run_it000.star").write_text("data_\n", encoding="utf-8")
+    relion5._clear_relion_pipeline_control(control)
+    assert not (control / "RELION_JOB_EXIT_FAILURE").exists()
+    assert not (control / "RELION_JOB_EXIT_SUCCESS").exists()
+    assert (control / "run_it000.star").is_file()
+
+
 def test_incomplete_select_dir_is_cleared_but_finished_output_stays(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     select = Path("relion/Select")
