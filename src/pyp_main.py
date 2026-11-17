@@ -1084,6 +1084,9 @@ def parse_arguments(block):
             )
             parameters["data_mode"] = resolved_data_mode
         except:
+            if block in ("tomo_initial_refine_relion", "relion_refine", "tomo_mcore_refine"):
+                # Worker parsing failures must not fall through to a success message.
+                raise
             type, value, traceback = sys.exc_info()
             if type == SystemExit:
                 # argparse throws this error when user input is incorrect
