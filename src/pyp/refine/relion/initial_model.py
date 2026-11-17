@@ -74,7 +74,9 @@ def vdam_request(parameters, continue_key):
     A changed request must not relabel a complete raw map as a new VDAM result.
     SLURM resource changes and clearing Continue do not alter this snapshot.
     """
-    parameters = dict(parameters)
+    from pyp.system.project_params import parameters_for_storage
+
+    parameters = parameters_for_storage(parameters)
     if parameters.get("micromon_block"):
         from .relion5 import _ensure_spa_initial_particle_params
 
