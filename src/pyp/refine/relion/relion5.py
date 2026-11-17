@@ -3995,6 +3995,58 @@ def _nearest_ancestor_particles_star(parameters, pattern):
     return None
 
 
+def _selected_class_nums_from_path(path):
+    """1-based class numbers listed in a selected_classes.txt file."""
+    path = Path(path)
+    if not path.is_file():
+        return []
+    nums = []
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        token = line.strip()
+        if token.isdigit():
+            nums.append(int(token))
+    return nums
+
+
+def _is_consecutive_class_range(nums):
+    """True for ``1\\n2\\n...\\nN`` — the helix website fallback when Class Selection is not the parent."""
+    return bool(nums) and nums == list(range(1, len(nums) + 1))
+
+
+def _restore_helix_selected_classes(parameters):
+    """Replace a 1..K website fallback with Class Selection's list via Stack ops.
+
+    Helix launch only inspected the immediate parent for Class Selection, so a
+    Stack operations parent wrote every Class2D class into selected_classes.txt.
+    That changes the reported particle count and any logic keyed on the selection.
+    """
+    local = Path("relion/Select/selected_classes.txt")
+    local_nums = _selected_class_nums_from_path(local)
+    if local_nums and not _is_consecutive_class_range(local_nums):
+        return local_nums
+    for path in project_params.glob_in_data_ancestors(
+        parameters.get("data_parent"), "relion/Select/selected_classes.txt"
+    ):
+        nums = _selected_class_nums_from_path(path)
+        if not nums or nums == local_nums:
+            continue
+        if _is_consecutive_class_range(nums) and (
+            not local_nums or len(nums) >= len(local_nums)
+        ):
+            continue
+        local.parent.mkdir(parents=True, exist_ok=True)
+        if local.exists() or local.is_symlink():
+            local.unlink()
+        local.write_text("".join(f"{num}\n" for num in nums), encoding="utf-8")
+        logger.info(
+            "Restored selected_classes.txt (%s classes) from %s",
+            len(nums),
+            path,
+        )
+        return nums
+    return local_nums or None
+
+
 def _read_selected_class_nums(parameters):
     """Class numbers chosen in the Class Selection UI (selected_classes.txt)."""
     candidates = []
@@ -4008,11 +4060,7 @@ def _read_selected_class_nums(parameters):
         )
     )
     for path in candidates:
-        nums = []
-        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            token = line.strip()
-            if token.isdigit():
-                nums.append(int(token))
+        nums = _selected_class_nums_from_path(path)
         if nums:
             return nums
     return None
@@ -4741,6 +4789,21 @@ def _helix_particles_star(parameters):
     return _find_spa_particles_star(parameters)
 
 
+def _helix_class_average_count(parameters, averages=None):
+    """How many 2D class averages helix inimodel2d is reconstructing from."""
+    selected = _read_selected_class_nums(parameters)
+    if selected:
+        return len(selected)
+    averages = averages or _find_class_averages_star(parameters)
+    if averages is None:
+        return 0
+    count = 0
+    for row in _iter_star_loop_rows(Path(averages), "data_"):
+        if row.get("_rlnImageName") or row.get("_rlnReferenceImage"):
+            count += 1
+    return count
+
+
 def _load_helix_inimodel2d_plots(name, parameters):
     """Build Relion plot payloads from selected particles plus helix resolution history."""
     plots, metadata, _ = _empty_reconstruction_payload()
@@ -4766,6 +4829,11 @@ def _load_helix_inimodel2d_plots(name, parameters):
             )
     plots = dict(plots)
     plots["relion_resolution_history"] = _helix_resolution_history(Path("HelixInimodel2d"))
+    # Block cards show class-average count, not particle count.
+    n_classes = float(_helix_class_average_count(parameters))
+    metadata = dict(metadata)
+    metadata["particles_total"] = n_classes
+    metadata["particles_used"] = n_classes
     return plots, metadata
 
 
@@ -4849,9 +4917,11 @@ def helix_inimodel2d(parameters):
     """Run relion_helix_inimodel2d on selected 2D class averages (no split/merge)."""
     _enable_cuda_cache_disable()
     os.makedirs("relion/HelixInimodel2d", exist_ok=True)
+    _clear_relion_pipeline_control("relion/HelixInimodel2d")
     _link_relion_subfolder(parameters, "Class2D")
     _link_relion_subfolder(parameters, "Extract")
     _link_relion_subfolder(parameters, "Select")
+    _restore_helix_selected_classes(parameters)
 
     crossover = _helix_param(parameters, "crossover_distance")
     if crossover in (None, "", 0, "0"):
@@ -4893,6 +4963,7 @@ def helix_inimodel2d(parameters):
     cwd = os.getcwd()
     os.chdir("relion")
     try:
+        _clear_relion_pipeline_control("HelixInimodel2d")
         command = (
             f"{get_relion_path(parameters)}/relion_helix_inimodel2d"
             f"{opts}"
@@ -6259,19 +6330,36 @@ def _pipeline_control_dir(command):
     return Path(match.group(1))
 
 
+def _clear_relion_pipeline_control(control_dir):
+    """Remove Relion --pipeline_control SUCCESS/FAILURE markers before a new run.
+
+    A leftover RELION_JOB_EXIT_FAILURE from a killed or retried job otherwise
+    makes the next successful Relion look failed to _require_relion_success.
+    """
+    control = Path(control_dir)
+    if not control.is_dir() or control.is_symlink():
+        return
+    for name in ("RELION_JOB_EXIT_FAILURE", "RELION_JOB_EXIT_SUCCESS"):
+        marker = control / name
+        if marker.is_file() and not marker.is_symlink():
+            marker.unlink()
+
+
 def _require_relion_success(proc, command):
     """Fail the PYP job when Relion itself failed.
 
     Relion's non-zero exit used to be ignored, so nextPYP still logged
     "finished successfully" and the website showed a green job.
     Relion also writes RELION_JOB_EXIT_FAILURE under --pipeline_control
-    even when some MPI wrappers still return 0.
+    even when some MPI wrappers still return 0. A concurrent SUCCESS
+    marker wins: Relion can leave both after a retry in the same folder.
     """
     local_run.require_shell_success(proc, command)
     control = _pipeline_control_dir(command)
     if control is not None:
         failure = control / "RELION_JOB_EXIT_FAILURE"
-        if failure.is_file():
+        success = control / "RELION_JOB_EXIT_SUCCESS"
+        if failure.is_file() and not success.is_file():
             raise RuntimeError(f"Relion reported failure in {failure}")
     return proc
 
@@ -9602,7 +9690,15 @@ def image_handler_argv(parameters, input_path, output_path):
     add_float("image_handler_force_header_angpix", "--force_header_angpix", -1)
     new_box = parameters.get("image_handler_new_box")
     if _image_handler_changed(new_box, -1) and int(float(new_box)) > 0:
-        argv.extend(["--new_box", str(int(float(new_box)))])
+        box = int(float(new_box))
+        # Odd boxes make relion_helix_inimodel2d write numerically exploded volumes
+        # (std ~1e4–1e5 vs ~1e-2). Extract already requires even box sizes.
+        if box % 2 != 0:
+            raise Exception(
+                f"New box size must be an even number (got {box}). "
+                "Odd boxes break Relion helical initial model."
+            )
+        argv.extend(["--new_box", str(box)])
     add_bool("image_handler_flip_x", "--flipX")
     add_bool("image_handler_flip_y", "--flipY")
     add_bool("image_handler_flip_z", "--flipZ")
@@ -9713,6 +9809,11 @@ def rewrite_stack_star_image_names(star_path, stack_basename):
     Updates both ``rlnImageName`` and ``rlnReferenceImage``. Absolute paths whose
     basename matches the cropped stack are rewritten too, so helix cannot fall
     back to the uncropped Class2D averages.
+
+    Relion's image_handler writes a new stack in STAR row order (1..N) and
+    renumbers ``rlnImageName``, but leaves ``rlnReferenceImage`` at the old
+    Class2D class numbers. Those indices are out of range on the N-image
+    cropped stack, so both columns are renumbered to the 1-based row index.
     """
     rel_path = relion_relative_stack_path(star_path, stack_basename)
     lines = Path(star_path).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
@@ -9735,25 +9836,28 @@ def rewrite_stack_star_image_names(star_path, stack_basename):
             pos for pos, name in enumerate(names) if name in _IMAGE_HANDLER_NAME_LABELS
         ]
         out.extend(headers)
+        row_number = 0
         while index < len(lines):
             row = lines[index]
             row_stripped = row.strip()
             if not row_stripped or row_stripped.startswith("data_") or row_stripped.startswith("loop_"):
                 break
             if image_cols and not row_stripped.startswith("#"):
+                row_number += 1
                 parts = row_stripped.split()
                 changed = False
+                slice_prefix = f"{row_number:08d}"
                 for image_col in image_cols:
                     if len(parts) <= image_col:
                         continue
                     token = parts[image_col]
                     if "@" in token:
-                        prefix, filename = token.split("@", 1)
+                        _old_prefix, filename = token.split("@", 1)
                     else:
-                        prefix, filename = "", token
+                        filename = token
                     if os.path.basename(filename) != stack_basename:
                         continue
-                    parts[image_col] = (prefix + "@" + rel_path) if prefix else rel_path
+                    parts[image_col] = f"{slice_prefix}@{rel_path}"
                     changed = True
                 if changed:
                     row = " ".join(parts) + ("\n" if row.endswith("\n") else "")

@@ -102,3 +102,34 @@ def test_helix_angpix_falls_back_to_scope_times_bins(tmp_path, monkeypatch):
         }
     )
     assert angpix == pytest.approx(4.32)
+
+
+def test_helix_class_average_count_uses_selected_classes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    select = tmp_path / "relion" / "Select"
+    select.mkdir(parents=True)
+    (select / "selected_classes.txt").write_text("6\n41\n52\n", encoding="utf-8")
+    assert relion5._helix_class_average_count({}) == 3
+
+
+def test_helix_restores_selected_classes_through_stack_ops(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    selection = tmp_path / "class_selection"
+    (selection / "relion" / "Select").mkdir(parents=True)
+    (selection / "relion" / "Select" / "selected_classes.txt").write_text(
+        "6\n41\n52\n", encoding="utf-8"
+    )
+    stack = tmp_path / "stack_ops"
+    (stack / "relion" / "Select").mkdir(parents=True)
+    (stack / "relion" / "Select" / "selected_classes.txt").write_text(
+        "6\n41\n52\n", encoding="utf-8"
+    )
+    select = tmp_path / "relion" / "Select"
+    select.mkdir(parents=True)
+    # Website fallback when helix parent is Stack operations, not Class Selection.
+    (select / "selected_classes.txt").write_text(
+        "".join(f"{n}\n" for n in range(1, 101)), encoding="utf-8"
+    )
+    restored = relion5._restore_helix_selected_classes({"data_parent": str(stack)})
+    assert restored == [6, 41, 52]
+    assert (select / "selected_classes.txt").read_text(encoding="utf-8") == "6\n41\n52\n"

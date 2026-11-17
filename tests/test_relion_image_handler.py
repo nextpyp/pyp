@@ -111,6 +111,15 @@ def test_missing_second_image_is_rejected(tmp_path):
         )
 
 
+def test_odd_new_box_is_rejected():
+    with pytest.raises(Exception, match="even number"):
+        relion5.image_handler_argv(
+            {"image_handler_new_box": 247},
+            "in.mrcs",
+            "out.mrcs",
+        )
+
+
 def test_auto_picks_the_last_class_map_and_skips_crop_and_half(tmp_path):
     parent = tmp_path / "parent"
     maps = parent / "frealign" / "maps"
@@ -285,6 +294,7 @@ def test_stack_star_image_names_are_relative_to_relion(tmp_path):
             "_rlnImageName #1",
             "_rlnReferenceImage #2",
             "00000001@run_it200_classes.mrcs 00000006@/data/Class2D/run_it200_classes.mrcs",
+            "00000002@run_it200_classes.mrcs 00000041@/data/Class2D/run_it200_classes.mrcs",
             "",
         ]),
         encoding="utf-8",
@@ -294,8 +304,12 @@ def test_stack_star_image_names_are_relative_to_relion(tmp_path):
     )
     relion5.rewrite_stack_star_image_names(star, "run_it200_classes.mrcs")
     text = star.read_text(encoding="utf-8")
-    assert "00000001@Select/run_it200_classes.mrcs" in text
-    assert "00000006@Select/run_it200_classes.mrcs" in text
+    # Both columns must use the new-stack slice index (row order), not the
+    # original Class2D class number left in rlnReferenceImage by Relion.
+    assert "00000001@Select/run_it200_classes.mrcs 00000001@Select/run_it200_classes.mrcs" in text
+    assert "00000002@Select/run_it200_classes.mrcs 00000002@Select/run_it200_classes.mrcs" in text
+    assert "00000006@" not in text
+    assert "00000041@" not in text
     assert "/data/Class2D/run_it200_classes.mrcs" not in text
 
 
