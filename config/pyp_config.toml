@@ -14413,7 +14413,7 @@ copyToNewBlock = false
 
 [tabs.helix_inimodel2d.angpix]
 name = "Pixel size (A)"
-description = "Pixel size in Angstroms (default -1 takes the value from the STAR file)"
+description = "Pixel size in Angstroms. Default -1 reads the class-average stack header or Relion optics (rlnImagePixelSize); do not use scope_pixel × extract_bin when those differ."
 type = "float"
 default = -1.0
 advanced = true

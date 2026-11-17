@@ -295,7 +295,8 @@ def test_stack_star_image_names_are_relative_to_relion(tmp_path):
     relion5.rewrite_stack_star_image_names(star, "run_it200_classes.mrcs")
     text = star.read_text(encoding="utf-8")
     assert "00000001@Select/run_it200_classes.mrcs" in text
-    assert "00000006@/data/Class2D/run_it200_classes.mrcs" in text
+    assert "00000006@Select/run_it200_classes.mrcs" in text
+    assert "/data/Class2D/run_it200_classes.mrcs" not in text
 
 
 def test_stack_operations_links_parent_relion_folders(tmp_path, monkeypatch):

@@ -4524,20 +4524,120 @@ def _helix_input_star_relative_to_relion(averages):
         return str(averages)
 
 
-def _helix_angpix(parameters):
-    """Pixel size for --angpix: explicit helix_inimodel2d_angpix if set, else extraction pixel size."""
-    angpix = _helix_param(parameters, "angpix")
+def _helix_mrc_angpix(path):
+    """Å/pixel from an MRC/MRCS header, or None if unreadable."""
     try:
-        angpix = float(angpix) if angpix is not None else -1.0
-    except (TypeError, ValueError):
-        angpix = -1.0
-    if angpix > 0:
-        return angpix
+        pixels = _relion_map_pixels(path)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    angpix = float(pixels[0])
+    return angpix if angpix > 0 and np.isfinite(angpix) else None
+
+
+def _helix_first_stack_path(star_path):
+    """First ImageName/ReferenceImage stack path from a class-average STAR."""
+    star_path = Path(star_path)
+    if not star_path.is_file():
+        return None
+    preferred = None
+    fallback = None
+    for row in _iter_star_loop_rows(star_path, "data_"):
+        for label in ("_rlnImageName", "_rlnReferenceImage"):
+            token = row.get(label)
+            if not token:
+                continue
+            name = token.split("@", 1)[-1].strip().strip("'\"")
+            if not name.lower().endswith((".mrcs", ".mrc")):
+                continue
+            if label == "_rlnImageName" and preferred is None:
+                preferred = name
+            elif fallback is None:
+                fallback = name
+        if preferred is not None:
+            break
+    name = preferred or fallback
+    if not name:
+        return None
+    try:
+        absolute = _absolutize_relion_image(name, star_path)
+    except (OSError, ValueError, FileNotFoundError):
+        return None
+    path = Path(absolute.split("@", 1)[-1])
+    return path if path.is_file() else None
+
+
+def _helix_angpix_from_star(path):
+    """Pixel size from Relion optics / model scalars in a STAR file."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    for label in ("_rlnImagePixelSize", "_rlnPixelSize"):
+        raw = _star_scalar(path, {label})
+        if raw is None:
+            continue
+        try:
+            angpix = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if angpix > 0 and np.isfinite(angpix):
+            return angpix
+    for block in ("data_optics", "data_model_general", "data_"):
+        try:
+            rows = _iter_star_loop_rows(path, block)
+        except Exception:
+            continue
+        for row in rows:
+            for label in ("_rlnImagePixelSize", "_rlnPixelSize"):
+                raw = row.get(label)
+                if raw is None:
+                    continue
+                try:
+                    angpix = float(raw)
+                except (TypeError, ValueError):
+                    continue
+                if angpix > 0 and np.isfinite(angpix):
+                    return angpix
+            break
+    return None
+
+
+def _helix_angpix_from_images(parameters):
+    """Pixel size from class-average stack header or upstream Relion optics."""
+    averages = _find_class_averages_star(parameters)
+    if averages is not None:
+        stack = _helix_first_stack_path(averages)
+        if stack is not None:
+            angpix = _helix_mrc_angpix(stack)
+            if angpix is not None:
+                return angpix
+        angpix = _helix_angpix_from_star(averages)
+        if angpix is not None:
+            return angpix
+    parent = parameters.get("data_parent")
+    patterns = (
+        "relion/Class2D/run_it*_model.star",
+        "relion/Extract/particles.star",
+        "relion/Select/particles.star",
+    )
+    for pattern in patterns:
+        matches = project_params.glob_in_nearest_data_ancestor(parent, pattern)
+        if not matches:
+            local = sorted(glob.glob(pattern))
+            matches = local
+        for path in reversed(matches):
+            angpix = _helix_angpix_from_star(path)
+            if angpix is not None:
+                return angpix
+    return None
+
+
+def _helix_angpix_from_extract_bins(parameters):
+    """Last-resort angpix from scope_pixel × data_bin × extract_bin."""
     pixel = parameters.get("scope_pixel")
     if pixel in (None, "", 0, "0"):
         pixel = _lookup_param_in_ancestors(parameters, "scope_pixel")
     if pixel in (None, "", 0, "0"):
-        raise Exception("Pixel size is required: set scope_pixel or helix_inimodel2d_angpix")
+        return None
     data_bin = parameters.get("data_bin") or _lookup_param_in_ancestors(parameters, "data_bin") or 1
     extract_bin = parameters.get("extract_bin") or _lookup_param_in_ancestors(parameters, "extract_bin") or 1
     try:
@@ -4553,6 +4653,31 @@ def _helix_angpix(parameters):
     if extract_bin <= 0:
         extract_bin = 1.0
     return float(pixel) * data_bin * extract_bin
+
+
+def _helix_angpix(parameters):
+    """Pixel size for --angpix.
+
+    Explicit helix_inimodel2d_angpix (>0) wins. Otherwise read the class-average
+    stack header or Relion optics (rlnImagePixelSize). scope_pixel×bins is last.
+    """
+    angpix = _helix_param(parameters, "angpix")
+    try:
+        angpix = float(angpix) if angpix is not None else -1.0
+    except (TypeError, ValueError):
+        angpix = -1.0
+    if angpix > 0:
+        return angpix
+    for candidate in (
+        _helix_angpix_from_images(parameters),
+        _helix_angpix_from_extract_bins(parameters),
+    ):
+        if candidate is not None and candidate > 0 and np.isfinite(candidate):
+            return float(candidate)
+    raise Exception(
+        "Pixel size is required: set helix_inimodel2d_angpix, or provide class "
+        "averages / Relion optics / scope_pixel"
+    )
 
 
 def _helix_loop_column_values(path, label):
@@ -9583,7 +9708,12 @@ def relion_relative_stack_path(star_path, stack_basename):
 
 
 def rewrite_stack_star_image_names(star_path, stack_basename):
-    """Point ``rlnImageName`` at the stack relative to ``relion/``."""
+    """Point image columns at the stack relative to ``relion/``.
+
+    Updates both ``rlnImageName`` and ``rlnReferenceImage``. Absolute paths whose
+    basename matches the cropped stack are rewritten too, so helix cannot fall
+    back to the uncropped Class2D averages.
+    """
     rel_path = relion_relative_stack_path(star_path, stack_basename)
     lines = Path(star_path).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
     out = []
@@ -9601,28 +9731,32 @@ def rewrite_stack_star_image_names(star_path, stack_basename):
             headers.append(lines[index])
             index += 1
         names = [header.split()[0] for header in headers]
-        image_col = names.index("_rlnImageName") if "_rlnImageName" in names else None
+        image_cols = [
+            pos for pos, name in enumerate(names) if name in _IMAGE_HANDLER_NAME_LABELS
+        ]
         out.extend(headers)
         while index < len(lines):
             row = lines[index]
             row_stripped = row.strip()
             if not row_stripped or row_stripped.startswith("data_") or row_stripped.startswith("loop_"):
                 break
-            if image_col is not None and not row_stripped.startswith("#"):
+            if image_cols and not row_stripped.startswith("#"):
                 parts = row_stripped.split()
-                if len(parts) > image_col:
+                changed = False
+                for image_col in image_cols:
+                    if len(parts) <= image_col:
+                        continue
                     token = parts[image_col]
                     if "@" in token:
-                        prefix, name = token.split("@", 1)
-                        filename = name
+                        prefix, filename = token.split("@", 1)
                     else:
                         prefix, filename = "", token
-                    if (
-                        os.path.basename(filename) == stack_basename
-                        and not os.path.isabs(filename)
-                    ):
-                        parts[image_col] = (prefix + "@" + rel_path) if prefix else rel_path
-                        row = " ".join(parts) + ("\n" if row.endswith("\n") else "")
+                    if os.path.basename(filename) != stack_basename:
+                        continue
+                    parts[image_col] = (prefix + "@" + rel_path) if prefix else rel_path
+                    changed = True
+                if changed:
+                    row = " ".join(parts) + ("\n" if row.endswith("\n") else "")
             out.append(row)
             index += 1
     Path(star_path).write_text("".join(out), encoding="utf-8")
