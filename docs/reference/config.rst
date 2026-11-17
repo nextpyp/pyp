@@ -725,6 +725,24 @@ in different directories on different servers, there are two ways to fix it:
 	
 	``webhost = 'http://dev.streampyp.example.org:8080'``
 
+``publicUrl``
+~~~~~~~~~~~~~
+
+:Type: string
+:Required: no
+:Default: unset (alarm links fall back to ``web.webhost``)
+:Description:
+	Browser-facing origin used in :doc:`/guide/alarms` notification links.
+	Leave blank when ``web.webhost`` is already the URL people open in a browser.
+	Set this when ``web.webhost`` is a private/cluster callback address (for example
+	``http://hostname:8080``) and users reach the site through a public HTTPS name.
+
+	Do not include a trailing slash or ``/#``. The website appends ``/#/…`` SPA paths
+	itself (for example ``https://nextpyp.example.org/#/project/…``).
+
+:Examples:
+	``publicUrl = 'https://nextpyp.example.org'``
+
 ``debug``
 ~~~~~~~~~
 
@@ -735,6 +753,57 @@ in different directories on different servers, there are two ways to fix it:
 	If true, enables extra features for PYP developers.
 
 	Most users will not need this option.
+
+``sendmail``
+~~~~~~~~~~~~
+
+:Type: string
+:Required: no
+:Default: unset
+:Description:
+	Path to a sendmail-compatible command used to deliver email from the website,
+	including the email channel under **Your Account** → :fa:`bell` **Alarms**
+	(see :doc:`/guide/alarms`).
+
+	Treat this value as a secret: set it from the shell with ``nextpyp config set``,
+	not from the Setup tab (see :doc:`/start/operate`).
+	When unset, Slack / Teams / Discord alarms still work; only email alarms fail.
+
+:Examples:
+	``sendmail = '/usr/sbin/sendmail'``
+
+.. _web.filesystem:
+
+``[[web.filesystem]]``
+~~~~~~~~~~~~~~~~~~~~~~
+
+:Type: table (may occur more than once)
+:Required: no
+:Description:
+	Optional monitored path used for free-space reporting and low-space alarms.
+
+	Each table needs:
+
+	- ``path`` (string): a directory on the filesystem to watch
+	- ``name`` (string): a short label shown in the UI and in alarm messages
+
+	An optional nested ``lowSpaceAlert`` table enables low-space alarms for that path:
+
+	- ``gib`` (int): notify when free space is below this many GiB
+	- ``hrs`` (int): minimum hours between repeat notifications for the same filesystem
+	  (if not positive, the website uses 6 hours)
+	- ``email`` (string): required by the configuration schema; low-space delivery goes to
+	  users who enabled ``Filesystem low space`` on an active alarm channel
+	  (see :doc:`/guide/alarms`), not to this address alone
+
+:Examples:
+
+	.. code-block:: toml
+
+	   [[web.filesystem]]
+	   path = '/nfs/nextpyp/shared'
+	   name = 'shared data'
+	   lowSpaceAlert = { gib = 500, hrs = 6, email = 'ops@example.org' }
 
 ``heapMiB``
 ~~~~~~~~~~~

@@ -123,6 +123,8 @@ Changes you want to review first go through the pending file. ``diff`` compares 
 .. note::
 
    A secret such as ``web.sendmail`` is set from the shell, not from the Setup tab.
+   ``web.sendmail`` is required for the email channel under **Your Account** → :fa:`bell` **Alarms**
+   (see :doc:`/guide/alarms`).
 
 The Setup tab is the first tab under Administration on your account page, and it stays there after installation. It lists the items that are still manual, including a newer release when one is published, and a form for the common settings. Saving the form writes the pending file.
 

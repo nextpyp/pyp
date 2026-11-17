@@ -27,12 +27,19 @@ Getting oriented
 
       Save a set of connected blocks as a reusable workflow, and import one into a new project.
 
+   .. grid-item-card:: :fa:`bell` Alarms
+      :link: /guide/alarms
+      :link-type: doc
+
+      Get Slack, Teams, Discord, or email messages when runs, sessions, transfers, or disks need attention.
+
 .. toctree::
    :hidden:
    :maxdepth: 2
 
    overview
    workflows
+   alarms
 
 Image processing
 ================

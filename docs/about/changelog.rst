@@ -26,7 +26,9 @@ v0.7.4
 
    - Write Markdown notes on a block and export them as PDF.
 
-   - New :bdg-secondary:`Map operations` block. It runs ``relion_image_handler`` on one map (multiply, threshold, filter, and related operations) for single-particle and tomography projects. Inputs can be a map, an ``.mrcs`` stack, or a STAR file, and the block can follow 2D classification, class selection, or helical refinement.
+   - New :bdg-secondary:`Map operations` and :bdg-secondary:`Stack operations` blocks. They run ``relion_image_handler`` on one map or on an ``.mrcs`` / STAR stack (multiply, threshold, filter, and related operations) for single-particle and tomography projects. Map operations can follow 2D classification, class selection, or helical refinement.
+
+   - New :bdg-secondary:`Helix toolbox` block to impose helical symmetry on a map or search locally for helical rise and twist, with helix reprojections shown in the refinement view.
 
    - Session gallery of 2D classes, with class selection and image handling for FREALIGN and cisTEM class averages.
 
@@ -69,6 +71,8 @@ v0.7.4
    - New CSP2 refinement pipeline with parameters to select and control CSP version and modes.
 
    - Save and edit custom workflows from selected blocks, organized by type. Toolbar :bdg-primary:`Import Workflow` lists standalone templates; output-port **Workflows** lists attachable templates. Manage user templates from **Your Account** → **My Workflows**.
+
+   - Per-user **Alarms** on **Your Account**: Slack, Teams, Discord, and email notifications for project runs, session daemons, transfers, and filesystem low space. See :doc:`/guide/alarms`. Administrators set ``web.sendmail`` for email delivery, optional ``[[web.filesystem]]`` low-space thresholds, and ``web.publicUrl`` when alarm links should use a browser-facing origin instead of ``web.webhost``.
 
    - Integrated Block view combining parameters, results, and logs in one place (with similar updates to Projects and Sessions).
 
@@ -116,7 +120,13 @@ v0.7.4
 
    - Run IsoNet2 on CUDA 12.8 so it supports NVIDIA Blackwell GPUs, and keep a separate IsoNet2 environment for Volta GPUs. **auto** for the evaluation model uses the latest checkpoint from the upstream training block.
 
-   - M-core refinement passes Relion point-group symmetry into species creation, builds a species mask when **Auto mask** is on, and converts Relion 5 centered Ångstrom coordinates into the pixel positions MTools expects.
+   - M-core refinement passes Relion point-group symmetry into species creation, builds a species mask only when **Auto mask** is on (off by default), and converts Relion 5 centered Ångstrom coordinates into the pixel positions MTools expects. Masks can come from Relion or M references or from a masking block; published masks appear in the 3D viewer. Masking also supports an M-style option, and the cosine-edge width is applied to the mask itself.
+
+   - Tomography :bdg-secondary:`Particle Stack Extraction` with Warp export takes a required particle diameter and uses the Warp/M **Processes per GPU** resource setting when launching ``ts_export_particles``.
+
+   - Support AMD GPUs with ROCm alongside NVIDIA CUDA, and refuse CUDA-only tools on AMD systems. Relion in the container builds with portable ``-mavx2`` / ``-mfma`` flags instead of deprecated Intel-only options.
+
+   - Show container download and verification progress in the website before jobs can run, and add ``nextpyp latest`` to print the newest published version.
 
    - Add a **Display name** column to Admin → Users. Show the live cluster queue on **Your Account** → **Cluster Queue** and on the Admin **Slurm** tab.
 
@@ -263,6 +273,18 @@ v0.7.4
    - Show at most six image previews, in a 2×3 layout. Remove the **Apply missing wedge** option from IsoNet2 refinement.
 
    :fa:`bug` **Bug fixes**
+
+   - Reuse existing frame averages during sub-tomogram extraction instead of rebuilding them from frame shifts.
+
+   - Fix GPU queue selection when job-specific or config queue values use alternate formats, and skip tab metadata when detecting parameter changes.
+
+   - Fix M refinement not picking up some parameter changes, allow a fractional value for the first-iteration fraction, and correct the trajectory-samples and finer-angular-sampling options.
+
+   - Preserve mask threshold precision, crop pixel size, and preview radius, and show masks on a fixed scale in the viewer.
+
+   - Fix layout of STA classification classes and Relion helical reprojections, and speed up class selection in the single-particle pipeline.
+
+   - Improve voxel-size handling when reading and cropping MRC maps.
 
    - Fix Relion maps, and cropped M maps, that were written with the wrong pixel size. The first Relion refinement or classification iteration no longer reports the wrong resolution on the website.
 
