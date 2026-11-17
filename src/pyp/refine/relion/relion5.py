@@ -4,6 +4,7 @@ import shlex
 import sys
 import shutil
 import time
+import tempfile
 import numpy as np
 from pathlib import Path
 import pickle
@@ -11161,10 +11162,51 @@ def publish_image_handler_map(output_mrc, parameters, extra_metadata=None):
     return final
 
 
+def _run_image_handler_map_reflections(parameters, source, output, reflections):
+    """Process an MRC first, then reflect it without native flag precedence."""
+    processing = dict(parameters)
+    for option in ("flip_x", "flip_y", "flip_z", "invert_hand", "float16"):
+        processing[f"image_handler_{option}"] = False
+    with tempfile.TemporaryDirectory(prefix="map-flips-", dir=os.path.dirname(output) or ".") as work:
+        current = source
+        binary = os.path.join(get_relion_path(parameters), "relion_image_handler")
+        for index, flag in enumerate([None] + reflections):
+            target = os.path.join(work, f"step_{index}.mrc")
+            if flag is None:
+                argv = image_handler_argv(processing, current, target)
+            else:
+                argv = [binary, "--i", current, "--o", target, flag]
+                if index == len(reflections) and parameters.get("image_handler_float16") in _IMAGE_HANDLER_TRUE:
+                    argv.append("--float16")
+            command = shlex.join(argv)
+            logger.info("Map operations stage %s/%s: %s", index + 1, len(reflections) + 1, command)
+            completed = local_run.stream_shell_command(
+                command, log=lambda line: logger.debug("%s", line), report_failure=False,
+            )
+            local_run.require_shell_success(completed, command)
+            if not _mrc_volume_is_complete(target):
+                raise FileNotFoundError(f"relion_image_handler did not write a complete map: {target}")
+            current = target
+        os.replace(current, output)
+
+
 def run_image_handler(parameters):
-    """Run one non-MPI image handler and publish its map or class-average stack."""
+    """Process images; MRC maps apply requested reflections after processing."""
     source = resolve_image_handler_input(parameters)
     output = image_handler_result_path(source, parameters)
+    if str(source).lower().endswith(".mrc") and not image_handler_is_stack_block(parameters):
+        reflections = [flag for key, flag in (
+            ("image_handler_flip_x", "--flipX"),
+            ("image_handler_flip_y", "--flipY"),
+            ("image_handler_flip_z", "--flipZ"),
+            ("image_handler_invert_hand", "--invert_hand"),
+        ) if parameters.get(key) in _IMAGE_HANDLER_TRUE]
+        if "--invert_hand" in reflections and len(reflections) > 1:
+            raise ValueError("Map operations: Invert hand cannot be combined with Flip X, Y or Z")
+        if reflections:
+            os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+            _run_image_handler_map_reflections(parameters, source, output, reflections)
+            return publish_image_handler_map(output, parameters)
     if image_handler_is_stack_block(parameters):
         link_stack_parent_relion_folders(parameters, os.path.dirname(output) or "relion")
     os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
