@@ -125,7 +125,7 @@ For administrators
 Users configure their own destinations under **Your Account** → :fa:`bell` **Alarms**.
 Two server settings affect whether some alarms can leave the machine.
 
-**Email (``web.sendmail``)**
+**Email** (``web.sendmail``)
 
 Set the sendmail-compatible command path so the website can hand off alarm email.
 Treat it as a secret and set it from the shell (see :doc:`/start/operate`), for example:
@@ -137,7 +137,7 @@ Treat it as a secret and set it from the shell (see :doc:`/start/operate`), for 
 
 Without this value, Slack / Teams / Discord still work; only the email channel fails.
 
-**Filesystem low-space thresholds (``[[web.filesystem]]``)**
+**Filesystem low-space thresholds** (``[[web.filesystem]]``)
 
 Disk monitoring is optional. When you define one or more ``[[web.filesystem]]`` tables with a
 ``lowSpaceAlert`` block, ``nextPYP`` watches free space on those paths. If free space falls below

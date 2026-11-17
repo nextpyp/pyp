@@ -104,13 +104,13 @@ data. Treat them as worked examples of complete protocols rather than general in
       and constrained single-particle tomography.
 
    .. grid-item-card:: :fa:`chalkboard-teacher` DHVI workshop
-      :link: /workshops/dhvi_day1
+      :link: /workshops/dhvi
       :link-type: doc
 
       Four-day workshop covering tomography from raw data to high-resolution refinement.
 
    .. grid-item-card:: :fa:`chalkboard-teacher` NYSBC course
-      :link: /workshops/nysbc_day1
+      :link: /workshops/nysbc
       :link-type: doc
 
       Two-day practical on the ``nextPYP`` tomography pipeline.
@@ -123,13 +123,9 @@ data. Treat them as worked examples of complete protocols rather than general in
 
 .. toctree::
    :hidden:
-   :maxdepth: 1
+   :maxdepth: 2
 
    /workshops/uw
-   /workshops/dhvi_day1
-   /workshops/dhvi_day2
-   /workshops/dhvi_day3
-   /workshops/dhvi_day4
-   /workshops/nysbc_day1
-   /workshops/nysbc_day2
+   /workshops/dhvi
+   /workshops/nysbc
    /workshops/pre_processing
