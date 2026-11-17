@@ -556,12 +556,16 @@ def plot_trajectory_raw(xf, output_name="", noisy=np.empty([0])):
 
 def generate_plots(
     pardata, output_name, angles=25, defocuses=25, scores=False, is_tomo=False, dump=False, tilt_min=0, tilt_max=0,
+    score_output_dir="../maps",
 ):
     import matplotlib as mpl
 
     mpl.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib import cm
+
+    score_output_dir = Path(score_output_dir)
+    score_name = Path(output_name).name
     
     (
         angular_group,
@@ -712,46 +716,52 @@ def generate_plots(
     else:
         total = count.sum()
 
-    fig = plt.figure(figsize=(8, 4))
-    fig.subplots_adjust(left=0.075, right=0.925, top=0.95, bottom=0.05)
-    fig.suptitle(
-        "%s\n(%i of %i)"
-        % (output_name, total, angular_group.shape[0]),
-        fontsize=12,
-        fontweight="bold",
-    )
+    fig = None
+    try:
+        fig = plt.figure(figsize=(8, 4))
+        fig.subplots_adjust(left=0.075, right=0.925, top=0.95, bottom=0.05)
+        fig.suptitle(
+            "%s\n(%i of %i)"
+            % (output_name, total, angular_group.shape[0]),
+            fontsize=12,
+            fontweight="bold",
+        )
 
-    metadata = {}
-    metadata["particles_total"] = angular_group.shape[0]
-    metadata["particles_used"] = total
+        metadata = {}
+        metadata["particles_total"] = angular_group.shape[0]
+        metadata["particles_used"] = total
 
-    from mpl_toolkits.axes_grid1 import AxesGrid
+        from mpl_toolkits.axes_grid1 import AxesGrid
 
-    grid = AxesGrid(
-        fig,
-        111,  # similar to subplot(122)
-        nrows_ncols=(1, 2),
-        axes_pad=1,
-        label_mode="all",
-        cbar_location="right",
-        cbar_mode="each",
-        cbar_size="7%",
-        cbar_pad="2%",
-    )
-    im = grid[0].imshow(count, interpolation="nearest", cmap=cm.jet)
-    grid.cbar_axes[0].colorbar(im, ticks=[np.nanmin(count), np.nanmax(count)])
+        grid = AxesGrid(
+            fig,
+            111,  # similar to subplot(122)
+            nrows_ncols=(1, 2),
+            axes_pad=1,
+            label_mode="all",
+            cbar_location="right",
+            cbar_mode="each",
+            cbar_size="7%",
+            cbar_pad="2%",
+        )
+        im = grid[0].imshow(count, interpolation="nearest", cmap=cm.jet)
+        grid.cbar_axes[0].colorbar(im, ticks=[np.nanmin(count), np.nanmax(count)])
 
-    grid[0].set_title("Histogram")
-    grid[0].set_xlabel("Defocus (%d, %d)" % (defocus_values[0], defocus_values[-1]))
-    grid[0].set_ylabel("Orientations")
+        grid[0].set_title("Histogram")
+        grid[0].set_xlabel("Defocus (%d, %d)" % (defocus_values[0], defocus_values[-1]))
+        grid[0].set_ylabel("Orientations")
 
-    im = grid[1].imshow(plot, interpolation="nearest", cmap=cm.jet)
-    grid.cbar_axes[1].colorbar(im, ticks=[np.nanmin(plot), np.nanmax(plot)])
-    grid[1].set_title("Average Phase Residual")
-    grid[1].set_xlabel("Defocus (%d, %d)" % (defocus_values[0], defocus_values[-1]))
-    grid[1].set_ylabel("Orientations")
+        im = grid[1].imshow(plot, interpolation="nearest", cmap=cm.jet)
+        grid.cbar_axes[1].colorbar(im, ticks=[np.nanmin(plot), np.nanmax(plot)])
+        grid[1].set_title("Average Phase Residual")
+        grid[1].set_xlabel("Defocus (%d, %d)" % (defocus_values[0], defocus_values[-1]))
+        grid[1].set_ylabel("Orientations")
 
-    plt.savefig("{}_prs.png".format(output_name))
+        fig.savefig("{}_prs.png".format(output_name))
+
+    finally:
+        if fig is not None:
+            plt.close(fig)
 
     angular_group = np.floor(np.mod(input[:, theta_col], 180) * angles / 180)
     if input.shape[0] > 0:
@@ -766,86 +776,92 @@ def generate_plots(
     else:
         defocus_group = np.round((input[:, df1_col] - mind) / (maxd - mind) * (defocuses - 1))
 
-    fig, ax = plt.subplots(2, 3, figsize=(8, 4))
-    rot_n, rot_bins, rot_patches = ax[0, 0].hist(
-        angular_group, angles, density=1, facecolor="green", alpha=0.75
-    )
-    ax[0, 0].set_title("Orientations")
-    ax[0, 0].set_yticks([])
-    def_n, def_bins, def_patches = ax[0, 1].hist(
-        defocus_group, defocuses, density=1, facecolor="red", alpha=0.75
-    )
-    ax[0, 1].set_title("Defocus")
-    ax[0, 1].set_yticks([])
-
-    # used = np.logical_and( input[:,occ_col]>50, np.isfinite(input[:,field]) )
-    prs = sorted(input[:, field])
-
-    scores_n, scores_bins, scores_patches = ax[0, 2].hist(
-        np.array(prs, dtype=float), angles, density=1, facecolor="blue", alpha=0.75
-    )
-    phase_residual = 0
-    if len(prs) > 0:
-        phase_residual = np.array(prs, dtype=float).min()
-        ax[0, 2].set_title("Phase Residuals (%.2f)" % phase_residual )
-    else:
-        ax[0, 2].set_title("Phase Residuals")
-    ax[0, 2].set_yticks([])
-    metadata["phase_residual"] = phase_residual
-
-    # particle score plot for tomo
+    fig = None
     try:
-        if is_tomo:
-            mean_score = []
-            mean_occ = []
-            for tilt_series_index in set(input[:,film_id].tolist()):
-                used_mask_occ = np.logical_and(
-                    input[:, film_id] == tilt_series_index,
-                    # TODO: this threshold is causing plots to be empty because the occupancies are very low, need to investigate further
-                    input[:, occ_col] == 100
-                )
-                used_mask = input[:, film_id] == tilt_series_index
-                used_sub_data = pd.DataFrame(input[used_mask], columns=cistem_star_file.Parameters.HEADER_STRS)
-                mean_score += used_sub_data.groupby(["IMAGE_IS_ACTIVE","PIND"])["SCORE"].mean().to_list()
-                mean_occ += used_sub_data.groupby(["IMAGE_IS_ACTIVE","PIND"])["OCCUPANCY"].mean().to_list()
-            if np.count_nonzero(used_mask_occ) == np.count_nonzero(used_mask):
-                histogram_particle_tomo(mean_score, threshold=0, tiltseries=output_name, save_path="../maps")
-            else:
-                histogram_particle_tomo_2d(mean_score, mean_occ, threshold=0, tiltseries=output_name, save_path="../maps")
+        fig, ax = plt.subplots(2, 3, figsize=(8, 4))
+        rot_n, rot_bins, rot_patches = ax[0, 0].hist(
+            angular_group, angles, density=1, facecolor="green", alpha=0.75
+        )
+        ax[0, 0].set_title("Orientations")
+        ax[0, 0].set_yticks([])
+        def_n, def_bins, def_patches = ax[0, 1].hist(
+            defocus_group, defocuses, density=1, facecolor="red", alpha=0.75
+        )
+        ax[0, 1].set_title("Defocus")
+        ax[0, 1].set_yticks([])
 
-    except:
-        logger.info("Unable to produce particle score plot, too few particles maybe?")
-        pass
+        # used = np.logical_and( input[:,occ_col]>50, np.isfinite(input[:,field]) )
+        prs = sorted(input[:, field])
 
-    occ_n, occ_bins, occ_patches = ax[1, 0].hist(
-        input[:, occ_col], angles, density=1, facecolor="yellow", alpha=0.75
-    )
-    occupancies = input[:, occ_col].mean()
-    metadata["occ"] = occupancies
-    ax[1, 0].set_xlabel("Occupancies = %.2f" % occupancies )
-    ax[1, 0].set_yticks([])
-    ax[1, 0].set_xticks([])
+        scores_n, scores_bins, scores_patches = ax[0, 2].hist(
+            np.array(prs, dtype=float), angles, density=1, facecolor="blue", alpha=0.75
+        )
+        phase_residual = 0
+        if len(prs) > 0:
+            phase_residual = np.array(prs, dtype=float).min()
+            ax[0, 2].set_title("Phase Residuals (%.2f)" % phase_residual )
+        else:
+            ax[0, 2].set_title("Phase Residuals")
+        ax[0, 2].set_yticks([])
+        metadata["phase_residual"] = phase_residual
 
-    logp_n, logp_bins, logp_patches = ax[1, 1].hist(
-        input[:, lgp_col], angles, density=1, facecolor="cyan", alpha=0.75
-    )
-    logp = input[:, lgp_col].mean()
-    metadata["logp"] = logp
-    ax[1, 1].set_xlabel("LogP = %.2f" % logp)
-    ax[1, 1].set_yticks([])
-    ax[1, 1].set_xticks([])
+        # particle score plot for tomo
+        try:
+            if is_tomo:
+                score_output_dir.mkdir(parents=True, exist_ok=True)
+                mean_score = []
+                mean_occ = []
+                for tilt_series_index in set(input[:,film_id].tolist()):
+                    used_mask_occ = np.logical_and(
+                        input[:, film_id] == tilt_series_index,
+                        # TODO: this threshold is causing plots to be empty because the occupancies are very low, need to investigate further
+                        input[:, occ_col] == 100
+                    )
+                    used_mask = input[:, film_id] == tilt_series_index
+                    used_sub_data = pd.DataFrame(input[used_mask], columns=cistem_star_file.Parameters.HEADER_STRS)
+                    mean_score += used_sub_data.groupby(["IMAGE_IS_ACTIVE","PIND"])["SCORE"].mean().to_list()
+                    mean_occ += used_sub_data.groupby(["IMAGE_IS_ACTIVE","PIND"])["OCCUPANCY"].mean().to_list()
+                if np.count_nonzero(used_mask_occ) == np.count_nonzero(used_mask):
+                    histogram_particle_tomo(mean_score, threshold=0, tiltseries=score_name, save_path=str(score_output_dir))
+                else:
+                    histogram_particle_tomo_2d(mean_score, mean_occ, threshold=0, tiltseries=score_name, save_path=str(score_output_dir))
 
-    sigma_n, sigma_bins, sigma_patches = ax[1, 2].hist(
-        input[:, sgm_col], angles, density=1, facecolor="magenta", alpha=0.75
-    )
-    sigma = input[:, sgm_col].mean()
-    metadata["sigma"] = sigma
-    ax[1, 2].set_xlabel("Sigma = %.2f" % sigma)
-    ax[1, 2].set_yticks([])
-    ax[1, 2].set_xticks([])
+        except Exception as exc:
+            logger.warning("Unable to produce particle score plot for %s: %s", output_name, exc)
 
-    plt.subplots_adjust(left=0.02, right=0.98, top=0.9, bottom=0.1)
-    plt.savefig("%s_hist.png" % output_name)
+        occ_n, occ_bins, occ_patches = ax[1, 0].hist(
+            input[:, occ_col], angles, density=1, facecolor="yellow", alpha=0.75
+        )
+        occupancies = input[:, occ_col].mean()
+        metadata["occ"] = occupancies
+        ax[1, 0].set_xlabel("Occupancies = %.2f" % occupancies )
+        ax[1, 0].set_yticks([])
+        ax[1, 0].set_xticks([])
+
+        logp_n, logp_bins, logp_patches = ax[1, 1].hist(
+            input[:, lgp_col], angles, density=1, facecolor="cyan", alpha=0.75
+        )
+        logp = input[:, lgp_col].mean()
+        metadata["logp"] = logp
+        ax[1, 1].set_xlabel("LogP = %.2f" % logp)
+        ax[1, 1].set_yticks([])
+        ax[1, 1].set_xticks([])
+
+        sigma_n, sigma_bins, sigma_patches = ax[1, 2].hist(
+            input[:, sgm_col], angles, density=1, facecolor="magenta", alpha=0.75
+        )
+        sigma = input[:, sgm_col].mean()
+        metadata["sigma"] = sigma
+        ax[1, 2].set_xlabel("Sigma = %.2f" % sigma)
+        ax[1, 2].set_yticks([])
+        ax[1, 2].set_xticks([])
+
+        fig.subplots_adjust(left=0.02, right=0.98, top=0.9, bottom=0.1)
+        fig.savefig("%s_hist.png" % output_name)
+
+    finally:
+        if fig is not None:
+            plt.close(fig)
 
     # outputs: counts, plot, orientations, defocus, scores, occ, logp and sigma (n, bins)
     output = {}
@@ -941,6 +957,7 @@ def load_reconstruction_plots_from_star(
         angles=angles,
         defocuses=defocuses,
         is_tomo=is_tomo,
+        score_output_dir=Path(output_name).parent,
     )
 
     plot_file = f"{output_name}_temp.pkl"
@@ -1696,28 +1713,31 @@ def histogram_particle_tomo(scores: list, threshold: float, tiltseries: str, sav
         good_bins = int((max(good_scores) - min(good_scores)) / interval) if len(good_scores) > 0 and np.fabs(interval) > np.finfo(float).eps else 0
         bad_bins = int((max(bad_scores) - min(bad_scores)) / interval) if len(bad_scores) > 0 and np.fabs(interval) > np.finfo(float).eps else 0
 
-        fig, axs =  plt.subplots(1, 1, tight_layout=True)
-        axs.set_xlim([-0.5, max(max(scores)+1, threshold)])
-        if len(good_scores) > 0 and good_bins > 0:
-            y_good, _, _ = axs.hist(good_scores, bins=good_bins, color="royalblue", alpha=1.0)
-        else:
-            y_good = np.array([0])
-        if len(bad_scores) > 0 and bad_bins > 0:
-            y_bad, _, _ = axs.hist(bad_scores, bins=bad_bins, color="royalblue", alpha=0.5)
-        else:
-            y_bad = np.array([0])
+        fig, axs = plt.subplots(1, 1, tight_layout=True)
+        try:
+            axs.set_xlim([-0.5, max(max(scores) + 1, threshold)])
+            if len(good_scores) > 0 and good_bins > 0:
+                y_good, _, _ = axs.hist(good_scores, bins=good_bins, color="royalblue", alpha=1.0)
+            else:
+                y_good = np.array([0])
+            if len(bad_scores) > 0 and bad_bins > 0:
+                y_bad, _, _ = axs.hist(bad_scores, bins=bad_bins, color="royalblue", alpha=0.5)
+            else:
+                y_bad = np.array([0])
 
-        axs.set_xlabel('Mean score', fontsize=12, labelpad=10)
-        axs.set_ylabel('Population', fontsize=12, labelpad=10)
-        axs.spines.right.set_visible(False)
-        axs.spines.top.set_visible(False)
-        axs.spines["bottom"].set_linewidth(1)
-        axs.spines["left"].set_linewidth(1)
-        axs.tick_params(axis='both', which='major', labelsize=10)
+            axs.set_xlabel('Mean score', fontsize=12, labelpad=10)
+            axs.set_ylabel('Population', fontsize=12, labelpad=10)
+            axs.spines.right.set_visible(False)
+            axs.spines.top.set_visible(False)
+            axs.spines["bottom"].set_linewidth(1)
+            axs.spines["left"].set_linewidth(1)
+            axs.tick_params(axis='both', which='major', labelsize=10)
 
-        plt.axvline(x=threshold, ymin=0, ymax=max(y_good.max(),y_bad.max()), linestyle="dashed", linewidth=2.0, color='black')
-        plt.savefig(f"{save_path}/{tiltseries}_scores.svgz")
-        plt.close()
+            axs.axvline(x=threshold, ymin=0, ymax=max(y_good.max(), y_bad.max()), linestyle="dashed", linewidth=2.0, color='black')
+            Path(save_path).mkdir(parents=True, exist_ok=True)
+            fig.savefig(Path(save_path) / f"{tiltseries}_scores.svgz")
+        finally:
+            plt.close(fig)
     else:
         logger.warning("No valid projections for tilt-series %s are left" % tiltseries)
 
@@ -1729,32 +1749,16 @@ def histogram_particle_tomo_2d(scores: list, occupancies: list, threshold: float
     occupancies = [o for _, o in pairs]
 
     if len(scores) > 0:
-        good_scores = [_ for _ in scores if _ >= 0.0 and _ >= threshold]
-        bad_scores = [_ for _ in scores if _ >= 0.0 and _ < threshold]
-
-        bins = 80
-        interval = (max(scores) - min(scores)) / bins 
-        good_bins = int((max(good_scores) - min(good_scores)) / interval) if len(good_scores) > 0 and np.fabs(interval) > np.finfo(float).eps else 0
-        bad_bins = int((max(bad_scores) - min(bad_scores)) / interval) if len(bad_scores) > 0 and np.fabs(interval) > np.finfo(float).eps else 0
-
-        fig, axs =  plt.subplots(1, 1, tight_layout=True)
-        axs.set_xlim([-0.5, max(max(scores)+1, threshold)])
-        if len(good_scores) > 0 and good_bins > 0:
-            y_good, _, _ = axs.hist(good_scores, bins=good_bins, color="royalblue", alpha=1.0)
-        else:
-            y_good = np.array([0])
-        if len(bad_scores) > 0 and bad_bins > 0:
-            y_bad, _, _ = axs.hist(bad_scores, bins=bad_bins, color="royalblue", alpha=0.5)
-        else:
-            y_bad = np.array([0])
-
         import seaborn as sns
         sns.set_theme(style="ticks")
         plot_obj = sns.jointplot(x=scores, y=occupancies, kind="reg", color="royalblue")
-        plot_obj.ax_joint.axvline(x=threshold, ymin=0, ymax=max(y_good.max(),y_bad.max()), linestyle="dashed", linewidth=2.0, color='black')
-        plot_obj.set_axis_labels('Score', 'Occupancy')
-        plot_obj.savefig(f"{save_path}/{tiltseries}_scores.svgz")
-        plot_obj.close()
+        try:
+            plot_obj.ax_joint.axvline(x=threshold, linestyle="dashed", linewidth=2.0, color='black')
+            plot_obj.set_axis_labels('Score', 'Occupancy')
+            Path(save_path).mkdir(parents=True, exist_ok=True)
+            plot_obj.savefig(Path(save_path) / f"{tiltseries}_scores.svgz")
+        finally:
+            plt.close(plot_obj.fig)
     else:
         logger.warning("No valid projections for tilt-series %s are left" % tiltseries)
 

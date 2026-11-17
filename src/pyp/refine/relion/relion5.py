@@ -2662,6 +2662,7 @@ def prepare_relion_continue(parameters, out_dir):
             )
         if is_tomo and out.parent.name == "Class3D":
             _tomo_class3d_correction_options(parameters, optimiser)
+            _validate_tomo_class3d_continue(optimiser, parameters)
         drop_later_relion_iterations(optimiser)
         return optimiser
     if out.name.startswith("split") and optimiser.parent.name.startswith("split"):
@@ -2676,6 +2677,83 @@ def prepare_relion_continue(parameters, out_dir):
     raise ValueError(
         f"Continue from here must be in {out}, not {optimiser.parent}"
     )
+
+
+def _required_relion_integer(values, label, source, minimum=1):
+    """Read a required positive integer from an explicitly named STAR block."""
+    raw = values.get(label)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"Missing or invalid {label} in {source}") from None
+    if value < minimum:
+        raise ValueError(f"Missing or invalid {label} in {source}")
+    return value
+
+
+def _tomo_class3d_member(optimiser_values, label, relion_root, optimiser):
+    stored = optimiser_values.get(label)
+    if stored in (None, "", "None"):
+        raise ValueError(f"Continue from here is missing {label}: {optimiser}")
+    member = Path(stored)
+    if not member.is_absolute():
+        member = relion_root / member
+    if not member.is_file() or member.stat().st_size <= 0:
+        raise ValueError(f"Continue from here requires nonempty {label}: {member}")
+    return member
+
+
+def _validate_tomo_class3d_continue(optimiser, parameters):
+    """Reject Class3D continuation requests that native RELION would ignore."""
+    match = _CONTINUE_OPTIMISER.match(Path(optimiser).name)
+    if match is None:
+        raise ValueError(f"Invalid Class3D checkpoint filename: {optimiser}")
+    filename_iteration = int(match.group(1))
+    optimiser_values = _relion_scalar_values(optimiser, "data_optimiser_general")
+    saved_iteration = _required_relion_integer(
+        optimiser_values, "_rlnCurrentIteration", optimiser, minimum=0
+    )
+    if saved_iteration != filename_iteration:
+        raise ValueError(
+            f"Class3D checkpoint iteration mismatch: filename is {filename_iteration}, "
+            f"but {optimiser} stores {saved_iteration}"
+        )
+    target_iteration = _first_positive_param(parameters, RELION_ITER_KEYS, 25, cast=int)
+    if target_iteration <= saved_iteration:
+        raise ValueError(
+            f"Class3D continuation target iteration {target_iteration} must be greater "
+            f"than checkpoint iteration {saved_iteration}"
+        )
+
+    # Match command construction: GUI aliases/defaults, then clamp K below one.
+    requested_classes = _relion_class_count(parameters, default=1)
+    if requested_classes < 1:
+        requested_classes = 1
+    relion_root = _relion_directory()
+    model_path = _tomo_class3d_member(
+        optimiser_values, "_rlnModelStarFile", relion_root, optimiser
+    )
+    sampling_path = _tomo_class3d_member(
+        optimiser_values, "_rlnOrientSamplingStarFile", relion_root, optimiser
+    )
+    model_values = _relion_scalar_values(model_path, "data_model_general")
+    saved_classes = _required_relion_integer(model_values, "_rlnNrClasses", model_path)
+    if requested_classes != saved_classes:
+        raise ValueError(
+            f"Class3D continuation K mismatch: requested {requested_classes}, "
+            f"checkpoint has {saved_classes}"
+        )
+    sampling_values = _relion_scalar_values(sampling_path, "data_sampling_general")
+    saved_symmetry = sampling_values.get("_rlnSymmetryGroup")
+    requested_symmetry = str(_relion_symmetry(parameters)).strip()
+    if not saved_symmetry or not requested_symmetry:
+        raise ValueError(f"Missing or invalid Class3D symmetry in {sampling_path}")
+    if saved_symmetry.strip().casefold() != requested_symmetry.casefold():
+        raise ValueError(
+            f"Class3D continuation symmetry mismatch: requested {requested_symmetry}, "
+            f"checkpoint has {saved_symmetry.strip()}"
+        )
+    return saved_iteration
 
 
 def with_relion_continue(command, optimiser):
@@ -6535,10 +6613,16 @@ def _new_relion_command_log_state():
         "current_iteration": None,
         "pre_iteration_lines": [],
         "iteration_lines": {},
+        "minimum_iteration": 0,
+        "expectation_headers": False,
     }
 
 
-def _peek_relion_iteration(line):
+def _peek_relion_iteration(line, expectation_headers=False):
+    if expectation_headers:
+        match = re.search(r"Expectation\s+iteration\s+(\d+)\s+of\s+\d+", line, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
     iter_match = re.search(r"Auto-refine:\s*Iteration=\s*(\d+)", line)
     if iter_match:
         return int(iter_match.group(1))
@@ -6549,7 +6633,7 @@ def _peek_relion_iteration(line):
 
 
 def _relion_log_append_line(line, log_state):
-    iteration = _peek_relion_iteration(line)
+    iteration = _peek_relion_iteration(line, log_state.get("expectation_headers", False))
     if iteration is not None:
         log_state["current_iteration"] = iteration
 
@@ -6571,6 +6655,8 @@ def _relion_log_lines_through_iteration(log_state, iteration):
 def _write_relion_reconstruction_log(name, iteration, log_state):
     """Write Relion stdout for this iteration to frealign/log (Log tab)."""
     if log_state is None:
+        return
+    if iteration < log_state.get("minimum_iteration", 0):
         return
     lines = _relion_log_lines_through_iteration(log_state, iteration)
     if not lines:
@@ -7291,6 +7377,37 @@ def backfill_relion_reconstruction_plots(job_dir, reconstruction_id, iteration, 
         star_job_dir = relion_dir / "InitialModel" / "job001"
 
     parameters = project_params.load_parameters(str(job_dir))
+    if job_kind == "class3d" and parameters and parameters.get("data_mode") == "tomo":
+        match = re.search(r"_r(\d+)_\d+$", reconstruction_id)
+        if not match:
+            raise ValueError(f"Cannot determine Class3D class from {reconstruction_id}")
+        class_num = int(match.group(1))
+        if class_num < 1:
+            raise ValueError(f"Invalid Class3D class number in {reconstruction_id}")
+        exact_data = (star_job_dir / f"run_it{iteration:03d}_data.star").resolve()
+        exact_model = (star_job_dir / f"run_it{iteration:03d}_model.star").resolve()
+        missing = [
+            str(path)
+            for path in (exact_data, exact_model)
+            if not path.is_file() or path.stat().st_size <= 0
+        ]
+        if missing:
+            raise FileNotFoundError(
+                f"Missing or empty Class3D iteration {iteration} particle/model STAR: "
+                f"{missing}"
+            )
+        previous_dir = os.getcwd()
+        try:
+            os.chdir(str(relion_dir))
+            plots, metadata = _load_relion_reconstruction_plots(
+                exact_data, reconstruction_id, parameters=parameters, class_num=class_num
+            )
+            metadata["sigma"] = _relion_class_resolution(
+                exact_model, class_num, split_halves=False
+            )
+            return plots, metadata
+        finally:
+            os.chdir(previous_dir)
     if job_kind == "initial" and parameters and parameters.get("data_mode") == "tomo":
         match = re.search(r"_r(\d+)_\d+$", reconstruction_id)
         if not match:
@@ -7724,6 +7841,7 @@ def _publish_ready_auto_refine_iterations(
     num_classes = _relion_class_count(parameters)
     radius = _initial_model_map_radius(parameters)
     job_dir = Path(job_dir)
+    tomo_class3d = parameters.get("data_mode") == "tomo" and job_dir.parent.name == "Class3D"
     if final and parameters.get("data_mode") == "tomo" and job_dir.parent.name == "Refine3D":
         for class_num in range(1, num_classes + 1):
             _validate_relion_final_products(job_dir, class_num)
@@ -7761,8 +7879,15 @@ def _publish_ready_auto_refine_iterations(
             raise FileNotFoundError(f"Incomplete final Class3D maps: {incomplete}")
 
     for iteration in iterations:
+        if log_state is not None and iteration < log_state.get("minimum_iteration", 0):
+            continue
         if iteration in published_iterations and iteration != final_class_iteration:
             continue
+        if tomo_class3d and not final:
+            # A later native header closes this iteration's stdout bucket.
+            current = (log_state or {}).get("current_iteration")
+            if current is None or iteration >= current:
+                continue
 
         if use_half_maps:
             class_nums = []
@@ -7788,6 +7913,8 @@ def _publish_ready_auto_refine_iterations(
             ready_count = len(existing)
 
         if not class_nums:
+            continue
+        if tomo_class3d and ready_count != num_classes:
             continue
 
         max_iteration = iterations[-1]
@@ -8009,6 +8136,8 @@ def _initial_refine_relion_command(parameters, *, spa):
             f" --oversampling 1 --healpix_order 1 --offset_range 6 --offset_step 2 --auto_sampling"
         )
     else:
+        if not relion_continue_requested(parameters):
+            command += " --zero_mask"
         healpix = parameters.get("relion_refine_orientations_healpix_order", 2)
         offset_range = parameters.get("relion_refine_orientations_offset_range", 5)
         offset_step = parameters.get("relion_refine_orientations_offset_step", 1)
@@ -8051,7 +8180,7 @@ def _initial_refine_relion_command(parameters, *, spa):
     command = _merge_relion_schema_flags(
         command,
         parameters,
-        skip_flags={"--sym", "--gpu", "--blush", "--ref", "--solvent_mask"},
+        skip_flags={"--sym", "--gpu", "--blush", "--ref", "--solvent_mask", "--zero_mask"},
     )
     prepared = prepare_relion_continue(parameters, "InitialModel/job001")
     if prepared is _CONTINUE_SKIP:
@@ -8108,7 +8237,6 @@ def _initial_refine_relion_spa(parameters):
 
 def _initial_refine_relion_tomo(parameters):
     """Run/resume VDAM; publish aligned audit poses and preserve source input."""
-    _ensure_tomo_relion_runtime_stacks(parameters)
     settings = _tomo_initial_model_settings(parameters)
     iteration = settings["iteration"]
     job_dir = Path("InitialModel/job001")
@@ -8122,6 +8250,22 @@ def _initial_refine_relion_tomo(parameters):
         extension_grant = None
         alignment_only = False
         alignment_needed = settings["run_c1"] and settings["symmetry"].upper() != "C1"
+
+        if raw_map.is_file() and not continuing:
+            optimiser = job_dir / f"run_it{iteration:03d}_optimiser.star"
+            zero_mask = None
+            if optimiser.is_file():
+                zero_mask = _relion_scalar_values(
+                    optimiser, "data_optimiser_general"
+                ).get("_rlnDoZeroMask")
+            if zero_mask != "1":
+                raise ValueError(
+                    "Existing InitialModel result was not generated with zero masking, "
+                    "which is now the default for fresh runs. Use Continue to retain "
+                    "its saved settings, or create a fresh ab-initio block."
+                )
+
+        _ensure_tomo_relion_runtime_stacks(parameters)
 
         if (not continuing and raw_map.is_file() and not alignment_needed
                 and not (job_dir / initial_model.STATE).exists()
@@ -8988,6 +9132,12 @@ def class3d_relion(parameters):
     published_iterations = set()
     resolution_tracker = _new_relion_resolution_tracker()
     log_state = _new_relion_command_log_state()
+    if is_tomo:
+        log_state["expectation_headers"] = True
+        if continuing is not None:
+            checkpoint_iteration = int(_CONTINUE_OPTIMISER.match(continuing.name).group(1))
+            published_iterations.update(range(1, checkpoint_iteration + 1))
+            log_state["minimum_iteration"] = checkpoint_iteration + 1
 
     def obs(line):
         _publish_ready_auto_refine_iterations(
