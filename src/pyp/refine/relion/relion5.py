@@ -6746,6 +6746,9 @@ def _peek_relion_iteration(line, expectation_headers=False):
     iter_match = re.search(r"3D refinement,\s*iteration\s+(\d+)", line, re.IGNORECASE)
     if iter_match:
         return int(iter_match.group(1))
+    iter_match = re.search(r"Gradient optimi[sz]ation iteration\s+(\d+)\s+of\s+\d+", line, re.IGNORECASE)
+    if iter_match:
+        return int(iter_match.group(1))
     return None
 
 
@@ -7142,6 +7145,11 @@ def _publish_ready_initial_model_iterations(
             continue
         if iteration in published_iterations and iteration != final_iteration:
             continue
+        if tomo and not final:
+            # The next iteration starts after this checkpoint's tables are written.
+            current = (log_state or {}).get("current_iteration")
+            if current is not None and iteration >= current:
+                continue
 
         product_dir = (
             Path(initial_model.products(job_dir, iteration))
