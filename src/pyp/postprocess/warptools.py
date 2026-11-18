@@ -3981,7 +3981,10 @@ def create_source(parameters):
     _run_warptools_command(_mtools_create_source_command(parameters))
 
 def _mcore_relion_job(parameters):
-    return parameters.get("mcore_relion_job", "job001")
+    job = Path(parameters.get("mcore_relion_job", "job001"))
+    if len(job.parts) != 1 or job.name == ".." or job.is_absolute():
+        raise ValueError("M input job must name one directory under relion/Refine3D")
+    return job.name
 
 
 MCORE_RELION_STAGED = (
@@ -3990,6 +3993,7 @@ MCORE_RELION_STAGED = (
     "run_data.star",
     "run_class001.mrc",
 )
+MCORE_IMPORT_PENDING = Path("m/relion_import.pending.json")
 
 
 def _is_materialized_file(path):
@@ -4090,37 +4094,144 @@ def inherit_upstream_mcore_params(parameters):
 
 
 def link_upstream_relion_refine3d(parameters):
-    """Stage Relion Refine3D outputs locally for M (symlinks to sibling blocks break in containers)."""
+    """Stage one complete owned Refine3D input set; retry every partial copy."""
+    kind, root = _mcore_input_producer(parameters)
+    if kind != "Refine3D":
+        raise FileNotFoundError("First M setup requires a completed upstream Refine3D block")
     job = _mcore_relion_job(parameters)
-    dest_dir = Path("relion") / "Refine3D" / job
-    if all(_is_materialized_file(dest_dir / name) for name in MCORE_RELION_STAGED):
-        return
+    source = root / "relion" / "Refine3D" / job
+    if not source.is_dir():
+        jobs = sorted((root / "relion/Refine3D").glob("*/run_data.star"))
+        jobs = [path.parent for path in jobs if root in path.resolve().parents]
+        if len(jobs) != 1:
+            raise FileNotFoundError(f"Cannot identify completed Refine3D job in {root}")
+        source = jobs[0]
+    from pyp.refine.relion import refinement_state
 
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    upstream_files = project_params.glob_in_nearest_data_ancestor(
-        parameters.get("data_parent"), f"relion/Refine3D/{job}/*"
-    )
-    if not upstream_files:
-        upstream_files = project_params.glob_in_nearest_data_ancestor(
-            parameters.get("data_parent"), "relion/Refine3D/*/run_data.star"
-        )
-    if not upstream_files:
-        raise FileNotFoundError(
-            "Cannot find Relion Refine3D outputs in upstream blocks "
-            f"(expected relion/Refine3D/{job}/ with half-maps and run_data.star)"
-        )
-
-    upstream_job_dir = Path(upstream_files[-1]).parent
     for name in MCORE_RELION_STAGED:
-        dst = dest_dir / name
-        if _is_materialized_file(dst):
+        path = source / name
+        if not path.is_file() or root not in path.resolve().parents:
+            raise FileNotFoundError(f"Missing owned Refine3D input for M: {path}")
+    completed = refinement_state.completed_source(source)
+    inputs = {Path(entry["path"]).name: {"path": entry["path"], "sha256": entry["sha256"]}
+              for entry in completed["outputs"]
+              if Path(entry["path"]).name in MCORE_RELION_STAGED}
+    dest_dir = Path("relion") / "Refine3D" / job
+    receipt = dest_dir / "mcore_inputs.json"
+    _use_mcore_staged_paths(parameters, dest_dir, inputs)
+    # Auxiliary staging can leave any level as an inherited directory symlink.
+    for path in (Path("relion"), Path("relion/Refine3D"), dest_dir):
+        _materialize_mcore_warp_path(path)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    if _is_materialized_file(receipt):
+        try:
+            previous = json.loads(receipt.read_text())
+        except ValueError:
+            previous = None
+        if previous == inputs and _mcore_staged_files_match(dest_dir, inputs):
+            return
+    # No caller may consume a partially replaced set as a completed staging.
+    receipt.unlink(missing_ok=True)
+    for name in MCORE_RELION_STAGED:
+        _materialize_local_file(source / name, dest_dir / name)
+    if not _mcore_staged_files_match(dest_dir, inputs):
+        raise RuntimeError("Refine3D inputs changed during M staging; retry after Refine3D finishes")
+    _validate_mcore_relion_inputs(dest_dir)
+    with tempfile.TemporaryDirectory(prefix="m-stage-", dir=dest_dir) as tmp:
+        temporary = Path(tmp) / receipt.name
+        temporary.write_text(json.dumps(inputs, sort_keys=True), encoding="utf-8")
+        temporary.replace(receipt)
+
+
+def _use_mcore_staged_paths(parameters, directory, inputs):
+    """Keep native consumers on the exact particles and halves authorized at Launch."""
+    for key, name in zip(("mcore_relion_half1", "mcore_relion_half2", "mcore_relion_particles"),
+                         MCORE_RELION_STAGED):
+        local = directory / name
+        configured = parameters.get(key)
+        if configured and Path(configured).absolute() != local.absolute():
+            if Path(configured).resolve() != Path(inputs[name]["path"]):
+                raise ValueError(f"{key} must belong to the intended Refine3D producer")
+        parameters[key] = str(local)
+
+
+def _mcore_staged_files_match(directory, inputs):
+    from pyp.refine.relion.initial_model import _fingerprint
+
+    for name in MCORE_RELION_STAGED:
+        path = directory / name
+        if not _is_materialized_file(path) or _fingerprint(path)["sha256"] != inputs[name]["sha256"]:
+            return False
+    return True
+
+
+def _validate_mcore_staged_relion(parameters):
+    """The queued worker accepts only the complete, unchanged launch inputs."""
+    directory = Path(_relion_refine3d_path(parameters, "run_data.star")).parent
+    receipt = directory / "mcore_inputs.json"
+    if directory.resolve() != directory.absolute() or not _is_materialized_file(receipt):
+        raise ValueError("First M inputs were not completely staged; rerun the M Launch job")
+    try:
+        recorded = json.loads(receipt.read_text())
+        if set(recorded) != set(MCORE_RELION_STAGED):
+            raise ValueError("Missing staged inputs")
+        paths = [Path(recorded[name]["path"]) for name in MCORE_RELION_STAGED]
+        if (len({path.parent for path in paths}) != 1
+                or any(path.name != name for path, name in zip(paths, MCORE_RELION_STAGED))):
+            raise ValueError("Mixed Refine3D producers")
+        matches = _mcore_staged_files_match(directory, recorded)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError("Incomplete first M input receipt; rerun the M Launch job") from exc
+    if not matches:
+        raise ValueError("Incomplete first M setup: staged input changed after launch; rerun the M Launch job")
+    _use_mcore_staged_paths(parameters, directory, recorded)
+    return recorded
+
+
+def _validate_mcore_relion_inputs(directory):
+    """Require paired maps and a nonempty uniquely identified split population."""
+    directory = Path(directory)
+    grid = None
+    for name in MCORE_RELION_STAGED:
+        path = directory / name
+        if path.suffix != ".mrc":
             continue
-        src = upstream_job_dir / name
-        if not src.is_file():
-            raise FileNotFoundError(
-                f"Missing Relion Refine3D file in upstream {upstream_job_dir}: {name}"
-            )
-        _materialize_local_file(src, dst)
+        header = mrc.readHeaderFromFile(str(path))
+        shape, pixel = _mcore_mask_grid(path)
+        frame = tuple(header[key] for key in (
+            "mapc", "mapr", "maps", "nxstart", "nystart", "nzstart",
+            "xorigin", "yorigin", "zorigin"))
+        if grid is not None and (shape != grid[0] or not np.isclose(pixel, grid[1]) or frame != grid[2]):
+            raise ValueError(f"Refine3D maps for M do not share one physical grid: {directory}")
+        grid = shape, pixel, frame
+        with path.open("rb") as handle:
+            handle.seek(1024 + int(header["nsymbt"]))
+            signal = False
+            for _ in range(int(header["nz"])):
+                count = int(header["nx"]) * int(header["ny"])
+                values = np.fromfile(handle, dtype=header["dtype"], count=count)
+                if len(values) != count or not np.isfinite(values).all():
+                    raise ValueError(f"Incomplete or nonfinite Refine3D map for M: {path}")
+                signal = signal or np.any(values != 0)
+        if not signal:
+            raise ValueError(f"Empty Refine3D map for M: {path}")
+    columns, rows = _read_star_loop_rows(directory / "run_data.star", "particles")
+    required = ("rlnTomoName", "rlnTomoParticleId", "rlnRandomSubset")
+    if not rows or not set(required).issubset(columns):
+        raise ValueError(f"Refine3D input for M needs identified particles and established halves: {directory}")
+    identities, halves = set(), set()
+    for row in rows:
+        values = dict(zip(columns, row))
+        identity = (_series_from_tomo_name(values["rlnTomoName"]), int(values["rlnTomoParticleId"]))
+        if identity in identities or identity[1] < 1 or values["rlnRandomSubset"] not in ("1", "2"):
+            raise ValueError(f"Invalid Refine3D particle identity/half for M: {identity}")
+        identities.add(identity)
+        halves.add(values["rlnRandomSubset"])
+        center, basis = relion_particle_pose(columns, row)
+        if not np.isfinite(center).all() or not np.isfinite(basis).all():
+            raise ValueError(f"Nonfinite Refine3D particle pose for M: {identity}")
+    if halves != {"1", "2"}:
+        raise ValueError("First M import requires particles in both established RELION halves")
 
 
 WARP_SETTINGS_NAMES = (
@@ -5659,6 +5770,8 @@ def _mtools_create_source_command(parameters):
 
 def symlink_upstream_warp_root_from_parent(parameters):
     """Symlink warp/ (or legacy warpem/) from parent work for downstream blocks."""
+    # The M argument parser stages Warp before M itself on Launch and worker entry.
+    _mcore_input_producer(parameters)
     _remove_stale_block_root_warp_companion_links()
     _ensure_canonical_warp_root()
     local = WARP_ROOT
@@ -5765,27 +5878,57 @@ MCORE_FIRST_ITERATION = 2
 
 
 def _find_upstream_mcore_population(root_path):
-    """Return the first populated .population file under m/ in root_path."""
-    root_path = Path(root_path)
-    upstream_m = root_path / "m"
-    if not upstream_m.is_dir():
-        return None
-    for pop in sorted(upstream_m.glob("*.population")):
-        if _population_has_species(pop):
-            return pop
-    return None
+    """Identify the single owned population that this M block can pass on."""
+    root_path = Path(root_path).resolve()
+    populations = [path for path in (root_path / "m").glob("*.population")
+                   if root_path in path.resolve().parents]
+    if len(populations) > 1:
+        raise ValueError(f"Cannot identify a unique M population in {root_path}")
+    return populations[0] if populations else None
 
 
 def _find_upstream_mcore_root(parameters):
     """Return the nearest ancestor block with a refined M population (for M→M chaining)."""
-    cwd = Path(os.getcwd()).resolve()
+    kind, root = _mcore_input_producer(parameters)
+    return root if kind == "M" else None
+
+
+def _mcore_input_producer(parameters):
+    """Stop at the nearest 3D producer, including blocked or unfinished ones."""
+    from pyp.refine.relion import relion5
+
+    cwd = Path.cwd().resolve()
     for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
         root_path = Path(root).resolve()
         if root_path == cwd:
             continue
-        if _find_upstream_mcore_population(root_path):
-            return root_path
-    return None
+        parent = project_params.load_parameters(str(root_path)) or {}
+        block = parent.get("micromon_block", "")
+        family = relion5._relion_ref_family_for_block(block)
+        if block in relion5.CLASS3D_SELECT_BLOCKS or family in ("Class3D", "InitialModel"):
+            raise ValueError("M requires a new completed Refine3D after Class3D, Class Selection or InitialModel")
+        if family == "Refine3D":
+            return "Refine3D", root_path
+        population = _find_upstream_mcore_population(root_path)
+        m = root_path / "m"
+        pending = (root_path / MCORE_IMPORT_PENDING).exists()
+        geometry = (m / "relion_geometry.ready").exists()
+        if block in ("tomo-mcore-refine", "tomo_mcore_refine") or population or pending or geometry:
+            if pending:
+                raise ValueError(f"Nearest M producer has unfinished first-import setup; rerun that M block: {root_path}")
+            if geometry and not (m / "relion_curvature.ready").is_file():
+                raise ValueError(f"Unrecorded incomplete first M setup in {root_path}; create a fresh first M block from its Refine3D")
+            if population is None or not _population_has_species(population):
+                raise ValueError(f"Nearest M producer has no completed population; finish that M block first: {root_path}")
+            return "M", root_path
+        # Legacy blocks without recorded type still cannot bypass owned newer outputs.
+        for family in ("Select3D", "Class3D", "InitialModel", "Refine3D"):
+            outputs = list((root_path / "relion" / family).glob("**/*.star"))
+            if any(root_path in path.resolve().parents for path in outputs):
+                if family != "Refine3D":
+                    raise ValueError("M requires a new completed Refine3D after Class3D, Class Selection or InitialModel")
+                return family, root_path
+    return None, None
 
 
 def _mcore_species_name_placeholder(value):
@@ -5993,12 +6136,13 @@ def symlink_upstream_mcore_from_parent(parameters):
     upstream_root = _find_upstream_mcore_root(parameters)
     if upstream_root is None:
         return False
+    upstream_population = _find_upstream_mcore_population(upstream_root)
+    _validate_mcore_population(upstream_population)
     if not _stage_upstream_mcore_m_folder(upstream_root):
         return False
 
     # _symlink_mcore_tree skips .population files, so propagate the parent
     # population explicitly to carry its refinement settings downstream.
-    upstream_population = _find_upstream_mcore_population(upstream_root)
     if upstream_population is not None:
         _write_adapted_mcore_population(parameters, upstream_population)
 
@@ -6174,6 +6318,7 @@ def link_upstream_mcore_state(parameters, upstream_root=None):
     upstream_population = _find_upstream_mcore_population(upstream_root)
     if upstream_population is None:
         return False
+    _validate_mcore_population(upstream_population)
 
     local_m = Path("m")
     local_m.mkdir(exist_ok=True)
@@ -6289,7 +6434,8 @@ def prepare_mcore_refine(parameters):
     inherit_upstream_mcore_params(parameters)
     upstream_root = _find_upstream_mcore_root(parameters)
     chained = link_upstream_mcore_state(parameters, upstream_root)
-    if not chained:
+    pending = MCORE_IMPORT_PENDING.is_file()
+    if not chained or pending:
         link_upstream_relion_refine3d(parameters)
     if chained and upstream_root is not None:
         link_upstream_warp_assets_from_mcore(parameters, upstream_root)
@@ -6301,7 +6447,8 @@ def prepare_mcore_refine(parameters):
             _materialize_chained_mcore_source(parameters, upstream_population)
     if chained:
         _isolate_mcore_population_state(parameters)
-    _sync_population_guids(_population_path(parameters))
+    if not pending:
+        _sync_population_guids(_population_path(parameters))
     _validate_population_guids(_population_path(parameters))
     validate_mcore_upstream(parameters, require_relion=not chained)
     _ensure_mcore_species_name(parameters)
@@ -7904,24 +8051,109 @@ def _finish_mcore_relion_import(parameters):
     import xml.etree.ElementTree as ET
 
     ready = Path("m/relion_curvature.ready")
-    if not Path("m/relion_geometry.ready").exists() or ready.exists():
-        return
+    if not Path("m/relion_geometry.ready").is_file():
+        raise ValueError("Missing first M import geometry; create a fresh M block")
 
-    species_dir, _ = _mcore_species_dir(parameters)
+    species_dir, name = _mcore_species_dir(parameters)
     # MTools has already committed the initial version. Keeps both copies equal.
     # Reversing projected Z exchanges the two curvature branches.
-    paths = list(species_dir.glob("*.species"))
-    paths.extend(species_dir.glob("versions/*/*.species"))
+    version_dirs = [path for path in (species_dir / "versions").glob("*") if path.is_dir()]
+    if not version_dirs:
+        raise ValueError("Missing initial M species version; use a fresh M block")
+    paths = [species_dir / f"{name}.species"]
+    paths.extend(path / f"{name}.species" for path in version_dirs)
 
+    # Validate every copy before editing any; a retry can finish interrupted writes.
+    changes = []
     for path in paths:
+        if not path.is_file() or path.resolve() != path.absolute():
+            raise ValueError(f"Missing locally owned first M species metadata: {path}; use a fresh M block")
         tree = ET.parse(path)
-        tree.find("Param[@Name='EwaldReverse']").set("Value", "False")
-
-        temporary = path.with_suffix(".species.tmp")
-        tree.write(temporary, encoding="utf-8", xml_declaration=True)
-        temporary.replace(path)
+        ewald = tree.find("Param[@Name='EwaldReverse']")
+        if ewald is None:
+            raise ValueError(f"Incomplete local first M species metadata: {path}; use a fresh M block")
+        if ewald.get("Value") != "False":
+            ewald.set("Value", "False")
+            changes.append((path, tree))
+    for path, tree in changes:
+        _write_mcore_species_xml(tree, path)
 
     ready.touch()
+
+
+def _validate_mcore_population(population):
+    """Check the registered native source, species and scientific working outputs."""
+    import xml.etree.ElementTree as ET
+
+    population = Path(population)
+    tree = ET.parse(population)
+    sources = tree.findall("Sources/Source")
+    species = tree.findall("Species/Species")
+    if not sources or len(species) != 1:
+        raise ValueError(f"M setup needs sources and one complete species: {population}")
+    inventory = set()
+    for node in sources:
+        source = population.parent / node.attrib["Path"]
+        source_tree = ET.parse(source)
+        guid = source_tree.find("Param[@Name='GUID']")
+        if guid is None or guid.get("Value") != node.get("GUID"):
+            raise ValueError(f"M source GUID disagrees with population: {source}")
+        items = source_tree.findall("Files/File")
+        if not items:
+            raise ValueError(f"M source has no item inventory: {source}")
+        for item in items:
+            path = source.parent / item.attrib["Name"]
+            if not path.is_file():
+                raise FileNotFoundError(f"Missing registered M source item: {path}")
+            ET.parse(path.with_suffix(".xml"))
+            inventory.add((_series_from_tomo_name(path.name), item.attrib["Hash"]))
+    path = population.parent / species[0].attrib["Path"]
+    guid = ET.parse(path).find("Param[@Name='GUID']")
+    if guid is None or guid.get("Value") != species[0].get("GUID"):
+        raise ValueError(f"M species GUID disagrees with population: {path}")
+    scientific = _validate_mcore_scientific_outputs(path.parent, path.stem)
+    columns, rows = _read_star_loop_rows(path.parent / f"{path.stem}_particles.star", "")
+    for row in rows:
+        values = dict(zip(columns, row))
+        item = (_series_from_tomo_name(values["wrpSourceName"]), values["wrpSourceHash"])
+        if item not in inventory:
+            raise ValueError(f"M particle source/hash is absent from its registered inventory: {item}")
+    return scientific
+
+
+def _mcore_relion_import_inputs(parameters, staged):
+    """Record the immutable initial population/half pairing before native setup."""
+    particles = parameters.get("mcore_relion_particles") or _relion_refine3d_path(parameters, "run_data.star")
+    columns, rows = _read_star_loop_rows(particles, "particles")
+    counts = {}
+    for row in rows:
+        values = dict(zip(columns, row))
+        key = _series_from_tomo_name(values["rlnTomoName"]) + "/" + values["rlnRandomSubset"]
+        counts[key] = counts.get(key, 0) + 1
+    return {"inputs": staged, "counts": counts}
+
+
+def _complete_pending_mcore_import(parameters, inputs):
+    """Finish only locally recorded first setup, before any refinement iteration."""
+    recorded = json.loads(MCORE_IMPORT_PENDING.read_text())
+    if recorded != inputs:
+        raise ValueError("First M import inputs changed after interrupted setup; use a fresh M block")
+    try:
+        _validate_mcore_population(_population_path(parameters))
+        species_dir, species_name = _mcore_species_dir(parameters)
+        columns, rows = _read_star_loop_rows(species_dir / f"{species_name}_particles.star", "")
+        counts = {}
+        for row in rows:
+            values = dict(zip(columns, row))
+            key = _series_from_tomo_name(values["wrpSourceName"]) + "/" + values["wrpRandomSubset"]
+            counts[key] = counts.get(key, 0) + 1
+        if counts != recorded["counts"]:
+            raise ValueError("Native initial M population or half counts disagree with the RELION import")
+        _finish_mcore_relion_import(parameters)
+        if not Path("m/relion_curvature.ready").is_file():
+            raise ValueError("Missing local first-import geometry completion")
+    except Exception as exc:
+        raise RuntimeError(f"Incomplete first M setup; retry this M block or create a fresh first M from its Refine3D: {exc}") from exc
 
 
 def _update_mcore_species_settings(parameters):
@@ -7956,11 +8188,6 @@ def _update_mcore_species_settings(parameters):
 def refinement(parameters):
 
     _enable_cuda_cache_disable()
-    os.makedirs('m', exist_ok=True)
-    # Drop inherited version symlinks. Clear frealign maps only when this block
-    # has no prior local versions; otherwise keep them so re-runs accumulate.
-    _strip_inherited_mcore_versions()
-    _clear_mcore_frealign_artifacts(parameters)
     population = _population_path(parameters)
     # Chained and re-run blocks already have a species, so they skip MTools
     # create_species. Auto mask still has to run: that is the only place
@@ -7969,6 +8196,19 @@ def refinement(parameters):
         as_bool(parameters.get("mcore_skip_mtools_setup"))
         or _population_has_species(population)
     )
+    if reuse_species and not _population_has_species(population):
+        raise ValueError("M setup was marked reusable without a registered species; retry first setup")
+    pending = MCORE_IMPORT_PENDING.is_file()
+    if (reuse_species and Path("m/relion_geometry.ready").exists()
+            and not Path("m/relion_curvature.ready").exists()
+            and not pending):
+        raise ValueError("Unrecorded incomplete first M setup; use a fresh M block")
+    inputs = None
+    if not reuse_species or pending:
+        staged = _validate_mcore_staged_relion(parameters)
+        inputs = _mcore_relion_import_inputs(parameters, staged)
+        if pending and json.loads(MCORE_IMPORT_PENDING.read_text()) != inputs:
+            raise ValueError("First M import inputs changed after interrupted setup; use a fresh M block")
 
     has_source = _population_has_sources(population)
     if (
@@ -7978,6 +8218,9 @@ def refinement(parameters):
     ):
         raise ValueError("Incomplete setup from older import code; use a fresh M block")
 
+    os.makedirs('m', exist_ok=True)
+    _strip_inherited_mcore_versions()
+    _clear_mcore_frealign_artifacts(parameters)
     if not reuse_species and not has_source:
         _prepare_mcore_relion_geometry(parameters)
     else:
@@ -7995,11 +8238,25 @@ def refinement(parameters):
     if not reuse_species:
         if replacement_mask is None:
             raise ValueError("First M-core setup requires Auto mask or a supplied Shape mask (*.mrc)")
+        half = parameters.get("mcore_relion_half1") or _relion_refine3d_path(parameters, MCORE_RELION_STAGED[0])
+        _require_mcore_mask_frame(half)
+        _, map_pixel = _mcore_mask_grid(half)
+        _, mask_pixel = _mcore_mask_grid(replacement_mask)
+        if not np.isclose(mask_pixel, map_pixel):
+            raise ValueError("First M mask must match the half-map voxel size")
         _write_mcore_mask(replacement_mask, Path("m/mask.mrc"))
+        temporary = MCORE_IMPORT_PENDING.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(inputs, sort_keys=True), encoding="utf-8")
+        temporary.replace(MCORE_IMPORT_PENDING)
         create_species(parameters)
-        _finish_mcore_relion_import(parameters)
 
-    if reuse_species:
+    if inputs is not None:
+        _complete_pending_mcore_import(parameters, inputs)
+        # A registered species is not a completed first setup until M's
+        # native setup check succeeds. Retry that check after interruption.
+        check_setup(parameters)
+        MCORE_IMPORT_PENDING.unlink()
+    elif reuse_species:
         logger.info("Using existing M population/species (skipping MTools setup)")
         _update_mcore_species_settings(parameters)
         _apply_mcore_mask_to_species(parameters, replacement_mask)
@@ -8009,8 +8266,6 @@ def refinement(parameters):
             estimate_weights(parameters)
         logger.info("Refining...")
         mcore_iterate(parameters)
-    else:
-        check_setup(parameters)
 
 def refine(parameters):
     prepare_mcore_refine(parameters)
