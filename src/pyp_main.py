@@ -1702,7 +1702,7 @@ def spr_merge(parameters, check_for_missing_files=True):
             if tasks_per_arr > 1 and "t" in parameters["csp_no_stacks"].lower():
                 path = os.path.join(os.getcwd(), "frealign", "scratch")
                 particle_cspt.run_merge(path)
-def generate_list_of_all_subvolumes(parameters):
+def generate_list_of_all_subvolumes(parameters, particle_names=None):
     """Generate list of sub-volumes for sub-volume averaging
 
     Args:
@@ -1777,13 +1777,26 @@ def generate_list_of_all_subvolumes(parameters):
         if randomize_in_plane_rotations:
             logger.info(f"Randomizing in-plane rotations")
 
-        for file in sorted(glob.glob("sva/*_vir????.txt")):
+        files = sorted(glob.glob("sva/*_vir????.txt"))
+        subvol = is_subvol_extract_block(parameters)
+        if subvol:
+            from pyp.extract.tomo_extract import tilt_series_names
+            series = set(tilt_series_names(parameters))
+            files = [file for file in files if file.endswith("_vir0000.txt")
+                     and (not series or Path(file).name[:-len("_vir0000.txt")] in series)]
+        remaining = set(particle_names) if particle_names is not None else None
+        for file in files:
             for volume in [
                 line
                 for line in open(file).read().split("\n")
                 if not line.startswith("number") and line != ""
             ]:
                 vector = volume.split("\t")
+                if remaining is not None:
+                    particle = os.path.basename(vector[-1])
+                    if particle not in remaining:
+                        continue
+                    remaining.remove(particle)
                 vector[0] = str(count)
                 if randomize_in_plane_rotations:
                     # randomize phi angle in +/- 180
@@ -1796,8 +1809,11 @@ def generate_list_of_all_subvolumes(parameters):
 
                 count += 1
 
-            os.remove(file)
+            if not subvol:
+                os.remove(file)
         f.close()
+        if remaining:
+            raise ValueError(f"Missing extraction rows for {sorted(remaining)}. Rerun Sub-volume Extraction.")
 
         # combine all projections (from sub-volumes) into one stack if they exist
         if len(proj_stack) != 0:

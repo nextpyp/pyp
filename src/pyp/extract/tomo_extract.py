@@ -1597,6 +1597,9 @@ def run_subvol_split(parameters, name=None):
         raise Exception("Sub-volume Extraction split job requires --file <tilt-series>")
 
     project_path = os.getcwd()
+    membership_pending = Path(project_path) / "sva" / f"{name}_extract_particles.pending"
+    membership_pending.parent.mkdir(exist_ok=True)
+    membership_pending.write_text("Extraction has not completed\n")
     picking_root = _upstream_particle_export_root(parameters) or project_path
     ext_params = _merge_project_params(parameters, picking_root)
     if not ext_params.get("tomo_ext_fmt") or ext_params.get("tomo_ext_fmt") == "none":
@@ -1621,10 +1624,9 @@ def run_subvol_split(parameters, name=None):
     # writeModelFile mutates box in place (Y/Z swap). Read picks first.
     coords = unbinned_spike_coordinates(metadata, binning)
 
-    scratch = os.path.join(
-        os.environ.get("PYP_SCRATCH", "/tmp"), f"tomo_subvol_{name}"
-    )
-    os.makedirs(scratch, exist_ok=True)
+    scratch_root = os.environ.get("PYP_SCRATCH", "/tmp")
+    os.makedirs(scratch_root, exist_ok=True)
+    scratch = tempfile.mkdtemp(prefix=f"tomo_subvol_{name}_", dir=scratch_root)
     current_dir = os.getcwd()
     try:
         os.chdir(scratch)
@@ -1651,6 +1653,7 @@ def run_subvol_split(parameters, name=None):
             metadata, name, ext_params, binning, picking_root=picking_root
         ):
             logger.warning("No particle coordinates available for %s", name)
+            _write_subvol_membership(project_path, name, [])
             return None
 
         exclude_views = merge.do_exclude_views(name)
@@ -1686,6 +1689,7 @@ def run_subvol_split(parameters, name=None):
             copied.append(dest)
         for txt_file in glob.glob(f"{name}_vir????.txt"):
             shutil.copy2(txt_file, os.path.join(sva_dest, os.path.basename(txt_file)))
+        _write_subvol_membership(project_path, name, copied)
         if not copied:
             logger.warning("Sub-volume extraction produced no %s_spk????.rec files", name)
             return None
@@ -1757,6 +1761,12 @@ def subvol_ready(name):
     """
     if not extract_split_succeeded(name):
         return False
+    if (Path("sva") / f"{name}_extract_particles.pending").exists():
+        return False
+    membership = Path("sva") / f"{name}_extract_particles.txt"
+    if membership.is_file():
+        return all((Path("sva") / particle).is_file()
+                   for particle in membership.read_text().splitlines() if particle)
     if subvol_artifact_ready(name):
         return True
     return "No particle coordinates available" in _split_log_text(name)
@@ -2706,11 +2716,35 @@ def _volume_line_fields(line):
     return text.split()
 
 
-def _extracted_particle_names():
+def _extracted_particle_names(series_names=None):
+    """Use each successful split's list, with file/log fallback for older splits."""
     sva = Path("sva")
-    if not sva.is_dir():
-        return set()
-    return {path.name for path in sva.glob("*_spk*.rec")}
+    if series_names is None:
+        series_names = {_particle_series(path.name) for path in sva.glob("*_spk*.rec")}
+    particles = set()
+    for series in series_names:
+        membership = sva / f"{series}_extract_particles.txt"
+        if membership.with_suffix(".pending").exists():
+            continue
+        if membership.is_file():
+            particles.update(membership.read_text().splitlines())
+        elif "No particle coordinates available" not in _split_log_text(series):
+            legacy = sva / f"{series}_vir0000.txt"
+            if not legacy.is_file() or legacy.stat().st_size:
+                particles.update(path.name for path in sva.glob(f"{series}_spk*.rec"))
+    return particles
+
+
+def _write_subvol_membership(project_path, name, paths):
+    """Publish this split's exact population, including an empty result."""
+    dest = Path(project_path) / "sva" / f"{name}_extract_particles.txt"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    temporary = dest.with_suffix(".tmp")
+    temporary.write_text("".join(f"{Path(path).name}\n" for path in paths))
+    temporary.replace(dest)
+    pending = dest.with_suffix(".pending")
+    if pending.exists():
+        pending.unlink()
 
 
 # normalX through matrix[15]. pos/geom stay with the extracted box.
@@ -2775,7 +2809,7 @@ def _parent_volumes_files(parameters):
     return []
 
 
-def write_subvol_volumes_from_parent(parameters):
+def write_subvol_volumes_from_parent(parameters, extracted=None):
     """Write this block's volumes list from the parent file of the same kind.
 
     Sub-volume extraction keeps the parent orientations unless surface normals
@@ -2788,9 +2822,9 @@ def write_subvol_volumes_from_parent(parameters):
     if not sources:
         return None
     policy = resolve_initial_orientation(parameters)
-    keep_local_orientations = policy is not None and policy.mode == "surface"
-    extracted = _extracted_particle_names()
-    series_filter = set(tilt_series_names(parameters))
+    keep_local_orientations = policy is not None and policy.mode in ("none", "random", "surface")
+    if extracted is None:
+        extracted = _extracted_particle_names(tilt_series_names(parameters) or None)
     header = None
     parent_rows = []
     by_series = {}
@@ -2823,13 +2857,12 @@ def write_subvol_volumes_from_parent(parameters):
     def emit(parent_fields, particle):
         if not particle or particle in seen:
             return
-        if extracted and particle not in extracted:
+        if particle not in extracted:
             return
         base = local_by_name.get(particle)
-        if base is not None:
-            fields = list(base) if keep_local_orientations else _copy_orientations(base, parent_fields)
-        else:
-            fields = list(parent_fields)
+        if base is None:
+            raise ValueError(f"Missing extraction row for {particle}. Rerun Sub-volume Extraction.")
+        fields = list(base) if keep_local_orientations else _copy_orientations(base, parent_fields)
         local = Path("sva") / particle
         if local.is_file():
             fields[-1] = str((Path.cwd() / local).resolve())
@@ -2846,24 +2879,27 @@ def write_subvol_volumes_from_parent(parameters):
             continue
         remaining.setdefault(_particle_series(particle), []).append(particle)
     for series_name in sorted(remaining):
-        if series_filter and series_name not in series_filter:
-            continue
         series_rows = by_series.get(series_name) or []
         for particle in sorted(
             remaining[series_name],
             key=lambda name: _spk_index(name) if _spk_index(name) is not None else 10**9,
         ):
             index = _spk_index(particle)
-            if index is None or index >= len(series_rows):
-                continue
-            emit(series_rows[index], particle)
+            # Closed-surface parents number picks across virions. Ordinary
+            # per-series rows are matched by filename, never by list position.
+            if (index is not None and index < len(series_rows)
+                    and re.search(r"_vir\d+_spk\d+", Path(series_rows[index][-1]).name)):
+                emit(series_rows[index], particle)
+            elif particle in local_by_name:
+                emit(local_by_name[particle], particle)
+            else:
+                raise ValueError(f"Missing extraction row for {particle}. Rerun Sub-volume Extraction.")
 
     if not kept:
         logger.warning(
             "Parent volumes file(s) %s had no rows for the particles extracted here",
             ", ".join(path.name for path in sources),
         )
-        return None
     Path("frealign").mkdir(exist_ok=True)
     dest = Path("frealign") / f"{parameters['data_set']}_original_volumes.txt"
     if header is None:
@@ -2887,13 +2923,14 @@ def merge_subvol_extract(parameters, keep_gallery=False):
     if missing:
         return missing
     Path("frealign").mkdir(exist_ok=True)
-    written = write_subvol_volumes_from_parent(parameters)
+    particles = _extracted_particle_names(names)
+    written = write_subvol_volumes_from_parent(parameters, particles)
     if not written:
         from pyp_main import generate_list_of_all_subvolumes
 
-        written = generate_list_of_all_subvolumes(parameters)
+        written = generate_list_of_all_subvolumes(parameters, particle_names=particles)
     _publish_subvol_particle_count(written)
-    write_subvol_gallery(keep_existing=keep_gallery)
+    write_subvol_gallery(keep_existing=keep_gallery, particle_names=particles)
     return None
 
 
@@ -2910,11 +2947,9 @@ def _publish_subvol_particle_count(path):
             text = line.strip()
             if text and not text.lower().startswith("number"):
                 count += 1
-    if count <= 0:
-        return
     try:
         from pyp.system.db_comm import save_particle_count_to_website
 
-        save_particle_count_to_website(count)
+        save_particle_count_to_website(count, allow_zero=True)
     except Exception:
         logger.warning("Could not publish sub-volume count %s", count, exc_info=True)

@@ -390,9 +390,12 @@ def write_tomo_stack_gallery(keep_existing=False, project_dir=None):
     )
 
 
-def write_subvol_gallery(keep_existing=False, project_dir=None):
+def write_subvol_gallery(keep_existing=False, project_dir=None, particle_names=None):
+    candidates = collect_subvol_candidates(project_dir)
+    if particle_names is not None:
+        candidates = [(name, path) for name, path in candidates if path.name in particle_names]
     return write_extract_gallery(
-        collect_subvol_candidates(project_dir),
+        candidates,
         ZPROJ_SUFFIX,
         _z_projection,
         keep_existing=keep_existing,
