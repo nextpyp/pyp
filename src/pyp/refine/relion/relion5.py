@@ -5083,23 +5083,12 @@ def _load_helix_inimodel2d_plots(name, parameters):
 
 
 def _helix_map_radius(parameters):
-    """Map montage radius in pixels for helix inimodel2d 3D volumes."""
-    mask_d = _helix_param(parameters, "mask_diameter")
-    try:
-        mask_d = float(mask_d) if mask_d is not None else -1.0
-    except (TypeError, ValueError):
-        mask_d = -1.0
-    pixel = _helix_angpix(parameters)
-    if mask_d > 0 and pixel > 0:
-        return (mask_d / 2.0) / pixel
-    box = parameters.get("extract_box")
-    try:
-        box = float(box) if box is not None else 0.0
-    except (TypeError, ValueError):
-        box = 0.0
-    if box > 0:
-        return box / 2.0
-    return 100.0
+    """Map montage radius in pixels for helix inimodel2d 3D volumes.
+
+    Do not crop from mask/particle diameter for the website collage: return 0 so
+    ``build_map_montage`` keeps nearly the full box.
+    """
+    return 0
 
 
 def _helix_last_iteration(job_dir, parameters=None):
@@ -11001,27 +10990,36 @@ def _image_handler_as_stack(stack):
 
 
 # A 3D map preview is two rows by three columns. Show that many images and
-# no more; the .mrcs download still contains every image.
-_IMAGE_HANDLER_PREVIEW_LIMIT = 6
+# no more; the .mrcs download still contains every image. Always pad to this
+# grid so fewer images keep the same thumbnail / block size on the website.
+_IMAGE_HANDLER_PREVIEW_ROWS = 2
+_IMAGE_HANDLER_PREVIEW_COLS = 3
+_IMAGE_HANDLER_PREVIEW_LIMIT = (
+    _IMAGE_HANDLER_PREVIEW_ROWS * _IMAGE_HANDLER_PREVIEW_COLS
+)
 
 
-def _image_handler_stack_canvas(stack):
+def _image_handler_stack_canvas(stack, rows=None, columns=None):
     images = _image_handler_as_stack(stack)
     count, height, width = images.shape
-    columns = int(np.ceil(np.sqrt(count)))
-    rows = int(np.ceil(count / columns))
+    if columns is None:
+        columns = int(np.ceil(np.sqrt(count))) if count else 1
+    if rows is None:
+        rows = int(np.ceil(count / columns)) if count else 1
     canvas = np.zeros((rows * height, columns * width), dtype=np.float32)
     for number, image in enumerate(images):
+        if number >= rows * columns:
+            break
         row, column = divmod(number, columns)
         canvas[row * height:(row + 1) * height, column * width:(column + 1) * width] = image
     return canvas
 
 
 def _image_handler_preview_canvas(stack):
-    """Montage at most six images, in the same 2 by 3 layout as a map preview.
+    """Montage at most six images in a fixed 2×3 layout (same as a map preview).
 
-    Six square images already fill two rows by three columns, so the sheet is
-    not padded out to a larger frame. The website resize then matches a 3D map.
+    Empty slots stay blank so 1–5 images still produce the same canvas size as
+    six, and the website block does not shrink.
     """
     images = _image_handler_as_stack(stack)
     if images.shape[0] > _IMAGE_HANDLER_PREVIEW_LIMIT:
@@ -11031,7 +11029,11 @@ def _image_handler_preview_canvas(stack):
             images.shape[0],
         )
         images = images[:_IMAGE_HANDLER_PREVIEW_LIMIT]
-    return _image_handler_stack_canvas(images)
+    return _image_handler_stack_canvas(
+        images,
+        rows=_IMAGE_HANDLER_PREVIEW_ROWS,
+        columns=_IMAGE_HANDLER_PREVIEW_COLS,
+    )
 
 
 def image_handler_stack_stats(stack):
