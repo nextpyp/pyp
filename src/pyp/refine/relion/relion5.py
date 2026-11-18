@@ -5626,9 +5626,13 @@ def _tomo_particle_optimisation_set(parameters):
     InitialModel supplies its preserved input poses/priors with a new reference;
     other 3D producers supply their latest fitted poses.
     """
+    from pyp.extract.tomo_extract import is_particle_picker
+
     for root in _tomo_data_ancestors(parameters):
         parent = _load_block_parameters(root) or {}
         block = parent.get("micromon_block", "")
+        if is_particle_picker(block):
+            return None
         family = _relion_ref_family_for_block(block) or _relion_ref_family_from_dirname(root.name)
         if family in _RELION_OPT_SET_FAMILIES:
             families = [family]
