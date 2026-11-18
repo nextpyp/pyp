@@ -1623,7 +1623,39 @@ def _tomo_mask_cosine_lowpass(density, pixel_size, resolution):
     return numpy.fft.irfftn(numpy.fft.rfftn(density) * weights, s=shape)
 
 
-def cistem_mask_create(parameters: dict, model: str, output: str):
+def cistem_mask_create(parameters: dict, model: str, output: str,
+                       output_mask: str = "frealign/maps/mask.mrc"):
+    if parameters.get("data_mode") != "tomo":
+        return _cistem_mask_create(parameters, model, output)
+
+    # Publish only after generation and shaping have both succeeded.
+    with tempfile.TemporaryDirectory(prefix="mask-create-", dir=".") as temporary:
+        staged_mask = str(Path(temporary) / "mask.mrc")
+        staged_output = str(Path(temporary) / "masked.mrc")
+        _cistem_mask_create(parameters, model, staged_output, staged_mask)
+        previous = []
+        for index, destination in enumerate((output, output_mask)):
+            backup = Path(temporary) / f"previous-{index}.mrc"
+            if os.path.lexists(destination):
+                shutil.copy2(destination, backup, follow_symlinks=False)
+                previous.append((destination, backup))
+            else:
+                previous.append((destination, None))
+        try:
+            os.replace(staged_output, output)
+            os.replace(staged_mask, output_mask)
+        except BaseException:
+            for destination, backup in previous:
+                if backup is None:
+                    Path(destination).unlink(missing_ok=True)
+                else:
+                    os.replace(backup, destination)
+            raise
+    return output_mask
+
+
+def _cistem_mask_create(parameters: dict, model: str, output: str,
+                        output_mask: str = "frealign/maps/mask.mrc"):
     """
         **   Welcome to CreateMask   **
 
@@ -1644,7 +1676,6 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
         
     """
     
-    output_mask = "frealign/maps/mask.mrc"
     binary = parameters.get("mask_binary", False)
     assert (os.path.exists(model)), f"{model} does not exist"
     assert ("particle_rad" in parameters), "Please provide particle radius"
@@ -1740,17 +1771,40 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
                 mrc.write(density, half1, header=seed_header)
                 automask_lp = -1
                 automask_threshold = 0.5
-            basic = f"{half1} {half2} --angpix {model_pixel} --out output --skip_fsc "
+            prefix = str(Path(temporary) / "output") if parameters.get("data_mode") == "tomo" else "output"
+            basic = f"{half1} {half2} --angpix {model_pixel} --out {prefix} --skip_fsc "
             automask_threshold = f"--automask_threshold {automask_threshold} "
             automask = f"--automask --automask_input 1 --automask_lp {automask_lp} " + f"{automask_threshold} --lowpass -1 --highpass -1 --skip_fsc_weighting"
             if binary:
                 automask += " --automask_expand_width 0 --automask_soft_width 0"
             comm = comm_exe + basic + automask
-            run_shell_command(comm)
+            if parameters.get("data_mode") == "tomo":
+                subprocess.run(comm, shell=True, text=True, check=True)
+                mask_file = prefix + "-mask.mrc"
+                if not os.path.isfile(mask_file):
+                    raise RuntimeError("Mask generation produced no new mask; check the threshold and generator log")
+                generated = mrc.read(mask_file)
+                if (not numpy.isfinite(generated).all() or generated.min() < 0
+                        or generated.max() > 1 or not numpy.any(generated > 0)):
+                    raise ValueError("Mask generation requires finite nonempty weights in [0, 1]")
+                if binary and not numpy.all((generated == 0) | (generated == 1)):
+                    raise ValueError("A tight binary mask for M must contain only 0 and 1")
+                source_grid = mrc.readHeaderFromFile(model)
+                generated_grid = mrc.readHeaderFromFile(mask_file)
+                frame_keys = ("nx", "ny", "nz", "mx", "my", "mz", "mapc", "mapr", "maps",
+                              "nxstart", "nystart", "nzstart", "xorigin", "yorigin", "zorigin")
+                length_keys = ("xlen", "ylen", "zlen", "alpha", "beta", "gamma")
+                if (any(source_grid[key] != generated_grid[key] for key in frame_keys)
+                        or not numpy.allclose([source_grid[key] for key in length_keys],
+                                              [generated_grid[key] for key in length_keys])):
+                    raise ValueError("Generated mask must match the source map physical grid")
+                os.replace(mask_file, output_mask)
+            else:
+                run_shell_command(comm)
         
         mask_file = 'output-mask.mrc'
         output_file = output + '-mask.mrc'
-        if os.path.exists(mask_file):
+        if parameters.get("data_mode") != "tomo" and os.path.exists(mask_file):
             os.rename(mask_file,output_mask)
         
     assert (os.path.exists(output_mask)), f"Threshold falls outside range, try to use a different threshold"
@@ -1771,7 +1825,11 @@ def cistem_mask_create(parameters: dict, model: str, output: str):
             mrc.write(numpy.ones_like(mask), ones, header=header)
             mask_parameters["mask_outside_weight"] = 0.0
             shape_mask_reference(ones, weights, output_mask, mask_parameters, copy_model=False)
-            mask = mrc.read(weights)
+            weights = mrc.read(weights)
+            if parameters.get("data_mode") == "tomo" and (
+                    weights.shape != mask.shape or not numpy.isfinite(weights).all() or not numpy.any(weights > 0)):
+                raise ValueError("Mask shaping produced empty, nonfinite or incompatible weights")
+            mask = weights
 
     mrc.write(mask, output_mask, header=header)
     logger.info(f"Mask {output_mask} created successfully!")
