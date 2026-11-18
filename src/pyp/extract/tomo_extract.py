@@ -2212,7 +2212,12 @@ def write_stack_extract_volumes(parameters):
 def _write_series_cistem_from_volumes(name, params, parfile_dir, volumes):
     """Write one series' first-iter cistem pair from volumes.txt."""
     from pyp.inout.metadata.core import tomo_extract_coordinates
+    from pyp.postprocess.warptools import _movie_data_extension, _native_alignment_angpix
 
+    if _movie_data_extension(params) == ".eer":
+        # This worker reads the already sampled native images, not raw EER.
+        params = params.copy()
+        params["scope_pixel"] = _native_alignment_angpix(params) / float(params.get("data_bin") or 1)
     _symlink_upstream_tilt_series_assets(params, name)
     allparxs = tomo_extract_coordinates(
         name, params, use_frames=False, show_progress=False
@@ -2337,7 +2342,7 @@ def picker_initial_archive(parameters, create_if_missing):
         stat = path.stat()
         return [str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino]
 
-    settings = ("extract_box", "extract_bin", "data_bin", "scope_pixel", "scope_cs",
+    settings = ("extract_box", "extract_bin", "data_bin", "scope_pixel", "movie_eer_reduce", "scope_cs",
                 "scope_voltage", "scope_wgh", "tomo_rec_binning", "tomo_ext_binn",
                 "reconstruct_mintilt", "reconstruct_maxtilt", "csp_ctf_handedness", "tomo_pick_method",
                 "tomo_vir_rad")

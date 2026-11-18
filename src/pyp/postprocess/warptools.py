@@ -1129,6 +1129,8 @@ def _warp_export_output_angpix(parameters):
         data_bin = 1
     if extract_bin <= 0:
         extract_bin = 1
+    if _movie_data_extension(parameters) == ".eer":
+        return _native_alignment_angpix(parameters) * extract_bin
     return pixel * data_bin * extract_bin
 
 
@@ -1433,9 +1435,7 @@ def _backproject_particle_positions(parameters, micrograph, images, meta=None):
     if image_size is None:
         return {}
 
-    pixel = float(parameters.get("scope_pixel") or 0) * float(
-        parameters.get("data_bin") or 1
-    )
+    pixel = _native_alignment_angpix(parameters)
     if pixel <= 0:
         raise ValueError("scope_pixel is required to back-project particle positions")
     binning = _native_pick_binning(parameters)
@@ -2651,7 +2651,12 @@ def _native_alignment_angpix(parameters):
     data_bin = float(parameters.get("data_bin") or 1)
     if not np.all(np.isfinite([scope, data_bin])) or min(scope, data_bin) <= 0:
         raise ValueError("Positive scope_pixel and data_bin are required for TOMO export")
-    return scope * data_bin
+    sampling = 1
+    if _movie_data_extension(parameters) == ".eer":
+        sampling = int(parameters.get("movie_eer_reduce") or 1)
+        if sampling not in (1, 2, 4):
+            raise ValueError("EER sampling must be 1, 2 or 4")
+    return scope * data_bin / sampling
 
 
 def _native_pick_binning(parameters):
@@ -2993,9 +2998,7 @@ def _apply_native_crop_frame_offset_to_warp(parameters):
         # Fresh Warp images are cropped at raw geometric centres. Do not copy
         # the old native stack's IMOD sampling phase into this extraction.
         return
-    pixel = float(parameters.get("scope_pixel") or 0) * float(
-        parameters.get("data_bin") or 1
-    )
+    pixel = _native_alignment_angpix(parameters)
     if pixel <= 0:
         raise ValueError("scope_pixel is required to place Warp crops in pyp's frame")
     binning = int(round(float(parameters.get("extract_bin") or 1)))
@@ -3237,7 +3240,7 @@ def _sync_native_warp_sampling(parameters, imagelist):
             average_size = np.array(_mrc_header_dims(average)[:2], dtype=float)
             if not np.array_equal(average_size, native_size):
                 raise ValueError(f"Warp average does not match the native CTF image grid: {average}")
-            if np.array_equal(raw_size, native_size):
+            if np.array_equal(raw_size, native_size) and movie.suffix.lower() != ".eer":
                 pixel = native_pixel
             elif np.allclose(raw_size * detector_pixel, native_size * native_pixel, atol=1e-6, rtol=0):
                 pixel = detector_pixel
