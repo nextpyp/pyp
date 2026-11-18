@@ -8817,7 +8817,13 @@ if __name__ == "__main__":
                         name = Path(reference).stem + "_masked"
                     masked_map =  os.path.join( "frealign", "maps", name + ".mrc" )
 
-                    mask_map = cistem_mask_create(parameters, reference, masked_map)
+                    if parameters.get("data_mode") == "tomo":
+                        mask_map = cistem_mask_create(
+                            parameters, reference, masked_map,
+                            output_mask=masked_map.replace(".mrc", "_mask.mrc"),
+                        )
+                    else:
+                        mask_map = cistem_mask_create(parameters, reference, masked_map)
                     project_params.save_parameters(parameters)
 
                     # save png file
@@ -8829,7 +8835,8 @@ if __name__ == "__main__":
                     lim = frealign.build_map_montage( mask_map, radius, mask_png, is_mask=True )
                     img2webp(mask_png,mask_png.replace(".png",".webp"),"-resize 1024x")
                     os.rename(mask_png.replace(".png",".webp"),mask_png.replace("_map.png","_mask.webp"))
-                    os.rename(mask_map,masked_map.replace(".mrc","_mask.mrc"))
+                    if mask_map != masked_map.replace(".mrc", "_mask.mrc"):
+                        os.rename(mask_map,masked_map.replace(".mrc","_mask.mrc"))
 
                     output_png = os.path.join( "frealign", "maps", name + "_map.png" )
                     lim = frealign.build_map_montage( masked_map, radius, output_png )
