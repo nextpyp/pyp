@@ -904,6 +904,10 @@ def _prepare_stack_extract_parameters(parameters):
         ):
             if parameters.get(key) is not None:
                 params[key] = parameters[key]
+    if is_stack_extract_block(parameters) and parameters.get("extract_ctf_handedness") is not None:
+        # Keep the local extraction choice when merging picker parameters.
+        params["extract_ctf_handedness"] = parameters["extract_ctf_handedness"]
+        params["csp_ctf_handedness"] = parameters["extract_ctf_handedness"]
     params["data_mode"] = "tomo"
     params["extract_fmt"] = "frealign"
     params["refine_iter"] = 2

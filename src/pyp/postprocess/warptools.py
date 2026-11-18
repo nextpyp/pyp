@@ -3259,6 +3259,11 @@ def _sync_native_warp_sampling(parameters, imagelist):
 
 def prepare_warp_export_particles(parameters):
     """Stage Warp assets and matching STAR inputs before ts_export_particles."""
+    from pyp.extract.tomo_extract import is_stack_extract_block
+
+    if is_stack_extract_block(parameters) and parameters.get("extract_ctf_handedness") is not None:
+        # Stack extraction owns this choice; CSP consumes its working alias.
+        parameters["csp_ctf_handedness"] = as_bool(parameters["extract_ctf_handedness"])
     settings_path = Path(WARP_EXPORT_SETTINGS)
 
     preprocess_root = _find_native_preprocess_root(parameters)
@@ -7965,6 +7970,8 @@ def _mcore_geometry_export_parameters(parameters):
     for parent in project_params.iter_data_ancestor_roots(parameters.get("data_parent")):
         candidate = project_params.load_parameters(parent)
         if candidate and is_stack_extract_block(candidate):
+            if candidate.get("extract_ctf_handedness") is not None:
+                candidate["csp_ctf_handedness"] = as_bool(candidate["extract_ctf_handedness"])
             _warp_export_parfile(candidate)
             return candidate
 
