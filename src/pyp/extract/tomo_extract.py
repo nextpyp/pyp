@@ -99,6 +99,12 @@ def _orientation_spec(block):
     return _ORIENTATION_SOURCES.get(block)
 
 
+def is_particle_picker(block):
+    """True when this block defines a new TOMO particle population."""
+    block = _normalize_block_id(block)
+    return block in _ORIENTATION_SOURCES or block == "tomo-picking-open"
+
+
 def virion_coordinates_use_radial(policy) -> bool:
     """Whether a particle that has a virion center keeps that radial orientation.
 
@@ -462,6 +468,7 @@ def tilt_series_names(parameters):
 
 def prepare_extract_launch(parameters):
     """Clear the gallery sample so a user re-run draws a new six."""
+    _reject_relion_native_stack(parameters)
     delete_gallery_list()
     Path("webp").mkdir(exist_ok=True)
     Path("log").mkdir(exist_ok=True)
@@ -477,6 +484,43 @@ def prepare_extract_launch(parameters):
         if not direct_warp:
             _stage_refined_parfile_for_extract(parameters)
     return names
+
+
+def _reject_relion_native_stack(parameters):
+    """Stop the unsupported RELION-to-native observation conversion before staging."""
+    if not is_stack_extract_block(parameters) or should_launch_warp_export(parameters):
+        return
+    from pyp.inout.metadata.core import _latest_refined_parfile_in
+    from pyp.refine.relion import relion5
+
+    for root in relion5._tomo_data_ancestors(parameters):
+        parent = relion5._load_block_parameters(root) or {}
+        block = parent.get("micromon_block", "")
+        if is_particle_picker(block):
+            return
+        if _normalize_block_id(block) in CSP_FIRST_ITER_BLOCKS:
+            if _latest_refined_parfile_in(str(root)) is None:
+                raise FileNotFoundError(f"No completed native CSP particle producer in {root}")
+            return
+        family = (relion5._relion_ref_family_for_block(block)
+                  or relion5._relion_ref_family_from_dirname(root.name))
+        owned_relion = any(
+            relion5._owned_tomo_outputs(root, f"relion/{name}/*/run*_optimisation_set.star")
+            for name in relion5._RELION_OPT_SET_FAMILIES
+        )
+        select = root / "relion/Select3D/optimisation_set.star"
+        if (family in relion5._RELION_OPT_SET_FAMILIES
+                or block in relion5.CLASS3D_SELECT_BLOCKS
+                or owned_relion
+                or (select.is_file() and root in select.resolve().parents)):
+            raise ValueError(
+                "TOMO RELION-origin particles cannot be re-extracted with the native "
+                "Particle Stack Extraction backend. Use the supported Warp export "
+                "or connect a native CSP producer to a new extraction block."
+            )
+        if (block not in STACK_BLOCKS
+                and _latest_refined_parfile_in(str(root)) is not None):
+            return
 
 
 def _star_column(frame, name):
@@ -675,6 +719,8 @@ def _relion_star_nearer_than_parfile(parameters):
         root = Path(root)
         if root.resolve() == Path.cwd().resolve():
             continue
+        if is_particle_picker((project_params.load_parameters(root) or {}).get("micromon_block")):
+            return None
         if _latest_refined_parfile_in(str(root)) is not None:
             return None
         found = []
@@ -1238,6 +1284,7 @@ def run_stack_split(parameters, name=None):
     available). CSP mode -2 writes the stack on local scratch; only Relion
     artifacts are copied back to the project directory.
     """
+    _reject_relion_native_stack(parameters)
     from pyp.inout.metadata import pyp_metadata
     from pyp.inout.metadata.core import csp_extract_coordinates
     from pyp.system.db_comm import load_config_files, load_csp_results
