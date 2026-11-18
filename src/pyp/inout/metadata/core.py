@@ -2445,7 +2445,10 @@ def tomo_extract_coordinates(
     elif "box" in metadata:
         virion_coordinates = metadata["box"].to_numpy()
     else:
-        virion_coordinates = np.empty( shape=(0, 0) )
+        from pyp.extract.tomo_extract import _load_series_coordinates, is_stack_extract_block
+
+        flat_picks = _load_series_coordinates(name, parameters, metadata) if is_stack_extract_block(parameters) else None
+        virion_coordinates = flat_picks if flat_picks is not None else np.empty((0, 3))
 
     # create xf from metadata
     metadata_object.writeTextFile(metadata["ali"].to_numpy(), os.path.join(os.environ["PYP_SCRATCH"], "%s.xf"))
@@ -2555,7 +2558,7 @@ EOF
                             "File {0} contains no spikes. Skipping".format(virion_file)
                         )
                         continue
-                elif ("box" in metadata or os.path.exists("mod/%s.spk" % name) or os.path.exists("mod/%s.txt" % name) ) and not "vir" in metadata:
+                elif "vir" not in metadata:
                     # use origin if we are using isolated particles
                     spikes_in_virion = np.zeros([1, 7])
                     virion_bin = 1
