@@ -6047,6 +6047,19 @@ def sync_parameters(parameters):
                     new_parameters[k.replace("tomo_sphere_","tomo_vir_seg_")] = parameters[k]
 
         parameters = new_parameters.copy()
+
+    block = str(parameters.get("micromon_block") or "").replace("_", "-")
+    if parameters.get("data_mode") == "tomo" and block in {
+        "tomo-stack-extract", "sp-masking", "spr-tomo-map-mask",
+        "sp-image-handler", "spr-tomo-image-handler", "tomo-mcore-refine",
+    } and warptools.extract_particle_export_method(parameters) == "warp":
+        try:
+            diameter = float(parameters.get("extract_particle_diameter") or 0)
+        except (TypeError, ValueError):
+            diameter = 0
+        if math.isfinite(diameter) and diameter > 0:
+            # These blocks inherit extraction size, not an older picking radius.
+            parameters["particle_rad"] = diameter / 2
     return parameters
 
 

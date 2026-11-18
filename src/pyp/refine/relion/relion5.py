@@ -11649,14 +11649,17 @@ def image_handler_map_stats(volume):
     return stats
 
 
-def _image_handler_radius(parameters):
+def _image_handler_radius(parameters, map_path=None):
     try:
-        radius = (
-            float(parameters["particle_rad"])
-            / float(parameters["extract_bin"])
-            / float(parameters["data_bin"])
-            / float(parameters["scope_pixel"])
-        )
+        if parameters.get("data_mode") == "tomo" and map_path is not None:
+            radius = float(parameters["particle_rad"]) / _relion_map_pixels(map_path)[0]
+        else:
+            radius = (
+                float(parameters["particle_rad"])
+                / float(parameters["extract_bin"])
+                / float(parameters["data_bin"])
+                / float(parameters["scope_pixel"])
+            )
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         return 0
     if not np.isfinite(radius) or radius <= 0:
@@ -11699,7 +11702,7 @@ def publish_image_handler_map(output_mrc, parameters, extra_metadata=None):
     else:
         crop = os.path.join(maps, name + "_crop.mrc")
         png = os.path.join(maps, name + "_map.png")
-        lim = frealign.build_map_montage(final, _image_handler_radius(parameters), png)
+        lim = frealign.build_map_montage(final, _image_handler_radius(parameters, final), png)
         img2webp(png, preview, "-resize 1024x")
         if os.path.exists(png):
             os.remove(png)
