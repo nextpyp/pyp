@@ -6380,13 +6380,24 @@ def _mcore_mask_grid(path):
     return shape, pixels[0]
 
 
+def _require_mcore_mask_frame(path):
+    """Only canonical centered grids can be installed without moving voxels."""
+    header = mrc.readHeaderFromFile(str(path))
+    axes = tuple(header[key] for key in ("mapc", "mapr", "maps"))
+    offsets = [header[key] for key in (
+        "nxstart", "nystart", "nzstart", "xorigin", "yorigin", "zorigin")]
+    if axes != (1, 2, 3) or any(value != 0 for value in offsets):
+        raise ValueError(f"M-core masks require canonical axes, zero starts and zero origin: {path}")
+    return header
+
+
 def _write_mcore_mask(source, destination):
     """Write a binary mask and replace the local destination without following links."""
     destination = Path(destination)
     if not destination.parent.resolve().is_relative_to(Path.cwd().resolve()):
         raise ValueError("M-core replacement masks must be written inside the current block")
 
-    header = mrc.readHeaderFromFile(str(source))
+    header = _require_mcore_mask_frame(source)
     mask = mrc.read(str(source))
     if not np.all((mask == 0) | (mask == 1)):
         raise ValueError(f"M-core requires a binary mask containing only 0 and 1: {source}")
@@ -6400,7 +6411,7 @@ def _write_mcore_mask(source, destination):
         f"{axis}len": header[f"{axis}len"] / header[f"m{axis}"] * header[f"n{axis}"]
         for axis in "xyz"
     }
-    with tempfile.TemporaryDirectory(prefix=".mcore-mask-", dir=destination.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix="mcore-mask-", dir=destination.parent) as temporary:
         staged = Path(temporary) / "mask.mrc"
         mrc.write(mask, str(staged), header=pixel_header)
         staged.replace(destination)
@@ -6462,9 +6473,15 @@ def _apply_mcore_mask_to_species(parameters, mask_path=None):
     destination = species_dir / f"{species_name}_mask.mrc"
 
     source_shape, source_pixel = _mcore_mask_grid(mask_path)
+    _require_mcore_mask_frame(destination)
     target_shape, target_pixel = _mcore_mask_grid(destination)
-
-    if source_shape != target_shape or not np.isclose(source_pixel, target_pixel):
+    reference = species_dir / f"{species_name}_filt.mrc"
+    if not reference.is_file():
+        reference = species_dir / f"{species_name}_filtsharp.mrc"
+    _require_mcore_mask_frame(reference)
+    reference_shape, reference_pixel = _mcore_mask_grid(reference)
+    if (source_shape != target_shape or reference_shape != target_shape
+            or not np.allclose((source_pixel, reference_pixel), target_pixel)):
         raise ValueError(
             "M-core replacement mask must match the current M grid. Generate it from the current full M reference."
         )
