@@ -3218,8 +3218,21 @@ def _sync_native_warp_sampling(parameters, imagelist):
             raise ValueError(f"Missing Warp/native image association for {series}")
         for path in paths:
             movie = WARP_TOMOSTAR_DIR / path
-            raw_size = np.array(_mrc_header_dims(movie)[:2] if _is_mrc_image(movie)
-                                else get_image_dimensions(str(movie))[:2], dtype=float)
+            if movie.suffix.lower() == ".eer":
+                # Compare physical detector pixels, independent of IMOD's EER default.
+                command = (f"IMOD_READ_EER_SUPER_RES=0 {get_imod_path()}/bin/header"
+                           f" -size {shlex.quote(str(movie))}")
+                output, _ = local_run.run_shell_command(command, log_level=logging.NOTSET)
+                try:
+                    dimensions = np.asarray(output.split(), dtype=int)
+                    if dimensions.shape != (3,) or np.any(dimensions <= 0):
+                        raise ValueError("Expected three positive image dimensions")
+                except ValueError as error:
+                    raise ValueError(f"Cannot read EER detector dimensions: {movie}") from error
+                raw_size = dimensions[:2].astype(float)
+            else:
+                raw_size = np.array(_mrc_header_dims(movie)[:2] if _is_mrc_image(movie)
+                                    else get_image_dimensions(str(movie))[:2], dtype=float)
             average = WARP_FRAMESERIES_DIR / "average" / _frame_average_mrc_name(path)
             average_size = np.array(_mrc_header_dims(average)[:2], dtype=float)
             if not np.array_equal(average_size, native_size):
