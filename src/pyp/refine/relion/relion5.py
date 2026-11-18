@@ -7908,7 +7908,8 @@ def _write_relion_product_metadata(name, iteration, class_num, map_file, job_dir
     final = Path(map_file).name == f"run_class{class_num:03d}.mrc"
     prefix = "run" if final else f"run_it{iteration:03d}"
     split = len(fsc) > 0
-    model_suffix = "_half1_model.star" if split and not final else "_model.star"
+    initialization = iteration == 0 and not final and job_dir.parent.name == "Refine3D"
+    model_suffix = "_half1_model.star" if (split or initialization) and not final else "_model.star"
     maps_dir = Path("../frealign/maps")
     for source, suffix in ((job_dir / f"{prefix}{model_suffix}", "model"),
                            (job_dir / f"{prefix}_data.star", "data")):
@@ -7925,7 +7926,10 @@ def _write_relion_product_metadata(name, iteration, class_num, map_file, job_dir
     log_dir.mkdir(parents=True, exist_ok=True)
     with open(log_dir / f"{name}_mreconst.log", "a") as handle:
         handle.write(f"Scientific map: {map_file}\nFSC: {definition}\n")
-        handle.write(f"Resolution: {metadata['sigma']:.9g} A; {resolution_field}\n")
+        if initialization:
+            handle.write("Resolution: unavailable for initialization\n")
+        else:
+            handle.write(f"Resolution: {metadata['sigma']:.9g} A; {resolution_field}\n")
 
 
 def _load_auto_refine_plots_and_fsc(
@@ -7964,6 +7968,11 @@ def _load_auto_refine_plots_and_fsc(
     plots, metadata = _load_relion_reconstruction_plots(
         data_path, name, parameters=parameters, class_num=class_num
     )
+    if iteration == 0 and not final and job_dir.parent.name == "Refine3D":
+        # The starting reference has no measured refinement resolution or FSC.
+        metadata["sigma"] = 0
+        plots["relion_resolution_history"] = {"iterations": [], "resolutions": []}
+        return plots, metadata, np.empty((0, 2))
     metadata["sigma"] = _relion_class_resolution(model_path, class_num, split_halves)
     fsc = _relion_model_fsc(model_path, class_num) if split_halves else np.empty((0, 2))
     history = {"iterations": [], "resolutions": []}
