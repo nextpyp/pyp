@@ -963,6 +963,13 @@ def _load_native_pick_rows(parameters, micrograph):
 
     meta = LocalMetadata(str(pkl_path), is_spr=False)
     if "box" not in meta.data:
+        from pyp.extract.tomo_extract import _load_series_coordinates, is_stack_extract_block
+
+        if is_stack_extract_block(parameters):
+            coords = _load_series_coordinates(micrograph, parameters, meta.data)
+            if coords is not None:
+                return [dict(x=x, y=y, z=z, rot=0.0, tilt=90.0, psi=0.0, score=1.0)
+                        for x, y, z in coords]
         meta.loadFiles(write=False)
     if "box" not in meta.data:
         return []
@@ -2699,6 +2706,7 @@ def _warp_export_parfile(parameters, *, create_if_missing=True):
 
     from pyp.extract.tomo_extract import (
         is_stack_extract_block,
+        picker_initial_archive,
         stack_extract_alignment_archive,
         write_extract_parfile_from_volumes,
     )
@@ -2707,6 +2715,9 @@ def _warp_export_parfile(parameters, *, create_if_missing=True):
         upstream = stack_extract_alignment_archive(parameters)
         if upstream:
             return upstream
+        initial = picker_initial_archive(parameters, create_if_missing)
+        if initial:
+            return initial
 
     refine_iter = parameters.get("refine_iter")
     if refine_iter:
@@ -3149,6 +3160,11 @@ def _inject_native_ctf_for_warp_export(parameters):
             coordinates_file = _find_native_sidecar_file(parameters, series, "txt", subdirs=("mod",))
             coords = (np.loadtxt(coordinates_file, comments="particle_x", usecols=(0, 1, 2), ndmin=2)
                       if coordinates_file else meta.data.get("box"))
+            if coords is None:
+                from pyp.extract.tomo_extract import _load_series_coordinates, is_stack_extract_block
+
+                if is_stack_extract_block(parameters):
+                    coords = _load_series_coordinates(series, parameters, meta.data)
         coords = np.asarray(coords, dtype=float) if coords is not None else np.empty((0, 0))
         if coords.ndim != 2 or not len(coords) or coords.shape[1] < 3 or not np.all(np.isfinite(coords[:, 2])):
             raise ValueError(f"Missing native specimen-plane estimate (vir/box Z) for {series}")
