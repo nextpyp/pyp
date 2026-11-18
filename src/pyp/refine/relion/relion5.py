@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shlex
@@ -728,29 +729,124 @@ def _class3d_data_star_for_iteration(parameters, iteration):
     return max(found, key=_class3d_iteration_from_name)
 
 
-def _write_select3d_optimisation_set(parameters, particles_star):
-    """Retain the selected Class3D producer/iteration with its filtered table."""
-    iteration, classes = _read_select3d_request()
-    source = _tomo_class3d_data_star(parameters, iteration)
-    if source is None:
-        raise FileNotFoundError("The selected Class3D particle table is missing")
+def _select3d_source_inputs(source, classes):
+    """Identify the actual Class3D products used by this selected generation."""
     opt = source.with_name(source.name.replace("_data.star", "_optimisation_set.star"))
     members = _resolved_tomo_ios_members(opt)
     if members["_rlnTomoParticlesFile"] != source.resolve():
         raise ValueError(f"{opt} does not name the selected particle table {source}")
-    out_dir = Path("relion/Select3D")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = [opt, *members.values()]
+    if len(classes) == 1:
+        ref = source.with_name(source.name.replace("_data.star", f"_class{classes[0]:03d}.mrc"))
+        if ref.is_file():
+            paths.append(ref)
+    return opt, members, [refinement_state.file_signature(path) for path in paths]
+
+
+def _write_select3d_optimisation_set(particles_star, source, classes, inputs):
+    """Write the geometry and class provenance for this filtered table."""
+    opt, members, signatures = inputs
+    out_dir = Path(particles_star).parent
     members["_rlnTomoParticlesFile"] = Path(particles_star).resolve()
     _write_tomo_ios(opt, out_dir / "optimisation_set.star", members)
-    _write_tomo_ios(opt, Path("relion/matching_optimisation_set.star"), members)
     # The selected data filename fixes the iteration even when the UI requested latest.
-    import json
     (out_dir / "selection.json").write_text(json.dumps({
         "source_data_star": str(source.resolve()),
         "source_optimisation_set": str(opt.resolve()),
         "iteration": _class3d_iteration_from_name(source),
         "classes": sorted(set(classes)),
+        "particles": initial_model._fingerprint(particles_star),
+        "ios": initial_model._fingerprint(out_dir / "optimisation_set.star"),
+        "source_inputs": signatures,
     }, indent=2) + "\n", encoding="utf-8")
+
+
+def _committed_select3d(selection):
+    """Resolve one immutable generation before reading its IOS and classes."""
+    selection = Path(selection)
+    current = selection / "current"
+    generation = current.resolve(strict=True) if current.is_symlink() else selection
+    if generation != selection and selection.resolve() not in generation.parents:
+        raise ValueError(f"Selected generation is outside its owner: {generation}")
+    record = json.loads((generation / "selection.json").read_text())
+    if not record.get("classes") or not record.get("source_data_star"):
+        raise ValueError(f"Incomplete committed selection: {generation}")
+    members = _resolved_tomo_ios_members(generation / "optimisation_set.star")
+    particles = (generation / "particles.star").resolve(strict=True)
+    if members["_rlnTomoParticlesFile"] != particles:
+        raise ValueError(f"Selected IOS and particle generation disagree: {generation}")
+    if "particles" in record and initial_model._fingerprint(particles) != record["particles"]:
+        raise ValueError(f"Committed selected particles changed: {particles}")
+    source = Path(record["source_data_star"])
+    source_opt = source.with_name(source.name.replace("_data.star", "_optimisation_set.star"))
+    if (Path(record.get("source_optimisation_set", "")) != source_opt
+            or record.get("iteration") != _class3d_iteration_from_name(source)):
+        raise ValueError("Inconsistent Class Selection iteration or geometry source. Rerun Class Selection.")
+    if "source_inputs" in record:
+        try:
+            _, _, signatures = _select3d_source_inputs(source, record["classes"])
+        except (ValueError, FileNotFoundError) as error:
+            raise ValueError("Class3D source inputs changed. Rerun Class Selection after Class3D finishes.") from error
+        if signatures != record["source_inputs"]:
+            raise ValueError("Class3D source inputs changed. Rerun Class Selection before using its outputs.")
+    if "ios" in record and initial_model._fingerprint(generation / "optimisation_set.star") != record["ios"]:
+        raise ValueError("The committed Class Selection geometry changed. Rerun Class Selection.")
+    if "particles" not in record:
+        # Old path-only records cannot certify a previous failed rerun. Compare
+        # the actual rows with the committed source/classes before migrating.
+        source_particles = pyp_metadata._particle_table_from_star_tables(
+            pyp_metadata.parse_star_tables(str(source))
+        )
+        selected_particles = pyp_metadata._particle_table_from_star_tables(
+            pyp_metadata.parse_star_tables(str(particles))
+        )
+        if source_particles is None or selected_particles is None or Relion.CLASS not in source_particles:
+            raise ValueError("Legacy selected particles lack verifiable class rows. Rerun Class Selection.")
+        expected = source_particles[source_particles[Relion.CLASS].astype(int).isin(record["classes"])]
+        if expected.empty or not expected.reset_index(drop=True).equals(selected_particles.reset_index(drop=True)):
+            raise ValueError("Legacy selected particles cannot be verified against committed source/classes; "
+                             "rerun the 3D Class Selection block")
+        source_members = _resolved_tomo_ios_members(source_opt)
+        if source_members["_rlnTomoParticlesFile"] != source.resolve():
+            raise ValueError("Legacy Class Selection geometry names another particle table. Rerun Class Selection.")
+        for label in ("_rlnTomoTomogramsFile", "_rlnTomoTrajectoriesFile"):
+            if source_members.get(label) != members.get(label):
+                raise ValueError("Legacy selection geometry differs from its committed source. Rerun Class Selection.")
+    return generation, record
+
+
+def _publish_select3d_generation(selection, generation):
+    """Switch a single pointer after all selected products are ready."""
+    import uuid
+    selection = Path(selection)
+    current = selection / "current"
+
+    def link(target, destination):
+        temporary = destination.with_name(destination.name + "." + uuid.uuid4().hex + ".partial")
+        temporary.symlink_to(target)
+        os.replace(temporary, destination)
+
+    if not current.exists() and (selection / "selection.json").is_file():
+        # Migrate a validated legacy completion before replacing its public aliases.
+        try:
+            old, _ = _committed_select3d(selection)
+        except (ValueError, KeyError, FileNotFoundError) as error:
+            # The old aliases already disagree. A verified new selection can
+            # replace them on Run; downstream reads still reject mixed inputs.
+            logger.warning("Replacing an incomplete legacy Class Selection: %s", error)
+        else:
+            retained = selection / "generations" / ("legacy-" + uuid.uuid4().hex)
+            retained.mkdir()
+            for name in ("particles.star", "optimisation_set.star", "selection.json"):
+                shutil.copy2(old / name, retained / name)
+            members = _resolved_tomo_ios_members(old / "optimisation_set.star")
+            members["_rlnTomoParticlesFile"] = (retained / "particles.star").resolve()
+            _write_tomo_ios(old / "optimisation_set.star", retained / "optimisation_set.star", members)
+            link(os.path.relpath(retained, selection), current)
+    for name in ("particles.star", "optimisation_set.star", "selection.json"):
+        link("current/" + name, selection / name)
+    link("Select3D/current/optimisation_set.star", selection.parent / "matching_optimisation_set.star")
+    link(os.path.relpath(generation, selection), current)
 
 
 def run_class3d_selection(parameters):
@@ -769,10 +865,21 @@ def run_class3d_selection(parameters):
         raise Exception(
             f"Cannot find Class3D run_it{iteration:03d}_data.star from an upstream Relion 3D classification"
         )
-    dest = Path("relion/Select3D/particles.star")
+    tomo = _is_tomo_relion_context(parameters)
+    selection = Path("relion/Select3D")
+    if tomo:
+        import uuid
+        refinement_state.owned_directory(selection)
+        refinement_state.owned_directory(selection / "generations")
+        generation = selection / "generations" / uuid.uuid4().hex
+        generation.mkdir(parents=True)
+        dest = generation / "particles.star"
+        inputs = _select3d_source_inputs(source, selected)
+    else:
+        dest = selection / "particles.star"
     if dest.is_symlink() or dest.exists():
         dest.unlink()
-    kept = _filter_star_by_class_numbers(source, dest, selected)
+    kept = _filter_star_by_class_numbers(source, dest, selected, tomo)
     if kept <= 0:
         dest.unlink(missing_ok=True)
         raise Exception(
@@ -784,8 +891,10 @@ def run_class3d_selection(parameters):
         source,
         len(selected),
     )
-    if (parameters.get("micromon_block") or "").startswith("tomo") or parameters.get("data_mode") == "tomo":
-        _write_select3d_optimisation_set(parameters, dest)
+    if tomo:
+        _write_select3d_optimisation_set(dest, source, selected, inputs)
+        _committed_select3d(generation)
+        _publish_select3d_generation(selection, generation)
     return kept
 
 
@@ -4371,7 +4480,7 @@ def _find_class2d_data_star(parameters):
     return None
 
 
-def _filter_star_by_class_numbers(src, dest, class_nums):
+def _filter_star_by_class_numbers(src, dest, class_nums, require_class=False):
     """Write dest with only particles whose rlnClassNumber is in class_nums."""
     src = Path(src)
     dest = Path(dest)
@@ -4412,6 +4521,8 @@ def _filter_star_by_class_numbers(src, dest, class_nums):
                 continue
             if in_particles and in_loop and headers_done and trimmed and not trimmed.startswith("#"):
                 if class_index is None:
+                    if require_class:
+                        raise ValueError(f"Class Selection source {src} has no rlnClassNumber column")
                     writer.write(line)
                     kept += 1
                     continue
@@ -5737,7 +5848,8 @@ def _tomo_particle_optimisation_set(parameters):
         select = root / "relion/Select3D/optimisation_set.star"
         matching = root / "relion/matching_optimisation_set.star"
         if block in CLASS3D_SELECT_BLOCKS:
-            chosen = select
+            generation, _ = _committed_select3d(select.parent)
+            chosen = generation / "optimisation_set.star"
         elif block in ("tomo-stack-extract", "tomo_stack_extract"):
             chosen = matching
         elif families:
@@ -5753,7 +5865,8 @@ def _tomo_particle_optimisation_set(parameters):
                 raise FileNotFoundError(f"No completed particle iteration in {root}")
             chosen = max(found, key=_optimisation_set_iteration)
         elif select.is_file() and root in select.resolve().parents:
-            chosen = select
+            generation, _ = _committed_select3d(select.parent)
+            chosen = generation / "optimisation_set.star"
         elif matching.is_file() and root in matching.resolve().parents:
             chosen = matching
         else:
@@ -5836,7 +5949,14 @@ def _materialize_tomo_ios(opt_set):
     particles = Path(_CLASS3D_PARTICLES_NAME)
     if particles.exists() or particles.is_symlink():
         particles.unlink()
-    symlink_relative(str(members["_rlnTomoParticlesFile"]), str(particles))
+    if Path(opt_set).parent.name == "Select3D":
+        # A legacy selection can acquire public aliases during its next Run.
+        # Keep the particle table already checked for this launch.
+        shutil.copyfile(members["_rlnTomoParticlesFile"], particles)
+        if (Path(opt_set).parent / "current").is_symlink():
+            raise ValueError("The legacy Class Selection changed during launch. Run this block again.")
+    else:
+        symlink_relative(str(members["_rlnTomoParticlesFile"]), str(particles))
     # Native section-range input uses the established conversion, applied to
     # this exact producer's rows without rewriting any ancestor table.
     image_map = _split_series_stack_sections(
@@ -5932,39 +6052,35 @@ def _discover_tomo_reference_map(parameters):
     return None
 
 
-def _tomo_selected_reference(parameters):
-    """Selected class/iteration reference until a newer 3D pose producer wins."""
-    import json
-    for root in _tomo_data_ancestors(parameters):
-        parent = _load_block_parameters(root) or {}
-        family = (_relion_ref_family_for_block(parent.get("micromon_block"))
-                  or _relion_ref_family_from_dirname(root.name))
-        if family in _RELION_OPT_SET_FAMILIES:
+def _tomo_selected_reference(parameters, source_ios=None):
+    """Read the reference from the same selected generation as the launch IOS."""
+    if source_ios is not None and any(p.name == "Select3D" for p in Path(source_ios).parents):
+        selection = Path(source_ios).parent
+    else:
+        selection = None
+        for root in _tomo_data_ancestors(parameters):
+            parent = _load_block_parameters(root) or {}
+            family = (_relion_ref_family_for_block(parent.get("micromon_block"))
+                      or _relion_ref_family_from_dirname(root.name))
+            if family in _RELION_OPT_SET_FAMILIES:
+                return None
+            candidate = root / "relion/Select3D"
+            record = candidate / "selection.json"
+            if parent.get("micromon_block") in CLASS3D_SELECT_BLOCKS or (
+                    record.is_file() and root in record.resolve().parents):
+                selection = candidate
+                break
+        if selection is None:
             return None
-        selection = root / "relion/Select3D"
-        request = selection / "selected_classes.txt"
-        if not request.is_file() or root not in request.resolve().parents:
-            continue
-        classes = sorted(set(_ints_from_lines(selection / "selected_classes.txt")))
-        if not classes:
-            raise ValueError(f"No classes selected in {selection}")
-        if len(classes) != 1:
-            raise ValueError("Choose an explicit reference map for a union of selected 3D classes")
-        record = selection / "selection.json"
-        if record.is_file():
-            source = Path(json.loads(record.read_text())["source_data_star"])
-        else:
-            iteration_file = selection / "selected_iteration.txt"
-            iteration = (int(iteration_file.read_text().strip())
-                         if iteration_file.is_file() else None)
-            source = _tomo_class3d_data_star({"data_parent": str(root)}, iteration)
-        if source is None or not source.is_file():
-            raise FileNotFoundError(f"The selected Class3D source is missing: {source}")
-        ref = source.with_name(source.name.replace("_data.star", f"_class{classes[0]:03d}.mrc"))
-        if not ref.is_file() or not ref.stat().st_size:
-            raise FileNotFoundError(f"Selected class reference is missing: {ref}")
-        return str(ref)
-    return None
+    _, committed = _committed_select3d(selection)
+    classes = committed["classes"]
+    if len(classes) != 1:
+        raise ValueError("Choose an explicit reference map for a union of selected 3D classes")
+    source = Path(committed["source_data_star"])
+    ref = source.with_name(source.name.replace("_data.star", f"_class{classes[0]:03d}.mrc"))
+    if not ref.is_file() or not ref.stat().st_size:
+        raise FileNotFoundError(f"Selected class reference is missing: {ref}")
+    return str(ref)
 
 
 def _optimisation_set_iteration(path):
@@ -8919,14 +9035,14 @@ def _relion_symmetry(parameters):
     )
 
 
-def _relion_reference_map(parameters):
+def _relion_reference_map(parameters, *, source_ios=None):
     apply_relion_gui_aliases(parameters)
     if _is_tomo_relion_context(parameters):
         # GUI auto is authoritative; the legacy alias is copied only if GUI is absent.
         reference = parameters.get("relion_gui_io_ref")
         if not _is_unresolved_relion_reference(reference):
             return _canonicalize_relion_reference_path(reference)
-        selected = _tomo_selected_reference(parameters)
+        selected = _tomo_selected_reference(parameters, source_ios)
         if selected:
             return selected
         return _discover_tomo_reference_map(parameters)
@@ -9232,13 +9348,12 @@ def _tomo_refine_continue_options(options):
 
 def _tomo_refine_request(parameters, options):
     """Fingerprint intended source tables/maps and effective scientific flags."""
-    reference = _relion_reference_map(parameters)
+    source = _tomo_particle_optimisation_set(parameters) or Path("matching_optimisation_set.star")
+    source = source.resolve(strict=True)
+    reference = _relion_reference_map(parameters, source_ios=source)
     if not reference:
         raise FileNotFoundError("Cannot find the Refine3D reference map")
     reference = project_params.resolve_path(reference)
-    source = _tomo_particle_optimisation_set(parameters)
-    if source is None:
-        source = Path("matching_optimisation_set.star")
     members = _resolved_tomo_ios_members(source)
     # Resource placement and the iteration limit may change on explicit Continue.
     resource_flags = {
@@ -9351,8 +9466,8 @@ def _tomo_auto_refine_relion(parameters, include_leftovers=False):
         )
         if continuing is None:
             launch_parameters = dict(parameters)
-            source_reference = project_params.resolve_path(_relion_reference_map(parameters))
-            source_ios = _tomo_relion_ios_arg(parameters)
+            source_reference = request["reference"]["path"]
+            source_ios = _materialize_tomo_ios(request["source_ios"]["path"])
             ios, reference = _recenter_relion_input(launch_parameters, source_ios, job, source_reference)
             launch_options = _gui_auto_refine_options(launch_parameters)
             if include_leftovers:
@@ -9514,7 +9629,11 @@ def class3d_relion(parameters):
     refine_model = None
     source_ios = None
     if continuing is None:
-        refine_model = _relion_reference_map(parameters)
+        if is_tomo:
+            producer = _tomo_particle_optimisation_set(parameters) or Path("matching_optimisation_set.star")
+            refine_model = _relion_reference_map(parameters, source_ios=producer)
+        else:
+            refine_model = _relion_reference_map(parameters)
         if not refine_model or not Path(project_params.resolve_path(refine_model)).exists():
             raise FileNotFoundError(
                 "Cannot find a reference map for Relion 3D classification "
@@ -9523,7 +9642,7 @@ def class3d_relion(parameters):
         refine_model = project_params.resolve_path(refine_model)
         source_reference = refine_model
         if not is_spa_relion_refine(parameters):
-            source_ios = _tomo_class3d_ios_arg(parameters)
+            source_ios = _materialize_tomo_ios(producer) if is_tomo else _tomo_class3d_ios_arg(parameters)
             ios, refine_model = _recenter_relion_input(
                 parameters, source_ios, "Class3D/job001", refine_model
             )

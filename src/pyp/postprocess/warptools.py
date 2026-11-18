@@ -3757,6 +3757,8 @@ def _restore_relion_warp_particles(parameters, source_columns, by_series):
 def export_relion_particles_to_warp(parameters, opt_set):
     """Re-extract RELION centers with original Warp W and corrected P output."""
     columns, by_series, coordinate_pixel, frame_count = _prepare_relion_warp_particles(parameters, opt_set)
+    if Path(opt_set).parent.name == "Select3D" and (Path(opt_set).parent / "current").is_symlink():
+        raise ValueError("The legacy Class Selection changed during export. Run Particle Stack Extraction again.")
     series_names = list(by_series)
     if _warp_padding_required(parameters, series_names=series_names):
         _export_padded_warp_particles(parameters, series_names=series_names,
