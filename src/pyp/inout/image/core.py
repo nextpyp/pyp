@@ -1777,6 +1777,9 @@ def _cistem_mask_create(parameters: dict, model: str, output: str,
             automask = f"--automask --automask_input 1 --automask_lp {automask_lp} " + f"{automask_threshold} --lowpass -1 --highpass -1 --skip_fsc_weighting"
             if binary:
                 automask += " --automask_expand_width 0 --automask_soft_width 0"
+            elif parameters.get("data_mode") == "tomo":
+                # Keep solid padding; apply only the user-controlled cosine edge below.
+                automask += " --automask_expand_width 3 --automask_soft_width 0"
             comm = comm_exe + basic + automask
             if parameters.get("data_mode") == "tomo":
                 subprocess.run(comm, shell=True, text=True, check=True)
