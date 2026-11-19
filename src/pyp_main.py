@@ -2122,11 +2122,13 @@ def split(parameters):
             
             train_swarm_file = slurm.create_train_swarm_file(timestamp, train_type=train_type, train_jobtype=train_jobtype)
 
-            missalign_gres = parameters.get("slurm_missalign_gres") or parameters.get("slurm_gres") or ""
-            missalign_wall = parameters.get("slurm_missalign_walltime") or parameters.get("slurm_walltime") or "1-00:00:00"
-            missalign_mem = int(parameters.get("slurm_missalign_memory") or 64)
-            missalign_queue = parameters.get("slurm_missalign_queue") or partition_name
-            missalign_account = parameters.get("slurm_missalign_account") or parameters.get("slurm_account")
+            # MissAlign reuses the Warp/M resource section (slurm_warp_*).
+            missalign_threads = int(parameters.get("slurm_warp_tasks") or parameters.get("slurm_tasks") or 1)
+            missalign_mem_per = int(parameters.get("slurm_warp_memory_per_task") or parameters.get("slurm_memory_per_task") or 4)
+            missalign_gres = parameters.get("slurm_warp_gres") or parameters.get("slurm_gres") or ""
+            missalign_wall = parameters.get("slurm_warp_walltime") or parameters.get("slurm_walltime") or "1-00:00:00"
+            missalign_queue = parameters.get("slurm_warp_queue") or partition_name
+            missalign_account = parameters.get("slurm_warp_account") or parameters.get("slurm_account")
 
             # submit swarm jobs
             id_train = slurm.submit_jobs(
@@ -2136,10 +2138,10 @@ def split(parameters):
                 jobname="MissAlign train (gpu)" if missalign_train else job_name,
                 queue=missalign_queue if missalign_train else partition_name,
                 scratch=0,
-                threads=parameters["slurm_tasks"],
-                memory=missalign_mem if missalign_train else parameters["slurm_tasks"]*parameters["slurm_memory_per_task"],
+                threads=missalign_threads if missalign_train else parameters["slurm_tasks"],
+                memory=(missalign_threads * missalign_mem_per) if missalign_train else parameters["slurm_tasks"]*parameters["slurm_memory_per_task"],
                 gres=missalign_gres if missalign_train else parameters["slurm_gres"],
-                account=missalign_account,
+                account=missalign_account if missalign_train else parameters.get("slurm_account"),
                 walltime=missalign_wall if missalign_train else parameters["slurm_walltime"],
                 tasks_per_arr=parameters["slurm_bundle_size"],
                 csp_no_stacks=parameters["csp_no_stacks"],
@@ -2491,11 +2493,12 @@ def split(parameters):
                 missalign_swarm = slurm.create_train_swarm_file(
                     timestamp, train_type="missalign", train_jobtype="missaligninfer"
                 )
-                missalign_gres = parameters.get("slurm_missalign_gres") or parameters.get("slurm_gres") or "gpu:1"
-                missalign_wall = parameters.get("slurm_missalign_walltime") or parameters.get("slurm_walltime") or "1-00:00:00"
-                missalign_mem = int(parameters.get("slurm_missalign_memory") or 64)
-                missalign_queue = parameters.get("slurm_missalign_queue") or get_gpu_queue(parameters) or partition_name
-                missalign_account = parameters.get("slurm_missalign_account") or parameters.get("slurm_account")
+                missalign_threads = max(int(parameters.get("slurm_warp_tasks") or parameters.get("slurm_tasks") or 1), 1)
+                missalign_mem_per = int(parameters.get("slurm_warp_memory_per_task") or parameters.get("slurm_memory_per_task") or 4)
+                missalign_gres = parameters.get("slurm_warp_gres") or parameters.get("slurm_gres") or "gpu:1"
+                missalign_wall = parameters.get("slurm_warp_walltime") or parameters.get("slurm_walltime") or "1-00:00:00"
+                missalign_queue = parameters.get("slurm_warp_queue") or get_gpu_queue(parameters) or partition_name
+                missalign_account = parameters.get("slurm_warp_account") or parameters.get("slurm_account")
                 id_train = slurm.submit_jobs(
                     "swarm",
                     missalign_swarm,
@@ -2503,8 +2506,8 @@ def split(parameters):
                     jobname="MissAlign infer (gpu)",
                     queue=missalign_queue,
                     scratch=0,
-                    threads=max(int(parameters.get("slurm_tasks") or 1), 1),
-                    memory=missalign_mem,
+                    threads=missalign_threads,
+                    memory=missalign_threads * missalign_mem_per,
                     gres=missalign_gres,
                     account=missalign_account,
                     walltime=missalign_wall,
