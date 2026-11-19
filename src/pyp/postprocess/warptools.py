@@ -8126,9 +8126,11 @@ def _validate_mcore_population(population):
             raise ValueError(f"M source has no item inventory: {source}")
         for item in items:
             path = source.parent / item.attrib["Name"]
-            if not path.is_file():
-                raise FileNotFoundError(f"Missing registered M source item: {path}")
-            ET.parse(path.with_suffix(".xml"))
+            # M registers data names here; the working artifact is their XML.
+            metadata = path.with_suffix(".xml")
+            if not metadata.is_file():
+                raise FileNotFoundError(f"Missing registered M source metadata: {metadata}")
+            ET.parse(metadata)
             inventory.add((_series_from_tomo_name(path.name), item.attrib["Hash"]))
     path = population.parent / species[0].attrib["Path"]
     guid = ET.parse(path).find("Param[@Name='GUID']")
