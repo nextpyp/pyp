@@ -7187,7 +7187,7 @@ def _validate_tomo_initial_model_products(parameters, iteration):
 def _validate_tomo_initial_model_particles(
     parameters, iteration, job_dir="InitialModel/job001"
 ):
-    """Allow unvisited VDAM rows in intermediate snapshots; require final assignments."""
+    """Keep VDAM class-zero rows unassigned, including after the last mini-batch."""
     data_path = Path(job_dir) / f"run_it{iteration:03d}_data.star"
     count = _spa_initial_num_classes(parameters)
     particles = pyp_metadata._particle_table_from_star_tables(
@@ -7202,13 +7202,12 @@ def _validate_tomo_initial_model_particles(
     if Relion.CLASS not in particles.columns:
         if count != 1:
             raise ValueError(f"Missing final InitialModel class assignments: {data_path}")
-    elif not np.isin(
-        # VDAM writes the full table while visiting only a mini-batch. Class 0
-        # marks rows not visited yet; class-specific plots already exclude them.
-        particles[Relion.CLASS].to_numpy(dtype=float),
-        np.arange(0 if iteration < _spa_initial_iter_count(parameters) else 1, count + 1),
-    ).all():
-        raise ValueError(f"Invalid final InitialModel class assignments: {data_path}")
+    else:
+        classes = particles[Relion.CLASS].to_numpy(dtype=float)
+        if not np.isin(classes, np.arange(count + 1)).all():
+            raise ValueError(f"Invalid final InitialModel class assignments: {data_path}")
+        if iteration >= _spa_initial_iter_count(parameters) and not np.any(classes > 0):
+            raise ValueError(f"No assigned final InitialModel particles: {data_path}")
 
 
 def _load_initial_model_plots_and_metadata(

@@ -411,12 +411,13 @@ def _validate_particle_frame(source):
 def _transform_particles(source, destination, transforms):
     """For map y=R(x-c), P'=P R.T and origin'=origin-P c; static W is fixed."""
     dropped = _validate_particle_frame(source)
+    unassigned = 0
 
     def change(row, index):
+        nonlocal unassigned
         number = int(row.get("_rlnClassNumber", 1))
-        if number not in transforms:
+        if number != 0 and number not in transforms:
             raise ValueError(f"Invalid final class {number} in particle row {index + 1}")
-        rotation, centre = transforms[number]
         particle = relion_rotation_matrix(*(float(row[column]) for column in ANGLES))
         origin = np.array([float(row.get(column, 0)) for column in ORIGINS])
         if not np.isfinite(origin).all() or not np.isfinite(particle).all():
@@ -425,6 +426,13 @@ def _transform_particles(source, destination, transforms):
                   for axis in ("Rot", "Tilt", "Psi")]
         if not np.isfinite(static).all():
             raise ValueError(f"Nonfinite native normal in particle row {index + 1}")
+        if number == 0:
+            # An unvisited row has no assigned reference frame to transform.
+            for column in ORIGINS:
+                row.setdefault(column, "0")
+            unassigned += 1
+            return
+        rotation, centre = transforms[number]
         new_rotation = particle @ rotation.T
         angles = relion_angles_from_matrix(new_rotation)
         new_origin = origin - particle @ centre
@@ -434,7 +442,9 @@ def _transform_particles(source, destination, transforms):
             row[column] = f"{value:.12g}"
 
     count, removed = _rewrite_loop(source, destination, "data_particles", change, dropped, ORIGINS)
-    return {"particles": count, "cleared_prior_fields": removed}
+    return {"particles": count, "cleared_prior_fields": removed,
+            "unassigned_particles": unassigned,
+            "unassigned_pose_policy": "Class 0 retained in its raw frame; excluded from class plots"}
 
 
 def _write_ios(source, destination, members):
