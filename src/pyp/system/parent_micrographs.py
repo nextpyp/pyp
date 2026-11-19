@@ -288,6 +288,9 @@ def fill_missing_symlinks(src_dir, dest_dir, include_name=None, rename_name=None
 
     Lists each directory once. Does not stat every expected file, and does not
     replace or delete names that are already there.
+
+    Parallel jobs may race on the same destination; FileExistsError is treated
+    as another worker having created the link and is not an error.
     """
     src_dir = Path(src_dir)
     dest_dir = Path(dest_dir)
@@ -315,14 +318,21 @@ def fill_missing_symlinks(src_dir, dest_dir, include_name=None, rename_name=None
             missing.append((entry.path, dest_name))
     if not missing:
         return 0
+    created = 0
     for src_path, dest_name in missing:
         dest = dest_dir / dest_name
         target = Path(src_path)
         if target.exists():
             target = target.resolve()
-        os.symlink(os.path.relpath(target, dest_dir), dest)
+        try:
+            os.symlink(os.path.relpath(target, dest_dir), dest)
+        except FileExistsError:
+            # Another parallel job created this link between scandir and symlink.
+            present.add(dest_name)
+            continue
         present.add(dest_name)
-    return len(missing)
+        created += 1
+    return created
 
 
 def copy_missing_parent_config(data_parent_parts):
