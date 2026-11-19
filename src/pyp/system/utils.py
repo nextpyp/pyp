@@ -278,6 +278,10 @@ def needs_gpu(parameters):
 
     gpu_for_mcore = block == "tomo-mcore-refine"
 
+    # Train is a dedicated multi-GPU job. Infer alignment is submitted separately
+    # as missaligninfer with use_gpu=True; the follow-on tomoswarm uses normal CTF/rec rules.
+    gpu_for_missalign = block == "tomo-missalign-train"
+
     gpu_for_relion = (block or "") in RELION_GPU_BLOCKS and relion_wants_gpu(parameters)
 
     return (
@@ -290,6 +294,7 @@ def needs_gpu(parameters):
         or gpu_for_picking
         or gpu_for_heterogeneity
         or gpu_for_mcore
+        or gpu_for_missalign
         or gpu_for_relion
     ) 
 
@@ -328,6 +333,18 @@ def get_bsoft_path():
 def get_topaz_path():
     topaz_path = '/opt/pixi/topaz/.pixi/envs/default'
     return f"export LD_LIBRARY_PATH={topaz_path}/lib:/.singularity.d/libs; export PYTHONPATH={topaz_path}/lib/python3.12/site-packages; export PATH={topaz_path}/bin:$PATH; "
+
+
+def get_missalign_path():
+    """Expose miss-alignment CLI without shadowing host CUDA libraries."""
+    missalign_path = "/opt/pixi/miss-alignment/.pixi/envs/default"
+    cache_dir = os.environ.get("MISS_ALIGNMENT_CACHE_DIR", "/opt/pyp/cache/miss-alignment")
+    return (
+        f"export MISS_ALIGNMENT_CACHE_DIR={cache_dir}; "
+        f"export OMP_NUM_THREADS=1; export MKL_NUM_THREADS=1; "
+        f"export PATH={missalign_path}/bin:$PATH; "
+        f"export LD_LIBRARY_PATH={missalign_path}/lib:$LD_LIBRARY_PATH; "
+    )
 
 def get_embfactor_path():
     return "{0}/external/embfactor".format(os.environ["PYP_DIR"])

@@ -622,7 +622,7 @@ def save_tomo_results(name, parameters, current_path):
     ] = [ '_region_*.rec', SPIKE_REC_GLOB, VIRION_SPIKE_MRC_GLOB, '_vir????.txt', '_vir????_cut.txt', SPIKE_PROJ_GLOB ]
 
     files["pkl"] = [ '.pkl' ]
-    if parameters.get("tomo_ali_export"):
+    if parameters.get("tomo_ali_export") or parameters.get("tomo_missalign_export"):
         files["ali"] = [ '.tlt', '.xf' ]
     files["raw"] = [ '.rawtlt', '.order' ]
 
@@ -666,7 +666,7 @@ def save_tomo_results_lean(name, parameters, current_path):
         files["sva"].append( '.spk' )
 
     files["pkl"] = [ '.pkl' ]
-    if parameters.get("tomo_ali_export"):
+    if parameters.get("tomo_ali_export") or parameters.get("tomo_missalign_export"):
         files["ali"] = [ '.tlt', '.xf' ]
 
     save_results(name, files, current_path)

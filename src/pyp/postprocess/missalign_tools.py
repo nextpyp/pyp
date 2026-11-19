@@ -1,0 +1,488 @@
+"""Miss-alignment train/infer wrappers for native nextPYP tilt-series workflows.
+
+Stages Warp assets from upstream Pre-processing pickles, runs the miss-alignment
+CLI, and converts refined Warp XML geometry to rigid IMOD ``.xf`` / ``.tlt``
+files that the native CTF / reconstruction path already understands.
+"""
+
+import math
+import os
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+from pyp.postprocess import warptools
+from pyp.system import local_run, project_params
+from pyp.system.logging import logger
+from pyp.system.utils import get_gpu_ids, get_missalign_path
+
+
+MISSALIGN_DIR = Path("missalign")
+MISSALIGN_CONFIG = MISSALIGN_DIR / "config.yaml"
+MISSALIGN_ALIGNMENTS = Path("ali")
+WARP_TILTSERIES = warptools.WARP_TILTSERIES_DIR
+
+
+def _gpu_id_list(parameters):
+    raw = get_gpu_ids(parameters)
+    if raw in (None, "", "none"):
+        return ["0"]
+    if isinstance(raw, (list, tuple)):
+        return [str(x).strip() for x in raw if str(x).strip()]
+    text = str(raw).strip().replace(",", " ")
+    return [part for part in text.split() if part] or ["0"]
+
+
+def _parse_device_list(value, fallback):
+    if not value:
+        return fallback
+    return [part.strip() for part in str(value).replace(" ", "").split(",") if part.strip()]
+
+
+def _ensure_dirs():
+    MISSALIGN_DIR.mkdir(parents=True, exist_ok=True)
+    MISSALIGN_ALIGNMENTS.mkdir(parents=True, exist_ok=True)
+    WARP_TILTSERIES.mkdir(parents=True, exist_ok=True)
+
+
+def stage_warp_assets_from_native(parameters):
+    """Build ``warp/warp_tiltseries`` from upstream native Pre-processing metadata."""
+    _ensure_dirs()
+    settings = warptools.generate_native_warp_assets(parameters)
+    if settings is None:
+        raise RuntimeError(
+            "Failed to generate Warp assets from native Pre-processing. "
+            "Confirm the upstream block produced pkl/ and mrc/ for each tilt-series."
+        )
+    warptools._stage_native_imod_alignments(parameters)
+    warptools._import_native_alignments_to_warp(parameters)
+    update_warp_xml_geometry(parameters)
+    return Path(settings).resolve().parent
+
+
+def update_warp_xml_geometry(parameters):
+    """Set tomogram / image shape and pixel size on each Warp XML (miss-alignment prep)."""
+    pixel = float(parameters.get("scope_pixel") or 0)
+    if pixel <= 0:
+        raise ValueError("scope_pixel is required to prepare miss-alignment XML geometry")
+
+    thickness = int(parameters.get("tomo_rec_thickness") or 2048)
+    binning = float(parameters.get("tomo_rec_binning") or 1.0)
+    tomo_z = max(1, int(round(thickness / binning)))
+
+    xml_paths = sorted(WARP_TILTSERIES.glob("*.xml"))
+    if not xml_paths:
+        raise FileNotFoundError(f"No Warp XML files found under {WARP_TILTSERIES}")
+
+    for xml_path in xml_paths:
+        tree = ET.parse(xml_path)
+        root = tree.getroot()
+
+        # Pixel size (Å)
+        if "PixelSize" in root.attrib:
+            root.set("PixelSize", str(pixel))
+        for node in root.findall(".//*[@Name='PixelSize']"):
+            node.set("Value", str(pixel))
+
+        # Image dimensions from first movie path if present, else leave existing
+        size_x = root.get("SizeX") or root.get("ImageWidth")
+        size_y = root.get("SizeY") or root.get("ImageHeight")
+        if size_x and size_y:
+            try:
+                sx, sy = int(float(size_x)), int(float(size_y))
+                tomo_x = max(1, int(round(sx / binning)))
+                tomo_y = max(1, int(round(sy / binning)))
+                root.set("DimensionsX", str(tomo_x))
+                root.set("DimensionsY", str(tomo_y))
+                root.set("DimensionsZ", str(tomo_z))
+                for name, value in (
+                    ("DimensionsX", tomo_x),
+                    ("DimensionsY", tomo_y),
+                    ("DimensionsZ", tomo_z),
+                ):
+                    for node in root.findall(f".//*[@Name='{name}']"):
+                        node.set("Value", str(value))
+            except ValueError:
+                logger.warning("Could not parse image size in %s", xml_path)
+
+        tree.write(xml_path, encoding="utf-8", xml_declaration=True)
+
+    logger.info("Updated Warp XML geometry for %d tilt-series", len(xml_paths))
+
+
+def _inference_config_dict(parameters, data_directory: Path):
+    cfg = {
+        "general": {
+            "data_directory": str(data_directory.resolve()),
+            "apply_ctf": bool(parameters.get("tomo_missalign_apply_ctf", False)),
+            "iteration_settings": [
+                {"downsample": 3, "alignment": "anchoring"},
+                {"downsample": 2, "alignment": "anchoring"},
+                {"downsample": 1, "alignment": "global"},
+                {"downsample": 1, "alignment": "global"},
+                {"downsample": 1, "alignment": [3, 3]},
+                {"downsample": 1, "alignment": [3, 3]},
+                {"downsample": 1, "alignment": [3, 3]},
+                {"downsample": 1, "alignment": [3, 3]},
+            ],
+            "seed": 45132,
+        },
+        "tilt_series_alignment": {
+            "patch_size": int(parameters.get("tomo_missalign_patch_size") or 96),
+            "patch_overlap": float(parameters.get("tomo_missalign_patch_overlap") or 0.1),
+            "batch_size": int(parameters.get("tomo_missalign_batch_size") or 32),
+        },
+    }
+    use_pretrained = parameters.get("tomo_missalign_use_pretrained", True)
+    model_run = project_params.resolve_path(parameters.get("tomo_missalign_model_run") or "")
+    if not use_pretrained and model_run:
+        cfg["general"]["model_run_directory"] = model_run
+    return cfg
+
+
+def _train_config_dict(parameters, data_directory: Path):
+    cfg = _inference_config_dict(parameters, data_directory)
+    cfg["general"]["training_directory"] = str(data_directory.resolve())
+    cfg["model_training"] = {
+        "model_architecture": "default",
+        "model_checkpoint": None,
+        "loss_margin": 0.5,
+        "learning_rate": 1.0e-3,
+        "weight_decay": 1.0e-4,
+        "max_epochs_per_iteration": 30,
+        "warmup_steps": 500,
+        "multistep_lr_scheduler": {"milestones": [5, 15], "gamma": 0.5},
+    }
+    cfg["data_loading"] = {
+        "batch_size": int(parameters.get("tomo_missalign_batch_size") or 32),
+        "patch_size": int(parameters.get("tomo_missalign_patch_size") or 96),
+        "steps_per_epoch": 1000,
+    }
+    cfg["shift_generation"] = {
+        "trajectory_probability": 0.5,
+        "trajectory_max_shift": 10.0,
+        "jitter_probability": 0.5,
+        "jitter_max_std": 2.0,
+        "outlier_probability": 0.5,
+        "outlier_max_shift": 20.0,
+        "fracture_probability": 0.5,
+        "fracture_max_shift": 20.0,
+    }
+    return cfg
+
+
+def _format_iteration_settings(settings):
+    lines = []
+    for item in settings:
+        alignment = item["alignment"]
+        if isinstance(alignment, list):
+            alignment_txt = f"[{alignment[0]}, {alignment[1]}]"
+        else:
+            alignment_txt = alignment
+        lines.append(
+            f"  - {{ downsample: {item['downsample']}, alignment: {alignment_txt} }}"
+        )
+    return "\n".join(lines)
+
+
+def _write_infer_config_yaml(cfg, path: Path):
+    general = cfg["general"]
+    align = cfg["tilt_series_alignment"]
+    model_line = ""
+    if general.get("model_run_directory"):
+        model_line = f"  model_run_directory: {general['model_run_directory']}\n"
+    text = f"""general:
+  data_directory: {general['data_directory']}
+{model_line}  apply_ctf: {str(bool(general['apply_ctf']))}
+  iteration_settings:
+{_format_iteration_settings(general['iteration_settings'])}
+  seed: {general['seed']}
+
+tilt_series_alignment:
+  patch_size: {align['patch_size']}
+  patch_overlap: {align['patch_overlap']}
+  batch_size: {align['batch_size']}
+"""
+    path.write_text(text, encoding="utf-8")
+
+
+def _write_train_config_yaml(cfg, path: Path):
+    general = cfg["general"]
+    align = cfg["tilt_series_alignment"]
+    mt = cfg["model_training"]
+    dl = cfg["data_loading"]
+    sg = cfg["shift_generation"]
+    text = f"""general:
+  training_directory: {general['training_directory']}
+  apply_ctf: {str(bool(general['apply_ctf']))}
+  iteration_settings:
+{_format_iteration_settings(general['iteration_settings'])}
+  seed: {general['seed']}
+
+model_training:
+  model_architecture: '{mt['model_architecture']}'
+  model_checkpoint: null
+  loss_margin: {mt['loss_margin']}
+  learning_rate: {mt['learning_rate']}
+  weight_decay: {mt['weight_decay']}
+  max_epochs_per_iteration: {mt['max_epochs_per_iteration']}
+  warmup_steps: {mt['warmup_steps']}
+  multistep_lr_scheduler:
+    milestones: {mt['multistep_lr_scheduler']['milestones']}
+    gamma: {mt['multistep_lr_scheduler']['gamma']}
+
+data_loading:
+  batch_size: {dl['batch_size']}
+  patch_size: {dl['patch_size']}
+  steps_per_epoch: {dl['steps_per_epoch']}
+
+shift_generation:
+  trajectory_probability: {sg['trajectory_probability']}
+  trajectory_max_shift: {sg['trajectory_max_shift']}
+  jitter_probability: {sg['jitter_probability']}
+  jitter_max_std: {sg['jitter_max_std']}
+  outlier_probability: {sg['outlier_probability']}
+  outlier_max_shift: {sg['outlier_max_shift']}
+  fracture_probability: {sg['fracture_probability']}
+  fracture_max_shift: {sg['fracture_max_shift']}
+
+tilt_series_alignment:
+  patch_size: {align['patch_size']}
+  patch_overlap: {align['patch_overlap']}
+  batch_size: {align['batch_size']}
+"""
+    path.write_text(text, encoding="utf-8")
+
+
+def write_config(parameters, mode: str, data_directory: Optional[Path] = None):
+    _ensure_dirs()
+    data_directory = data_directory or WARP_TILTSERIES
+    if mode == "train":
+        cfg = _train_config_dict(parameters, data_directory)
+        _write_train_config_yaml(cfg, MISSALIGN_CONFIG)
+    else:
+        cfg = _inference_config_dict(parameters, data_directory)
+        _write_infer_config_yaml(cfg, MISSALIGN_CONFIG)
+    return MISSALIGN_CONFIG
+
+
+def _prepare_stacks_arg(parameters):
+    value = parameters.get("tomo_missalign_prepare_stacks", 10.0)
+    return f"--prepare-stacks {float(value)}"
+
+
+def _start_iteration_arg(parameters):
+    start = int(parameters.get("tomo_missalign_start_at_iteration") or 0)
+    return f"--start-at-iteration {start}"
+
+
+def run_missalign_infer(parameters):
+    """Stage Warp assets and run ``miss-alignment infer`` for the whole dataset."""
+    data_dir = stage_warp_assets_from_native(parameters)
+    config_path = write_config(parameters, mode="infer", data_directory=data_dir)
+
+    cmd = (
+        f"{get_missalign_path()}"
+        f"miss-alignment infer "
+        f"--config-file {config_path.resolve()} "
+        f"--data-directory {data_dir.resolve()} "
+        f"{_prepare_stacks_arg(parameters)} "
+        f"{_start_iteration_arg(parameters)}"
+    )
+    use_pretrained = parameters.get("tomo_missalign_use_pretrained", True)
+    model_run = project_params.resolve_path(parameters.get("tomo_missalign_model_run") or "")
+    if not use_pretrained and model_run:
+        cmd += f" --model-run-directory {model_run}"
+
+    logger.info("Running miss-alignment infer on %s", data_dir)
+    local_run.stream_shell_command(cmd)
+
+    exported = export_rigid_alignments_from_warp(parameters)
+    logger.info("Exported rigid alignments for %d tilt-series to %s", len(exported), MISSALIGN_ALIGNMENTS)
+    return exported
+
+
+def run_missalign_train(parameters):
+    """Stage Warp assets and run ``miss-alignment train`` for the whole dataset."""
+    data_dir = stage_warp_assets_from_native(parameters)
+    config_path = write_config(parameters, mode="train", data_directory=data_dir)
+
+    gpus = _gpu_id_list(parameters)
+    training_devices = ",".join(
+        _parse_device_list(parameters.get("tomo_missalign_training_devices"), gpus[:1] or ["0"])
+    )
+    reconstruction_devices = ",".join(
+        _parse_device_list(
+            parameters.get("tomo_missalign_reconstruction_devices"),
+            gpus * 3 if gpus else ["0", "0", "0"],
+        )
+    )
+    dataloaders = int(parameters.get("tomo_missalign_dataloaders_per_trainer") or 5)
+
+    model_out = MISSALIGN_DIR / "model_run"
+    model_out.mkdir(parents=True, exist_ok=True)
+
+    cmd = (
+        f"{get_missalign_path()}"
+        f"miss-alignment train "
+        f"--config-file {config_path.resolve()} "
+        f"--training-devices {training_devices} "
+        f"--reconstruction-devices {reconstruction_devices} "
+        f"--dataloaders-per-trainer {dataloaders} "
+        f"{_prepare_stacks_arg(parameters)} "
+        f"{_start_iteration_arg(parameters)}"
+    )
+    logger.info("Running miss-alignment train on %s", data_dir)
+    local_run.stream_shell_command(cmd)
+
+    # Point a stable model_run path at the training directory (iteration checkpoints live there).
+    marker = model_out / "training_directory.txt"
+    marker.write_text(str(data_dir.resolve()) + "\n", encoding="utf-8")
+    logger.info("MissAlign train finished; model run directory: %s", data_dir)
+    return data_dir
+
+
+def _axis_angle_to_xf_row(axis_angle_deg, dx_px, dy_px):
+    """Build one IMOD ``.xf`` row from in-plane axis angle (degrees) and pixel shifts."""
+    theta = math.radians(float(axis_angle_deg))
+    c, s = math.cos(theta), math.sin(theta)
+    # IMOD xf: a11 a12 a21 a22 dx dy
+    return [c, s, -s, c, float(dx_px), float(dy_px)]
+
+
+def warp_xml_to_rigid_xf_tlt(xml_path: Path, pixel_size_a: float):
+    """Convert Warp XML to rigid IMOD alignments (local warps flattened).
+
+    Uses ``Angles``, ``AxisAngle``, and ``AxisOffsetX/Y`` (Å → pixels). Non-zero
+    local volume warps are ignored for nextPYP / IMOD compatibility.
+    """
+    root = ET.parse(xml_path).getroot()
+    angles = np.fromstring(root.findtext("Angles", "") or "", sep=" ")
+    if angles.size == 0:
+        raise ValueError(f"No tilt angles in {xml_path}")
+
+    count = len(angles)
+    axis = np.fromstring(root.findtext("AxisAngle", "") or "", sep=" ")
+    offset_x = np.fromstring(root.findtext("AxisOffsetX", "") or "", sep=" ")
+    offset_y = np.fromstring(root.findtext("AxisOffsetY", "") or "", sep=" ")
+
+    if axis.size == 0:
+        axis = np.zeros(count)
+    if offset_x.size == 0:
+        offset_x = np.zeros(count)
+    if offset_y.size == 0:
+        offset_y = np.zeros(count)
+
+    if not (len(axis) == len(offset_x) == len(offset_y) == count):
+        n = min(count, len(axis), len(offset_x), len(offset_y))
+        logger.warning(
+            "Truncating geometry in %s to %d tilts (angles=%d axis=%d ox=%d oy=%d)",
+            xml_path.name,
+            n,
+            count,
+            len(axis),
+            len(offset_x),
+            len(offset_y),
+        )
+        angles, axis, offset_x, offset_y = angles[:n], axis[:n], offset_x[:n], offset_y[:n]
+        count = n
+
+    if pixel_size_a <= 0:
+        raise ValueError("pixel_size_a must be positive")
+
+    # Flatten local warps: warn once if present
+    for tag in (
+        "GridVolumeWarpX",
+        "GridVolumeWarpY",
+        "GridVolumeWarpZ",
+        "GridAngleX",
+        "GridAngleY",
+        "GridAngleZ",
+    ):
+        if any(abs(float(node.get("Value", 0))) > 0 for node in root.findall(f"{tag}/Node")):
+            logger.warning(
+                "Flattening non-zero %s in %s to rigid .xf for native nextPYP",
+                tag,
+                xml_path.name,
+            )
+            break
+
+    xf = np.array(
+        [
+            _axis_angle_to_xf_row(a, -ox / pixel_size_a, -oy / pixel_size_a)
+            for a, ox, oy in zip(axis, offset_x, offset_y)
+        ],
+        dtype=float,
+    )
+    return xf, angles.astype(float)
+
+
+def _latest_iteration_xml(series_name: str) -> Optional[Path]:
+    """Prefer the last miss-alignment iteration snapshot XML if present."""
+    iters = sorted(WARP_TILTSERIES.glob("iter*"), key=lambda p: p.name)
+    for folder in reversed(iters):
+        candidate = folder / f"{series_name}.xml"
+        if candidate.is_file():
+            return candidate
+    top = WARP_TILTSERIES / f"{series_name}.xml"
+    return top if top.is_file() else None
+
+
+def export_rigid_alignments_from_warp(parameters):
+    """Write ``ali/{series}.xf`` and ``ali/{series}.tlt`` from Warp XML."""
+    _ensure_dirs()
+    pixel = float(parameters.get("scope_pixel") or 0)
+    if pixel <= 0:
+        raise ValueError("scope_pixel is required to export miss-alignment results")
+
+    exported = []
+    for xml_path in sorted(WARP_TILTSERIES.glob("*.xml")):
+        # Skip non-series XML sidecars
+        if xml_path.name.lower() in ("processed_items.json",):
+            continue
+        series = xml_path.stem
+        source = _latest_iteration_xml(series) or xml_path
+        try:
+            xf, tlt = warp_xml_to_rigid_xf_tlt(source, pixel)
+        except Exception as exc:
+            logger.warning("Skipping %s: %s", source, exc)
+            continue
+        xf_out = MISSALIGN_ALIGNMENTS / f"{series}.xf"
+        tlt_out = MISSALIGN_ALIGNMENTS / f"{series}.tlt"
+        np.savetxt(xf_out, xf, fmt="%13.7f")
+        np.savetxt(tlt_out, tlt, fmt="%13.7f")
+        exported.append(series)
+    if not exported:
+        raise RuntimeError("miss-alignment produced no convertible tilt-series XML files")
+    return exported
+
+
+def load_missalign_alignments_for_series(name: str, working_path: Path | str = "."):
+    """Copy refined ``.xf`` / ``.tlt`` for one series into the working directory."""
+    working_path = Path(working_path)
+    xf_src = MISSALIGN_ALIGNMENTS / f"{name}.xf"
+    tlt_src = MISSALIGN_ALIGNMENTS / f"{name}.tlt"
+    if not xf_src.is_file() or not tlt_src.is_file():
+        # Also accept project-root ali/ when cwd is scratch
+        project_xf = Path("ali") / f"{name}.xf"
+        project_tlt = Path("ali") / f"{name}.tlt"
+        if project_xf.is_file() and project_tlt.is_file():
+            xf_src, tlt_src = project_xf, project_tlt
+        else:
+            raise FileNotFoundError(
+                f"MissAlign alignments not found for {name} under {MISSALIGN_ALIGNMENTS}"
+            )
+    xf_dst = working_path / f"{name}.xf"
+    tlt_dst = working_path / f"{name}.tlt"
+    xf_dst.write_bytes(xf_src.read_bytes())
+    tlt_dst.write_bytes(tlt_src.read_bytes())
+    rawtlt = working_path / f"{name}.rawtlt"
+    if not rawtlt.exists():
+        rawtlt.write_bytes(tlt_src.read_bytes())
+    return xf_dst, tlt_dst
+
+
+def missalign_export_enabled(parameters) -> bool:
+    return bool(parameters.get("tomo_missalign_export") or parameters.get("tomo_ali_export"))

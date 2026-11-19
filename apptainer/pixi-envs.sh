@@ -208,3 +208,28 @@ cuda = "12.9"
 EOF
 CONDA_OVERRIDE_CUDA=12.9 pixi add python=3.11.9
 CONDA_OVERRIDE_CUDA=12.9 pixi add 'pytorch=2.13.0=*cuda129*' warp=2.0.0dev41
+
+# Install miss-alignment (Warp-ecosystem tilt-series alignment refinement).
+# Requires CUDA 12.9, torch 2.8, and torch-projectors from the warpem index.
+# Pretrained models are cached under MISS_ALIGNMENT_CACHE_DIR for offline nodes.
+MISSALIGN=/opt/pixi/miss-alignment
+mkdir -p "$MISSALIGN"
+cd "$MISSALIGN"
+pixi init -c nvidia/label/cuda-12.9.2 -c conda-forge
+cat >> pixi.toml << 'EOF'
+
+[system-requirements]
+cuda = "12.9"
+EOF
+CONDA_OVERRIDE_CUDA=12.9 pixi add python=3.12 cuda-toolkit=12.9
+MISS_ENV="$MISSALIGN/.pixi/envs/default"
+export PATH="$MISS_ENV/bin:$PATH"
+export LD_LIBRARY_PATH="$MISS_ENV/lib:${LD_LIBRARY_PATH:-}"
+"$MISS_ENV/bin/python" -m pip install torch==2.8.0
+"$MISS_ENV/bin/python" -m pip install torch-projectors --index-url https://warpem.github.io/torch-projectors/cu129/simple/
+"$MISS_ENV/bin/python" -m pip install 'miss-alignment==0.2.0'
+mkdir -p /opt/pyp/cache/miss-alignment
+export MISS_ALIGNMENT_CACHE_DIR=/opt/pyp/cache/miss-alignment
+# Best-effort pretrained model download at image build (skipped if offline).
+"$MISS_ENV/bin/miss-alignment" download-models || true
+echo "export MISS_ALIGNMENT_CACHE_DIR=/opt/pyp/cache/miss-alignment" >> "${APPTAINER_ENVIRONMENT:-/dev/null}" || true

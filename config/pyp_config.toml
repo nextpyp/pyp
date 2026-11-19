@@ -432,6 +432,18 @@ name = "TOMO Denoising (eval)"
 description = "Evaluate ML model for denoising"
 tabs = [ "tomo_denoise", "slurm", "micromon" ]
 
+[blocks.tomo_missalign_train]
+name = "TOMO MissAlign (train)"
+description = "Train miss-alignment models for tilt-series refinement"
+tabs = [ "tomo_missalign", "slurm" ]
+forwarded_tabs = [ "data", "scope", "tomo_rec" ]
+
+[blocks.tomo_missalign_infer]
+name = "TOMO MissAlign (infer)"
+description = "Refine tilt-series alignments with miss-alignment, then CTF and reconstruct"
+tabs = [ "tomo_missalign", "ctf", "tomo_rec", "slurm" ]
+forwarded_tabs = [ "data", "scope" ]
+
 [blocks.tomo_flexible_refine]
 name = "TOMO Frame Refinement"
 description = "Refine tilt-movie frames per-particle"
@@ -3811,6 +3823,95 @@ description = "Export tilt-series alignments to *.xf and *.tlt files"
 type = "bool"
 default = false
 condition = { arg="method", value=["imod_gold","imod_patch","aretomo","aretomo3"] }
+
+[tabs.tomo_missalign]
+_name = "MissAlign"
+_description = "Refine tilt-series alignments with miss-alignment"
+
+[tabs.tomo_missalign.force]
+name = "Force re-calculation"
+description = "Force miss-alignment even if refined alignments already exist"
+type = "bool"
+default = false
+
+[tabs.tomo_missalign.use_pretrained]
+name = "Use pretrained models"
+description = "Use easymode pretrained models instead of a custom training run"
+type = "bool"
+default = true
+visible = [ "tomo_missalign_infer" ]
+
+[tabs.tomo_missalign.model_run]
+name = "Model run directory"
+description = "Directory with iterN/model.ckpt from MissAlign train (ignored when using pretrained models)"
+type = "path"
+default = ""
+visible = [ "tomo_missalign_infer" ]
+condition = { arg="use_pretrained", value=false }
+
+[tabs.tomo_missalign.prepare_stacks]
+name = "Prepare stacks (Å)"
+description = "Pixel size used when preparing stacks for miss-alignment (--prepare-stacks)"
+type = "float"
+default = 10.0
+
+[tabs.tomo_missalign.start_at_iteration]
+name = "Start at iteration"
+description = "Resume miss-alignment at this iteration (0-based)"
+type = "int"
+default = 0
+
+[tabs.tomo_missalign.batch_size]
+name = "Alignment batch size"
+description = "Number of patches reconstructed simultaneously (reduce for smaller GPUs)"
+type = "int"
+default = 32
+
+[tabs.tomo_missalign.patch_size]
+name = "Patch size"
+description = "Patch size in pixels for miss-alignment"
+type = "int"
+default = 96
+
+[tabs.tomo_missalign.patch_overlap]
+name = "Patch overlap"
+description = "Tolerated overlap between patches during alignment"
+type = "float"
+default = 0.1
+
+[tabs.tomo_missalign.apply_ctf]
+name = "Apply CTF during alignment"
+description = "Leave off; enabling CTF doubles processing time with no benefit to alignment"
+type = "bool"
+default = false
+
+[tabs.tomo_missalign.training_devices]
+name = "Training devices"
+description = "Comma-separated GPU ids for training (e.g. 0,1). Required for train."
+type = "str"
+default = "0"
+visible = [ "tomo_missalign_train" ]
+
+[tabs.tomo_missalign.reconstruction_devices]
+name = "Reconstruction devices"
+description = "Comma-separated GPU ids for reconstruction workers (e.g. 2,2,2,3,3,3)"
+type = "str"
+default = "0,0,0"
+visible = [ "tomo_missalign_train" ]
+
+[tabs.tomo_missalign.dataloaders_per_trainer]
+name = "Dataloaders per trainer"
+description = "Number of DataLoader workers per training device"
+type = "int"
+default = 5
+visible = [ "tomo_missalign_train" ]
+
+[tabs.tomo_missalign.export]
+name = "Export alignments"
+description = "Export refined tilt-series alignments to ali/*.xf and *.tlt for Pre-processing import"
+type = "bool"
+default = false
+visible = [ "tomo_missalign_infer" ]
 
 [tabs.tomo_rec]
 _name = "Tomogram reconstruction"
@@ -14949,6 +15050,44 @@ hidden = true
 [tabs.slurm.warp_queue]
 name = "Warp/M, Partition"
 description = "SLURM partition to submit the Warp/M job"
+type = "str"
+default = ""
+hidden = true
+
+[tabs.slurm.missalign_gres]
+name = "MissAlign, Gres"
+description = "List of generic resource scheduling options for miss-alignment (e.g., gpu:4). All GPUs must be on a single node."
+type = "str"
+default = "gpu:1"
+visible = [ "tomo_missalign_train", "tomo_missalign_infer" ]
+
+[tabs.slurm.missalign_walltime]
+name = "MissAlign, Walltime (dd-hh:mm:ss)"
+description = "Max running time for the miss-alignment job"
+type = "str"
+default = "1-00:00:00"
+visible = [ "tomo_missalign_train", "tomo_missalign_infer" ]
+advanced = true
+
+[tabs.slurm.missalign_memory]
+name = "MissAlign, Memory (GB)"
+description = "Total memory to request for the miss-alignment job"
+type = "int"
+default = 64
+visible = [ "tomo_missalign_train", "tomo_missalign_infer" ]
+advanced = true
+
+[tabs.slurm.missalign_queue]
+name = "MissAlign, Partition"
+description = "SLURM partition to submit the miss-alignment job"
+type = "str"
+default = ""
+visible = [ "tomo_missalign_train", "tomo_missalign_infer" ]
+advanced = true
+
+[tabs.slurm.missalign_account]
+name = "MissAlign, Slurm account"
+description = "Charge resources used by the miss-alignment job to specified account"
 type = "str"
 default = ""
 hidden = true
