@@ -7837,6 +7837,10 @@ def _relion_class_resolution(model_path, class_num, split_halves):
         if table is None or class_num > len(table):
             raise ValueError(f"Missing class {class_num}: {model_path}")
         value = table.iloc[class_num - 1]["rlnEstimatedResolution"]
+    if (not split_halves and Path(model_path).parent.parent.name == "Class3D"
+            and value is not None and np.isposinf(float(value))):
+        # RELION can report inf for a class without an estimated resolution.
+        return 0.0  # Existing website metadata sentinel; retain the native STAR.
     if value is None or not np.isfinite(float(value)) or float(value) <= 0:
         raise ValueError(f"Invalid RELION resolution: {model_path}")
     return float(value)
@@ -7928,6 +7932,8 @@ def _write_relion_product_metadata(name, iteration, class_num, map_file, job_dir
         handle.write(f"Scientific map: {map_file}\nFSC: {definition}\n")
         if initialization:
             handle.write("Resolution: unavailable for initialization\n")
+        elif metadata["sigma"] == 0:
+            handle.write(f"Resolution: unavailable; {resolution_field}\n")
         else:
             handle.write(f"Resolution: {metadata['sigma']:.9g} A; {resolution_field}\n")
 
@@ -7988,8 +7994,9 @@ def _load_auto_refine_plots_and_fsc(
                     raise
                 logger.warning("Skipping unavailable InitialModel history %s: %s", previous_model, exc)
                 continue
-            history["iterations"].append(previous)
-            history["resolutions"].append(resolution)
+            if resolution > 0:
+                history["iterations"].append(previous)
+                history["resolutions"].append(resolution)
     if final and history["iterations"] and history["iterations"][-1] == iteration:
         history["resolutions"][-1] = metadata["sigma"]
     plots["relion_resolution_history"] = history
@@ -9768,6 +9775,8 @@ def class3d_relion(parameters):
             log_state["minimum_iteration"] = checkpoint_iteration + 1
 
     def obs(line):
+        if is_tomo and _peek_relion_iteration(line, expectation_headers=True) is None:
+            return
         _publish_ready_auto_refine_iterations(
             parameters,
             published_iterations,
