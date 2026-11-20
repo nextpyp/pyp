@@ -160,7 +160,7 @@ For segmenting tomograms, we will use a pre-trained `MemBrain-Seg <https://githu
 .. nextpyp:: Step 3: Segmentation
   :collapsible: open
 
-  * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Segmentation (membrain/tardis)`
+  * Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Segmentation (pre-trained models)`
 
   * On the  **Tomogram segmentation** tab:
 

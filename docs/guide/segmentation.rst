@@ -47,13 +47,13 @@ Open surfaces and filaments
 
 Open membranes, actin, and microtubules use `MemBrain-Seg <https://github.com/teamtomo/membrain-seg>`_ and `TARDIS <https://github.com/SMLC-NYSBC/TARDIS>`_:
 
-* Click ``Tomograms`` and choose :bdg-primary:`Segmentation (membrain/tardis)`
+* Click ``Tomograms`` and choose :bdg-primary:`Segmentation (pre-trained models)`
 
 * Select the method and parameters. For MemBrain-Seg, point at a pre-trained ``*.ckpt`` from their GitHub releases
 
 * Click :fa:`play` **Run**
 
-* Inspect results in :bdg-secondary:`Segmentation (membrain/tardis)`
+* Inspect results in :bdg-secondary:`Segmentation (pre-trained models)`
 
 The same block can also segment cellular features with the pre-trained networks from `easymode <https://mgflast.github.io/easymode/>`_:
 

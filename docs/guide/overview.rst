@@ -235,7 +235,7 @@ Names below match the labels shown in the app (use these exact strings in other 
 
       **Description**: Open- and closed-surface segmentation for downstream geometry-aware picking.
 
-      Blocks: :bdg-secondary:`Segmentation (membrain/tardis)`, :bdg-secondary:`Segmentation (closed surfaces)`
+      Blocks: :bdg-secondary:`Segmentation (pre-trained models)`, :bdg-secondary:`Segmentation (closed surfaces)`
 
     .. nextpyp:: :fa:`crosshairs` Particle picking
 

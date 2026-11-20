@@ -155,7 +155,7 @@ Particle picking from virions
 
 #. Click :fa:`play` **Run**
 
-For open membranes and filaments, use :bdg-secondary:`Segmentation (membrain/tardis)` followed by :bdg-secondary:`Particle picking (surfaces, filaments)` (see :doc:`/guide/segmentation`).
+For open membranes and filaments, use :bdg-secondary:`Segmentation (pre-trained models)` followed by :bdg-secondary:`Particle picking (surfaces, filaments)` (see :doc:`/guide/segmentation`).
 
 
 Neural-network picking blocks

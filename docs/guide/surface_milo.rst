@@ -103,7 +103,7 @@ Segmentation quality is very important and can affect all downstream tasks as we
 
   * **First block (unfiltered):**
 
-    * Click on ``Tomograms`` (output of the **first** :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Segmentation (membrain/tardis)`. The new block appears on the project page
+    * Click on ``Tomograms`` (output of the **first** :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Segmentation (pre-trained models)`. The new block appears on the project page
 
     * Open the **Parameters** tab. On the **Tomogram segmentation** tab:
 
