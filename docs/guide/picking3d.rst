@@ -100,7 +100,7 @@ easymode picking
 
 #. Click ``Tomograms`` on :bdg-secondary:`Pre-processing` (or :bdg-secondary:`Denoising (eval)`) and choose :bdg-primary:`Particle picking (easymode)`
 
-#. Select the ``Feature`` (e.g. ribosome, TRiC, proteasome, or filaments such as microtubule and actin) and set ``Particle radius (A)``
+#. Select the ``Feature`` (e.g. ribosome, TRiC, proteasome, or filaments such as microtubule and actin) and set ``Particle radius (A)``. Features marked ``(provide model)`` need a ``Model file (*.h5, *.scnm)``. You can also select a model file to use a different network for any feature, as described in :doc:`segmentation`
 
 #. Adjust ``Minimum spacing (A)`` (about half the particle diameter) and ``Minimum blob volume (A^3)`` to reject small fragments. Enable ``Filament mode`` to place particles along filaments
 

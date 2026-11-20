@@ -63,7 +63,7 @@ The same block can also segment cellular features with the pre-trained networks 
 
 * Optionally enable ``Use denoised`` (denoising generally helps) and ``Store probabilities`` to keep the probability map
 
-No model file is needed: the weights ship with nextPYP and the tomograms are rescaled internally to the pixel size the networks were trained on.
+For most features no model file is needed: the weights ship with nextPYP and the tomograms are rescaled internally to the pixel size the networks were trained on. Features marked ``(provide model)`` are not included. For those features, a different ``Model version``, or your own network, set ``Model file (*.h5, *.scnm)`` to a model obtained with ``easymode download <feature>`` on a computer with internet access. You can also use a network you trained with easymode (``*.h5``, with its ``.json`` file in the same folder) or with Ais (``*.scnm``). When set, the model file takes precedence over the stored model.
 
 .. tip::
 
