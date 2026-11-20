@@ -56,7 +56,9 @@ def stage_warp_assets_from_native(parameters):
             "Failed to generate Warp assets from native Pre-processing. "
             "Confirm the upstream block produced pkl/ and mrc/ for each tilt-series."
         )
-    warptools._stage_native_imod_alignments(parameters)
+    # Preprocess .xf can be slightly non-orthogonal; snap rather than require
+    # the strict residual used by Warp particle export.
+    warptools._stage_native_imod_alignments(parameters, require_rigid=False)
     warptools._import_native_alignments_to_warp(parameters)
     update_warp_xml_geometry(parameters)
     return Path(settings).resolve().parent
@@ -297,7 +299,8 @@ def run_missalign_infer(parameters):
         cmd += f" --model-run-directory {model_run}"
 
     logger.info("Running miss-alignment infer on %s", data_dir)
-    local_run.stream_shell_command(cmd)
+    proc = local_run.stream_shell_command(cmd)
+    local_run.require_shell_success(proc, cmd)
 
     exported = export_rigid_alignments_from_warp(parameters)
     logger.info("Exported rigid alignments for %d tilt-series to %s", len(exported), MISSALIGN_ALIGNMENTS)
@@ -335,7 +338,8 @@ def run_missalign_train(parameters):
         f"{_start_iteration_arg(parameters)}"
     )
     logger.info("Running miss-alignment train on %s", data_dir)
-    local_run.stream_shell_command(cmd)
+    proc = local_run.stream_shell_command(cmd)
+    local_run.require_shell_success(proc, cmd)
 
     # Point a stable model_run path at the training directory (iteration checkpoints live there).
     marker = model_out / "training_directory.txt"

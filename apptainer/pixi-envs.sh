@@ -221,10 +221,13 @@ cat >> pixi.toml << 'EOF'
 [system-requirements]
 cuda = "12.9"
 EOF
-CONDA_OVERRIDE_CUDA=12.9 pixi add python=3.12 cuda-toolkit=12.9
+# Conda python has no pip; install it before the PyPI packages that need a
+# custom torch-projectors index (not available as a plain pixi --pypi add).
+CONDA_OVERRIDE_CUDA=12.9 pixi add python=3.12 cuda-toolkit=12.9 pip
 MISS_ENV="$MISSALIGN/.pixi/envs/default"
 export PATH="$MISS_ENV/bin:$PATH"
 export LD_LIBRARY_PATH="$MISS_ENV/lib:${LD_LIBRARY_PATH:-}"
+"$MISS_ENV/bin/python" -m pip install --upgrade pip
 "$MISS_ENV/bin/python" -m pip install torch==2.8.0
 "$MISS_ENV/bin/python" -m pip install torch-projectors --index-url https://warpem.github.io/torch-projectors/cu129/simple/
 "$MISS_ENV/bin/python" -m pip install 'miss-alignment==0.2.0'
