@@ -107,7 +107,7 @@ Disk space and the previous container
 
 The compute container is stored as ``containers/pyp-<version>.sif`` with ``pyp.sif`` as a symlink, so a job that already has the file open keeps it. Keeping that previous container needs about twice the new container free, so check your free space first. On a terminal, when only the new container fits, the upgrade asks ``Continue without keeping the previous container? [y/N]``. The database snapshot is still kept. Without a terminal it exits 3 and says to re-run with ``PYP_KEEP_PREVIOUS=false``.
 
-``nextpyp prune --when-idle`` deletes the previous container only when no job is still using it. When the last job pinned to an older container finishes, the website runs that same command. Set ``PYP_PRUNE_TIMER=true`` before installing to add an hourly timer that does the same. ``PYP_KEEP_PREVIOUS=false`` removes the previous container at the end of a successful upgrade when no job is using it.
+``nextpyp prune --when-idle`` deletes the previous container only when no job is still using it. When the last job pinned to an older container finishes, the website asks the host-processor to run that same command (using ``NEXTPYP_BIN``, which ``nextpyp start`` exports). On an administrator install the shared programs folder is often not writable by the service account; in that case run prune as the administrator, or set ``PYP_PRUNE_TIMER=true`` before installing so an hourly timer does it as the administrator. ``PYP_KEEP_PREVIOUS=false`` removes the previous container at the end of a successful upgrade when no job is using it.
 
 
 An install from v0.6.5 or earlier
