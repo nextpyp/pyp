@@ -249,16 +249,14 @@ fi
 # Install easymode (pretrained general networks for cryo-ET denoising, segmentation and picking).
 # Source is cloned at a pinned release; the pixi project lives next to it so pixi does not
 # pick up easymode's own pyproject.toml. TensorFlow 2.15 ships its own CUDA/cuDNN wheels.
-# Models are baked into /opt/pixi/easymode/models (outside /opt/pyp, which may be bind-mounted) so jobs run offline (see src/pyp/detect/easymode.py).
+# Models are not downloaded here: they are copied into /opt/pyp/external/models/easymode by %files
+# in pyp.def, together with the other pre-trained models (see src/pyp/detect/easymode.py).
+# To refresh or add models in that folder (requires internet access), point easymode at it and run e.g.:
+#   mkdir -p ~/easymode && echo '{"MODEL_DIRECTORY": "/nfs/bartesaghilab/ab690/nextpyp/models/easymode"}' > ~/easymode/settings.txt
+#   easymode download membrane ribosome microtubule actin intermediate_filament tric vault proteasome npc \
+#     atp_synthase mitochondrion nuclear_envelope lipid_droplet void ice_particle n2n_direct ddw_direct iso_direct
 EASYMODE=/opt/pixi/easymode
 EASYMODE_VERSION=v1.2.6
-EASYMODE_MODELS=$EASYMODE/models
-# default version of each feature exposed in the UI (config/pyp_config.toml), plus the denoisers
-EASYMODE_FEATURES=(
-	membrane ribosome microtubule actin intermediate_filament tric vault proteasome npc
-	atp_synthase mitochondrion nuclear_envelope lipid_droplet void ice_particle
-	n2n_direct ddw_direct iso_direct
-)
 mkdir -p $EASYMODE
 cd $EASYMODE
 git clone --depth 1 --branch $EASYMODE_VERSION https://github.com/mgflast/easymode.git src
@@ -270,11 +268,3 @@ EASYMODE_ENV=$EASYMODE/.pixi/envs/default
 # headless sanity checks (Ais imports glfw/OpenGL at module level)
 "$EASYMODE_ENV/bin/easymode" --help > /dev/null
 "$EASYMODE_ENV/bin/ais" pick -h > /dev/null
-# bake models: easymode reads its cache location from $HOME/easymode/settings.txt
-mkdir -p $EASYMODE_MODELS
-EASYMODE_HOME=$(mktemp -d)
-mkdir -p $EASYMODE_HOME/easymode
-echo "{\"MODEL_DIRECTORY\": \"$EASYMODE_MODELS\"}" > $EASYMODE_HOME/easymode/settings.txt
-HOME=$EASYMODE_HOME "$EASYMODE_ENV/bin/easymode" download "${EASYMODE_FEATURES[@]}"
-rm -rf $EASYMODE_HOME $EASYMODE_MODELS/.cache
-chmod -R a+rX $EASYMODE_MODELS
