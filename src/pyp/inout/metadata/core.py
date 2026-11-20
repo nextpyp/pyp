@@ -3751,6 +3751,11 @@ def find_upstream_refinement_parfile(parameters):
     from pyp.extract.tomo_extract import is_particle_picker, is_stack_extract_block
 
     for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+        if is_stack_extract_block(parameters):
+            parent = project_params.load_parameters(root) or {}
+            block = (parent.get("micromon_block") or "").replace("_", "-")
+            if block in ("tomo-merge-particles", "tomo-picking-open"):
+                return None
         found = _latest_refined_parfile_in(root)
         if found is not None:
             return str(found)

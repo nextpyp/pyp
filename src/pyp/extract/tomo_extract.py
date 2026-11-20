@@ -154,6 +154,26 @@ def _iter_parent_parameter_sets(parameters, max_depth=8):
         depth += 1
 
 
+def initial_orientation_for_block(parameters) -> Optional[InitialOrientation]:
+    """Read orientation settings from a picking block's own parameters."""
+    block = _normalize_block_id(parameters.get("micromon_block"))
+    spec = _orientation_spec(block)
+    if spec is None:
+        return None
+    default_mode = spec.get("default_mode", "none")
+    mode = parameters.get(spec["mode"]) or default_mode
+    if mode not in ("none", "random", "surface", "virion"):
+        mode = default_mode
+    return InitialOrientation(
+        block=block,
+        mode=mode,
+        segmentation_path=str(parameters.get(spec["segmentation"]) or ""),
+        use_vector_normals=bool(parameters.get(spec["vector"])),
+        in_plane=bool(parameters.get(spec["in_plane"])),
+        radius=_positive_radius(parameters, spec["radius"]),
+    )
+
+
 def resolve_initial_orientation(parameters) -> Optional[InitialOrientation]:
     """Read Initial particle orientation(s) from the nearest picking ancestor.
 
@@ -162,21 +182,13 @@ def resolve_initial_orientation(parameters) -> Optional[InitialOrientation]:
     """
     for parent in _iter_parent_parameter_sets(parameters):
         block = _normalize_block_id(parent.get("micromon_block"))
-        spec = _orientation_spec(block)
-        if spec is None:
-            continue
-        default_mode = spec.get("default_mode", "none")
-        mode = parent.get(spec["mode"]) or default_mode
-        if mode not in ("none", "random", "surface", "virion"):
-            mode = default_mode
-        return InitialOrientation(
-            block=block,
-            mode=mode,
-            segmentation_path=str(parent.get(spec["segmentation"]) or ""),
-            use_vector_normals=bool(parent.get(spec["vector"])),
-            in_plane=bool(parent.get(spec["in_plane"])),
-            radius=_positive_radius(parent, spec["radius"]),
-        )
+        if block in ("tomo-merge-particles", "tomo-picking-open"):
+            # These producers supply per-particle orientations. Do not replace
+            # them with one older picker's policy, especially across imports.
+            return InitialOrientation(block, "provided", "", False, False, 0.)
+        policy = initial_orientation_for_block(parent)
+        if policy is not None:
+            return policy
     return None
 
 
@@ -214,11 +226,15 @@ def uses_random_out_of_plane(parameters, policy=None):
 
     A resolved picking orientation wins over the legacy tomo_spk_rand clause.
     """
+    if policy is None:
+        policy = initial_orientation_for_block(parameters)
     if is_subvol_extract_block(parameters):
         if policy is None:
             policy = resolve_initial_orientation(parameters)
-        if policy is not None:
-            return policy.mode == "random"
+    if policy is not None:
+        if parameters.get("micromon_block") == "tomo-fulltilt-eval":
+            return policy.mode == "random" and _fulltilt_radius(parameters) > 0
+        return policy.mode == "random"
     return _legacy_random_out_of_plane(parameters)
 
 
@@ -1037,13 +1053,16 @@ def _surface_initial_normals(name, policy, coords):
     return normals.round(decimals=2)
 
 
-def _identity_volume_rows(name, parameters):
+def _identity_volume_rows(name, parameters, policy=None):
     """Initial picking orientations, using extract_spk_direct's coordinate frame."""
     coords = _load_series_coordinates(name, parameters)
     n_particles = len(coords) if coords is not None else 0
     if n_particles <= 0:
         return []
-    policy = resolve_initial_orientation(parameters)
+    if policy is None:
+        policy = resolve_initial_orientation(parameters)
+    if policy is not None and policy.mode == "provided":
+        raise ValueError(f"Particle orientations for {name} require a populated source volumes table")
     normals = np.zeros((n_particles, 3), dtype=float)
     if policy is not None and policy.mode == "surface":
         normals = _surface_initial_normals(name, policy, coords)
@@ -1176,6 +1195,11 @@ def _ensure_stack_extract_volumes(parameters, name, dest_dir=None):
     Prefer an upstream volumes/bz2-derived list. If this block has no bz2,
     write identity alignments from picks into dest_dir (scratch).
     """
+    policy = resolve_initial_orientation(parameters)
+    if policy is not None and policy.mode == "provided":
+        source = _provided_volumes_file(parameters)
+        _validate_provided_volume_rows(source, [name], parameters)
+        return str(source.resolve())
     found = _compatible_stack_volumes(parameters, [name])
     if found:
         return found
@@ -1818,6 +1842,105 @@ def _stack_orientation_root(parameters):
     return project_params.primary_data_parent(parameters.get("data_parent") or "")
 
 
+def _provided_volumes_file(parameters):
+    """Use the selected boundary's own table, never an older picker table."""
+    policy = resolve_initial_orientation(parameters)
+    if policy is None or policy.mode != "provided":
+        raise ValueError("Provided particle orientation boundary was not resolved")
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+        parent = project_params.load_parameters(root) or {}
+        if _normalize_block_id(parent.get("micromon_block")) != policy.block:
+            continue
+        root = Path(root)
+        dataset = parent.get("data_set") or root.name
+        source = root / "frealign" / f"{dataset}_original_volumes.txt"
+        if not source.is_file():
+            raise FileNotFoundError(f"Provided particle orientations are missing in {source}")
+        return source
+    raise FileNotFoundError(f"Cannot find {policy.block} orientation producer")
+
+
+
+def _explicit_empty_pick_coordinates(metadata):
+    """Distinguish a successful zero-pick result from absent coordinate metadata."""
+    web = metadata.get("web")
+    return (isinstance(web, dict) and web.get("spike_coordinates") is not None
+            and np.asarray(web["spike_coordinates"]).size == 0)
+
+
+def _validate_particle_orientation_membership(name, rows, metadata, root, parameters):
+    """Check the same model identities when importing or consuming its poses."""
+    particles = [Path(row[-1]).stem for row in rows]
+    vir = metadata.get("vir")
+    if vir is not None and len(vir):
+        if parameters is None:
+            raise ValueError(f"Cannot validate virion identities for {name} without parameters")
+        positions = _closed_surface_particle_coords(root, name, parameters)
+        expected = {Path(particle).stem for particle in positions
+                    if re.search(r"_vir\d+_spk\d+\.(?:mrc|rec)$", particle)}
+        actual = set(particles)
+    elif metadata.get("box") is not None:
+        expected = set(range(len(metadata["box"])))
+        actual = set()
+        for particle in particles:
+            match = re.fullmatch(re.escape(name) + r"(?:_vir0000)?_spk(\d+)", particle)
+            if not match:
+                raise ValueError(f"Particle orientation membership has an invalid identity: {particle}")
+            actual.add(int(match.group(1)))
+    elif _explicit_empty_pick_coordinates(metadata):
+        expected, actual = set(), set(particles)
+    else:
+        raise ValueError(f"Missing particle coordinate metadata for {name}")
+    if len(actual) != len(particles) or actual != expected:
+        raise ValueError(f"Particle orientation membership does not match particles for {name}")
+
+
+def _validate_provided_volume_rows(source, names, parameters=None):
+    """Require complete supplied identities, including explicitly empty series."""
+    from pyp.inout.metadata import pyp_metadata
+
+    seen = set()
+    selected = []
+    by_series = {name: [] for name in names}
+    header = None
+    for line in Path(source).read_text().splitlines():
+        if line.lower().startswith("number"):
+            header = line
+            continue
+        if not line.strip():
+            continue
+        fields = _volume_line_fields(line)
+        if len(fields) not in (13, 33):
+            raise ValueError(f"Invalid provided orientation row in {source}")
+        particle = Path(fields[-1]).name
+        series = _particle_series(particle)
+        if series not in by_series:
+            continue
+        identity = Path(particle).stem
+        if _spk_index(particle) is None or identity in seen:
+            raise ValueError(f"Invalid or duplicate provided particle identity {particle} in {source}")
+        seen.add(identity)
+        try:
+            numbers = np.asarray(fields[9:28] if len(fields) == 33 else fields[9:12], dtype=float)
+        except ValueError as error:
+            raise ValueError(f"Invalid provided orientation for {particle} in {source}") from error
+        if not np.isfinite(numbers).all():
+            raise ValueError(f"Nonfinite provided orientation for {particle} in {source}")
+        by_series[series].append(fields)
+        selected.append(line)
+    if header is None:
+        raise ValueError(f"Provided orientations have no header: {source}")
+    root = Path(source).parent.parent
+    for name, rows in by_series.items():
+        metadata_path = root / "pkl" / f"{name}.pkl"
+        if not metadata_path.is_file():
+            raise FileNotFoundError(f"Missing particle metadata for {name}: {metadata_path}")
+        metadata = pyp_metadata.LocalMetadata(str(metadata_path), is_spr=False).data
+        _validate_particle_orientation_membership(name, rows, metadata, root, parameters)
+    return header + "\n" + "".join(line + "\n" for line in selected)
+
+
+
 def _closed_surface_particle_coords(root, name, parameters):
     """Map native virion-local and series-wide IDs to binned global positions."""
     from pyp.analysis.geometry import get_vir_binning_boxsize
@@ -2053,6 +2176,7 @@ def _load_series_coordinates(name, parameters, metadata=None):
             parent = project_params.load_parameters(root) or {}
             binning = float(parent.get("tomo_rec_binning") or parameters.get("tomo_rec_binning") or 1)
             return coords[:, :3] / binning
+        return np.empty((0, 3))
     return None
 
 
@@ -2104,8 +2228,10 @@ def stack_extract_alignment_archive(parameters):
 
     producer = _stack_orientation_root(parameters)
     parent = project_params.load_parameters(producer) if producer else None
+    policy = resolve_initial_orientation(parameters)
+    provided = policy is not None and policy.mode == "provided"
     # A new picker cannot inherit a foreign archive left in this Stack block.
-    staged = None if parent and is_particle_picker(parent.get("micromon_block")) else _foreign(maps_dir)
+    staged = None if provided or (parent and is_particle_picker(parent.get("micromon_block"))) else _foreign(maps_dir)
     if staged and staged.is_file():
         return staged.resolve()
 
@@ -2114,6 +2240,8 @@ def stack_extract_alignment_archive(parameters):
         if Path(root).resolve() == cwd:
             continue
         parent = project_params.load_parameters(root) or {}
+        if provided and _normalize_block_id(parent.get("micromon_block")) == policy.block:
+            return None
         latest, _ = project_params.get_latest_refinement_reference(
             root, parfile_compress=True
         )
@@ -2165,6 +2293,18 @@ def write_stack_extract_volumes(parameters):
 
     Path("frealign").mkdir(exist_ok=True)
     dest = Path("frealign") / f"{parameters['data_set']}_original_volumes.txt"
+    policy = resolve_initial_orientation(parameters)
+    if policy is not None and policy.mode == "provided":
+        source = _provided_volumes_file(parameters)
+        names = tilt_series_names(parameters)
+        if not names:
+            raise ValueError("Cannot validate provided orientations without tilt-series names")
+        text = _validate_provided_volume_rows(source, names, parameters)
+        with tempfile.NamedTemporaryFile(mode="w", dir=dest.parent, delete=False) as temporary:
+            temporary.write(text)
+        os.replace(temporary.name, dest)
+        logger.info("Wrote %s from provided producer table %s", dest, source)
+        return dest
     vir_files = list(Path("sva").glob("*_vir????.txt")) if Path("sva").is_dir() else []
     if not vir_files:
         src = _compatible_stack_volumes(parameters, tilt_series_names(parameters))
@@ -2786,6 +2926,153 @@ def _copy_orientations(dest, src):
     return copied
 
 
+def write_imported_volumes(parameters):
+    """Write poses for successfully imported series without changing source files."""
+    from pyp.system.parent_micrographs import (
+        build_cross_parent_micrograph_rename_map,
+        load_parent_micrograph_stems,
+    )
+    from pyp.inout.metadata import pyp_metadata
+
+    parents = project_params.resolve_path_list(parameters.get("data_parent") or "")
+    stems = load_parent_micrograph_stems(parents)
+    renames = build_cross_parent_micrograph_rename_map(parents, stems)
+    films = Path(f"{parameters['data_set']}.films")
+    if not films.is_file():
+        raise FileNotFoundError(f"Missing successful-series list {films}")
+    selected = [line.strip() for line in films.read_text().splitlines() if line.strip()]
+    if len(selected) != len(set(selected)):
+        raise ValueError(f"Duplicate series in {films}")
+    selected = set(selected)
+    output_rows = []
+    seen = set()
+    handled = set()
+    for parent in parents:
+        root = Path(parent)
+        source_params = project_params.load_parameters(root) or {}
+        source = root / "frealign" / f"{source_params.get('data_set', root.name)}_original_volumes.txt"
+        if not source.is_file():
+            tables = sorted(root.glob("frealign/*_original_volumes.txt"))
+            if len(tables) > 1:
+                raise ValueError(f"Ambiguous imported particle orientations in {root}")
+            source = tables[0] if tables else None
+        by_series = {}
+        source_header = False
+        if source is not None:
+            for line in source.read_text().splitlines():
+                if line.lower().startswith("number"):
+                    source_header = True
+                if line.strip() and not line.lower().startswith("number"):
+                    row = _volume_line_fields(line)
+                    by_series.setdefault(_particle_series(row[-1]), []).append(row)
+        for original in sorted(stems.get(str(root.resolve()), ())):
+            name = renames.get(str(root.resolve()), {}).get(original, original)
+            if name not in selected:
+                continue
+            if name in handled:
+                raise ValueError(f"Ambiguous imported series {name}")
+            handled.add(name)
+            context = dict(parameters, data_parent=str(root), micromon_block="tomo-stack-extract")
+            local_pkl = Path("pkl") / f"{name}.pkl"
+            source_pkl = root / "pkl" / f"{original}.pkl"
+            if not local_pkl.is_file() or not source_pkl.is_file():
+                raise FileNotFoundError(f"Missing imported or source metadata for {name}")
+            metadata = pyp_metadata.LocalMetadata(str(local_pkl), is_spr=False).data
+            source_metadata = pyp_metadata.LocalMetadata(str(source_pkl), is_spr=False).data
+            vir = source_metadata.get("vir")
+            kind = "vir" if vir is not None and len(vir) else "box" if "box" in source_metadata else None
+            if kind is None and _explicit_empty_pick_coordinates(source_metadata) and _explicit_empty_pick_coordinates(metadata):
+                local_coords = source_coords = np.empty((0, 3))
+            elif kind is None or kind not in metadata:
+                raise ValueError(f"Missing particle coordinate metadata for {name}")
+            else:
+                local_coords = np.asarray(metadata[kind], dtype=float)[:, :3]
+                source_coords = np.asarray(source_metadata[kind], dtype=float)[:, :3]
+            if (kind == "box" and len(source_coords)
+                    and _normalize_block_id(source_params.get("micromon_block")) == "tomo-particles-eval"
+                    and (_explicit_empty_pick_coordinates(source_metadata) or _explicit_empty_pick_coordinates(metadata))):
+                raise ValueError(f"Conflicting empty and nonempty particle metadata for {name}")
+            if (local_coords.shape != source_coords.shape or not np.isfinite(source_coords).all()
+                    or not np.isfinite(local_coords).all()
+                    or not np.allclose(local_coords, source_coords, rtol=0, atol=1e-4)):
+                raise ValueError(f"Imported particles do not match their source for {name}")
+            rows = by_series.get(original)
+            if not rows:
+                # Surface pickers can retain per-virion producer tables without
+                # an aggregated original_volumes file.
+                rows = []
+                for table in sorted(root.glob(f"sva/{original}_vir????.txt")):
+                    rows.extend(_volume_line_fields(line) for line in table.read_text().splitlines()
+                                if line.strip() and not line.lower().startswith("number"))
+            empty_provided = (not rows and not len(source_coords) and source_header
+                              and _normalize_block_id(source_params.get("micromon_block"))
+                              in ("tomo-merge-particles", "tomo-picking-open"))
+            if not rows and not empty_provided:
+                # Modern pickers can supply coordinates and a surface policy
+                # without having extracted any 3D volumes themselves.
+                policy = initial_orientation_for_block(source_params)
+                if _normalize_block_id(source_params.get("micromon_block")) in ("tomo-merge-particles", "tomo-picking-open"):
+                    raise ValueError(f"Missing source orientation rows for {name}")
+                if policy is None:
+                    # A legacy coordinate-only source has no picker policy to
+                    # resolve. Preserve its existing random and spin switches.
+                    orientation_keys = ("tomo_pick_normals", "detect_nn3d_normals",
+                                        "detect_milo_normals", "detect_fulltilt_normals",
+                                        "tomo_srf_normals")
+                    if any(source_params.get(key) == "surface" for key in orientation_keys):
+                        raise ValueError(f"Missing requested surface orientations for {name}")
+                    legacy = dict(source_params)
+                    for key in ("tomo_vir_rad", "tomo_spk_rad", "tomo_pick_rad"):
+                        legacy[key] = _positive_radius(legacy, (key,))
+                    legacy.setdefault("tomo_spk_rand", False)
+                    randomize = _legacy_random_out_of_plane(legacy)
+                    spin = ((legacy.get("tomo_vir_rad", 0) > 0 and legacy.get("tomo_vir_detect_rand"))
+                            or (legacy.get("tomo_spk_rad", 0) > 0 and legacy.get("tomo_spk_rand"))
+                            or (legacy.get("tomo_pick_rad", 0) > 0 and legacy.get("tomo_pick_rand")))
+                    radius = _positive_radius(legacy, ("tomo_vir_rad", "tomo_spk_rad", "tomo_pick_rad"))
+                    policy = InitialOrientation(source_params.get("micromon_block", ""),
+                                                "random" if randomize else "none", "", False,
+                                                bool(spin), radius)
+                    context["tomo_pick_method"] = legacy.get("tomo_pick_method")
+                if policy.mode == "virion":
+                    raise ValueError(f"Missing source orientation rows for {name}")
+                rows = [list(map(str, row)) for row in _identity_volume_rows(original, context, policy=policy)]
+            _validate_particle_orientation_membership(original, rows, source_metadata, root, parameters)
+            for source_row in rows:
+                row = list(source_row)
+                particle = Path(row[-1]).name
+                dest_particle = name + particle[len(original):]
+                if dest_particle in seen or len(row) not in (13, 33):
+                    raise ValueError(f"Invalid or duplicate imported particle: {dest_particle}")
+                if len(row) == 13:
+                    row = [*row[:12], *map(str, np.eye(4).ravel()), 1, 1, 1, 0, row[-1]]
+                if not np.isfinite(np.asarray(row[9:28], dtype=float)).all():
+                    raise ValueError(f"Nonfinite imported particle orientation: {dest_particle}")
+                row[0] = len(output_rows) + 1
+                source_particle = Path(source_row[-1])
+                if not source_particle.is_absolute():
+                    source_particle = root / "sva" / source_particle.name
+                # Preserve usable source references when no rename is needed.
+                # A renamed row is a metadata reference until extraction creates it.
+                row[-1] = str(source_particle.resolve() if name == original and source_particle.is_file()
+                              else Path.cwd() / "sva" / dest_particle)
+                output_rows.append(row)
+                seen.add(dest_particle)
+    if selected != handled:
+        raise ValueError(f"Cannot identify source for imported series: {sorted(selected - handled)}")
+    dest = Path("frealign") / f"{parameters['data_set']}_original_volumes.txt"
+    dest.parent.mkdir(exist_ok=True)
+    header = ("number\tlwedge\tuwedge\tposX\tposY\tposZ\tgeomX\tgeomY\tgeomZ\t"
+              "normalX\tnormalY\tnormalZ\t" + "\t".join(f"matrix[{i}]" for i in range(16))
+              + "\tmagnification[0]\tmagnification[1]\tmagnification[2]\tcutOffset\tfilename\n")
+    with tempfile.NamedTemporaryFile(mode="w", dir=dest.parent, delete=False) as temporary:
+        temporary.write(header)
+        temporary.writelines("\t".join(map(str, row)) + "\n" for row in output_rows)
+        temp_path = temporary.name
+    os.replace(temp_path, dest)
+    return dest
+
+
 def _local_extract_rows():
     """Rows written by extract_spk_direct into sva/{series}_vir0000.txt."""
     rows = []
@@ -2818,6 +3105,108 @@ def _parent_volumes_files(parameters):
     return []
 
 
+def _provided_subvol_rows(parameters, source, extracted):
+    """Match supplied identities, using full native cut metadata for virions."""
+    names = sorted({_particle_series(p) for p in extracted})
+    if not names:
+        return []
+    _validate_provided_volume_rows(source, names, parameters)
+    parents = {}
+    for line in Path(source).read_text().splitlines():
+        if not line.strip() or line.lower().startswith("number"):
+            continue
+        row = _volume_line_fields(line)
+        stem = Path(row[-1]).stem
+        if _particle_series(stem) in names:
+            parents[stem] = row
+    local = {}
+    for row in _local_extract_rows():
+        stem = Path(row[-1]).stem
+        if stem in local:
+            raise ValueError(f"Duplicate extracted particle identity {stem}")
+        local[stem] = row
+    virion_maps = {}
+    root = Path(source).parent.parent
+    for series in names:
+        native_stems = [stem for stem in parents if re.fullmatch(re.escape(series) + r"_vir\d+_spk\d+", stem)]
+        if not native_stems:
+            continue
+        pkl = root / "pkl" / f"{series}.pkl"
+        if not pkl.is_file():
+            raise FileNotFoundError(f"Missing particle metadata for {series}: {pkl}")
+        from pyp.inout.metadata import pyp_metadata
+
+        metadata = pyp_metadata.LocalMetadata(str(pkl), is_spr=False).data
+        vir = metadata.get("vir")
+        if (vir is None or not len(vir)) and metadata.get("box") is not None:
+            box_count = len(metadata["box"])
+            mapping = {}
+            for stem in native_stems:
+                match = re.fullmatch(re.escape(series) + r"_vir0000_spk(\d+)", stem)
+                if not match or int(match.group(1)) >= box_count:
+                    raise ValueError(f"Invalid open-surface particle identity {stem}")
+                flat = f"{series}_spk{int(match.group(1)):04d}"
+                if flat in mapping:
+                    raise ValueError(f"Duplicate open-surface particle identity {flat}")
+                mapping[flat] = stem
+            virion_maps[series] = mapping
+            continue
+        positions = _closed_surface_particle_coords(root, series, parameters)
+        box = metadata.get("box")
+        if box is not None and len(box):
+            coords = np.asarray(box, dtype=float)
+        else:
+            model = root / "mod" / f"{series}.spk"
+            if not model.is_file():
+                raise ValueError(f"Cannot validate native-to-flat particle coordinates for {series}")
+            from pyp.inout.utils import pyp_edit_box_files as imod
+
+            coords = np.asarray(imod.coordinates_from_mod_file(str(model)), dtype=float)
+        if coords.ndim != 2 or coords.shape[1] < 3 or not np.isfinite(coords[:, :3]).all():
+            raise ValueError(f"Invalid particle coordinates for {series}")
+        coords = coords[:, :3]
+        grouped = {}
+        for particle, position in positions.items():
+            grouped.setdefault(tuple(np.asarray(position, dtype=float)), []).append(Path(particle).stem)
+        mapping = {}
+        for group in grouped.values():
+            native = [p for p in group if re.fullmatch(re.escape(series) + r"_vir\d+_spk\d+", p)]
+            flat = [p for p in group if re.fullmatch(re.escape(series) + r"_spk\d+", p)]
+            if len(native) != 1 or len(flat) != 1:
+                raise ValueError(f"Ambiguous native-to-flat particle mapping for {series}")
+            index = _spk_index(flat[0])
+            if index is None or index >= len(coords) or not np.allclose(
+                coords[index], np.asarray(positions[flat[0] + ".rec"], dtype=float), rtol=0, atol=1e-4
+            ):
+                raise ValueError(f"Native-to-flat particle coordinates do not match for {flat[0]}")
+            mapping[flat[0]] = native[0]
+        virion_maps[series] = mapping
+    kept = []
+    seen = set()
+    for particle in sorted(extracted):
+        stem = Path(particle).stem
+        series = _particle_series(stem)
+        source_stem = stem if stem in parents else virion_maps.get(series, {}).get(stem)
+        if source_stem is None or source_stem not in parents:
+            raise ValueError(f"No provided particle orientation matches {particle}")
+        if source_stem in seen:
+            raise ValueError(f"Provided particle orientation used more than once: {source_stem}")
+        base = local.get(stem)
+        if base is None:
+            raise ValueError(f"Missing extraction row for {particle}. Rerun Sub-volume Extraction.")
+        if len(base) != len(parents[source_stem]):
+            raise ValueError(f"Incompatible provided orientation row for {particle}")
+        fields = _copy_orientations(base, parents[source_stem])
+        path = Path("sva") / particle
+        if path.is_file():
+            fields[-1] = str(path.resolve())
+        fields[0] = str(len(kept) + 1)
+        kept.append("\t".join(fields))
+        seen.add(source_stem)
+    return kept
+
+
+
 def write_subvol_volumes_from_parent(parameters, extracted=None):
     """Write this block's volumes list from the parent file of the same kind.
 
@@ -2827,10 +3216,24 @@ def write_subvol_volumes_from_parent(parameters, extracted=None):
     while extraction writes ``{series}_spk####.rec`` in the same series order, so
     a basename match is not enough.
     """
+    policy = resolve_initial_orientation(parameters)
+    if policy is not None and policy.mode == "provided":
+        source = _provided_volumes_file(parameters)
+        if extracted is None:
+            extracted = _extracted_particle_names(tilt_series_names(parameters) or None)
+        kept = _provided_subvol_rows(parameters, source, extracted)
+        header = next((line for line in source.read_text().splitlines() if line.lower().startswith("number")), None)
+        if header is None:
+            raise ValueError(f"Provided orientations have no header: {source}")
+        Path("frealign").mkdir(exist_ok=True)
+        dest = Path("frealign") / f"{parameters['data_set']}_original_volumes.txt"
+        with tempfile.NamedTemporaryFile(mode="w", dir=dest.parent, delete=False) as temporary:
+            temporary.write(header + "\n" + "\n".join(kept) + ("\n" if kept else ""))
+        os.replace(temporary.name, dest)
+        return dest
     sources = _parent_volumes_files(parameters)
     if not sources:
         return None
-    policy = resolve_initial_orientation(parameters)
     keep_local_orientations = policy is not None and policy.mode in ("none", "random", "surface")
     if extracted is None:
         extracted = _extracted_particle_names(tilt_series_names(parameters) or None)

@@ -1719,6 +1719,11 @@ def generate_list_of_all_subvolumes(parameters, particle_names=None):
         resolve_initial_orientation,
     )
 
+    if parameters.get("data_mode") == "tomo" and parameters.get("micromon_block") == "tomo-merge-particles":
+        from pyp.extract.tomo_extract import write_imported_volumes
+
+        return write_imported_volumes(parameters)
+
     if (
         detect.tomo_spk_is_required(parameters)
         or is_subvol_extract_block(parameters)

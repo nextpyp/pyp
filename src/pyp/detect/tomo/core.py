@@ -2405,7 +2405,8 @@ def get_normals(name, segmentation_dir, coords, use_vector_normal = True, vector
 
 
 def extract_spk_direct(
-    parameters, name, x, y, binning, zfact, tilt_angles, tilt_options, calculate_normals = False
+    parameters, name, x, y, binning, zfact, tilt_angles, tilt_options,
+    calculate_normals = False, *, orientation_policy=None
 ):
     """Performs spike detection/extraction directly from tomo volume.
 
@@ -2514,24 +2515,24 @@ EOF
             normals = np.loadtxt(normals_file,ndmin=2)
 
         from pyp.extract.tomo_extract import (
+            initial_orientation_for_block,
             is_subvol_extract_block,
             resolve_initial_orientation,
             uses_random_out_of_plane,
             virion_coordinates_use_radial,
         )
 
-        subvol_policy = (
-            resolve_initial_orientation(parameters)
-            if is_subvol_extract_block(parameters)
-            else None
-        )
-        if subvol_policy is not None:
+        if orientation_policy is None:
+            orientation_policy = initial_orientation_for_block(parameters)
+            if orientation_policy is None and is_subvol_extract_block(parameters):
+                orientation_policy = resolve_initial_orientation(parameters)
+        if orientation_policy is not None:
             logger.info(
                 "Initial particle orientations from %s: %s",
-                subvol_policy.block,
-                subvol_policy.mode,
+                orientation_policy.block,
+                orientation_policy.mode,
             )
-        draw_random_normals = uses_random_out_of_plane(parameters, subvol_policy)
+        draw_random_normals = uses_random_out_of_plane(parameters, orientation_policy)
 
         for spk in range(spikes.shape[0]):
 
@@ -2682,7 +2683,7 @@ EOF
 
             # Virion coordinates carry the center, so the radial orientation is the
             # default. Parallel to z and random replace it.
-            if os.path.isfile("%s.txt" % name) and virion_coordinates_use_radial(subvol_policy):
+            if os.path.isfile("%s.txt" % name) and virion_coordinates_use_radial(orientation_policy):
                 # norm comes directly from txt
                 # [ normX, normY, normZ ] = list(map(float, spikes[spk][7:10]))
                 logger.info(
@@ -2717,9 +2718,9 @@ EOF
                     logger.info("Vector after normZ & normX rotation is " + result)
 
             elif 'normals' in locals() and not (
-                subvol_policy is not None
-                and subvol_policy.block == "tomo-picking-closed"
-                and subvol_policy.mode in ("none", "random")
+                orientation_policy is not None
+                and orientation_policy.block == "tomo-picking-closed"
+                and orientation_policy.mode in ("none", "random")
             ):
                 
                 # pytom convention
@@ -2827,12 +2828,12 @@ EOF
 
     # extract normals from segmentation, if needed
     surface_normals = True
-    if subvol_policy is not None:
-        surface_normals = subvol_policy.mode == "surface"
+    if orientation_policy is not None:
+        surface_normals = orientation_policy.mode == "surface"
         if surface_normals:
-            segmentation_dir = project_params.resolve_path(subvol_policy.segmentation_path)
+            segmentation_dir = project_params.resolve_path(orientation_policy.segmentation_path)
             assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
-            use_vector_normal = subvol_policy.use_vector_normals
+            use_vector_normal = orientation_policy.use_vector_normals
     elif parameters.get("micromon_block") == "tomo-particles-eval" and parameters.get('detect_nn3d_normals') == "surface":
         segmentation_dir = project_params.resolve_path(parameters.get('detect_nn3d_segmentation_path'))
         assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
