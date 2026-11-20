@@ -233,8 +233,16 @@ export LD_LIBRARY_PATH="$MISS_ENV/lib:${LD_LIBRARY_PATH:-}"
 "$MISS_ENV/bin/python" -m pip install 'miss-alignment==0.2.0'
 mkdir -p /opt/pyp/cache/miss-alignment
 export MISS_ALIGNMENT_CACHE_DIR=/opt/pyp/cache/miss-alignment
-# Best-effort pretrained model download at image build (skipped if offline).
-"$MISS_ENV/bin/miss-alignment" download-models || true
+# 0.2.0 has no download-models command; bake easymode pretrained checkpoints for infer.
+# Layout: $MISS_ALIGNMENT_CACHE_DIR/easymode_missalignment/iter{1..8}/model.ckpt
+MISSALIGN_PRETRAINED_URL="https://huggingface.co/mgflast/easymode-v2/resolve/main/missalignment/easymode_missalignment.zip"
+MISSALIGN_PRETRAINED_ZIP="$MISS_ALIGNMENT_CACHE_DIR/easymode_missalignment.zip"
+if [ ! -f "$MISS_ALIGNMENT_CACHE_DIR/easymode_missalignment/iter1/model.ckpt" ]; then
+	curl -fsSL -o "$MISSALIGN_PRETRAINED_ZIP" "$MISSALIGN_PRETRAINED_URL" \
+		&& unzip -qo "$MISSALIGN_PRETRAINED_ZIP" -d "$MISS_ALIGNMENT_CACHE_DIR" \
+		&& rm -f "$MISSALIGN_PRETRAINED_ZIP" \
+		|| echo "WARNING: could not cache pretrained miss-alignment models (offline?)"
+fi
 echo "export MISS_ALIGNMENT_CACHE_DIR=/opt/pyp/cache/miss-alignment" >> "${APPTAINER_ENVIRONMENT:-/dev/null}" || true
 
 # Install easymode (pretrained general networks for cryo-ET denoising, segmentation and picking).

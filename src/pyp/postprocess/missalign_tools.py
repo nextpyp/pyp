@@ -7,7 +7,9 @@ files that the native CTF / reconstruction path already understands.
 
 import math
 import os
+import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Optional
 
@@ -23,6 +25,92 @@ MISSALIGN_DIR = Path("missalign")
 MISSALIGN_CONFIG = MISSALIGN_DIR / "config.yaml"
 MISSALIGN_ALIGNMENTS = Path("ali")
 WARP_TILTSERIES = warptools.WARP_TILTSERIES_DIR
+
+# easymode pretrained checkpoints (miss-alignment 0.2.0 has no built-in download).
+PRETRAINED_MODELS_URL = (
+    "https://huggingface.co/mgflast/easymode-v2/resolve/main/"
+    "missalignment/easymode_missalignment.zip"
+)
+PRETRAINED_MODELS_DIRNAME = "easymode_missalignment"
+N_PRETRAINED_ITERS = 8
+
+
+def _missalign_cache_dir() -> Path:
+    return Path(
+        os.environ.get("MISS_ALIGNMENT_CACHE_DIR", "/opt/pyp/cache/miss-alignment")
+    )
+
+
+def _pretrained_models_complete(model_dir: Path) -> bool:
+    return all(
+        (model_dir / f"iter{i}" / "model.ckpt").is_file()
+        for i in range(1, N_PRETRAINED_ITERS + 1)
+    )
+
+
+def ensure_pretrained_models(cache_dir: Optional[Path] = None) -> Path:
+    """Return path to easymode ``iterN/model.ckpt`` tree, downloading if needed.
+
+    Prefers the container cache (``MISS_ALIGNMENT_CACHE_DIR``), then a writable
+    ``missalign/easymode_missalignment`` under the project (Apptainer ``/opt`` is
+    often read-only).
+    """
+    search_roots = []
+    if cache_dir is not None:
+        search_roots.append(Path(cache_dir))
+    else:
+        search_roots.append(_missalign_cache_dir())
+    search_roots.append(MISSALIGN_DIR)
+
+    for root in search_roots:
+        candidate = root / PRETRAINED_MODELS_DIRNAME
+        if _pretrained_models_complete(candidate):
+            return candidate.resolve()
+
+    last_error = None
+    for root in search_roots:
+        archive = root / f"{PRETRAINED_MODELS_DIRNAME}.zip"
+        model_dir = root / PRETRAINED_MODELS_DIRNAME
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            logger.info("Downloading pretrained miss-alignment models to %s", root)
+            urllib.request.urlretrieve(PRETRAINED_MODELS_URL, archive)
+            with zipfile.ZipFile(archive, "r") as zf:
+                zf.extractall(root)
+            if _pretrained_models_complete(model_dir):
+                return model_dir.resolve()
+            last_error = RuntimeError(f"archive incomplete after extract at {model_dir}")
+        except Exception as exc:
+            last_error = exc
+        finally:
+            if archive.is_file():
+                try:
+                    archive.unlink()
+                except OSError:
+                    pass
+
+    raise RuntimeError(
+        "Pretrained miss-alignment models are missing and could not be cached "
+        f"({last_error}). Rebuild the container so pixi-envs bakes them under "
+        f"{_missalign_cache_dir() / PRETRAINED_MODELS_DIRNAME}, or turn off "
+        "Use pretrained models and point Model run directory at a finished train run."
+    )
+
+
+def resolve_model_run_directory(parameters) -> Path:
+    """Resolve ``model_run_directory`` for miss-alignment 0.2.0 infer configs."""
+    use_pretrained = parameters.get("tomo_missalign_use_pretrained", True)
+    model_run = project_params.resolve_path(parameters.get("tomo_missalign_model_run") or "")
+    if use_pretrained:
+        return ensure_pretrained_models()
+    if not model_run:
+        raise ValueError(
+            "Model run directory is required when Use pretrained models is off"
+        )
+    model_path = Path(model_run)
+    if not model_path.is_dir():
+        raise FileNotFoundError(f"Model run directory not found: {model_path}")
+    return model_path.resolve()
 
 
 def _gpu_id_list(parameters):
@@ -61,7 +149,9 @@ def stage_warp_assets_from_native(parameters):
     warptools._stage_native_imod_alignments(parameters, require_rigid=False)
     warptools._import_native_alignments_to_warp(parameters)
     update_warp_xml_geometry(parameters)
-    return Path(settings).resolve().parent
+    # miss-alignment looks for *.xml in the training/data directory; those live
+    # under warp/warp_tiltseries/, not the warp/ root that holds the settings file.
+    return WARP_TILTSERIES.resolve()
 
 
 def update_warp_xml_geometry(parameters):
@@ -114,39 +204,50 @@ def update_warp_xml_geometry(parameters):
     logger.info("Updated Warp XML geometry for %d tilt-series", len(xml_paths))
 
 
-def _inference_config_dict(parameters, data_directory: Path):
-    cfg = {
-        "general": {
-            "data_directory": str(data_directory.resolve()),
-            "apply_ctf": bool(parameters.get("tomo_missalign_apply_ctf", False)),
-            "iteration_settings": [
-                {"downsample": 3, "alignment": "anchoring"},
-                {"downsample": 2, "alignment": "anchoring"},
-                {"downsample": 1, "alignment": "global"},
-                {"downsample": 1, "alignment": "global"},
-                {"downsample": 1, "alignment": [3, 3]},
-                {"downsample": 1, "alignment": [3, 3]},
-                {"downsample": 1, "alignment": [3, 3]},
-                {"downsample": 1, "alignment": [3, 3]},
-            ],
-            "seed": 45132,
-        },
-        "tilt_series_alignment": {
-            "patch_size": int(parameters.get("tomo_missalign_patch_size") or 96),
-            "patch_overlap": float(parameters.get("tomo_missalign_patch_overlap") or 0.1),
-            "batch_size": int(parameters.get("tomo_missalign_batch_size") or 32),
-        },
+def _shared_general_settings(parameters, data_directory: Path):
+    return {
+        "data_directory": str(data_directory.resolve()),
+        "apply_ctf": bool(parameters.get("tomo_missalign_apply_ctf", False)),
+        "iteration_settings": [
+            {"downsample": 3, "alignment": "anchoring"},
+            {"downsample": 2, "alignment": "anchoring"},
+            {"downsample": 1, "alignment": "global"},
+            {"downsample": 1, "alignment": "global"},
+            {"downsample": 1, "alignment": [3, 3]},
+            {"downsample": 1, "alignment": [3, 3]},
+            {"downsample": 1, "alignment": [3, 3]},
+            {"downsample": 1, "alignment": [3, 3]},
+        ],
+        "seed": 45132,
     }
-    use_pretrained = parameters.get("tomo_missalign_use_pretrained", True)
-    model_run = project_params.resolve_path(parameters.get("tomo_missalign_model_run") or "")
-    if not use_pretrained and model_run:
-        cfg["general"]["model_run_directory"] = model_run
-    return cfg
+
+
+def _alignment_settings(parameters):
+    return {
+        "patch_size": int(parameters.get("tomo_missalign_patch_size") or 96),
+        "patch_overlap": float(parameters.get("tomo_missalign_patch_overlap") or 0.1),
+        "batch_size": int(parameters.get("tomo_missalign_batch_size") or 32),
+    }
+
+
+def _inference_config_dict(parameters, data_directory: Path):
+    # miss-alignment 0.2.0 requires model_run_directory in the config (no CLI override /
+    # built-in pretrained path). Pretrained easymode weights are resolved separately.
+    general = _shared_general_settings(parameters, data_directory)
+    general["model_run_directory"] = str(resolve_model_run_directory(parameters))
+    return {
+        "general": general,
+        "tilt_series_alignment": _alignment_settings(parameters),
+    }
 
 
 def _train_config_dict(parameters, data_directory: Path):
-    cfg = _inference_config_dict(parameters, data_directory)
-    cfg["general"]["training_directory"] = str(data_directory.resolve())
+    general = _shared_general_settings(parameters, data_directory)
+    general["training_directory"] = str(data_directory.resolve())
+    cfg = {
+        "general": general,
+        "tilt_series_alignment": _alignment_settings(parameters),
+    }
     cfg["model_training"] = {
         "model_architecture": "default",
         "model_checkpoint": None,
@@ -192,12 +293,10 @@ def _format_iteration_settings(settings):
 def _write_infer_config_yaml(cfg, path: Path):
     general = cfg["general"]
     align = cfg["tilt_series_alignment"]
-    model_line = ""
-    if general.get("model_run_directory"):
-        model_line = f"  model_run_directory: {general['model_run_directory']}\n"
     text = f"""general:
   data_directory: {general['data_directory']}
-{model_line}  apply_ctf: {str(bool(general['apply_ctf']))}
+  model_run_directory: {general['model_run_directory']}
+  apply_ctf: {str(bool(general['apply_ctf']))}
   iteration_settings:
 {_format_iteration_settings(general['iteration_settings'])}
   seed: {general['seed']}
@@ -283,20 +382,17 @@ def _start_iteration_arg(parameters):
 def run_missalign_infer(parameters):
     """Stage Warp assets and run ``miss-alignment infer`` for the whole dataset."""
     data_dir = stage_warp_assets_from_native(parameters)
+    # 0.2.0 reads data_directory / model_run_directory only from the config file
+    # (no --data-directory / --model-run-directory CLI flags).
     config_path = write_config(parameters, mode="infer", data_directory=data_dir)
 
     cmd = (
         f"{get_missalign_path()}"
         f"miss-alignment infer "
         f"--config-file {config_path.resolve()} "
-        f"--data-directory {data_dir.resolve()} "
         f"{_prepare_stacks_arg(parameters)} "
         f"{_start_iteration_arg(parameters)}"
     )
-    use_pretrained = parameters.get("tomo_missalign_use_pretrained", True)
-    model_run = project_params.resolve_path(parameters.get("tomo_missalign_model_run") or "")
-    if not use_pretrained and model_run:
-        cmd += f" --model-run-directory {model_run}"
 
     logger.info("Running miss-alignment infer on %s", data_dir)
     proc = local_run.stream_shell_command(cmd)
