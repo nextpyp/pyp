@@ -28,6 +28,7 @@ def tomo_spk_is_required(parameters):
             or parameters.get("micromon_block") == "tomo-picking"
             or parameters.get("micromon_block") == "tomo-milo"
             or parameters.get("micromon_block") == "tomo-fulltilt-eval"
+            or parameters.get("micromon_block") == "tomo-easymode-eval"
             or ( parameters.get("tomo_pick_rad") > 0 and parameters.get("tomo_pick_method") == "manual" )
     )
 

@@ -208,3 +208,72 @@ cuda = "12.9"
 EOF
 CONDA_OVERRIDE_CUDA=12.9 pixi add python=3.11.9
 CONDA_OVERRIDE_CUDA=12.9 pixi add 'pytorch=2.13.0=*cuda129*' warp=2.0.0dev41
+
+# Install miss-alignment (Warp-ecosystem tilt-series alignment refinement).
+# Requires CUDA 12.9, torch 2.8, and torch-projectors from the warpem index.
+# Pretrained models are cached under MISS_ALIGNMENT_CACHE_DIR for offline nodes.
+MISSALIGN=/opt/pixi/miss-alignment
+mkdir -p "$MISSALIGN"
+cd "$MISSALIGN"
+pixi init -c nvidia/label/cuda-12.9.2 -c conda-forge
+cat >> pixi.toml << 'EOF'
+
+[system-requirements]
+cuda = "12.9"
+EOF
+# Conda python has no pip; install it before the PyPI packages that need a
+# custom torch-projectors index (not available as a plain pixi --pypi add).
+CONDA_OVERRIDE_CUDA=12.9 pixi add python=3.12 cuda-toolkit=12.9 pip
+MISS_ENV="$MISSALIGN/.pixi/envs/default"
+export PATH="$MISS_ENV/bin:$PATH"
+export LD_LIBRARY_PATH="$MISS_ENV/lib:${LD_LIBRARY_PATH:-}"
+"$MISS_ENV/bin/python" -m pip install --upgrade pip
+"$MISS_ENV/bin/python" -m pip install torch==2.8.0
+"$MISS_ENV/bin/python" -m pip install torch-projectors --index-url https://warpem.github.io/torch-projectors/cu129/simple/
+"$MISS_ENV/bin/python" -m pip install 'miss-alignment==0.2.0'
+mkdir -p /opt/pyp/cache/miss-alignment
+export MISS_ALIGNMENT_CACHE_DIR=/opt/pyp/cache/miss-alignment
+# 0.2.0 has no download-models command; bake easymode pretrained checkpoints for infer.
+# Layout: $MISS_ALIGNMENT_CACHE_DIR/easymode_missalignment/iter{1..8}/model.ckpt
+MISSALIGN_PRETRAINED_URL="https://huggingface.co/mgflast/easymode-v2/resolve/main/missalignment/easymode_missalignment.zip"
+MISSALIGN_PRETRAINED_ZIP="$MISS_ALIGNMENT_CACHE_DIR/easymode_missalignment.zip"
+if [ ! -f "$MISS_ALIGNMENT_CACHE_DIR/easymode_missalignment/iter1/model.ckpt" ]; then
+	curl -fsSL -o "$MISSALIGN_PRETRAINED_ZIP" "$MISSALIGN_PRETRAINED_URL" \
+		&& unzip -qo "$MISSALIGN_PRETRAINED_ZIP" -d "$MISS_ALIGNMENT_CACHE_DIR" \
+		&& rm -f "$MISSALIGN_PRETRAINED_ZIP" \
+		|| echo "WARNING: could not cache pretrained miss-alignment models (offline?)"
+fi
+echo "export MISS_ALIGNMENT_CACHE_DIR=/opt/pyp/cache/miss-alignment" >> "${APPTAINER_ENVIRONMENT:-/dev/null}" || true
+
+# Install easymode (pretrained general networks for cryo-ET denoising, segmentation and picking).
+# Source is cloned at a pinned release; the pixi project lives next to it so pixi does not
+# pick up easymode's own pyproject.toml. TensorFlow 2.15 ships its own CUDA/cuDNN wheels.
+# Models are baked into /opt/pyp/cache/easymode so jobs run offline (see src/pyp/detect/easymode.py).
+EASYMODE=/opt/pixi/easymode
+EASYMODE_VERSION=v1.2.6
+EASYMODE_MODELS=/opt/pyp/cache/easymode
+# default version of each feature exposed in the UI (config/pyp_config.toml), plus the denoisers
+EASYMODE_FEATURES=(
+	membrane ribosome microtubule actin intermediate_filament tric vault proteasome npc
+	atp_synthase mitochondrion nuclear_envelope lipid_droplet void ice_particle
+	n2n_direct ddw_direct iso_direct
+)
+mkdir -p $EASYMODE
+cd $EASYMODE
+git clone --depth 1 --branch $EASYMODE_VERSION https://github.com/mgflast/easymode.git src
+rm -rf src/.git
+pixi init
+pixi add python=3.10
+pixi add --pypi "tensorflow[and-cuda]==2.15.1" "protobuf==3.20.3" "easymode @ file://$EASYMODE/src"
+EASYMODE_ENV=$EASYMODE/.pixi/envs/default
+# headless sanity checks (Ais imports glfw/OpenGL at module level)
+"$EASYMODE_ENV/bin/easymode" --help > /dev/null
+"$EASYMODE_ENV/bin/ais" pick -h > /dev/null
+# bake models: easymode reads its cache location from $HOME/easymode/settings.txt
+mkdir -p $EASYMODE_MODELS
+EASYMODE_HOME=$(mktemp -d)
+mkdir -p $EASYMODE_HOME/easymode
+echo "{\"MODEL_DIRECTORY\": \"$EASYMODE_MODELS\"}" > $EASYMODE_HOME/easymode/settings.txt
+HOME=$EASYMODE_HOME "$EASYMODE_ENV/bin/easymode" download "${EASYMODE_FEATURES[@]}"
+rm -rf $EASYMODE_HOME $EASYMODE_MODELS/.cache
+chmod -R a+rX $EASYMODE_MODELS

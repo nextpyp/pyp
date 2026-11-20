@@ -49,6 +49,7 @@ from pyp.analysis.image import (
 from pyp.analysis.occupancies import occupancy_extended, classification_initialization
 from pyp.ctf import utils as ctf_utils
 from pyp.detect import joint, topaz, cryocare, isonet_tools, MemBrain, Tardis
+from pyp.detect import easymode
 from pyp.detect import tomo as detect_tomo
 from pyp.inout.image import mergeImagicFiles, mergeRelionFiles, mrc, img2webp, decompress
 from pyp.inout.image.core import get_gain_reference, get_image_dimensions, get_image_mode, generate_aligned_tiltseries, get_tilt_axis_angle, cistem_mask_create, stage_single_frame_average
@@ -121,7 +122,7 @@ from pyp.system.singularity import (
     run_ssh,
 )
 from pyp.system.utils import get_imod_path, get_topaz_path, get_multirun_path, get_parameter_files_path, get_gpu_queue, parse_logger_level, relion_wants_gpu
-from pyp.postprocess import warptools
+from pyp.postprocess import warptools, missalign_tools
 from pyp.utils import timer, symlink_relative, symlink_relative_pattern, cuda_info, symlink_force, ensure_real_directory
 from pyp.postprocess.warptools import warptools_noise2map
 
@@ -1771,10 +1772,12 @@ def generate_list_of_all_subvolumes(parameters, particle_names=None):
                 randomize_from_block = parameters.get("detect_milo_rand")
             elif parameters.get("micromon_block") == "tomo-fulltilt-eval":
                 randomize_from_block = parameters.get("detect_fulltilt_rand")
+            elif parameters.get("micromon_block") == "tomo-easymode-eval":
+                randomize_from_block = parameters.get("detect_easymode_rand")
             else:
                 randomize_from_block = parameters.get("tomo_pick_rand")
 
-            if parameters.get("micromon_block") == "tomo-fulltilt-eval":
+            if parameters.get("micromon_block") in ("tomo-fulltilt-eval", "tomo-easymode-eval"):
                 randomize_in_plane_rotations = (
                     _fulltilt_radius(parameters) > 0
                     and bool(randomize_from_block)
@@ -2027,6 +2030,7 @@ def split(parameters):
         membrain = parameters["data_mode"] == "tomo" and parameters["micromon_block"] == "tomo-segmentation-open"
         topaz = parameters["data_mode"] == "tomo" and parameters.get("tomo_denoise_method") == "topaz" and parameters["micromon_block"] == "tomo-denoising-eval"
         noise2map = parameters["data_mode"] == "tomo" and parameters.get("tomo_denoise_method") == "noise2map" and parameters["micromon_block"] == "tomo-denoising-eval"
+        easymode_denoise = parameters["data_mode"] == "tomo" and parameters.get("tomo_denoise_method") == "easymode" and parameters["micromon_block"] == "tomo-denoising-eval"
 
         if cryocare_predict:
             run_mode = "cryocare"
@@ -2046,6 +2050,9 @@ def split(parameters):
         elif noise2map:
             run_mode = "noise2map"
             job_type = "noise2mapswarm"
+        elif easymode_denoise:
+            run_mode = "easymode"
+            job_type = "easymodeswarm"
         else:
             run_mode = parameters["data_mode"]
             job_type = parameters["data_mode"] + "swarm"
@@ -2072,7 +2079,9 @@ def split(parameters):
         milo_eval = parameters["data_mode"] == "tomo" and parameters["micromon_block"] == "tomo-milo"
         isonet_train = parameters["data_mode"] == "tomo" and parameters["tomo_denoise_method_train"] == "isonet" and parameters["micromon_block"] == "tomo-denoising-train" 
         isonet2_train = parameters["data_mode"] == "tomo" and parameters["tomo_denoise_method_train"] == "isonet2" and parameters["micromon_block"] == "tomo-denoising-train" 
-        cryocare_train = parameters["data_mode"] == "tomo" and parameters["tomo_denoise_method_train"] == "cryocare" and parameters["micromon_block"] == "tomo-denoising-train" 
+        cryocare_train = parameters["data_mode"] == "tomo" and parameters["tomo_denoise_method_train"] == "cryocare" and parameters["micromon_block"] == "tomo-denoising-train"
+        missalign_train = parameters["data_mode"] == "tomo" and parameters.get("micromon_block") == "tomo-missalign-train"
+        missalign_infer = parameters["data_mode"] == "tomo" and parameters.get("micromon_block") == "tomo-missalign-infer"
         heterogeneity = "drgn" in parameters.get("micromon_block")
         relion_classify = parameters["data_mode"] == "spr" and parameters["micromon_block"] == "sp-class2d-refinement"
         relion_extract = parameters.get("micromon_block") in ("sp-relion-extract", "spr_relion_extract")
@@ -2105,10 +2114,11 @@ def split(parameters):
             partition_name = parameters["slurm_queue"]
             job_name = "Split (cpu)"
 
-        if ( tomo_train or spr_train or spr_denoise_train or isonet_train or isonet2_train or cryocare_train or heterogeneity or milo_train ):
+        if ( tomo_train or spr_train or spr_denoise_train or isonet_train or isonet2_train or cryocare_train or missalign_train or heterogeneity or milo_train ):
 
             if not heterogeneity:
                 # operate on all files in the .micrographs list since this is now a standalone block
+                Path("train").mkdir(parents=True, exist_ok=True)
                 if os.path.exists( micrographs + "_subset" ):
                     shutil.copy2( micrographs + "_subset", os.path.join("train","current_list.txt") )
                 else:
@@ -2128,6 +2138,9 @@ def split(parameters):
                     elif cryocare_train:
                         train_type = "cryocare"
                         train_jobtype = "cryocaretrain"
+                    elif missalign_train:
+                        train_type = "missalign"
+                        train_jobtype = "missaligntrain"
                     elif spr_denoise_train:
                         train_type = "sprdenoise"
                         train_jobtype = "sprdenoisetrain"
@@ -2146,22 +2159,32 @@ def split(parameters):
             
             train_swarm_file = slurm.create_train_swarm_file(timestamp, train_type=train_type, train_jobtype=train_jobtype)
 
+            # MissAlign reuses the Warp/M resource section (slurm_warp_*).
+            missalign_threads = int(parameters.get("slurm_warp_tasks") or parameters.get("slurm_tasks") or 1)
+            missalign_mem_per = int(parameters.get("slurm_warp_memory_per_task") or parameters.get("slurm_memory_per_task") or 4)
+            missalign_gres = parameters.get("slurm_warp_gres") or parameters.get("slurm_gres") or ""
+            missalign_wall = parameters.get("slurm_warp_walltime") or parameters.get("slurm_walltime") or "1-00:00:00"
+            missalign_queue = parameters.get("slurm_warp_queue") or partition_name
+            missalign_account = parameters.get("slurm_warp_account") or parameters.get("slurm_account")
+
             # submit swarm jobs
             id_train = slurm.submit_jobs(
                 "swarm",
                 train_swarm_file,
                 jobtype=train_jobtype,
-                jobname=job_name,
-                queue=partition_name,
+                jobname="MissAlign train (gpu)" if missalign_train else job_name,
+                queue=missalign_queue if missalign_train else partition_name,
                 scratch=0,
-                threads=parameters["slurm_tasks"],
-                memory=parameters["slurm_tasks"]*parameters["slurm_memory_per_task"],
-                gres=parameters["slurm_gres"],
-                account=parameters.get("slurm_account"),
-                walltime=parameters["slurm_walltime"],
+                threads=missalign_threads if missalign_train else parameters["slurm_tasks"],
+                memory=(missalign_threads * missalign_mem_per) if missalign_train else parameters["slurm_tasks"]*parameters["slurm_memory_per_task"],
+                gres=missalign_gres if missalign_train else parameters["slurm_gres"],
+                account=missalign_account if missalign_train else parameters.get("slurm_account"),
+                walltime=missalign_wall if missalign_train else parameters["slurm_walltime"],
                 tasks_per_arr=parameters["slurm_bundle_size"],
                 csp_no_stacks=parameters["csp_no_stacks"],
-                use_gpu=gpu
+                use_gpu=True if missalign_train else gpu,
+                nodes=1,
+                ntasks=1,
             ).strip()
 
             
@@ -2494,6 +2517,45 @@ def split(parameters):
 
         else:
             id_train = ""
+
+            # MissAlign infer: dataset-level GPU alignment job, then Pre-processing-like swarm
+            if missalign_infer:
+                Path("train").mkdir(parents=True, exist_ok=True)
+                Path("swarm").mkdir(parents=True, exist_ok=True)
+                Path("log").mkdir(parents=True, exist_ok=True)
+                if os.path.exists(micrographs + "_subset"):
+                    shutil.copy2(micrographs + "_subset", os.path.join("train", "current_list.txt"))
+                elif os.path.exists(micrographs):
+                    shutil.copy2(micrographs, os.path.join("train", "current_list.txt"))
+                missalign_swarm = slurm.create_train_swarm_file(
+                    timestamp, train_type="missalign", train_jobtype="missaligninfer"
+                )
+                missalign_threads = max(int(parameters.get("slurm_warp_tasks") or parameters.get("slurm_tasks") or 1), 1)
+                missalign_mem_per = int(parameters.get("slurm_warp_memory_per_task") or parameters.get("slurm_memory_per_task") or 4)
+                missalign_gres = parameters.get("slurm_warp_gres") or parameters.get("slurm_gres") or "gpu:1"
+                missalign_wall = parameters.get("slurm_warp_walltime") or parameters.get("slurm_walltime") or "1-00:00:00"
+                missalign_queue = parameters.get("slurm_warp_queue") or get_gpu_queue(parameters) or partition_name
+                missalign_account = parameters.get("slurm_warp_account") or parameters.get("slurm_account")
+                id_train = slurm.submit_jobs(
+                    "swarm",
+                    missalign_swarm,
+                    jobtype="missaligninfer",
+                    jobname="MissAlign infer (gpu)",
+                    queue=missalign_queue,
+                    scratch=0,
+                    threads=missalign_threads,
+                    memory=missalign_threads * missalign_mem_per,
+                    gres=missalign_gres,
+                    account=missalign_account,
+                    walltime=missalign_wall,
+                    tasks_per_arr=1,
+                    csp_no_stacks=parameters["csp_no_stacks"],
+                    use_gpu=True,
+                    nodes=1,
+                    ntasks=1,
+                ).strip()
+                if missalign_tools.missalign_export_enabled(parameters):
+                    parameters["tomo_ali_export"] = True
 
             # submit swarm jobs
             if not parameters.get("slurm_merge_only"):
@@ -3260,7 +3322,14 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         logger.warning(f"The following manually selected tilts will be excluded: {exclude_views.split(' ')[-1]}")
 
     # tilt-series alignment
-    if project_params.tiltseries_align_is_done(metadata):
+    if parameters.get("micromon_block") == "tomo-missalign-infer":
+        # Alignments were refined by the dataset-level missaligninfer job into ali/
+        logger.info("Loading MissAlign-refined tilt-series alignments")
+        missalign_tools.load_missalign_alignments_for_series(name, Path("."))
+        if missalign_tools.missalign_export_enabled(parameters):
+            parameters["tomo_ali_export"] = True
+        additional_exclude_views = exclude_views
+    elif project_params.tiltseries_align_is_done(metadata):
         logger.info("Using existing tilt-series alignments")
         additional_exclude_views = exclude_views
     else:
@@ -3519,13 +3588,20 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
                             # link half tomogram to mrc/ directory
                             symlink_relative( parent_mrc_location, half_map )
                     output = warptools_noise2map(first_half, parameters, tomogram=True)
+                case "easymode":
+                    easymode_temp = working_path / "easymode_temp"
+                    os.makedirs( easymode_temp, exist_ok=True)
+                    output = easymode.run_easymode_denoise(name, parameters, raw_rec_location=Path.cwd(), working_path=easymode_temp)
                 case _:
                     pass
             os.chdir(working_path)
             if os.path.exists(output):
                 tomoswarm_epilogue( output, name, project_path, working_path, parameters, denoise = True, cleanup = False )
 
-        if os.path.exists(project_params.resolve_path(parameters.get("tomo_mem_model"))) and not os.path.exists(name+"_seg.rec"):
+        if (
+            os.path.exists(project_params.resolve_path(parameters.get("tomo_mem_model")))
+            or parameters.get("tomo_mem_method") == "easymode"
+        ) and not os.path.exists(name+"_seg.rec"):
             new_reconstruction = ""
             match parameters.get("tomo_mem_method"):
                 case "membrain":
@@ -3533,6 +3609,8 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
                         new_reconstruction = MemBrain.run_membrain( project_path, name, parameters )
                     else:
                         logger.info("MemBrain model not found, skipping segmentation")
+                case "easymode":
+                    new_reconstruction = easymode.run_easymode_segmentation( name, parameters, working_path, project_path )
                 case _:
                     new_reconstruction = Tardis.run_tardis( name, parameters )
             os.chdir(working_path)
@@ -5719,7 +5797,7 @@ def tomoswarm_prologue(convert_to_32 = True):
     # read pyp parameters
     parameters = project_params.load_pyp_parameters(project_path)
 
-    if parameters.get("tomo_mem_method") == "membrain" and parameters.get("tomo_mem_use_denoised") and os.path.exists(os.path.join(project_path, "mrc", name + "_den.rec")):
+    if parameters.get("tomo_mem_method") in ("membrain", "easymode") and parameters.get("tomo_mem_use_denoised") and os.path.exists(os.path.join(project_path, "mrc", name + "_den.rec")):
         suffix = "_den"
     else:
         suffix = ""
@@ -8171,6 +8249,38 @@ if __name__ == "__main__":
                 except:
                     logger.error("nextPYP (isonet train) failed")
                     raise
+
+            elif "missaligntrain" in os.environ:
+
+                try:
+                    del os.environ["missaligntrain"]
+
+                    clear_scratch(Path(os.environ["PYP_SCRATCH"]).parents[0])
+                    get_free_space(Path(os.environ["PYP_SCRATCH"]).parents[0])
+
+                    parameters = project_params.load_pyp_parameters()
+                    missalign_tools.run_missalign_train(parameters)
+                    logger.info("nextPYP (missalign train) finished successfully")
+                except:
+                    logger.error("nextPYP (missalign train) failed")
+                    raise
+
+            elif "missaligninfer" in os.environ:
+
+                try:
+                    del os.environ["missaligninfer"]
+
+                    clear_scratch(Path(os.environ["PYP_SCRATCH"]).parents[0])
+                    get_free_space(Path(os.environ["PYP_SCRATCH"]).parents[0])
+
+                    parameters = project_params.load_pyp_parameters()
+                    if missalign_tools.missalign_export_enabled(parameters):
+                        parameters["tomo_ali_export"] = True
+                    missalign_tools.run_missalign_infer(parameters)
+                    logger.info("nextPYP (missalign infer) finished successfully")
+                except:
+                    logger.error("nextPYP (missalign infer) failed")
+                    raise
                     
             elif "isonetswarm" in os.environ:
 
@@ -8301,6 +8411,8 @@ if __name__ == "__main__":
                     
                     if parameters.get("tomo_mem_method") == "membrain":
                         new_reconstruction = MemBrain.run_membrain( project_path, name, parameters )
+                    elif parameters.get("tomo_mem_method") == "easymode":
+                        new_reconstruction = easymode.run_easymode_segmentation( name, parameters, working_path )
                     else:
                         new_reconstruction = Tardis.run_tardis( name, parameters )
                     tomoswarm_epilogue( new_reconstruction, name, project_path, working_path, parameters, segmentation=True)
@@ -8310,6 +8422,24 @@ if __name__ == "__main__":
                     logger.error("nextPYP (segmentation) failed")
                     raise
             
+            elif "easymodeswarm" in os.environ:
+                try:
+                    del os.environ["easymodeswarm"]
+
+                    args, name, project_path, working_path, parameters = tomoswarm_prologue()
+
+                    # always use "raw" input .rec file from parent block
+                    raw_rec_location = project_params.find_in_data_parents(parameters.get("data_parent"), "mrc") or Path("mrc")
+
+                    new_reconstruction = easymode.run_easymode_denoise(name, parameters, raw_rec_location, working_path)
+
+                    tomoswarm_epilogue( new_reconstruction, name, project_path, working_path, parameters, denoise=True)
+
+                    logger.info("nextPYP (easymode denoising) finished successfully")
+                except:
+                    logger.error("nextPYP (easymode denoising) failed")
+                    raise
+
             elif "topazswarm" in os.environ:
                 try:
                     del os.environ["topazswarm"]
@@ -9352,6 +9482,10 @@ if __name__ == "__main__":
                                 np.save(f'train/{Path(next_file).stem}_prompts.npy',prompts)
                             parameters["tomo_pick_method"] = "pyp-eval"
                             parameters["tomo_spk_rad"] = parameters["tomo_pick_rad"] = parameters["detect_fulltilt_rad"]
+
+                        # easymode picking: propagate particle radius to the generic picking parameters
+                        if parameters["data_mode"] == "tomo" and parameters["micromon_block"] == "tomo-easymode-eval":
+                            parameters["tomo_spk_rad"] = parameters["tomo_pick_rad"] = parameters["detect_easymode_rad"]
 
                         # detect2d_* -> detect_* is applied in sync_parameters
                         # (before parameter_force_check) for sp-picking blocks

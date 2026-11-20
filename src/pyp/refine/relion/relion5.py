@@ -3120,7 +3120,8 @@ def classify(parameters, split_index=None):
             if not _mrc_volume_is_complete(element):
                 continue
             pngfile = element.replace(".mrcs", ".png")
-            new_name = f"{classes_prefix}{Path(pngfile).stem}"
+            # Match disk / website ids (`run_it012`), not `run_it012_classes`.
+            new_name = _class2d_publish_id(classes_prefix, pngfile)
             try:
                 frealign.plot_refine2d_reconstructions(element, new_name, pngfile, parameters)
             except Exception as exc:
@@ -4233,12 +4234,21 @@ def _ints_from_lines(path):
     return nums
 
 
+def _class2d_publish_id(classes_prefix, pngfile):
+    """Website / Mongo id for one Class2D collage (`run_it012`, not `run_it012_classes`)."""
+    stem = Path(pngfile).stem
+    if stem.endswith("_classes"):
+        stem = stem[: -len("_classes")]
+    return f"{classes_prefix}{stem}"
+
+
 def _classes_from_model_star(model):
     rows = _star_loop_rows(model, "data_model_classes")
     data_star = model.with_name(model.name.replace("_model.star", "_data.star"))
     by_class = _particles_by_class(data_star) if data_star.is_file() else {}
+    total = sum(by_class.values())
     labels = []
-    classes = []
+    pending = []
     for index, row in enumerate(rows, start=1):
         metadata = {}
         for key, value in row.items():
@@ -4250,12 +4260,78 @@ def _classes_from_model_star(model):
                 continue
         if not labels:
             labels = list(metadata.keys())
+        class_num = _class_num_from_star_row(row, index)
+        num_particles = by_class.get(class_num, 0)
+        pending.append((class_num, num_particles, metadata))
+    # Row-count only when hard counts are empty and soft occupancy needs a total
+    # (distribution present, significant-samples absent). Avoid a second scan when
+    # SignificantSamples already covers every class.
+    if total <= 0 and data_star.is_file():
+        needs_total = any(
+            num <= 0
+            and metadata.get("rlnNrOfSignificantSamples") in (None, 0)
+            and metadata.get("rlnClassDistribution") is not None
+            for _, num, metadata in pending
+        )
+        if needs_total:
+            total = _count_particle_rows(data_star)
+    classes = []
+    for class_num, num_particles, metadata in pending:
+        if num_particles <= 0:
+            num_particles = _soft_class_particle_count(metadata, total)
         classes.append({
-            "class_num": _class_num_from_star_row(row, index),
-            "num_particles": by_class.get(_class_num_from_star_row(row, index), 0),
+            "class_num": class_num,
+            "num_particles": num_particles,
             "metadata": metadata,
         })
     return classes, labels
+
+
+def _soft_class_particle_count(metadata, total):
+    """Occupancy when the data star has no per-class hard counts yet."""
+    samples = metadata.get("rlnNrOfSignificantSamples")
+    if samples is not None and samples > 0:
+        return int(round(samples))
+    dist = metadata.get("rlnClassDistribution")
+    if dist is not None and total > 0:
+        return int(round(float(dist) * total))
+    return 0
+
+
+def _count_particle_rows(path):
+    """Particle rows in `data_particles` / legacy `data_` (optics ignored)."""
+    path = Path(path)
+    if not path.is_file():
+        return 0
+    counts = {}
+    current = ""
+    in_loop = False
+    headers_done = False
+    count = 0
+
+    def flush():
+        nonlocal in_loop, headers_done, count
+        if in_loop and headers_done and current:
+            counts[current] = count
+        in_loop = False
+        headers_done = False
+        count = 0
+
+    with open(path) as handle:
+        for line in handle:
+            trimmed = line.strip()
+            if trimmed.startswith("data_"):
+                flush()
+                current = trimmed
+            elif trimmed == "loop_":
+                flush()
+                in_loop = True
+            elif in_loop and trimmed.startswith("_"):
+                headers_done = True
+            elif in_loop and headers_done and trimmed and not trimmed.startswith("#"):
+                count += 1
+    flush()
+    return counts.get("data_particles") or counts.get("data_") or 0
 
 
 def _class_num_from_star_row(row, index):

@@ -201,6 +201,34 @@ def test_complete_raw_creates_no_links(tmp_path, monkeypatch):
     assert pm.fill_missing_symlinks(parent / "raw", raw) == 0
 
 
+def test_fill_missing_symlinks_tolerates_create_race(tmp_path, monkeypatch):
+    parent = tmp_path / "parent"
+    (parent / "raw").mkdir(parents=True)
+    _touch(parent / "raw" / "a.mrc")
+    _touch(parent / "raw" / "b.mrc")
+    child = tmp_path / "child"
+    raw = child / "raw"
+    raw.mkdir(parents=True)
+    monkeypatch.chdir(child)
+
+    real_symlink = os.symlink
+    calls = {"n": 0}
+
+    def racey_symlink(src, dst, *args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # Another worker created the same destination first.
+            real_symlink(src, dst, *args, **kwargs)
+            raise FileExistsError(17, "File exists", src, dst)
+        return real_symlink(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(pm.os, "symlink", racey_symlink)
+    created = pm.fill_missing_symlinks(parent / "raw", raw)
+    assert created == 1
+    assert (raw / "a.mrc").is_symlink()
+    assert (raw / "b.mrc").is_symlink()
+
+
 def test_symlink_micrographs_list_is_not_rewritten(tmp_path, monkeypatch):
     parent = tmp_path / "parent"
     parent.mkdir()

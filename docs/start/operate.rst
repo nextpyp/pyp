@@ -50,7 +50,10 @@ Check the install
 
 ``nextpyp check`` confirms the installation folders and the shared-data folder, and prints their paths. It's a quick way to see which folders the install is really using.
 
-``nextpyp doctor`` prints ``doctor: ok`` or ``doctor: problems found`` on its first line. Add ``-v`` for more detail: the installed version, kept containers, database size, log permissions, and a configuration summary (listen address, authentication, and storage folders; no passwords or the mail command).
+``nextpyp doctor`` prints ``doctor: ok`` or ``doctor: problems found`` on its first line.
+Checks that fail the verdict are printed as ``PROBLEM:`` lines (always visible).
+``WARN:`` lines are advisories and do not fail the verdict by themselves.
+Add ``-v`` for the full check list: the installed version, kept containers, database size, log permissions, and a configuration summary (listen address, authentication, and storage folders; no passwords or the mail command).
 
 ``--smoke`` goes a step further and also runs the website container (``java -version``) and the compute container (``pyp --version``). When this machine has ``nvidia-smi``, the smoke test runs that inside the compute container.
 

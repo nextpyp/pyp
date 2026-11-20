@@ -2822,11 +2822,31 @@ def _write_imod_alignment_files(xf_path, tlt_path, ali, tlt):
     np.savetxt(tlt_path, tlt, fmt="%13.7f")
 
 
-def _stage_native_imod_alignments(parameters):
+def _nearest_rigid_2x2(matrices):
+    """Project each 2x2 matrix to the nearest rotation (SVD / polar factor)."""
+    out = np.empty_like(matrices)
+    for index, matrix in enumerate(matrices):
+        u, _s, vh = np.linalg.svd(matrix)
+        rigid = u @ vh
+        if np.linalg.det(rigid) < 0:
+            u = u.copy()
+            u[:, -1] *= -1
+            rigid = u @ vh
+        out[index] = rigid
+    return out
+
+
+def _stage_native_imod_alignments(parameters, *, require_rigid=True):
     """Write native IMOD .xf/.tlt files for Warp ts_import_alignments.
 
     CSP-refined tilt angles and shifts from the extended parfile are folded into
-    the staged alignments (same convention as native ``meta2Star``).
+    the staged alignments when a CSP archive is available (same convention as
+    native ``meta2Star``). After pure Pre-processing there is no archive; then
+    only the pickle alignments are written, which is what MissAlign and other
+    tilt-series-only Warp consumers need.
+
+    When ``require_rigid`` is False (MissAlign), near-rigid preprocess transforms
+    are snapped to the nearest rotation instead of aborting on a tiny residual.
     """
     imagelist = _read_native_imagelist(parameters)
     if not imagelist:
@@ -2834,7 +2854,14 @@ def _stage_native_imod_alignments(parameters):
             "Cannot find tilt-series imagelist for native Warp alignment import"
         )
 
-    _particles, tilts_by_series, _images, _ = _read_refined_bundle(parameters)
+    try:
+        _particles, tilts_by_series, _images, _ = _read_refined_bundle(parameters)
+    except FileNotFoundError:
+        logger.info(
+            "No CSP parfile available; staging native IMOD alignments without "
+            "CSP-refined tilt geometry"
+        )
+        tilts_by_series = {}
     pixel_size = _native_alignment_angpix(parameters)
     if pixel_size <= 0:
         raise ValueError("scope_pixel is required to stage refined IMOD alignments")
@@ -2868,9 +2895,26 @@ def _stage_native_imod_alignments(parameters):
             raise ValueError(f"Alignment/tilt counts disagree for {micrograph}")
         matrices = ali[:, :4].reshape(-1, 2, 2)
         residual = np.max(np.abs(matrices @ matrices.transpose(0, 2, 1) - np.eye(2)))
-        if (not np.isfinite(residual) or residual > 1e-5
-                or np.any(np.linalg.det(matrices) <= 0)):
-            raise ValueError(f"Warp fresh export requires rigid native alignments: {micrograph} (residual {residual:g})")
+        dets_ok = bool(np.all(np.linalg.det(matrices) > 0))
+        if not np.isfinite(residual) or not dets_ok:
+            raise ValueError(
+                f"Warp fresh export requires rigid native alignments: {micrograph} "
+                f"(residual {residual:g})"
+            )
+        if residual > 1e-5:
+            if require_rigid:
+                raise ValueError(
+                    f"Warp fresh export requires rigid native alignments: {micrograph} "
+                    f"(residual {residual:g})"
+                )
+            logger.warning(
+                "Snapping near-rigid native alignments for %s to nearest rotation "
+                "(residual %g)",
+                micrograph,
+                residual,
+            )
+            matrices = _nearest_rigid_2x2(matrices)
+            ali[:, :4] = matrices.reshape(-1, 4)
         series_tilts = tilts_by_series.get(micrograph) or {}
         scanords = None
         if "order" in meta.data:

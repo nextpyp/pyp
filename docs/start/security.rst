@@ -107,7 +107,7 @@ Details
 
 .. dropdown:: How ``nextpyp upgrade`` runs itself
 
-   ``nextpyp upgrade`` copies itself into the install directory before it replaces any files. That copy is mode ``0600`` and is removed when the command finishes. It is not written under ``/tmp``. A root upgrade gives the copy to the administrator and continues it with ``bash``, because that mode is not executable. The switch uses ``setpriv``, so it does not ask for a password on a second ``sudo``.
+   ``nextpyp upgrade`` copies itself into the install directory before it replaces any files. That copy is mode ``0600`` and is removed when the command finishes. It is not written under ``/tmp``. A root upgrade gives the copy to the administrator and continues it with ``bash``, because that mode is not executable. The switch uses ``setpriv``, so it does not ask for a password on a second ``sudo``. Calls back into ``nextpyp`` during the same upgrade (``check``, ``start``, ``stop``, ``activejobs``, background fetch) also use ``bash`` when that private copy is not executable, so a post-activate check does not fail with ``Permission denied``.
 
 .. dropdown:: What runs as root, and how those steps are staged
 

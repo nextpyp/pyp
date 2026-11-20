@@ -55,6 +55,16 @@ Open membranes, actin, and microtubules use `MemBrain-Seg <https://github.com/te
 
 * Inspect results in :bdg-secondary:`Segmentation (membrain/tardis)`
 
+The same block can also segment cellular features with the pre-trained networks from `easymode <https://mgflast.github.io/easymode/>`_:
+
+* Set ``Method`` to ``easymode (pre-trained features)``
+
+* Choose the ``Feature`` (for example membrane, ribosome, microtubule, actin, mitochondrion, or void for the lamella boundary) and the probability ``Threshold``
+
+* Optionally enable ``Use denoised`` (denoising generally helps) and ``Store probabilities`` to keep the probability map
+
+No model file is needed: the weights ship with nextPYP and the tomograms are rescaled internally to the pixel size the networks were trained on.
+
 .. tip::
 
     When picking membrane proteins, normal vectors from these segmentations can initialize particle orientations in downstream picking blocks.
