@@ -1713,6 +1713,7 @@ def generate_list_of_all_subvolumes(parameters, particle_names=None):
     """
     from pyp.extract.tomo_extract import (
         _fulltilt_radius,
+        initial_orientation_for_block,
         is_csp_first_iter_block,
         is_stack_extract_block,
         is_subvol_extract_block,
@@ -1746,15 +1747,21 @@ def generate_list_of_all_subvolumes(parameters, particle_names=None):
         # combine projections into one stack if they exist
         proj_stack = []
 
-        subvol_policy = (
-            resolve_initial_orientation(parameters)
-            if is_subvol_extract_block(parameters)
-            else None
-        )
-        if subvol_policy is not None:
+        policy = None
+        if parameters.get("data_mode") == "tomo":
+            policy = initial_orientation_for_block(parameters) or resolve_initial_orientation(parameters)
+        elif is_subvol_extract_block(parameters):
+            policy = resolve_initial_orientation(parameters)
+        if policy is not None:
+            radius = policy.radius
+            if policy.block == parameters.get("micromon_block"):
+                # Launch can derive a radius from the NN3D bounding box.
+                radius = max(radius, float(parameters.get("tomo_spk_rad") or 0),
+                             float(parameters.get("tomo_pick_rad") or 0))
+            if parameters.get("micromon_block") == "tomo-fulltilt-eval":
+                radius = _fulltilt_radius(parameters)
             randomize_in_plane_rotations = (
-                subvol_policy.in_plane
-                and subvol_policy.radius > 0
+                policy.in_plane and radius > 0
                 and parameters.get("tomo_pick_method") != "pytom"
             )
         else:
@@ -1803,7 +1810,9 @@ def generate_list_of_all_subvolumes(parameters, particle_names=None):
                         continue
                     remaining.remove(particle)
                 vector[0] = str(count)
-                if randomize_in_plane_rotations:
+                fitted = (parameters.get("data_mode") == "tomo" and len(vector) == 33
+                          and not np.array_equal(np.asarray(vector[12:28], dtype=float), np.eye(4).ravel()))
+                if randomize_in_plane_rotations and not fitted:
                     # randomize phi angle in +/- 180
                     vector[10] = "%.4f" % (360 * (random.random() - 0.5))
                 vector[-1] = os.getcwd() + "/sva/" + vector[-1]

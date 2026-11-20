@@ -157,6 +157,12 @@ def _iter_parent_parameter_sets(parameters, max_depth=8):
 def initial_orientation_for_block(parameters) -> Optional[InitialOrientation]:
     """Read orientation settings from a picking block's own parameters."""
     block = _normalize_block_id(parameters.get("micromon_block"))
+    if block == "tomo-picking-open":
+        # The surface producer supplies normals; this option only controls spin.
+        return InitialOrientation(
+            block, "provided", "", False, bool(parameters.get("tomo_srf_detect_rand")),
+            _positive_radius(parameters, ("tomo_srf_detect_rad", "tomo_vir_detect_rad")),
+        )
     spec = _orientation_spec(block)
     if spec is None:
         return None
