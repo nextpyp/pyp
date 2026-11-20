@@ -1160,12 +1160,45 @@ def ensure_first_iter_csp_volumes(parameters, name=None):
     Same fallback Particle Stack Extraction already uses.
     """
     current = _resolved_volumes_path(parameters.get("refine_parfile_tomo"))
+    if parameters.get("csp_tomo_free_format") == "txt" and (
+        not current or not _volumes_has_particles(current)
+    ):
+        raise ValueError("Explicit 3DAVG parameter file is missing or empty")
     if current and not _is_volumes_txt(current):
         return current
     if current and _volumes_has_particles(current):
+        explicit = parameters.get("csp_tomo_free_format") == "txt"
+        root = _stack_orientation_root(parameters)
+        if not explicit and root and Path(root).resolve() in Path(current).resolve().parents:
+            parent = project_params.load_parameters(root) or {}
+            block = _normalize_block_id(parent.get("micromon_block"))
+            if _orientation_spec(block) is not None:
+                names = [name] if name else tilt_series_names(parameters)
+                if not names:
+                    raise ValueError("Cannot validate inherited particle orientations without tilt-series names")
+                compatible = _compatible_stack_volumes(parameters, names, source=current)
+                if compatible:
+                    parameters["refine_parfile_tomo"] = str(Path(compatible).resolve())
+                    return parameters["refine_parfile_tomo"]
+            elif block in ("tomo-merge-particles", "tomo-picking-open"):
+                provided = _provided_volumes_file(parameters)
+                names = [name] if name else tilt_series_names(parameters)
+                if not names:
+                    raise ValueError("Cannot validate provided orientations without tilt-series names")
+                _validate_provided_volume_rows(provided, names, parameters)
+                parameters["refine_parfile_tomo"] = str(provided.resolve())
+                return parameters["refine_parfile_tomo"]
         return current
 
     if name:
+        if parameters.get("csp_tomo_free_format") == "txt":
+            return current
+        policy = resolve_initial_orientation(parameters)
+        if policy is not None and policy.mode == "provided":
+            source = _provided_volumes_file(parameters)
+            _validate_provided_volume_rows(source, [name], parameters)
+            parameters["refine_parfile_tomo"] = str(source.resolve())
+            return parameters["refine_parfile_tomo"]
         dest_root = Path("frealign")
         dest_root.mkdir(parents=True, exist_ok=True)
         written = write_identity_volumes_for_series(
