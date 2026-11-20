@@ -387,10 +387,10 @@ EOF
 		"$models/resnet50-11ad3fa6.pth" \
 		"$models/fnet_attn_32" \
 		"$models/dist_triang" \
-		/opt/pyp/cache/easymode/registry.json \
-		/opt/pyp/cache/easymode/n2n_direct.h5 \
-		/opt/pyp/cache/easymode/models/ribosome_sv3-3d.h5 \
-		/opt/pyp/cache/easymode/models/membrane_sv2-3d.scnm \
+		/opt/pixi/easymode/models/registry.json \
+		/opt/pixi/easymode/models/n2n_direct.h5 \
+		/opt/pixi/easymode/models/models/ribosome_sv3-3d.h5 \
+		/opt/pixi/easymode/models/models/membrane_sv2-3d.scnm \
 		/usr/local/cuda-12.8/bin/nvcc \
 		/usr/local/cuda-12.8/bin/ptxas \
 		/usr/local/cuda-12.8/bin/nvlink \

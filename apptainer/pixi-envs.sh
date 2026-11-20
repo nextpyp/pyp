@@ -211,7 +211,8 @@ CONDA_OVERRIDE_CUDA=12.9 pixi add 'pytorch=2.13.0=*cuda129*' warp=2.0.0dev41
 
 # Install miss-alignment (Warp-ecosystem tilt-series alignment refinement).
 # Requires CUDA 12.9, torch 2.8, and torch-projectors from the warpem index.
-# Pretrained models are cached under MISS_ALIGNMENT_CACHE_DIR for offline nodes.
+# Pretrained weights are baked under /opt as a read-only seed; jobs stage them
+# into $PYP_SCRATCH/miss-alignment at runtime.
 MISSALIGN=/opt/pixi/miss-alignment
 mkdir -p "$MISSALIGN"
 cd "$MISSALIGN"
@@ -231,27 +232,27 @@ export LD_LIBRARY_PATH="$MISS_ENV/lib:${LD_LIBRARY_PATH:-}"
 "$MISS_ENV/bin/python" -m pip install torch==2.8.0
 "$MISS_ENV/bin/python" -m pip install torch-projectors --index-url https://warpem.github.io/torch-projectors/cu129/simple/
 "$MISS_ENV/bin/python" -m pip install 'miss-alignment==0.2.0'
-mkdir -p /opt/pyp/cache/miss-alignment
-export MISS_ALIGNMENT_CACHE_DIR=/opt/pyp/cache/miss-alignment
-# 0.2.0 has no download-models command; bake easymode pretrained checkpoints for infer.
-# Layout: $MISS_ALIGNMENT_CACHE_DIR/easymode_missalignment/iter{1..8}/model.ckpt
+# Bake easymode pretrained checkpoints into the image as a read-only seed.
+# Runtime staging uses $PYP_SCRATCH/miss-alignment (see missalign_tools /
+# get_missalign_path); do not export MISS_ALIGNMENT_CACHE_DIR to /opt here.
+MISSALIGN_BAKED=/opt/pyp/cache/miss-alignment
+mkdir -p "$MISSALIGN_BAKED"
 MISSALIGN_PRETRAINED_URL="https://huggingface.co/mgflast/easymode-v2/resolve/main/missalignment/easymode_missalignment.zip"
-MISSALIGN_PRETRAINED_ZIP="$MISS_ALIGNMENT_CACHE_DIR/easymode_missalignment.zip"
-if [ ! -f "$MISS_ALIGNMENT_CACHE_DIR/easymode_missalignment/iter1/model.ckpt" ]; then
+MISSALIGN_PRETRAINED_ZIP="$MISSALIGN_BAKED/easymode_missalignment.zip"
+if [ ! -f "$MISSALIGN_BAKED/easymode_missalignment/iter1/model.ckpt" ]; then
 	curl -fsSL -o "$MISSALIGN_PRETRAINED_ZIP" "$MISSALIGN_PRETRAINED_URL" \
-		&& unzip -qo "$MISSALIGN_PRETRAINED_ZIP" -d "$MISS_ALIGNMENT_CACHE_DIR" \
+		&& unzip -qo "$MISSALIGN_PRETRAINED_ZIP" -d "$MISSALIGN_BAKED" \
 		&& rm -f "$MISSALIGN_PRETRAINED_ZIP" \
-		|| echo "WARNING: could not cache pretrained miss-alignment models (offline?)"
+		|| echo "WARNING: could not bake pretrained miss-alignment models (offline?)"
 fi
-echo "export MISS_ALIGNMENT_CACHE_DIR=/opt/pyp/cache/miss-alignment" >> "${APPTAINER_ENVIRONMENT:-/dev/null}" || true
 
 # Install easymode (pretrained general networks for cryo-ET denoising, segmentation and picking).
 # Source is cloned at a pinned release; the pixi project lives next to it so pixi does not
 # pick up easymode's own pyproject.toml. TensorFlow 2.15 ships its own CUDA/cuDNN wheels.
-# Models are baked into /opt/pyp/cache/easymode so jobs run offline (see src/pyp/detect/easymode.py).
+# Models are baked into /opt/pixi/easymode/models (outside /opt/pyp, which may be bind-mounted) so jobs run offline (see src/pyp/detect/easymode.py).
 EASYMODE=/opt/pixi/easymode
 EASYMODE_VERSION=v1.2.6
-EASYMODE_MODELS=/opt/pyp/cache/easymode
+EASYMODE_MODELS=$EASYMODE/models
 # default version of each feature exposed in the UI (config/pyp_config.toml), plus the denoisers
 EASYMODE_FEATURES=(
 	membrane ribosome microtubule actin intermediate_filament tric vault proteasome npc

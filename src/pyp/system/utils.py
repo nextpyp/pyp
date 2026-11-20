@@ -341,12 +341,19 @@ def get_topaz_path():
 def get_missalign_path():
     """Expose miss-alignment CLI without shadowing host CUDA libraries."""
     missalign_path = "/opt/pixi/miss-alignment/.pixi/envs/default"
-    cache_dir = os.environ.get("MISS_ALIGNMENT_CACHE_DIR", "/opt/pyp/cache/miss-alignment")
+    # Runtime cache must be writable: stage under job scratch, not /opt.
+    cache_dir = os.environ.get("MISS_ALIGNMENT_CACHE_DIR")
+    if not cache_dir:
+        scratch = os.environ.get("PYP_SCRATCH") or "/tmp"
+        cache_dir = os.path.join(scratch, "miss-alignment")
     return (
         f"export MISS_ALIGNMENT_CACHE_DIR={cache_dir}; "
         f"export OMP_NUM_THREADS=1; export MKL_NUM_THREADS=1; "
         f"export PATH={missalign_path}/bin:$PATH; "
-        f"export LD_LIBRARY_PATH={missalign_path}/lib:$LD_LIBRARY_PATH; "
+        # torch's libcudnn.so.9 dlopens its engine sub-libraries by name; put the
+        # wheel's cuDNN (9.10, has sm_70 kernels) ahead of the system cudnn9-cuda-12
+        # (9.11+ dropped Volta), or V100 convs fail with "unable to find an engine".
+        f"export LD_LIBRARY_PATH={missalign_path}/lib/python3.12/site-packages/nvidia/cudnn/lib:{missalign_path}/lib:$LD_LIBRARY_PATH; "
     )
 
 def get_embfactor_path():

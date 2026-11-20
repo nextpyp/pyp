@@ -23,7 +23,19 @@ from pyp.system.utils import get_gpu_ids
 from pyp.utils import cuda_info
 
 EASYMODE_ENV = "/opt/pixi/easymode/.pixi/envs/default"
-EASYMODE_MODELS = "/opt/pyp/cache/easymode"
+# Weights are baked under /opt/pixi, outside /opt/pyp, which development deployments bind-mount
+# over with the pyp sources. /opt/pyp/cache/easymode covers images built before the move, or a
+# copy placed in the sources' cache/ folder.
+EASYMODE_MODEL_DIRS = ("/opt/pixi/easymode/models", "/opt/pyp/cache/easymode")
+
+
+def get_model_directory():
+    for folder in EASYMODE_MODEL_DIRS:
+        if os.path.isfile(os.path.join(folder, "registry.json")):
+            return folder
+    raise Exception(
+        "easymode model weights not found in " + " or ".join(EASYMODE_MODEL_DIRS)
+    )
 
 # easymode segmentation values are scaled to [0, 255] (uint16 for 3D models, uint8 for 2D models)
 EASYMODE_MAX_VALUE = 255.0
@@ -55,11 +67,9 @@ def _setup_home(working_path):
     home = Path(working_path) / "easymode_home"
     settings_dir = home / "easymode"
     settings_dir.mkdir(parents=True, exist_ok=True)
-    settings = {"MODEL_DIRECTORY": EASYMODE_MODELS}
+    settings = {"MODEL_DIRECTORY": get_model_directory()}
     with open(settings_dir / "settings.txt", "w") as f:
         json.dump(settings, f, indent=2)
-    if not os.path.isdir(EASYMODE_MODELS):
-        logger.warning(f"easymode model directory {EASYMODE_MODELS} not found")
     return home
 
 

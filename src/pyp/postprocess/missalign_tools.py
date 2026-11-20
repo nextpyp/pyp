@@ -7,6 +7,8 @@ files that the native CTF / reconstruction path already understands.
 
 import math
 import os
+import shutil
+import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -32,13 +34,19 @@ PRETRAINED_MODELS_URL = (
     "missalignment/easymode_missalignment.zip"
 )
 PRETRAINED_MODELS_DIRNAME = "easymode_missalignment"
+# Read-only seed baked into the image by apptainer/pixi-envs.sh (not a runtime cache).
+BAKED_PRETRAINED_ROOT = Path("/opt/pyp/cache/miss-alignment")
 N_PRETRAINED_ITERS = 8
 
 
 def _missalign_cache_dir() -> Path:
-    return Path(
-        os.environ.get("MISS_ALIGNMENT_CACHE_DIR", "/opt/pyp/cache/miss-alignment")
-    )
+    """Writable staging root for pretrained models (under ``$PYP_SCRATCH``)."""
+    if os.environ.get("MISS_ALIGNMENT_CACHE_DIR"):
+        return Path(os.environ["MISS_ALIGNMENT_CACHE_DIR"])
+    scratch = os.environ.get("PYP_SCRATCH")
+    if scratch:
+        return Path(scratch) / "miss-alignment"
+    return Path(tempfile.gettempdir()) / "miss-alignment"
 
 
 def _pretrained_models_complete(model_dir: Path) -> bool:
@@ -49,26 +57,33 @@ def _pretrained_models_complete(model_dir: Path) -> bool:
 
 
 def ensure_pretrained_models(cache_dir: Optional[Path] = None) -> Path:
-    """Return path to easymode ``iterN/model.ckpt`` tree, downloading if needed.
+    """Return path to easymode ``iterN/model.ckpt`` tree under writable scratch.
 
-    Prefers the container cache (``MISS_ALIGNMENT_CACHE_DIR``), then a writable
-    ``missalign/easymode_missalignment`` under the project (Apptainer ``/opt`` is
-    often read-only).
+    Stages into ``$PYP_SCRATCH/miss-alignment`` (or ``MISS_ALIGNMENT_CACHE_DIR``).
+    Seeds from the image-baked copy under ``/opt/pyp/cache/miss-alignment`` when
+    present; otherwise downloads. ``/opt`` is not used as the runtime location.
     """
-    search_roots = []
-    if cache_dir is not None:
-        search_roots.append(Path(cache_dir))
-    else:
-        search_roots.append(_missalign_cache_dir())
-    search_roots.append(MISSALIGN_DIR)
+    staging_root = Path(cache_dir) if cache_dir is not None else _missalign_cache_dir()
+    staged = staging_root / PRETRAINED_MODELS_DIRNAME
+    if _pretrained_models_complete(staged):
+        return staged.resolve()
 
-    for root in search_roots:
-        candidate = root / PRETRAINED_MODELS_DIRNAME
-        if _pretrained_models_complete(candidate):
-            return candidate.resolve()
+    baked = BAKED_PRETRAINED_ROOT / PRETRAINED_MODELS_DIRNAME
+    if _pretrained_models_complete(baked):
+        staging_root.mkdir(parents=True, exist_ok=True)
+        if staged.exists():
+            shutil.rmtree(staged)
+        logger.info("Staging pretrained miss-alignment models from %s to %s", baked, staged)
+        shutil.copytree(baked, staged)
+        return staged.resolve()
+
+    # Last resort: project-local missalign/ (shared filesystem, survives the job).
+    project_local = MISSALIGN_DIR / PRETRAINED_MODELS_DIRNAME
+    if _pretrained_models_complete(project_local):
+        return project_local.resolve()
 
     last_error = None
-    for root in search_roots:
+    for root in (staging_root, MISSALIGN_DIR):
         archive = root / f"{PRETRAINED_MODELS_DIRNAME}.zip"
         model_dir = root / PRETRAINED_MODELS_DIRNAME
         try:
@@ -90,10 +105,10 @@ def ensure_pretrained_models(cache_dir: Optional[Path] = None) -> Path:
                     pass
 
     raise RuntimeError(
-        "Pretrained miss-alignment models are missing and could not be cached "
-        f"({last_error}). Rebuild the container so pixi-envs bakes them under "
-        f"{_missalign_cache_dir() / PRETRAINED_MODELS_DIRNAME}, or turn off "
-        "Use pretrained models and point Model run directory at a finished train run."
+        "Pretrained miss-alignment models could not be staged under "
+        f"{staging_root} ({last_error}). Rebuild the container so pixi-envs bakes "
+        f"them under {baked}, or turn off Use pretrained models and point Model "
+        "run directory at a finished train run."
     )
 
 
