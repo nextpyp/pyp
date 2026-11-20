@@ -3030,7 +3030,7 @@ _description = "Segment a feature with a pre-trained easymode network and pick p
 name = "Feature"
 description = "Feature to pick (https://mgflast.github.io/easymode/models/)"
 type = "enum"
-enum = { ribosome="ribosome", tric="TRiC", vault="vault", proteasome="proteasome", npc="nuclear pore complex", atp_synthase="ATP synthase", microtubule="microtubule", actin="actin", intermediate_filament="intermediate filament" }
+enum = { ribosome="ribosome", tric="TRiC", vault="vault", proteasome="proteasome", npc="nuclear pore complex", atp_synthase="ATP synthase", microtubule="microtubule", actin="actin", intermediate_filament="intermediate filament", ferritin="ferritin (provide model)", prohibitin="prohibitin (provide model)", hfimpdh="IMPDH filament (provide model)", mip="microtubule inner protein (provide model)" }
 default = "ribosome"
 
 [tabs.detect_easymode.rad]
@@ -3122,6 +3122,14 @@ description = "Model version tag (e.g. sv2-3d, sv3-3d). Use default to select th
 type = "str"
 default = "default"
 advanced = true
+
+[tabs.detect_easymode.model]
+name = "Model file (*.h5, *.scnm)"
+description = "Optional easymode network to use instead of the model stored in nextPYP. Required for features marked (provide model). Get it with 'easymode download <feature>' on a computer with internet access (look in the easymode model directory), or use your own network trained with easymode (*.h5, its .json file must be in the same folder) or Ais (*.scnm)"
+type = "path"
+default = "None"
+path = { type="files" }
+input = { type="easymodeModel" }
 
 [tabs.detect_easymode.xla]
 name = "XLA compilation"
@@ -5455,7 +5463,7 @@ default = "membrain"
 name = "Feature"
 description = "Cellular feature to segment using a pre-trained easymode network (https://mgflast.github.io/easymode/models/)"
 type = "enum"
-enum = { membrane="membrane", ribosome="ribosome", microtubule="microtubule", actin="actin", intermediate_filament="intermediate filament", tric="TRiC", vault="vault", proteasome="proteasome", npc="nuclear pore complex", atp_synthase="ATP synthase", mitochondrion="mitochondrion", nuclear_envelope="nuclear envelope", lipid_droplet="lipid droplet", void="void (sample boundary)", ice_particle="ice particle" }
+enum = { membrane="membrane", ribosome="ribosome", microtubule="microtubule", actin="actin", intermediate_filament="intermediate filament", tric="TRiC", vault="vault", proteasome="proteasome", npc="nuclear pore complex", atp_synthase="ATP synthase", mitochondrion="mitochondrion", nuclear_envelope="nuclear envelope", lipid_droplet="lipid droplet", void="void (sample boundary)", ice_particle="ice particle", chromatin="chromatin (provide model)", cytoplasm="cytoplasm (provide model)", cytoplasmic_granule="cytoplasmic granule (provide model)", ferritin="ferritin (provide model)", hfimpdh="IMPDH filament (provide model)", mip="microtubule inner protein (provide model)", mitochondrial_granule="mitochondrial granule (provide model)", nucleus="nucleus (provide model)", prohibitin="prohibitin (provide model)" }
 default = "membrane"
 condition = { arg="method", value="easymode" }
 
@@ -5480,6 +5488,15 @@ type = "str"
 default = "default"
 condition = { arg="method", value="easymode" }
 advanced = true
+
+[tabs.tomo_mem.easymode_model]
+name = "Model file (*.h5, *.scnm)"
+description = "Optional easymode network to use instead of the model stored in nextPYP. Required for features marked (provide model). Get it with 'easymode download <feature>' on a computer with internet access (look in the easymode model directory), or use your own network trained with easymode (*.h5, its .json file must be in the same folder) or Ais (*.scnm)"
+type = "path"
+default = "None"
+path = { type="files" }
+input = { type="easymodeModel" }
+condition = { arg="method", value="easymode" }
 
 [tabs.tomo_mem.easymode_xla]
 name = "XLA compilation"

@@ -73,17 +73,66 @@ def _setup_home(working_path):
     return home
 
 
-def _gpu_argument(parameters):
-    """GPU list for --gpu. easymode sets CUDA_VISIBLE_DEVICES=<id> in each worker process, so
-    pass the ids from the current CUDA_VISIBLE_DEVICES (if numeric) to keep the same devices."""
+def _gpu_ids(parameters):
+    """Comma-separated GPU ids, or "" when no GPU is available. easymode/Ais set
+    CUDA_VISIBLE_DEVICES=<id> in each worker process, so pass the ids from the current
+    CUDA_VISIBLE_DEVICES (if numeric) to keep the same devices."""
     if not cuda_info.is_gpu_available():
         logger.warning("No GPU detected, easymode will run on the CPU (this will be slow)")
         return ""
     visible = os.environ.get("CUDA_VISIBLE_DEVICES", "")
     ids = [g.strip() for g in visible.split(",") if g.strip()]
     if ids and all(g.isdigit() for g in ids):
-        return "--gpu " + ",".join(ids)
-    return f"--gpu {get_gpu_ids(parameters, base_zero=True)}"
+        return ",".join(ids)
+    return str(get_gpu_ids(parameters, base_zero=True))
+
+
+def _gpu_argument(parameters):
+    ids = _gpu_ids(parameters)
+    return f"--gpu {ids}" if ids else ""
+
+
+def _is_unset(value):
+    return value is None or str(value).strip() in ("", "None", "none")
+
+
+def resolve_model(feature, version="default", model=None):
+    """Pick the network used to segment ``feature``.
+
+    Returns the path of a user-provided model file (.h5 or .scnm), or None when the model stored
+    in the container is used. Raises if neither is available.
+    """
+    if not _is_unset(model):
+        path = project_params.resolve_path(model)
+        if not os.path.isfile(path):
+            raise Exception(f"easymode model file {path} not found")
+        extension = os.path.splitext(path)[1].lower()
+        if extension == ".h5":
+            sidecar = os.path.splitext(path)[0] + ".json"
+            if not os.path.isfile(sidecar):
+                raise Exception(
+                    f"easymode model {path} needs its metadata file {os.path.basename(sidecar)} in the same folder"
+                )
+        elif extension != ".scnm":
+            raise Exception(f"easymode model {path} must be a .h5 or .scnm file")
+        logger.info(f"Using user-provided easymode model {path}")
+        return path
+
+    folder = get_model_directory()
+    with open(os.path.join(folder, "registry.json")) as f:
+        registry = json.load(f)
+    entry = registry.get(feature, {})
+    variant = entry.get("default") if _is_unset(version) or version == "default" else version
+    weights = entry.get("models", {}).get(variant, {}).get("weights")
+    if not weights or not os.path.isfile(os.path.join(folder, weights)):
+        raise Exception(
+            f"No stored easymode model for '{feature}'"
+            + (f" (version {variant})" if variant else "")
+            + f". Download it on a computer with internet access (easymode download {feature}"
+            + ("" if _is_unset(version) or version == "default" else f" --version {version}")
+            + ") and select the .h5 or .scnm file as the model"
+        )
+    return None
 
 
 def tomogram_pixel_size(parameters):
@@ -193,12 +242,14 @@ def run_easymode_denoise(name, parameters, raw_rec_location, working_path):
 #########################################################################################
 # Segmentation
 
-def easymode_segment(name, input_rec, feature, parameters, working_path, tta=2, version="default", xla=False):
-    """Run ``easymode segment`` for one feature.
+def easymode_segment(name, input_rec, feature, parameters, working_path, tta=2, version="default", xla=False, model=None):
+    """Run ``easymode segment`` for one feature, using the stored model or a user-provided
+    ``model`` file (.h5 easymode network or .scnm Ais network).
 
     Returns the segmentation as a float32 array in nextPYP orientation, scaled to [0, 255].
     """
     working_path = Path(working_path)
+    model_path = resolve_model(feature, version, model)
     home = _setup_home(working_path)
     pixel_size = tomogram_pixel_size(parameters)
 
@@ -211,17 +262,31 @@ def easymode_segment(name, input_rec, feature, parameters, working_path, tta=2, 
     input_mrc = input_dir / f"{name}.mrc"
     _to_easymode_volume(input_rec, input_mrc, pixel_size)
 
-    options = f"--tta {_check_tta(tta, 16)} --format uint16 --overwrite"
-    if version and version not in ("default", "None", "none"):
-        options += f" --version {version}"
-    if xla:
-        options += " --xla"
-
+    tta = _check_tta(tta, 16)
     logger.info(f"Segmenting {feature} using: easymode")
-    command = (
-        f"{get_easymode_path(home)}easymode segment {feature} "
-        f"--data {input_mrc} --output {output_dir} {options} {_gpu_argument(parameters)}"
-    )
+    if model_path is not None and model_path.lower().endswith(".scnm"):
+        # 2D/2.5D networks are run by Ais (as easymode does internally); output is uint8 in [0, 255]
+        gpus = _gpu_ids(parameters)
+        command = (
+            f"{get_easymode_path(home)}ais segment -m {model_path} -d {input_mrc} -ou {output_dir} "
+            f"-tta {tta} -p 1 --overwrite 1"
+            + (f" -gpu {gpus}" if gpus else "")
+            + (" --xla" if xla else "")
+        )
+    else:
+        options = f"--tta {tta} --format uint16 --overwrite"
+        if model_path is not None:
+            target = f"--model {model_path}"
+        else:
+            target = feature
+            if not _is_unset(version) and version != "default":
+                options += f" --version {version}"
+        if xla:
+            options += " --xla"
+        command = (
+            f"{get_easymode_path(home)}easymode segment {target} "
+            f"--data {input_mrc} --output {output_dir} {options} {_gpu_argument(parameters)}"
+        )
     local_run.stream_shell_command(command)
 
     # 3D models name outputs after the feature, 2D models (Ais) after the model title
@@ -307,6 +372,7 @@ def run_easymode_segmentation(name, parameters, working_path=None, project_path=
         tta=parameters.get("tomo_mem_easymode_tta", 2),
         version=parameters.get("tomo_mem_easymode_version", "default"),
         xla=parameters.get("tomo_mem_easymode_xla", False),
+        model=parameters.get("tomo_mem_easymode_model"),
     )
     pixel_size = tomogram_pixel_size(parameters)
 
@@ -362,6 +428,7 @@ def run_easymode_pick(name, parameters, project_path, binning, working_path=None
         tta=parameters.get("detect_easymode_tta", 2),
         version=parameters.get("detect_easymode_version", "default"),
         xla=parameters.get("detect_easymode_xla", False),
+        model=parameters.get("detect_easymode_model"),
     )
     pixel_size = tomogram_pixel_size(parameters)
 
