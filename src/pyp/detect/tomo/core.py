@@ -1245,6 +1245,7 @@ PARTICLE_RADIUS_PARAMETERS = (
     "tomo_pick_rad",
     "detect_nn3d_rad",
     "detect_fulltilt_rad",
+    "detect_easymode_rad",
     "tomo_srf_detect_rad",
 )
 
@@ -1369,6 +1370,7 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
                    or virion_mode and parameters.get("tomo_vir_detect_method") != "none"
                    or parameters.get("micromon_block") == "tomo-particles-eval"
                    or parameters.get("micromon_block") == "tomo-fulltilt-eval"
+                   or parameters.get("micromon_block") == "tomo-easymode-eval"
     )
 
     # initialize coordinate variables
@@ -1401,6 +1403,19 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
                 spike_mode = True
         else:
             logger.warning("No particles were detected")
+
+    # easymode (pretrained segmentation + picking)
+    elif parameters.get("micromon_block") == "tomo-easymode-eval":
+
+        logger.info("Doing easymode picking")
+        from pyp.detect import easymode
+
+        coordinates = easymode.run_easymode_pick(name, parameters, project_path, binning)
+        if coordinates.size > 0:
+            # add radius (unbinned)
+            coordinates = np.hstack( ( coordinates, unbinned_spike_radius * np.ones((coordinates.shape[0],1)) ) )
+        else:
+            coordinates = np.array([], dtype=float)
 
     # TODO: 1. pyp-eval
     elif ( 
@@ -2339,7 +2354,7 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
     # generate *_volumes.txt file and extract particles, if needed
     # Fulltilt picking still needs the per-tilt-series _vir0000.txt metadata even when
     # sub-volume extraction is off; otherwise merge writes an empty _original_volumes.txt
-    write_volumes_metadata = parameters.get("micromon_block") == "tomo-fulltilt-eval"
+    write_volumes_metadata = parameters.get("micromon_block") in ("tomo-fulltilt-eval", "tomo-easymode-eval")
     if (
         os.path.isfile("%s.spk" % name)
         or os.path.isfile("%s.txt" % name)
@@ -2439,6 +2454,7 @@ def extract_spk_direct(
             "tomo-picking",
             "tomo-particles-eval",
             "tomo-fulltilt-eval",
+            "tomo-easymode-eval",
             "tomo-subvol-extract",
             "tomo_subvol_extract",
             "",
@@ -2840,7 +2856,11 @@ EOF
         segmentation_dir = project_params.resolve_path(parameters.get('detect_fulltilt_segmentation_path'))
         assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
         use_vector_normal = parameters.get("detect_fulltilt_use_vector_normals")
-    elif parameters.get("micromon_block") not in ("tomo-particles-eval", "tomo-fulltilt-eval") and parameters.get('tomo_pick_normals') == "surface":
+    elif parameters.get("micromon_block") == "tomo-easymode-eval" and parameters.get('detect_easymode_normals') == "surface":
+        segmentation_dir = project_params.resolve_path(parameters.get('detect_easymode_segmentation_path'))
+        assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
+        use_vector_normal = parameters.get("detect_easymode_use_vector_normals")
+    elif parameters.get("micromon_block") not in ("tomo-particles-eval", "tomo-fulltilt-eval", "tomo-easymode-eval") and parameters.get('tomo_pick_normals') == "surface":
         segmentation_dir = project_params.resolve_path(parameters.get('tomo_pick_segmentation_path'))
         assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
         use_vector_normal = parameters.get("tomo_pick_use_vector_normals")

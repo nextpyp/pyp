@@ -93,6 +93,21 @@ Fulltilt picking
 
 #. Inspect tilt-series views and picks inside :bdg-secondary:`Fulltilt (eval)`
 
+easymode picking
+----------------
+
+:bdg-secondary:`Particle picking (easymode)` segments a feature with a pre-trained `easymode <https://mgflast.github.io/easymode/>`_ network and places particles in the resulting segmentation. No training or templates are needed (GPU recommended).
+
+#. Click ``Tomograms`` on :bdg-secondary:`Pre-processing` (or :bdg-secondary:`Denoising (eval)`) and choose :bdg-primary:`Particle picking (easymode)`
+
+#. Select the ``Feature`` (e.g. ribosome, TRiC, proteasome, or filaments such as microtubule and actin) and set ``Particle radius (A)``
+
+#. Adjust ``Minimum spacing (A)`` (about half the particle diameter) and ``Minimum blob volume (A^3)`` to reject small fragments. Enable ``Filament mode`` to place particles along filaments
+
+#. Click :fa:`play` **Run**
+
+#. Inspect picks inside :bdg-secondary:`Particle picking (easymode)`. Enable ``Save segmentation`` to also keep the thresholded feature segmentation
+
 
 Geometry-based picking blocks
 =============================

@@ -77,6 +77,13 @@ _ORIENTATION_SOURCES = {
         "in_plane": "detect_fulltilt_rand",
         "radius": ("detect_fulltilt_rad", "tomo_pick_rad", "tomo_spk_rad"),
     },
+    "tomo-easymode-eval": {
+        "mode": "detect_easymode_normals",
+        "segmentation": "detect_easymode_segmentation_path",
+        "vector": "detect_easymode_use_vector_normals",
+        "in_plane": "detect_easymode_rand",
+        "radius": ("detect_easymode_rad", "tomo_pick_rad", "tomo_spk_rad"),
+    },
 }
 
 
@@ -172,7 +179,7 @@ def resolve_initial_orientation(parameters) -> Optional[InitialOrientation]:
 
 def _fulltilt_radius(parameters):
     """Particle radius for Fulltilt, which copies detect_fulltilt_rad onto the pick/spike keys."""
-    for key in ("detect_fulltilt_rad", "tomo_pick_rad", "tomo_spk_rad"):
+    for key in ("detect_fulltilt_rad", "detect_easymode_rad", "tomo_pick_rad", "tomo_spk_rad"):
         try:
             value = float(parameters.get(key) or 0)
         except (TypeError, ValueError):
@@ -190,6 +197,11 @@ def _legacy_random_out_of_plane(parameters):
         return (
             _fulltilt_radius(parameters) > 0
             and parameters.get("detect_fulltilt_normals") == "random"
+        )
+    if parameters.get("micromon_block") == "tomo-easymode-eval":
+        return (
+            _fulltilt_radius(parameters) > 0
+            and parameters.get("detect_easymode_normals") == "random"
         )
     return parameters["tomo_spk_rad"] > 0 and parameters["tomo_spk_rand"] or parameters["tomo_pick_rad"] > 0 and (
         parameters.get("micromon_block") == "tomo-particles-eval"

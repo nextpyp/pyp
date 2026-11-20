@@ -12,11 +12,12 @@ Tomogram denoising
 Supported methods include `cryoCARE <https://github.com/juglab/cryoCARE_pip>`_,
 `Topaz-Denoise <https://github.com/tbepler/topaz>`_,
 `IsoNet <https://github.com/IsoNet-cryoET/IsoNet>`_ / `IsoNet2 <https://github.com/IsoNet-cryoET/IsoNet2>`_,
-and Warp `Noise2Map <https://warpem.github.io/warp/reference/noise2map/noise2map/>`_ where those options appear on the form.
+Warp `Noise2Map <https://warpem.github.io/warp/reference/noise2map/noise2map/>`_,
+and the pre-trained general denoisers from `easymode <https://mgflast.github.io/easymode/>`_, where those options appear on the form.
 
 Use :bdg-secondary:`Denoising (train)` then :bdg-secondary:`Denoising (eval)`.
 Skip training when you already have a compatible pre-trained model.
-Training applies to cryoCARE and IsoNet/IsoNet2; Topaz-Denoise typically uses pre-trained models.
+Training applies to cryoCARE and IsoNet/IsoNet2; Topaz-Denoise and easymode use pre-trained models.
 
 
 Training
@@ -51,6 +52,8 @@ Evaluation
     * Train on a subset; evaluate on the full set
     * cryoCARE and IsoNet/IsoNet2 need a GPU; Topaz can run on CPU (default) or GPU
     * IsoNet2 runs on CUDA 12.8 for Blackwell GPUs. Installs that still need Volta keep a separate IsoNet2 environment. IsoNet2 refinement no longer has ``Apply missing wedge``
+    * easymode (``Method`` = ``easymode``) needs no training: attach :bdg-primary:`Denoising (eval)` directly to ``Tomograms``.
+      Choose the ``n2n`` network for pure denoising, or ``ddw``/``iso`` to also fill the missing wedge. easymode works best on raw (not filtered or deconvolved) tomograms
     * Denoised tomograms feed picking, segmentation, and related blocks
     * Downstream refinements still use the raw movie/tilt data for alignment even if you picked on denoised volumes
 

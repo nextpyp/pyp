@@ -2579,7 +2579,7 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
                     or (
                         k.startswith("detect_")
                         and not k.startswith(
-                            ("detect_nn", "detect_milo", "detect_fulltilt", "detect_topaz")
+                            ("detect_nn", "detect_milo", "detect_fulltilt", "detect_easymode", "detect_topaz")
                         )
                     )
                     or "tomo_spk_" in k

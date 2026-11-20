@@ -49,6 +49,7 @@ from pyp.analysis.image import (
 from pyp.analysis.occupancies import occupancy_extended, classification_initialization
 from pyp.ctf import utils as ctf_utils
 from pyp.detect import joint, topaz, cryocare, isonet_tools, MemBrain, Tardis
+from pyp.detect import easymode
 from pyp.detect import tomo as detect_tomo
 from pyp.inout.image import mergeImagicFiles, mergeRelionFiles, mrc, img2webp, decompress
 from pyp.inout.image.core import get_gain_reference, get_image_dimensions, get_image_mode, generate_aligned_tiltseries, get_tilt_axis_angle, cistem_mask_create, stage_single_frame_average
@@ -1759,10 +1760,12 @@ def generate_list_of_all_subvolumes(parameters):
                 randomize_from_block = parameters.get("detect_milo_rand")
             elif parameters.get("micromon_block") == "tomo-fulltilt-eval":
                 randomize_from_block = parameters.get("detect_fulltilt_rand")
+            elif parameters.get("micromon_block") == "tomo-easymode-eval":
+                randomize_from_block = parameters.get("detect_easymode_rand")
             else:
                 randomize_from_block = parameters.get("tomo_pick_rand")
 
-            if parameters.get("micromon_block") == "tomo-fulltilt-eval":
+            if parameters.get("micromon_block") in ("tomo-fulltilt-eval", "tomo-easymode-eval"):
                 randomize_in_plane_rotations = (
                     _fulltilt_radius(parameters) > 0
                     and bool(randomize_from_block)
@@ -1997,6 +2000,7 @@ def split(parameters):
         membrain = parameters["data_mode"] == "tomo" and parameters["micromon_block"] == "tomo-segmentation-open"
         topaz = parameters["data_mode"] == "tomo" and parameters.get("tomo_denoise_method") == "topaz" and parameters["micromon_block"] == "tomo-denoising-eval"
         noise2map = parameters["data_mode"] == "tomo" and parameters.get("tomo_denoise_method") == "noise2map" and parameters["micromon_block"] == "tomo-denoising-eval"
+        easymode_denoise = parameters["data_mode"] == "tomo" and parameters.get("tomo_denoise_method") == "easymode" and parameters["micromon_block"] == "tomo-denoising-eval"
 
         if cryocare_predict:
             run_mode = "cryocare"
@@ -2016,6 +2020,9 @@ def split(parameters):
         elif noise2map:
             run_mode = "noise2map"
             job_type = "noise2mapswarm"
+        elif easymode_denoise:
+            run_mode = "easymode"
+            job_type = "easymodeswarm"
         else:
             run_mode = parameters["data_mode"]
             job_type = parameters["data_mode"] + "swarm"
@@ -3551,13 +3558,20 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
                             # link half tomogram to mrc/ directory
                             symlink_relative( parent_mrc_location, half_map )
                     output = warptools_noise2map(first_half, parameters, tomogram=True)
+                case "easymode":
+                    easymode_temp = working_path / "easymode_temp"
+                    os.makedirs( easymode_temp, exist_ok=True)
+                    output = easymode.run_easymode_denoise(name, parameters, raw_rec_location=Path.cwd(), working_path=easymode_temp)
                 case _:
                     pass
             os.chdir(working_path)
             if os.path.exists(output):
                 tomoswarm_epilogue( output, name, project_path, working_path, parameters, denoise = True, cleanup = False )
 
-        if os.path.exists(project_params.resolve_path(parameters.get("tomo_mem_model"))) and not os.path.exists(name+"_seg.rec"):
+        if (
+            os.path.exists(project_params.resolve_path(parameters.get("tomo_mem_model")))
+            or parameters.get("tomo_mem_method") == "easymode"
+        ) and not os.path.exists(name+"_seg.rec"):
             new_reconstruction = ""
             match parameters.get("tomo_mem_method"):
                 case "membrain":
@@ -3565,6 +3579,8 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
                         new_reconstruction = MemBrain.run_membrain( project_path, name, parameters )
                     else:
                         logger.info("MemBrain model not found, skipping segmentation")
+                case "easymode":
+                    new_reconstruction = easymode.run_easymode_segmentation( name, parameters, working_path, project_path )
                 case _:
                     new_reconstruction = Tardis.run_tardis( name, parameters )
             os.chdir(working_path)
@@ -5751,7 +5767,7 @@ def tomoswarm_prologue(convert_to_32 = True):
     # read pyp parameters
     parameters = project_params.load_pyp_parameters(project_path)
 
-    if parameters.get("tomo_mem_method") == "membrain" and parameters.get("tomo_mem_use_denoised") and os.path.exists(os.path.join(project_path, "mrc", name + "_den.rec")):
+    if parameters.get("tomo_mem_method") in ("membrain", "easymode") and parameters.get("tomo_mem_use_denoised") and os.path.exists(os.path.join(project_path, "mrc", name + "_den.rec")):
         suffix = "_den"
     else:
         suffix = ""
@@ -8348,6 +8364,8 @@ if __name__ == "__main__":
                     
                     if parameters.get("tomo_mem_method") == "membrain":
                         new_reconstruction = MemBrain.run_membrain( project_path, name, parameters )
+                    elif parameters.get("tomo_mem_method") == "easymode":
+                        new_reconstruction = easymode.run_easymode_segmentation( name, parameters, working_path )
                     else:
                         new_reconstruction = Tardis.run_tardis( name, parameters )
                     tomoswarm_epilogue( new_reconstruction, name, project_path, working_path, parameters, segmentation=True)
@@ -8357,6 +8375,24 @@ if __name__ == "__main__":
                     logger.error("nextPYP (segmentation) failed")
                     raise
             
+            elif "easymodeswarm" in os.environ:
+                try:
+                    del os.environ["easymodeswarm"]
+
+                    args, name, project_path, working_path, parameters = tomoswarm_prologue()
+
+                    # always use "raw" input .rec file from parent block
+                    raw_rec_location = project_params.find_in_data_parents(parameters.get("data_parent"), "mrc") or Path("mrc")
+
+                    new_reconstruction = easymode.run_easymode_denoise(name, parameters, raw_rec_location, working_path)
+
+                    tomoswarm_epilogue( new_reconstruction, name, project_path, working_path, parameters, denoise=True)
+
+                    logger.info("nextPYP (easymode denoising) finished successfully")
+                except:
+                    logger.error("nextPYP (easymode denoising) failed")
+                    raise
+
             elif "topazswarm" in os.environ:
                 try:
                     del os.environ["topazswarm"]
@@ -9392,6 +9428,10 @@ if __name__ == "__main__":
                                 np.save(f'train/{Path(next_file).stem}_prompts.npy',prompts)
                             parameters["tomo_pick_method"] = "pyp-eval"
                             parameters["tomo_spk_rad"] = parameters["tomo_pick_rad"] = parameters["detect_fulltilt_rad"]
+
+                        # easymode picking: propagate particle radius to the generic picking parameters
+                        if parameters["data_mode"] == "tomo" and parameters["micromon_block"] == "tomo-easymode-eval":
+                            parameters["tomo_spk_rad"] = parameters["tomo_pick_rad"] = parameters["detect_easymode_rad"]
 
                         # detect2d_* -> detect_* is applied in sync_parameters
                         # (before parameter_force_check) for sp-picking blocks

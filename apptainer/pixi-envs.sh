@@ -236,3 +236,36 @@ export MISS_ALIGNMENT_CACHE_DIR=/opt/pyp/cache/miss-alignment
 # Best-effort pretrained model download at image build (skipped if offline).
 "$MISS_ENV/bin/miss-alignment" download-models || true
 echo "export MISS_ALIGNMENT_CACHE_DIR=/opt/pyp/cache/miss-alignment" >> "${APPTAINER_ENVIRONMENT:-/dev/null}" || true
+
+# Install easymode (pretrained general networks for cryo-ET denoising, segmentation and picking).
+# Source is cloned at a pinned release; the pixi project lives next to it so pixi does not
+# pick up easymode's own pyproject.toml. TensorFlow 2.15 ships its own CUDA/cuDNN wheels.
+# Models are baked into /opt/pyp/cache/easymode so jobs run offline (see src/pyp/detect/easymode.py).
+EASYMODE=/opt/pixi/easymode
+EASYMODE_VERSION=v1.2.6
+EASYMODE_MODELS=/opt/pyp/cache/easymode
+# default version of each feature exposed in the UI (config/pyp_config.toml), plus the denoisers
+EASYMODE_FEATURES=(
+	membrane ribosome microtubule actin intermediate_filament tric vault proteasome npc
+	atp_synthase mitochondrion nuclear_envelope lipid_droplet void ice_particle
+	n2n_direct ddw_direct iso_direct
+)
+mkdir -p $EASYMODE
+cd $EASYMODE
+git clone --depth 1 --branch $EASYMODE_VERSION https://github.com/mgflast/easymode.git src
+rm -rf src/.git
+pixi init
+pixi add python=3.10
+pixi add --pypi "tensorflow[and-cuda]==2.15.1" "protobuf==3.20.3" "easymode @ file://$EASYMODE/src"
+EASYMODE_ENV=$EASYMODE/.pixi/envs/default
+# headless sanity checks (Ais imports glfw/OpenGL at module level)
+"$EASYMODE_ENV/bin/easymode" --help > /dev/null
+"$EASYMODE_ENV/bin/ais" pick -h > /dev/null
+# bake models: easymode reads its cache location from $HOME/easymode/settings.txt
+mkdir -p $EASYMODE_MODELS
+EASYMODE_HOME=$(mktemp -d)
+mkdir -p $EASYMODE_HOME/easymode
+echo "{\"MODEL_DIRECTORY\": \"$EASYMODE_MODELS\"}" > $EASYMODE_HOME/easymode/settings.txt
+HOME=$EASYMODE_HOME "$EASYMODE_ENV/bin/easymode" download "${EASYMODE_FEATURES[@]}"
+rm -rf $EASYMODE_HOME $EASYMODE_MODELS/.cache
+chmod -R a+rX $EASYMODE_MODELS
