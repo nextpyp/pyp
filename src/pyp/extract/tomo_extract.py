@@ -1060,7 +1060,10 @@ def _surface_initial_normals(name, policy, coords):
     if not segmentation or not (Path(segmentation) / f"{name}_seg.rec").is_file():
         raise FileNotFoundError(f"Surface orientations require {name}_seg.rec in {segmentation}")
     normal_coords = np.asarray(coords)[:, :3]
-    if policy.block not in ("tomo-picking", "tomo-particles-eval", "tomo-fulltilt-eval"):
+    if policy.block not in (
+        "tomo-picking", "tomo-particles-eval", "tomo-fulltilt-eval",
+        "tomo-easymode-eval",
+    ):
         normal_coords = normal_coords[:, [0, 2, 1]]
     normals = np.asarray(get_normals(
         name, segmentation_dir=segmentation, coords=normal_coords,
