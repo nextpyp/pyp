@@ -1,9 +1,11 @@
+import json
 import os
 import re
 import shlex
 import sys
 import shutil
 import time
+import tempfile
 import numpy as np
 from pathlib import Path
 import pickle
@@ -17,7 +19,7 @@ from pyp import analysis
 from pyp.analysis import plot
 from pyp.system.utils import get_gpu_ids, get_imod_path, relion_build_uses_gpu, relion_wants_gpu, require_cuda_program
 from pyp.refine.frealign import frealign
-from . import initial_model
+from . import initial_model, refinement_state
 from pyp.refine.relion.resources import (
     class2d_refine_launcher,
     class2d_refine_mpi_ranks,
@@ -727,29 +729,124 @@ def _class3d_data_star_for_iteration(parameters, iteration):
     return max(found, key=_class3d_iteration_from_name)
 
 
-def _write_select3d_optimisation_set(parameters, particles_star):
-    """Retain the selected Class3D producer/iteration with its filtered table."""
-    iteration, classes = _read_select3d_request()
-    source = _tomo_class3d_data_star(parameters, iteration)
-    if source is None:
-        raise FileNotFoundError("The selected Class3D particle table is missing")
+def _select3d_source_inputs(source, classes):
+    """Identify the actual Class3D products used by this selected generation."""
     opt = source.with_name(source.name.replace("_data.star", "_optimisation_set.star"))
     members = _resolved_tomo_ios_members(opt)
     if members["_rlnTomoParticlesFile"] != source.resolve():
         raise ValueError(f"{opt} does not name the selected particle table {source}")
-    out_dir = Path("relion/Select3D")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = [opt, *members.values()]
+    if len(classes) == 1:
+        ref = source.with_name(source.name.replace("_data.star", f"_class{classes[0]:03d}.mrc"))
+        if ref.is_file():
+            paths.append(ref)
+    return opt, members, [refinement_state.file_signature(path) for path in paths]
+
+
+def _write_select3d_optimisation_set(particles_star, source, classes, inputs):
+    """Write the geometry and class provenance for this filtered table."""
+    opt, members, signatures = inputs
+    out_dir = Path(particles_star).parent
     members["_rlnTomoParticlesFile"] = Path(particles_star).resolve()
     _write_tomo_ios(opt, out_dir / "optimisation_set.star", members)
-    _write_tomo_ios(opt, Path("relion/matching_optimisation_set.star"), members)
     # The selected data filename fixes the iteration even when the UI requested latest.
-    import json
     (out_dir / "selection.json").write_text(json.dumps({
         "source_data_star": str(source.resolve()),
         "source_optimisation_set": str(opt.resolve()),
         "iteration": _class3d_iteration_from_name(source),
         "classes": sorted(set(classes)),
+        "particles": initial_model._fingerprint(particles_star),
+        "ios": initial_model._fingerprint(out_dir / "optimisation_set.star"),
+        "source_inputs": signatures,
     }, indent=2) + "\n", encoding="utf-8")
+
+
+def _committed_select3d(selection):
+    """Resolve one immutable generation before reading its IOS and classes."""
+    selection = Path(selection)
+    current = selection / "current"
+    generation = current.resolve(strict=True) if current.is_symlink() else selection
+    if generation != selection and selection.resolve() not in generation.parents:
+        raise ValueError(f"Selected generation is outside its owner: {generation}")
+    record = json.loads((generation / "selection.json").read_text())
+    if not record.get("classes") or not record.get("source_data_star"):
+        raise ValueError(f"Incomplete committed selection: {generation}")
+    members = _resolved_tomo_ios_members(generation / "optimisation_set.star")
+    particles = (generation / "particles.star").resolve(strict=True)
+    if members["_rlnTomoParticlesFile"] != particles:
+        raise ValueError(f"Selected IOS and particle generation disagree: {generation}")
+    if "particles" in record and initial_model._fingerprint(particles) != record["particles"]:
+        raise ValueError(f"Committed selected particles changed: {particles}")
+    source = Path(record["source_data_star"])
+    source_opt = source.with_name(source.name.replace("_data.star", "_optimisation_set.star"))
+    if (Path(record.get("source_optimisation_set", "")) != source_opt
+            or record.get("iteration") != _class3d_iteration_from_name(source)):
+        raise ValueError("Inconsistent Class Selection iteration or geometry source. Rerun Class Selection.")
+    if "source_inputs" in record:
+        try:
+            _, _, signatures = _select3d_source_inputs(source, record["classes"])
+        except (ValueError, FileNotFoundError) as error:
+            raise ValueError("Class3D source inputs changed. Rerun Class Selection after Class3D finishes.") from error
+        if signatures != record["source_inputs"]:
+            raise ValueError("Class3D source inputs changed. Rerun Class Selection before using its outputs.")
+    if "ios" in record and initial_model._fingerprint(generation / "optimisation_set.star") != record["ios"]:
+        raise ValueError("The committed Class Selection geometry changed. Rerun Class Selection.")
+    if "particles" not in record:
+        # Old path-only records cannot certify a previous failed rerun. Compare
+        # the actual rows with the committed source/classes before migrating.
+        source_particles = pyp_metadata._particle_table_from_star_tables(
+            pyp_metadata.parse_star_tables(str(source))
+        )
+        selected_particles = pyp_metadata._particle_table_from_star_tables(
+            pyp_metadata.parse_star_tables(str(particles))
+        )
+        if source_particles is None or selected_particles is None or Relion.CLASS not in source_particles:
+            raise ValueError("Legacy selected particles lack verifiable class rows. Rerun Class Selection.")
+        expected = source_particles[source_particles[Relion.CLASS].astype(int).isin(record["classes"])]
+        if expected.empty or not expected.reset_index(drop=True).equals(selected_particles.reset_index(drop=True)):
+            raise ValueError("Legacy selected particles cannot be verified against committed source/classes; "
+                             "rerun the 3D Class Selection block")
+        source_members = _resolved_tomo_ios_members(source_opt)
+        if source_members["_rlnTomoParticlesFile"] != source.resolve():
+            raise ValueError("Legacy Class Selection geometry names another particle table. Rerun Class Selection.")
+        for label in ("_rlnTomoTomogramsFile", "_rlnTomoTrajectoriesFile"):
+            if source_members.get(label) != members.get(label):
+                raise ValueError("Legacy selection geometry differs from its committed source. Rerun Class Selection.")
+    return generation, record
+
+
+def _publish_select3d_generation(selection, generation):
+    """Switch a single pointer after all selected products are ready."""
+    import uuid
+    selection = Path(selection)
+    current = selection / "current"
+
+    def link(target, destination):
+        temporary = destination.with_name(destination.name + "." + uuid.uuid4().hex + ".partial")
+        temporary.symlink_to(target)
+        os.replace(temporary, destination)
+
+    if not current.exists() and (selection / "selection.json").is_file():
+        # Migrate a validated legacy completion before replacing its public aliases.
+        try:
+            old, _ = _committed_select3d(selection)
+        except (ValueError, KeyError, FileNotFoundError) as error:
+            # The old aliases already disagree. A verified new selection can
+            # replace them on Run; downstream reads still reject mixed inputs.
+            logger.warning("Replacing an incomplete legacy Class Selection: %s", error)
+        else:
+            retained = selection / "generations" / ("legacy-" + uuid.uuid4().hex)
+            retained.mkdir()
+            for name in ("particles.star", "optimisation_set.star", "selection.json"):
+                shutil.copy2(old / name, retained / name)
+            members = _resolved_tomo_ios_members(old / "optimisation_set.star")
+            members["_rlnTomoParticlesFile"] = (retained / "particles.star").resolve()
+            _write_tomo_ios(old / "optimisation_set.star", retained / "optimisation_set.star", members)
+            link(os.path.relpath(retained, selection), current)
+    for name in ("particles.star", "optimisation_set.star", "selection.json"):
+        link("current/" + name, selection / name)
+    link("Select3D/current/optimisation_set.star", selection.parent / "matching_optimisation_set.star")
+    link(os.path.relpath(generation, selection), current)
 
 
 def run_class3d_selection(parameters):
@@ -768,10 +865,21 @@ def run_class3d_selection(parameters):
         raise Exception(
             f"Cannot find Class3D run_it{iteration:03d}_data.star from an upstream Relion 3D classification"
         )
-    dest = Path("relion/Select3D/particles.star")
+    tomo = _is_tomo_relion_context(parameters)
+    selection = Path("relion/Select3D")
+    if tomo:
+        import uuid
+        refinement_state.owned_directory(selection)
+        refinement_state.owned_directory(selection / "generations")
+        generation = selection / "generations" / uuid.uuid4().hex
+        generation.mkdir(parents=True)
+        dest = generation / "particles.star"
+        inputs = _select3d_source_inputs(source, selected)
+    else:
+        dest = selection / "particles.star"
     if dest.is_symlink() or dest.exists():
         dest.unlink()
-    kept = _filter_star_by_class_numbers(source, dest, selected)
+    kept = _filter_star_by_class_numbers(source, dest, selected, tomo)
     if kept <= 0:
         dest.unlink(missing_ok=True)
         raise Exception(
@@ -783,8 +891,10 @@ def run_class3d_selection(parameters):
         source,
         len(selected),
     )
-    if (parameters.get("micromon_block") or "").startswith("tomo") or parameters.get("data_mode") == "tomo":
-        _write_select3d_optimisation_set(parameters, dest)
+    if tomo:
+        _write_select3d_optimisation_set(dest, source, selected, inputs)
+        _committed_select3d(generation)
+        _publish_select3d_generation(selection, generation)
     return kept
 
 
@@ -2689,7 +2799,7 @@ def drop_later_relion_iterations(optimiser):
         )
 
 
-def prepare_relion_continue(parameters, out_dir):
+def prepare_relion_continue(parameters, out_dir, prune=True):
     """Validate Continue from here for one Relion output folder.
 
     Returns the optimiser when this folder should resume, None when the field
@@ -2706,6 +2816,8 @@ def prepare_relion_continue(parameters, out_dir):
     )
     out = Path(out_dir).resolve()
     if optimiser.parent.resolve() == out:
+        if is_tomo:
+            refinement_state.owned_directory(out_dir)
         is_tomo_initial_model = (
             is_tomo
             and out.parts[-2:] == ("InitialModel", "job001")
@@ -2720,7 +2832,10 @@ def prepare_relion_continue(parameters, out_dir):
         if is_tomo and out.parent.name == "Class3D":
             _tomo_class3d_correction_options(parameters, optimiser)
             _validate_tomo_class3d_continue(optimiser, parameters)
-        drop_later_relion_iterations(optimiser)
+        if is_tomo and out.parent.name == "Refine3D":
+            _validate_tomo_refine_continue(optimiser, parameters)
+        if prune:
+            drop_later_relion_iterations(optimiser)
         return optimiser
     if out.name.startswith("split") and optimiser.parent.name.startswith("split"):
         try:
@@ -2734,6 +2849,42 @@ def prepare_relion_continue(parameters, out_dir):
     raise ValueError(
         f"Continue from here must be in {out}, not {optimiser.parent}"
     )
+
+
+def _validate_tomo_refine_continue(optimiser, parameters, request=None):
+    """Reconcile checkpoint-only settings before any checkpoint pruning."""
+    values = _relion_scalar_values(optimiser, "data_optimiser_general")
+    iteration = _required_relion_integer(values, "_rlnCurrentIteration", optimiser, minimum=0)
+    if iteration != int(_CONTINUE_OPTIMISER.match(Path(optimiser).name).group(1)):
+        raise ValueError("Refine3D checkpoint iteration disagrees with its filename")
+    for label in ("_rlnDoAutoRefine", "_rlnDoSplitRandomHalves"):
+        if values.get(label) != "1":
+            raise ValueError(f"Refine3D requires checkpoint {label}=1: {optimiser}")
+    sampling = _tomo_class3d_member(
+        values, "_rlnOrientSamplingStarFile", _relion_directory(), optimiser
+    )
+    model = _tomo_class3d_member(values, "_rlnModelStarFile", _relion_directory(), optimiser)
+    if _required_relion_integer(_relion_scalar_values(model, "data_model_general"),
+                                "_rlnNrClasses", model) != 1:
+        raise ValueError("Refine3D Continue requires a single-class checkpoint")
+    saved = _relion_scalar_values(sampling, "data_sampling_general").get("_rlnSymmetryGroup")
+    if not saved or saved.casefold() != str(_relion_symmetry(parameters)).strip().casefold():
+        raise ValueError("Refine3D checkpoint symmetry differs from the request; "
+                         "create a fresh Refine3D block to change symmetry")
+    zero = str(int(bool(parameters.get("relion_refine_general_zero_mask", True))))
+    if values.get("_rlnDoZeroMask") != zero:
+        raise ValueError("Refine3D Continue cannot change zero masking; create a fresh Refine3D block")
+    flatten = values.get("_rlnDoSolventFlattening")
+    if flatten not in ("0", "1"):
+        raise ValueError(f"Missing checkpoint solvent-flattening state: {optimiser}")
+    if flatten == "1" and not parameters.get("relion_refine_general_flatten_solvent", True):
+        raise ValueError("Refine3D Continue cannot disable solvent flattening; "
+                         "create a fresh Refine3D block")
+    receipt = refinement_state.validate_checkpoint(Path(optimiser).parent, optimiser)
+    if request is not None:
+        _tomo_refine_geometry({key: entry["path"] for key, entry in receipt["members"].items()
+                               if key in ("_rlnTomoTomogramsFile", "_rlnTomoTrajectoriesFile")}, request)
+    return iteration
 
 
 def _required_relion_integer(values, label, source, minimum=1):
@@ -4405,7 +4556,7 @@ def _find_class2d_data_star(parameters):
     return None
 
 
-def _filter_star_by_class_numbers(src, dest, class_nums):
+def _filter_star_by_class_numbers(src, dest, class_nums, require_class=False):
     """Write dest with only particles whose rlnClassNumber is in class_nums."""
     src = Path(src)
     dest = Path(dest)
@@ -4446,6 +4597,8 @@ def _filter_star_by_class_numbers(src, dest, class_nums):
                 continue
             if in_particles and in_loop and headers_done and trimmed and not trimmed.startswith("#"):
                 if class_index is None:
+                    if require_class:
+                        raise ValueError(f"Class Selection source {src} has no rlnClassNumber column")
                     writer.write(line)
                     kept += 1
                     continue
@@ -5747,9 +5900,13 @@ def _tomo_particle_optimisation_set(parameters):
     InitialModel supplies its preserved input poses/priors with a new reference;
     other 3D producers supply their latest fitted poses.
     """
+    from pyp.extract.tomo_extract import is_particle_picker
+
     for root in _tomo_data_ancestors(parameters):
         parent = _load_block_parameters(root) or {}
         block = parent.get("micromon_block", "")
+        if is_particle_picker(block):
+            return None
         family = _relion_ref_family_for_block(block) or _relion_ref_family_from_dirname(root.name)
         if family in _RELION_OPT_SET_FAMILIES:
             families = [family]
@@ -5767,19 +5924,25 @@ def _tomo_particle_optimisation_set(parameters):
         select = root / "relion/Select3D/optimisation_set.star"
         matching = root / "relion/matching_optimisation_set.star"
         if block in CLASS3D_SELECT_BLOCKS:
-            chosen = select
+            generation, _ = _committed_select3d(select.parent)
+            chosen = generation / "optimisation_set.star"
         elif block in ("tomo-stack-extract", "tomo_stack_extract"):
             chosen = matching
         elif families:
             if len(families) > 1:
                 raise ValueError(f"Cannot identify the particle producer in {root}: {families}")
+            if families == ["Refine3D"]:
+                job = root / "relion/Refine3D/job001"
+                refinement_state.completed_source(job)
+                return job / "run_optimisation_set.star"
             found = _owned_tomo_outputs(root, f"relion/{families[0]}/*/run*_optimisation_set.star")
             found = [path for path in found if not _is_relion_iteration_zero(path)]
             if not found:
                 raise FileNotFoundError(f"No completed particle iteration in {root}")
             chosen = max(found, key=_optimisation_set_iteration)
         elif select.is_file() and root in select.resolve().parents:
-            chosen = select
+            generation, _ = _committed_select3d(select.parent)
+            chosen = generation / "optimisation_set.star"
         elif matching.is_file() and root in matching.resolve().parents:
             chosen = matching
         else:
@@ -5862,7 +6025,14 @@ def _materialize_tomo_ios(opt_set):
     particles = Path(_CLASS3D_PARTICLES_NAME)
     if particles.exists() or particles.is_symlink():
         particles.unlink()
-    symlink_relative(str(members["_rlnTomoParticlesFile"]), str(particles))
+    if Path(opt_set).parent.name == "Select3D":
+        # A legacy selection can acquire public aliases during its next Run.
+        # Keep the particle table already checked for this launch.
+        shutil.copyfile(members["_rlnTomoParticlesFile"], particles)
+        if (Path(opt_set).parent / "current").is_symlink():
+            raise ValueError("The legacy Class Selection changed during launch. Run this block again.")
+    else:
+        symlink_relative(str(members["_rlnTomoParticlesFile"]), str(particles))
     # Native section-range input uses the established conversion, applied to
     # this exact producer's rows without rewriting any ancestor table.
     image_map = _split_series_stack_sections(
@@ -5921,6 +6091,10 @@ def _discover_tomo_reference_map(parameters):
                   or _relion_ref_family_from_dirname(root.name))
         if family not in _RELION_OPT_SET_FAMILIES:
             continue
+        if family == "Refine3D":
+            job = root / "relion/Refine3D/job001"
+            refinement_state.completed_source(job)
+            return str(job / "run_class001.mrc")
         outputs = _owned_tomo_outputs(root, f"relion/{family}/*/run*_optimisation_set.star")
         outputs = [path for path in outputs if not _is_relion_iteration_zero(path)]
         if outputs:
@@ -5954,39 +6128,35 @@ def _discover_tomo_reference_map(parameters):
     return None
 
 
-def _tomo_selected_reference(parameters):
-    """Selected class/iteration reference until a newer 3D pose producer wins."""
-    import json
-    for root in _tomo_data_ancestors(parameters):
-        parent = _load_block_parameters(root) or {}
-        family = (_relion_ref_family_for_block(parent.get("micromon_block"))
-                  or _relion_ref_family_from_dirname(root.name))
-        if family in _RELION_OPT_SET_FAMILIES:
+def _tomo_selected_reference(parameters, source_ios=None):
+    """Read the reference from the same selected generation as the launch IOS."""
+    if source_ios is not None and any(p.name == "Select3D" for p in Path(source_ios).parents):
+        selection = Path(source_ios).parent
+    else:
+        selection = None
+        for root in _tomo_data_ancestors(parameters):
+            parent = _load_block_parameters(root) or {}
+            family = (_relion_ref_family_for_block(parent.get("micromon_block"))
+                      or _relion_ref_family_from_dirname(root.name))
+            if family in _RELION_OPT_SET_FAMILIES:
+                return None
+            candidate = root / "relion/Select3D"
+            record = candidate / "selection.json"
+            if parent.get("micromon_block") in CLASS3D_SELECT_BLOCKS or (
+                    record.is_file() and root in record.resolve().parents):
+                selection = candidate
+                break
+        if selection is None:
             return None
-        selection = root / "relion/Select3D"
-        request = selection / "selected_classes.txt"
-        if not request.is_file() or root not in request.resolve().parents:
-            continue
-        classes = sorted(set(_ints_from_lines(selection / "selected_classes.txt")))
-        if not classes:
-            raise ValueError(f"No classes selected in {selection}")
-        if len(classes) != 1:
-            raise ValueError("Choose an explicit reference map for a union of selected 3D classes")
-        record = selection / "selection.json"
-        if record.is_file():
-            source = Path(json.loads(record.read_text())["source_data_star"])
-        else:
-            iteration_file = selection / "selected_iteration.txt"
-            iteration = (int(iteration_file.read_text().strip())
-                         if iteration_file.is_file() else None)
-            source = _tomo_class3d_data_star({"data_parent": str(root)}, iteration)
-        if source is None or not source.is_file():
-            raise FileNotFoundError(f"The selected Class3D source is missing: {source}")
-        ref = source.with_name(source.name.replace("_data.star", f"_class{classes[0]:03d}.mrc"))
-        if not ref.is_file() or not ref.stat().st_size:
-            raise FileNotFoundError(f"Selected class reference is missing: {ref}")
-        return str(ref)
-    return None
+    _, committed = _committed_select3d(selection)
+    classes = committed["classes"]
+    if len(classes) != 1:
+        raise ValueError("Choose an explicit reference map for a union of selected 3D classes")
+    source = Path(committed["source_data_star"])
+    ref = source.with_name(source.name.replace("_data.star", f"_class{classes[0]:03d}.mrc"))
+    if not ref.is_file() or not ref.stat().st_size:
+        raise FileNotFoundError(f"Selected class reference is missing: {ref}")
+    return str(ref)
 
 
 def _optimisation_set_iteration(path):
@@ -6822,6 +6992,9 @@ def _peek_relion_iteration(line, expectation_headers=False):
     iter_match = re.search(r"3D refinement,\s*iteration\s+(\d+)", line, re.IGNORECASE)
     if iter_match:
         return int(iter_match.group(1))
+    iter_match = re.search(r"Gradient optimi[sz]ation iteration\s+(\d+)\s+of\s+\d+", line, re.IGNORECASE)
+    if iter_match:
+        return int(iter_match.group(1))
     return None
 
 
@@ -6882,6 +7055,38 @@ def _clear_relion_pipeline_control(control_dir):
         marker = control / name
         if marker.is_file() and not marker.is_symlink():
             marker.unlink()
+
+
+def _tomo_relion_launch_directory(command):
+    """Resolve the single owned output/control pair used by this TOMO attempt."""
+    tokens = shlex.split(command)
+    values = {}
+    for flag in ("--o", "--pipeline_control"):
+        positions = [index for index, token in enumerate(tokens) if token == flag]
+        if len(positions) != 1 or positions[0] + 1 >= len(tokens):
+            raise ValueError(f"TOMO RELION launch requires exactly one {flag}")
+        values[flag] = Path(tokens[positions[0] + 1])
+    control = values["--pipeline_control"]
+    if values["--o"].resolve() != (control / "run").resolve():
+        raise ValueError("TOMO RELION output and pipeline-control directory disagree")
+    refinement_state.owned_directory(control)
+    return control
+
+
+def _begin_tomo_relion_launch(command):
+    """Only the validated owned TOMO launch may clear its previous markers."""
+    control = _tomo_relion_launch_directory(command)
+    _clear_relion_pipeline_control(control)
+    (control / "RELION_JOB_EXIT_ABORTED").unlink(missing_ok=True)
+
+
+def _require_tomo_relion_success(command):
+    """The owned launch cleared old markers before dispatch."""
+    control = _tomo_relion_launch_directory(command)
+    if (control / "RELION_JOB_EXIT_FAILURE").is_file():
+        raise RuntimeError(f"Relion reported failure in {control / 'RELION_JOB_EXIT_FAILURE'}")
+    if (control / "RELION_JOB_EXIT_ABORTED").is_file():
+        raise RuntimeError(f"Relion reported an aborted job in {control}")
 
 
 def _require_relion_success(proc, command):
@@ -7058,7 +7263,7 @@ def _validate_tomo_initial_model_products(parameters, iteration):
 def _validate_tomo_initial_model_particles(
     parameters, iteration, job_dir="InitialModel/job001"
 ):
-    """Allow unvisited VDAM rows in intermediate snapshots; require final assignments."""
+    """Keep VDAM class-zero rows unassigned, including after the last mini-batch."""
     data_path = Path(job_dir) / f"run_it{iteration:03d}_data.star"
     count = _spa_initial_num_classes(parameters)
     particles = pyp_metadata._particle_table_from_star_tables(
@@ -7073,13 +7278,12 @@ def _validate_tomo_initial_model_particles(
     if Relion.CLASS not in particles.columns:
         if count != 1:
             raise ValueError(f"Missing final InitialModel class assignments: {data_path}")
-    elif not np.isin(
-        # VDAM writes the full table while visiting only a mini-batch. Class 0
-        # marks rows not visited yet; class-specific plots already exclude them.
-        particles[Relion.CLASS].to_numpy(dtype=float),
-        np.arange(0 if iteration < _spa_initial_iter_count(parameters) else 1, count + 1),
-    ).all():
-        raise ValueError(f"Invalid final InitialModel class assignments: {data_path}")
+    else:
+        classes = particles[Relion.CLASS].to_numpy(dtype=float)
+        if not np.isin(classes, np.arange(count + 1)).all():
+            raise ValueError(f"Invalid final InitialModel class assignments: {data_path}")
+        if iteration >= _spa_initial_iter_count(parameters) and not np.any(classes > 0):
+            raise ValueError(f"No assigned final InitialModel particles: {data_path}")
 
 
 def _load_initial_model_plots_and_metadata(
@@ -7218,6 +7422,11 @@ def _publish_ready_initial_model_iterations(
             continue
         if iteration in published_iterations and iteration != final_iteration:
             continue
+        if tomo and not final:
+            # The next iteration starts after this checkpoint's tables are written.
+            current = (log_state or {}).get("current_iteration")
+            if current is not None and iteration >= current:
+                continue
 
         product_dir = (
             Path(initial_model.products(job_dir, iteration))
@@ -7703,6 +7912,10 @@ def _relion_class_resolution(model_path, class_num, split_halves):
         if table is None or class_num > len(table):
             raise ValueError(f"Missing class {class_num}: {model_path}")
         value = table.iloc[class_num - 1]["rlnEstimatedResolution"]
+    if (not split_halves and Path(model_path).parent.parent.name == "Class3D"
+            and value is not None and np.isposinf(float(value))):
+        # RELION can report inf for a class without an estimated resolution.
+        return 0.0  # Existing website metadata sentinel; retain the native STAR.
     if value is None or not np.isfinite(float(value)) or float(value) <= 0:
         raise ValueError(f"Invalid RELION resolution: {model_path}")
     return float(value)
@@ -7731,7 +7944,7 @@ def _validate_relion_final_products(job_dir, class_num):
     if classes is None or class_num > len(classes):
         raise ValueError(f"Missing final model class {class_num}: {model_path}")
     reference = str(classes.iloc[class_num - 1]["rlnReferenceImage"])
-    if Path(reference).name != full.name:
+    if Path(_absolutize_relion_image(reference, model_path)).resolve() != full.resolve():
         raise ValueError(f"Final model references {reference}, expected {full}")
     _relion_class_resolution(model_path, class_num, True)
     _relion_model_fsc(model_path, class_num)
@@ -7750,6 +7963,8 @@ def _validate_relion_final_products(job_dir, class_num):
 def _publish_final_auto_refine_maps(parameters, iteration, radius, resolution_tracker, log_state, job_dir):
     """Replace the last display slot with the explicit final full-map product."""
     job_dir = Path(job_dir)
+    if _is_tomo_relion_context(parameters) and job_dir.parent.name == "Refine3D":
+        iteration = refinement_state.require_ready(job_dir)["iteration"]
     finals = [_validate_relion_final_products(job_dir, c)
               for c in range(1, _relion_class_count(parameters) + 1)]
     for class_num, full in enumerate(finals, start=1):
@@ -7772,7 +7987,8 @@ def _write_relion_product_metadata(name, iteration, class_num, map_file, job_dir
     final = Path(map_file).name == f"run_class{class_num:03d}.mrc"
     prefix = "run" if final else f"run_it{iteration:03d}"
     split = len(fsc) > 0
-    model_suffix = "_half1_model.star" if split and not final else "_model.star"
+    initialization = iteration == 0 and not final and job_dir.parent.name == "Refine3D"
+    model_suffix = "_half1_model.star" if (split or initialization) and not final else "_model.star"
     maps_dir = Path("../frealign/maps")
     for source, suffix in ((job_dir / f"{prefix}{model_suffix}", "model"),
                            (job_dir / f"{prefix}_data.star", "data")):
@@ -7789,7 +8005,12 @@ def _write_relion_product_metadata(name, iteration, class_num, map_file, job_dir
     log_dir.mkdir(parents=True, exist_ok=True)
     with open(log_dir / f"{name}_mreconst.log", "a") as handle:
         handle.write(f"Scientific map: {map_file}\nFSC: {definition}\n")
-        handle.write(f"Resolution: {metadata['sigma']:.9g} A; {resolution_field}\n")
+        if initialization:
+            handle.write("Resolution: unavailable for initialization\n")
+        elif metadata["sigma"] == 0:
+            handle.write(f"Resolution: unavailable; {resolution_field}\n")
+        else:
+            handle.write(f"Resolution: {metadata['sigma']:.9g} A; {resolution_field}\n")
 
 
 def _load_auto_refine_plots_and_fsc(
@@ -7811,6 +8032,10 @@ def _load_auto_refine_plots_and_fsc(
         return plots, metadata, fscs
 
     final = Path(half1_path).name == f"run_class{class_num:03d}.mrc"
+    if final and job_dir.parent.name == "Refine3D":
+        completed = refinement_state.require_ready(job_dir)
+        if iteration != completed["iteration"]:
+            raise ValueError("Final Refine3D publication iteration differs from its completed attempt")
     prefix = "run" if final else f"run_it{iteration:03d}"
     data_path = job_dir / f"{prefix}_data.star"
     split_halves = final or (job_dir / f"{prefix}_half1_class{class_num:03d}.mrc").is_file()
@@ -7824,6 +8049,11 @@ def _load_auto_refine_plots_and_fsc(
     plots, metadata = _load_relion_reconstruction_plots(
         data_path, name, parameters=parameters, class_num=class_num
     )
+    if iteration == 0 and not final and job_dir.parent.name == "Refine3D":
+        # The starting reference has no measured refinement resolution or FSC.
+        metadata["sigma"] = 0
+        plots["relion_resolution_history"] = {"iterations": [], "resolutions": []}
+        return plots, metadata, np.empty((0, 2))
     metadata["sigma"] = _relion_class_resolution(model_path, class_num, split_halves)
     fsc = _relion_model_fsc(model_path, class_num) if split_halves else np.empty((0, 2))
     history = {"iterations": [], "resolutions": []}
@@ -7839,8 +8069,9 @@ def _load_auto_refine_plots_and_fsc(
                     raise
                 logger.warning("Skipping unavailable InitialModel history %s: %s", previous_model, exc)
                 continue
-            history["iterations"].append(previous)
-            history["resolutions"].append(resolution)
+            if resolution > 0:
+                history["iterations"].append(previous)
+                history["resolutions"].append(resolution)
     if final and history["iterations"] and history["iterations"][-1] == iteration:
         history["resolutions"][-1] = metadata["sigma"]
     plots["relion_resolution_history"] = history
@@ -8046,7 +8277,9 @@ def _publish_ready_auto_refine_iterations(
     radius = _initial_model_map_radius(parameters)
     job_dir = Path(job_dir)
     tomo_class3d = parameters.get("data_mode") == "tomo" and job_dir.parent.name == "Class3D"
+    tomo_refine = parameters.get("data_mode") == "tomo" and job_dir.parent.name == "Refine3D"
     if final and parameters.get("data_mode") == "tomo" and job_dir.parent.name == "Refine3D":
+        refinement_state.require_ready(job_dir)
         for class_num in range(1, num_classes + 1):
             _validate_relion_final_products(job_dir, class_num)
 
@@ -8087,9 +8320,11 @@ def _publish_ready_auto_refine_iterations(
             continue
         if iteration in published_iterations and iteration != final_class_iteration:
             continue
-        if tomo_class3d and not final:
+        if (tomo_class3d or tomo_refine) and not final:
             # A later native header closes this iteration's stdout bucket.
             current = (log_state or {}).get("current_iteration")
+            if tomo_refine:
+                current = (resolution_tracker or {}).get("iteration") or current
             if current is None or iteration >= current:
                 continue
 
@@ -8236,11 +8471,8 @@ def _recenter_relion_input(parameters, ios, job_dir, reference=None):
         raise ValueError("Recenter Z requires cyclic symmetry")
 
     job_dir = Path(job_dir)
-    particles = _star_scalar(Path(ios), ("_rlnTomoParticlesFile",))
-    particles_star = (_resolve_optimisation_set_member(Path(ios).parent, particles)
-                      or _resolve_optimisation_set_member(Path("."), particles))
-    if particles_star is None:
-        raise FileNotFoundError(f"Cannot find particles for recentering: {particles}")
+    members = _resolved_tomo_ios_members(ios)
+    particles_star = members["_rlnTomoParticlesFile"]
 
     def run(command, output):
         output.unlink(missing_ok=True)
@@ -8278,12 +8510,8 @@ def _recenter_relion_input(parameters, ios, job_dir, reference=None):
             parameters["relion_refine_general_solvent_mask"] = mask
 
     ios_out = job_dir / "recentered_optimisation_set.star"
-    original = Path(ios).read_text()
-    rewritten, count = re.subn(r"(?m)^(\s*_rlnTomoParticlesFile\s+)\S+",
-                              lambda match: match.group(1) + str(particles_out), original)
-    if count != 1:
-        raise ValueError(f"Cannot update particle STAR in {ios}")
-    ios_out.write_text(rewritten)
+    members["_rlnTomoParticlesFile"] = particles_out
+    _write_tomo_ios(ios, ios_out, members)
     return str(ios_out), reference
 
 
@@ -8529,7 +8757,9 @@ def _initial_refine_relion_tomo(parameters):
                     log_state=log_state, pending_iterations=pending, defer_final_tomo=True,
                 )
 
+            _begin_tomo_relion_launch(command)
             _stream_relion_shell_command(command, obs, tracker, log_state)
+            _require_tomo_relion_success(command)
 
         _validate_tomo_initial_model_products(parameters, iteration)
         initial_model.validate_continue(
@@ -8844,6 +9074,8 @@ def _relion_pyp_scratch_option(parameters, enabled):
         logger.warning("Copy particles to scratch is on, but PYP_SCRATCH is unset")
         return ""
     os.makedirs(scratch, exist_ok=True)
+    if _is_tomo_relion_context(parameters):
+        scratch = shlex.quote(scratch)
     return f" --scratch_dir {scratch}"
 
 
@@ -8894,14 +9126,14 @@ def _relion_symmetry(parameters):
     )
 
 
-def _relion_reference_map(parameters):
+def _relion_reference_map(parameters, *, source_ios=None):
     apply_relion_gui_aliases(parameters)
     if _is_tomo_relion_context(parameters):
         # GUI auto is authoritative; the legacy alias is copied only if GUI is absent.
         reference = parameters.get("relion_gui_io_ref")
         if not _is_unresolved_relion_reference(reference):
             return _canonicalize_relion_reference_path(reference)
-        selected = _tomo_selected_reference(parameters)
+        selected = _tomo_selected_reference(parameters, source_ios)
         if selected:
             return selected
         return _discover_tomo_reference_map(parameters)
@@ -9015,7 +9247,10 @@ def _gui_auto_refine_options(parameters):
     options += _relion_preread_or_scratch_options(parameters)
     mask = parameters.get("relion_refine_general_solvent_mask")
     if mask:
-        options += f" --solvent_mask {project_params.resolve_path(mask)}"
+        path = project_params.resolve_path(mask)
+        if _is_tomo_relion_context(parameters):
+            path = shlex.quote(str(path))
+        options += f" --solvent_mask {path}"
     relax = parameters.get("relion_refine_orientations_relax_sym") or ""
     if relax:
         options += f" --relax_sym {relax}"
@@ -9055,6 +9290,8 @@ def _gui_auto_refine_options(parameters):
 
 def auto_refine_relion(parameters):
     """Run Refine3D auto-refine for tomography (§5.3 outputs)."""
+    if _is_tomo_relion_context(parameters):
+        return _tomo_auto_refine_relion(parameters)
     _enable_cuda_cache_disable()
     apply_relion_gui_aliases(parameters)
     inherit_upstream_tomo_relion_params(parameters)
@@ -9147,6 +9384,271 @@ def auto_refine_relion(parameters):
     return refine_outputs
 
 
+def _tomo_refine_image_signatures(particles, runtime=False):
+    """Bind image and CTF files at the producer or RELION working directory."""
+    names = {re.sub(r"^\d+@", "", str(row[label]))
+             for row in _iter_star_loop_rows(particles, "data_particles")
+             for label in ("_rlnImageName", "_rlnCtfImage")
+             if row.get(label) not in (None, "", "None", "?", ".")}
+    root = Path.cwd() if runtime else _tomo_ios_root(particles)
+    signatures = {}
+    for name in sorted(names):
+        path = root / name
+        if runtime and not path.is_file():
+            raise ValueError(f"Missing native Refine3D image or CTF input {path}; check the input block")
+        signatures[name] = refinement_state.file_signature(path) if path.is_file() else None
+    return signatures
+
+
+def _tomo_refine_native_masks(options):
+    """Capture the effective files passed to the native launch after recentering."""
+    tokens = shlex.split(options)
+    masks = {}
+    for flag, label in (("--solvent_mask", "_rlnSolventMaskName"),
+                        ("--solvent_mask2", "_rlnSolventMask2Name")):
+        values = []
+        for index, token in enumerate(tokens):
+            if token == flag:
+                if index + 1 >= len(tokens) or tokens[index + 1].startswith("--"):
+                    raise ValueError(f"Missing TOMO Refine3D mask file for {flag}")
+                values.append(tokens[index + 1])
+            elif token.startswith(flag + "="):
+                values.append(token.split("=", 1)[1])
+        if len(values) > 1:
+            raise ValueError(f"TOMO Refine3D requires at most one {flag}")
+        masks[label] = (refinement_state.file_signature(values[0])
+                        if values and values[0] != "None" else None)
+    return masks
+
+
+def _tomo_refine_continue_options(options):
+    """Retain the checkpoint's effective masks, including native recentering."""
+    tokens, kept = shlex.split(options), []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token in ("--solvent_mask", "--solvent_mask2"):
+            index += 2
+        elif token.startswith(("--solvent_mask=", "--solvent_mask2=")):
+            index += 1
+        else:
+            kept.append(token)
+            index += 1
+    return " " + shlex.join(kept)
+
+
+def _tomo_refine_request(parameters, options):
+    """Fingerprint intended source tables/maps and effective scientific flags."""
+    source = _tomo_particle_optimisation_set(parameters) or Path("matching_optimisation_set.star")
+    source = source.resolve(strict=True)
+    reference = _relion_reference_map(parameters, source_ios=source)
+    if not reference:
+        raise FileNotFoundError("Cannot find the Refine3D reference map")
+    reference = project_params.resolve_path(reference)
+    members = _resolved_tomo_ios_members(source)
+    # Resource placement and the iteration limit may change on explicit Continue.
+    resource_flags = {
+        "--j", "--pool", "--gpu", "--cpu", "--scratch_dir", "--preread_images",
+        "--no_parallel_disc_io", "--dont_combine_weights_via_disc",
+        "--keep_free_scratch", "--reuse_scratch", "--keep_scratch", "--iter", "--auto_iter_max",
+        "--flatten_solvent",
+    }
+    tokens = shlex.split(options)
+    flags = []
+    files = {}
+    index = 0
+    while index < len(tokens):
+        flag = tokens[index]
+        end = index + 1
+        while end < len(tokens) and not tokens[end].startswith("--"):
+            end += 1
+        values = tokens[index + 1:end]
+        if flag not in resource_flags:
+            flags.append([flag, values])
+        if flag in {"--solvent_mask", "--solvent_mask2", "--lowpass_mask", "--tau", "--local_symmetry"}:
+            if len(values) != 1:
+                raise ValueError(f"Refine3D requires one file for {flag}")
+            if values[0] != "None":
+                files[flag] = refinement_state.file_signature(project_params.resolve_path(values[0]))
+        index = end
+    for label, fingerprint in _tomo_refine_native_masks(options).items():
+        if fingerprint is not None:
+            flag = "--solvent_mask" if label == "_rlnSolventMaskName" else "--solvent_mask2"
+            files[flag] = fingerprint
+    return {
+        "reference": refinement_state.file_signature(reference),
+        "source_ios": initial_model._fingerprint(source),
+        "members": {key: initial_model._fingerprint(path) for key, path in members.items()},
+        "image_artifacts": _tomo_refine_image_signatures(members["_rlnTomoParticlesFile"]),
+        "flags": flags, "files": files,
+        "flatten": bool(parameters.get("relion_refine_general_flatten_solvent", True)),
+        "recenter_z": float(parameters.get("relion_gui_optim_recenter_z") or 0),
+        "keep_mask_fixed": bool(parameters.get("relion_gui_optim_keep_mask_fixed", False)),
+    }
+
+
+def _tomo_refine_geometry(paths, request):
+    expected = {label: entry["sha256"] for label, entry in request["members"].items()
+                if label != "_rlnTomoParticlesFile"}
+    if {label: initial_model._fingerprint(path)["sha256"] for label, path in paths.items()} != expected:
+        raise ValueError("Refine3D checkpoint or final optimisation set refers to different tomography geometry")
+    return {label: refinement_state.file_signature(path) for label, path in paths.items()}
+
+
+def _tomo_auto_refine_relion(parameters, include_leftovers=False):
+    """Run one owned attempt; completion and downstream reuse share one record."""
+    _enable_cuda_cache_disable()
+    apply_relion_gui_aliases(parameters)
+    inherit_upstream_tomo_relion_params(parameters)
+    parameters["relion_refine_general_k"] = 1
+    parameters["relion_gui_optim_k"] = 1
+    job = Path("Refine3D/job001")
+    refinement_state.owned_directory(job)
+    options = _gui_auto_refine_options(parameters)
+    if include_leftovers:
+        options += _relion_leftover_cli_options(parameters)
+    # Validate request and checkpoint before pruning or runtime input materialization.
+    continuing = prepare_relion_continue(parameters, job, prune=False)
+    tokens = shlex.split(options)
+    limits = {}
+    for flag in ("--iter", "--auto_iter_max"):
+        if flag not in tokens:
+            continue
+        if tokens.count(flag) != 1:
+            raise ValueError(f"Refine3D requires one explicit iteration limit for {flag}")
+        index = tokens.index(flag)
+        if index + 1 == len(tokens):
+            raise ValueError(f"Missing Refine3D iteration limit for {flag}")
+        target = limits[flag] = int(tokens[index + 1])
+        if continuing is not None:
+            saved = int(_CONTINUE_OPTIMISER.match(continuing.name).group(1))
+            if target <= saved:
+                raise ValueError("Refine3D Continue iteration limit must exceed the checkpoint iteration")
+    if refinement_state.load(job) is None:
+        refinement_state.check_request(job, {}, continuing is not None)
+    request = _tomo_refine_request(parameters, options)
+    with refinement_state.output_lock(job):
+        reuse = refinement_state.check_request(job, request, continuing is not None, limits)
+        previous = refinement_state.load(job)
+        if previous is not None:
+            changed = refinement_state.changed_input(previous.get("runtime_images", {}))
+            if changed:
+                raise ValueError(f"Refine3D native image or CTF input changed: {changed}. "
+                                 "Create a fresh Refine3D block.")
+        split = None
+        if continuing is not None:
+            _validate_tomo_refine_continue(continuing, parameters, request)
+            selected_data = continuing.with_name(continuing.name.replace("_optimiser.star", "_data.star"))
+            split = refinement_state.validate_population(request["members"]["_rlnTomoParticlesFile"]["path"],
+                                                         selected_data, initial=True)
+            if previous.get("split") and previous["split"] != split:
+                raise ValueError("Checkpoint half assignments differ from the recorded Refine3D split")
+        if reuse:
+            _publish_ready_auto_refine_iterations(
+                parameters, set(), final=True,
+                resolution_tracker=_new_relion_resolution_tracker(),
+            )
+            return _expected_refine3d_outputs(parameters)
+        # Materialize the pinned particle table below, leaving its source intact.
+        link_relion_tomo_movies(parameters, Path("."))
+        launcher = relion_mpi_command(
+            parameters, _relion_refine_mpi_count(parameters),
+            f"{get_relion_path(parameters)}/relion_refine_mpi",
+        )
+        if continuing is None:
+            launch_parameters = dict(parameters)
+            source_reference = request["reference"]["path"]
+            source_ios = _materialize_tomo_ios(request["source_ios"]["path"])
+            ios, reference = _recenter_relion_input(launch_parameters, source_ios, job, source_reference)
+            launch_options = _gui_auto_refine_options(launch_parameters)
+            if include_leftovers:
+                launch_options += _relion_leftover_cli_options(launch_parameters)
+            command = (f"{launcher} --o {job}/run --ios {shlex.quote(str(ios))} --ref {shlex.quote(str(reference))}"
+                       f"{launch_options} --pipeline_control {job}/")
+            native_masks = _tomo_refine_native_masks(launch_options)
+            _validate_tomo_reference_start(parameters, source_reference, command, source_ios=source_ios)
+            native_particles = _resolved_tomo_ios_members(ios)["_rlnTomoParticlesFile"]
+            native_files = [ios, reference, native_particles]
+        else:
+            native_particles = selected_data
+            receipt = refinement_state.checkpoint_receipt(continuing)
+            native_masks = receipt["masks"]
+            native_files = [continuing] + [entry["path"] for entry in receipt["members"].values()]
+            command = with_relion_continue(
+                f"{launcher} --o {job}/run{_tomo_refine_continue_options(options)}"
+                f" --pipeline_control {job}/", continuing
+            )
+        runtime_images = _tomo_refine_image_signatures(native_particles, runtime=True)
+        if previous is not None and runtime_images != previous.get("runtime_images", runtime_images):
+            raise ValueError("Refine3D checkpoint image or CTF inputs changed; create a fresh Refine3D block")
+        # Recheck inputs after command preparation and before invalidating old completion.
+        if request != _tomo_refine_request(parameters, options):
+            raise ValueError("Refine3D source inputs changed during launch preparation")
+        _tomo_relion_launch_directory(command)
+        native_files.extend(item["path"] for item in native_masks.values() if item)
+        native_files.extend(item["path"] for item in request["files"].values())
+        native_files.extend(item["path"] for item in request["members"].values())
+        pinned = {str(path): refinement_state.file_signature(path) for path in native_files}
+        pinned.update(runtime_images)
+        attempt = refinement_state.begin(job, request, continuing, native_masks=native_masks,
+                                         iteration_limits=limits, runtime_images=runtime_images, split=split)
+        changed = None
+        try:
+            if continuing is not None:
+                drop_later_relion_iterations(continuing)
+            _begin_tomo_relion_launch(command)
+            tracker = _new_relion_resolution_tracker()
+            log_state = _new_relion_command_log_state()
+            # Final publication waits for verified completion. Numbered previews
+            # never make an interrupted attempt eligible downstream.
+            published = set()
+            if continuing is not None:
+                log_state["minimum_iteration"] = int(_CONTINUE_OPTIMISER.match(continuing.name)[1]) + 1
+
+            def observe(line):
+                _publish_ready_auto_refine_iterations(parameters, published, resolution_tracker=tracker,
+                                                       log_state=log_state)
+
+            try:
+                _stream_relion_shell_command(command, observe, tracker, log_state)
+            finally:
+                changed = refinement_state.changed_input(pinned)
+                if changed:
+                    raise ValueError(f"Refine3D input changed during processing: {changed}. "
+                                     "Create a fresh Refine3D block.")
+            _require_tomo_relion_success(command)
+            _validate_relion_final_products(job, 1)
+            ios = job / "run_optimisation_set.star"
+            members = _resolved_tomo_ios_members(ios)
+            if members["_rlnTomoParticlesFile"] != (job / "run_data.star").resolve():
+                raise ValueError("Final Refine3D IOS does not name the final particle table")
+            attempt["geometry"] = _tomo_refine_geometry(
+                {label: path for label, path in members.items() if label != "_rlnTomoParticlesFile"}, request
+            )
+            iterations = [int(match.group(1)) for path in job.glob("run_it*_optimiser.star")
+                          if (match := _CONTINUE_OPTIMISER.match(path.name))]
+            if not iterations:
+                raise FileNotFoundError("Refine3D completed without an iteration checkpoint")
+            last = job / f"run_it{max(iterations):03d}_optimiser.star"
+            if continuing and last.resolve() == continuing.resolve():
+                # Immediate convergence can write only unnumbered final products.
+                if not (job / "RELION_JOB_EXIT_SUCCESS").is_file():
+                    raise ValueError("Refine3D produced neither a new checkpoint nor a native success marker")
+            _validate_tomo_refine_continue(last, parameters, request)
+            last_data = last.with_name(last.name.replace("_optimiser.star", "_data.star"))
+            population = (selected_data if continuing else request["members"]["_rlnTomoParticlesFile"]["path"])
+            refinement_state.validate_population(population, last_data, initial=continuing is None)
+            attempt["split"] = refinement_state.validate_population(last_data, job / "run_data.star")
+            refinement_state.finish(job, attempt, max(iterations))
+        except BaseException:
+            refinement_state.failed(job, attempt, inputs_changed=changed is not None)
+            raise
+        _publish_ready_auto_refine_iterations(
+            parameters, published, final=True, resolution_tracker=tracker, log_state=log_state,
+        )
+        return _expected_refine3d_outputs(parameters)
+
+
 def _tomo_class3d_correction_options(parameters, continuing):
     """Respect the pinned parser's asymmetric continuation controls."""
     flatten = parameters.get("relion_refine_general_flatten_solvent", True)
@@ -9218,7 +9720,11 @@ def class3d_relion(parameters):
     refine_model = None
     source_ios = None
     if continuing is None:
-        refine_model = _relion_reference_map(parameters)
+        if is_tomo:
+            producer = _tomo_particle_optimisation_set(parameters) or Path("matching_optimisation_set.star")
+            refine_model = _relion_reference_map(parameters, source_ios=producer)
+        else:
+            refine_model = _relion_reference_map(parameters)
         if not refine_model or not Path(project_params.resolve_path(refine_model)).exists():
             raise FileNotFoundError(
                 "Cannot find a reference map for Relion 3D classification "
@@ -9227,7 +9733,7 @@ def class3d_relion(parameters):
         refine_model = project_params.resolve_path(refine_model)
         source_reference = refine_model
         if not is_spa_relion_refine(parameters):
-            source_ios = _tomo_class3d_ios_arg(parameters)
+            source_ios = _materialize_tomo_ios(producer) if is_tomo else _tomo_class3d_ios_arg(parameters)
             ios, refine_model = _recenter_relion_input(
                 parameters, source_ios, "Class3D/job001", refine_model
             )
@@ -9344,6 +9850,8 @@ def class3d_relion(parameters):
             log_state["minimum_iteration"] = checkpoint_iteration + 1
 
     def obs(line):
+        if is_tomo and _peek_relion_iteration(line, expectation_headers=True) is None:
+            return
         _publish_ready_auto_refine_iterations(
             parameters,
             published_iterations,
@@ -9353,7 +9861,11 @@ def class3d_relion(parameters):
             job_dir="Class3D/job001",
         )
 
+    if is_tomo:
+        _begin_tomo_relion_launch(command)
     _stream_relion_shell_command(command, obs, resolution_tracker, log_state)
+    if is_tomo:
+        _require_tomo_relion_success(command)
     if is_tomo:
         # An earlier numbered iteration is resumable, not completed Class3D.
         prefix = Path(f"Class3D/job001/run_it{iter_count:03d}")
@@ -9385,14 +9897,19 @@ def class3d_relion(parameters):
 def _relion_leftover_cli_options(parameters):
     """Append CLI-only leftover flags when the user set them (Advanced toggle)."""
     options = ""
+
+    def path_option(key):
+        path = project_params.resolve_path(parameters[key])
+        return shlex.quote(str(path)) if _is_tomo_relion_context(parameters) else path
+
     if parameters.get("relion_refine_general_tau2_fudge_scheme"):
         options += f" --tau2_fudge_scheme {parameters['relion_refine_general_tau2_fudge_scheme']}"
     if parameters.get("relion_refine_general_center_classes"):
         options += " --center_classes"
     if parameters.get("relion_refine_general_solvent_mask2"):
-        options += f" --solvent_mask2 {project_params.resolve_path(parameters['relion_refine_general_solvent_mask2'])}"
+        options += f" --solvent_mask2 {path_option('relion_refine_general_solvent_mask2')}"
     if parameters.get("relion_refine_general_lowpass_mask"):
-        options += f" --lowpass_mask {project_params.resolve_path(parameters['relion_refine_general_lowpass_mask'])}"
+        options += f" --lowpass_mask {path_option('relion_refine_general_lowpass_mask')}"
     lowpass = parameters.get("relion_refine_general_lowpass")
     try:
         if lowpass is not None and float(lowpass) > 0:
@@ -9400,9 +9917,9 @@ def _relion_leftover_cli_options(parameters):
     except (TypeError, ValueError):
         pass
     if parameters.get("relion_refine_general_tau"):
-        options += f" --tau {project_params.resolve_path(parameters['relion_refine_general_tau'])}"
+        options += f" --tau {path_option('relion_refine_general_tau')}"
     if parameters.get("relion_refine_general_local_symmetry"):
-        options += f" --local_symmetry {project_params.resolve_path(parameters['relion_refine_general_local_symmetry'])}"
+        options += f" --local_symmetry {path_option('relion_refine_general_local_symmetry')}"
     if parameters.get("relion_refine_init_denovo_3dref"):
         options += " --denovo_3dref"
     if parameters.get("relion_refine_orientations_auto_sampling"):
@@ -9441,6 +9958,8 @@ def relion_refine(parameters):
     apply_relion_gui_aliases(parameters)
     if is_relion_class3d_block(parameters):
         return class3d_relion(parameters)
+    if _is_tomo_relion_context(parameters):
+        return _tomo_auto_refine_relion(parameters, include_leftovers=True)
     if (
         parameters.get("data_mode") == "tomo"
         or Path("matching_optimisation_set.star").is_file()
@@ -11214,14 +11733,17 @@ def image_handler_map_stats(volume):
     return stats
 
 
-def _image_handler_radius(parameters):
+def _image_handler_radius(parameters, map_path=None):
     try:
-        radius = (
-            float(parameters["particle_rad"])
-            / float(parameters["extract_bin"])
-            / float(parameters["data_bin"])
-            / float(parameters["scope_pixel"])
-        )
+        if parameters.get("data_mode") == "tomo" and map_path is not None:
+            radius = float(parameters["particle_rad"]) / _relion_map_pixels(map_path)[0]
+        else:
+            radius = (
+                float(parameters["particle_rad"])
+                / float(parameters["extract_bin"])
+                / float(parameters["data_bin"])
+                / float(parameters["scope_pixel"])
+            )
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         return 0
     if not np.isfinite(radius) or radius <= 0:
@@ -11264,7 +11786,7 @@ def publish_image_handler_map(output_mrc, parameters, extra_metadata=None):
     else:
         crop = os.path.join(maps, name + "_crop.mrc")
         png = os.path.join(maps, name + "_map.png")
-        lim = frealign.build_map_montage(final, _image_handler_radius(parameters), png)
+        lim = frealign.build_map_montage(final, _image_handler_radius(parameters, final), png)
         img2webp(png, preview, "-resize 1024x")
         if os.path.exists(png):
             os.remove(png)
@@ -11278,10 +11800,51 @@ def publish_image_handler_map(output_mrc, parameters, extra_metadata=None):
     return final
 
 
+def _run_image_handler_map_reflections(parameters, source, output, reflections):
+    """Process an MRC first, then reflect it without native flag precedence."""
+    processing = dict(parameters)
+    for option in ("flip_x", "flip_y", "flip_z", "invert_hand", "float16"):
+        processing[f"image_handler_{option}"] = False
+    with tempfile.TemporaryDirectory(prefix="map-flips-", dir=os.path.dirname(output) or ".") as work:
+        current = source
+        binary = os.path.join(get_relion_path(parameters), "relion_image_handler")
+        for index, flag in enumerate([None] + reflections):
+            target = os.path.join(work, f"step_{index}.mrc")
+            if flag is None:
+                argv = image_handler_argv(processing, current, target)
+            else:
+                argv = [binary, "--i", current, "--o", target, flag]
+                if index == len(reflections) and parameters.get("image_handler_float16") in _IMAGE_HANDLER_TRUE:
+                    argv.append("--float16")
+            command = shlex.join(argv)
+            logger.info("Map operations stage %s/%s: %s", index + 1, len(reflections) + 1, command)
+            completed = local_run.stream_shell_command(
+                command, log=lambda line: logger.debug("%s", line), report_failure=False,
+            )
+            local_run.require_shell_success(completed, command)
+            if not _mrc_volume_is_complete(target):
+                raise FileNotFoundError(f"relion_image_handler did not write a complete map: {target}")
+            current = target
+        os.replace(current, output)
+
+
 def run_image_handler(parameters):
-    """Run one non-MPI image handler and publish its map or class-average stack."""
+    """Process images; MRC maps apply requested reflections after processing."""
     source = resolve_image_handler_input(parameters)
     output = image_handler_result_path(source, parameters)
+    if str(source).lower().endswith(".mrc") and not image_handler_is_stack_block(parameters):
+        reflections = [flag for key, flag in (
+            ("image_handler_flip_x", "--flipX"),
+            ("image_handler_flip_y", "--flipY"),
+            ("image_handler_flip_z", "--flipZ"),
+            ("image_handler_invert_hand", "--invert_hand"),
+        ) if parameters.get(key) in _IMAGE_HANDLER_TRUE]
+        if "--invert_hand" in reflections and len(reflections) > 1:
+            raise ValueError("Map operations: Invert hand cannot be combined with Flip X, Y or Z")
+        if reflections:
+            os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+            _run_image_handler_map_reflections(parameters, source, output, reflections)
+            return publish_image_handler_map(output, parameters)
     if image_handler_is_stack_block(parameters):
         link_stack_parent_relion_folders(parameters, os.path.dirname(output) or "relion")
     os.makedirs(os.path.dirname(output) or ".", exist_ok=True)

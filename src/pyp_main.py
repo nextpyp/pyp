@@ -1703,7 +1703,7 @@ def spr_merge(parameters, check_for_missing_files=True):
             if tasks_per_arr > 1 and "t" in parameters["csp_no_stacks"].lower():
                 path = os.path.join(os.getcwd(), "frealign", "scratch")
                 particle_cspt.run_merge(path)
-def generate_list_of_all_subvolumes(parameters):
+def generate_list_of_all_subvolumes(parameters, particle_names=None):
     """Generate list of sub-volumes for sub-volume averaging
 
     Args:
@@ -1714,11 +1714,17 @@ def generate_list_of_all_subvolumes(parameters):
     """
     from pyp.extract.tomo_extract import (
         _fulltilt_radius,
+        initial_orientation_for_block,
         is_csp_first_iter_block,
         is_stack_extract_block,
         is_subvol_extract_block,
         resolve_initial_orientation,
     )
+
+    if parameters.get("data_mode") == "tomo" and parameters.get("micromon_block") == "tomo-merge-particles":
+        from pyp.extract.tomo_extract import write_imported_volumes
+
+        return write_imported_volumes(parameters)
 
     if (
         detect.tomo_spk_is_required(parameters)
@@ -1742,15 +1748,21 @@ def generate_list_of_all_subvolumes(parameters):
         # combine projections into one stack if they exist
         proj_stack = []
 
-        subvol_policy = (
-            resolve_initial_orientation(parameters)
-            if is_subvol_extract_block(parameters)
-            else None
-        )
-        if subvol_policy is not None:
+        policy = None
+        if parameters.get("data_mode") == "tomo":
+            policy = initial_orientation_for_block(parameters) or resolve_initial_orientation(parameters)
+        elif is_subvol_extract_block(parameters):
+            policy = resolve_initial_orientation(parameters)
+        if policy is not None:
+            radius = policy.radius
+            if policy.block == parameters.get("micromon_block"):
+                # Launch can derive a radius from the NN3D bounding box.
+                radius = max(radius, float(parameters.get("tomo_spk_rad") or 0),
+                             float(parameters.get("tomo_pick_rad") or 0))
+            if parameters.get("micromon_block") == "tomo-fulltilt-eval":
+                radius = _fulltilt_radius(parameters)
             randomize_in_plane_rotations = (
-                subvol_policy.in_plane
-                and subvol_policy.radius > 0
+                policy.in_plane and radius > 0
                 and parameters.get("tomo_pick_method") != "pytom"
             )
         else:
@@ -1780,15 +1792,30 @@ def generate_list_of_all_subvolumes(parameters):
         if randomize_in_plane_rotations:
             logger.info(f"Randomizing in-plane rotations")
 
-        for file in sorted(glob.glob("sva/*_vir????.txt")):
+        files = sorted(glob.glob("sva/*_vir????.txt"))
+        subvol = is_subvol_extract_block(parameters)
+        if subvol:
+            from pyp.extract.tomo_extract import tilt_series_names
+            series = set(tilt_series_names(parameters))
+            files = [file for file in files if file.endswith("_vir0000.txt")
+                     and (not series or Path(file).name[:-len("_vir0000.txt")] in series)]
+        remaining = set(particle_names) if particle_names is not None else None
+        for file in files:
             for volume in [
                 line
                 for line in open(file).read().split("\n")
                 if not line.startswith("number") and line != ""
             ]:
                 vector = volume.split("\t")
+                if remaining is not None:
+                    particle = os.path.basename(vector[-1])
+                    if particle not in remaining:
+                        continue
+                    remaining.remove(particle)
                 vector[0] = str(count)
-                if randomize_in_plane_rotations:
+                fitted = (parameters.get("data_mode") == "tomo" and len(vector) == 33
+                          and not np.array_equal(np.asarray(vector[12:28], dtype=float), np.eye(4).ravel()))
+                if randomize_in_plane_rotations and not fitted:
                     # randomize phi angle in +/- 180
                     vector[10] = "%.4f" % (360 * (random.random() - 0.5))
                 vector[-1] = os.getcwd() + "/sva/" + vector[-1]
@@ -1799,8 +1826,11 @@ def generate_list_of_all_subvolumes(parameters):
 
                 count += 1
 
-            os.remove(file)
+            if not subvol:
+                os.remove(file)
         f.close()
+        if remaining:
+            raise ValueError(f"Missing extraction rows for {sorted(remaining)}. Rerun Sub-volume Extraction.")
 
         # combine all projections (from sub-volumes) into one stack if they exist
         if len(proj_stack) != 0:
@@ -5947,6 +5977,9 @@ def update_metadata_coordinates(parameters):
                 
 def update_metadata_coordinates_and_merge(project_path,working_path,parameters):
 
+    from pyp.extract.tomo_extract import resolve_initial_orientation
+
+    orientation_policy = resolve_initial_orientation(parameters)
     micrographs_file = f"{os.path.join(project_path, parameters.get('data_set'))}.micrographs"
     micrograph_list = [line.strip() for line in open(micrographs_file, "r") if line.strip()]
 
@@ -6029,7 +6062,8 @@ def update_metadata_coordinates_and_merge(project_path,working_path,parameters):
                     zfact="", 
                     tilt_angles=metadata.data["tlt"].to_numpy(),
                     tilt_options="-MODE 2 -OFFSET 0.00 -PERPENDICULAR -RADIAL {0},{1} -SCALE 0.0,0.002 -SUBSETSTART 0,0 -XAXISTILT 0.0 -FlatFilterFraction 0.0 {2}".format(parameters["tomo_rec_lpradial_cutoff"], parameters["tomo_rec_lpradial_falloff"], excluded_views),
-                    calculate_normals=True
+                    calculate_normals=True,
+                    orientation_policy=orientation_policy,
                 )
                 
                 # save txt files to sva/
@@ -6109,6 +6143,19 @@ def sync_parameters(parameters):
                     new_parameters[k.replace("tomo_sphere_","tomo_vir_seg_")] = parameters[k]
 
         parameters = new_parameters.copy()
+
+    block = str(parameters.get("micromon_block") or "").replace("_", "-")
+    if parameters.get("data_mode") == "tomo" and block in {
+        "tomo-stack-extract", "sp-masking", "spr-tomo-map-mask",
+        "sp-image-handler", "spr-tomo-image-handler", "tomo-mcore-refine",
+    } and warptools.extract_particle_export_method(parameters) == "warp":
+        try:
+            diameter = float(parameters.get("extract_particle_diameter") or 0)
+        except (TypeError, ValueError):
+            diameter = 0
+        if math.isfinite(diameter) and diameter > 0:
+            # These blocks inherit extraction size, not an older picking radius.
+            parameters["particle_rad"] = diameter / 2
     return parameters
 
 
@@ -8931,7 +8978,13 @@ if __name__ == "__main__":
                         name = Path(reference).stem + "_masked"
                     masked_map =  os.path.join( "frealign", "maps", name + ".mrc" )
 
-                    mask_map = cistem_mask_create(parameters, reference, masked_map)
+                    if parameters.get("data_mode") == "tomo":
+                        mask_map = cistem_mask_create(
+                            parameters, reference, masked_map,
+                            output_mask=masked_map.replace(".mrc", "_mask.mrc"),
+                        )
+                    else:
+                        mask_map = cistem_mask_create(parameters, reference, masked_map)
                     project_params.save_parameters(parameters)
 
                     # save png file
@@ -8943,7 +8996,8 @@ if __name__ == "__main__":
                     lim = frealign.build_map_montage( mask_map, radius, mask_png, is_mask=True )
                     img2webp(mask_png,mask_png.replace(".png",".webp"),"-resize 1024x")
                     os.rename(mask_png.replace(".png",".webp"),mask_png.replace("_map.png","_mask.webp"))
-                    os.rename(mask_map,masked_map.replace(".mrc","_mask.mrc"))
+                    if mask_map != masked_map.replace(".mrc", "_mask.mrc"):
+                        os.rename(mask_map,masked_map.replace(".mrc","_mask.mrc"))
 
                     output_png = os.path.join( "frealign", "maps", name + "_map.png" )
                     lim = frealign.build_map_montage( masked_map, radius, output_png )
