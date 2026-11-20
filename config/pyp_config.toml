@@ -413,7 +413,7 @@ description = "Prompt-based picking from tilt-series"
 tabs = [ "detect_fulltilt", "slurm" ]
 
 [blocks.tomo_easymode_eval]
-name = "TOMO Particle Picking (easymode)"
+name = "TOMO Particle Picking (easymode eval)"
 description = "Particle picking using pre-trained easymode segmentation networks"
 tabs = [ "detect_easymode", "slurm" ]
 
@@ -5461,9 +5461,9 @@ default = "membrain"
 
 [tabs.tomo_mem.easymode_feature]
 name = "Feature"
-description = "Cellular feature to segment using a pre-trained easymode network (https://mgflast.github.io/easymode/models/)"
+description = "Cellular feature to segment using a pre-trained easymode network (https://mgflast.github.io/easymode/models/). To pick particles (ribosome, proteasome, etc.), use the Particle picking (easymode eval) block"
 type = "enum"
-enum = { membrane="membrane", ribosome="ribosome", microtubule="microtubule", actin="actin", intermediate_filament="intermediate filament", tric="TRiC", vault="vault", proteasome="proteasome", npc="nuclear pore complex", atp_synthase="ATP synthase", mitochondrion="mitochondrion", nuclear_envelope="nuclear envelope", lipid_droplet="lipid droplet", void="void (sample boundary)", ice_particle="ice particle", chromatin="chromatin (provide model)", cytoplasm="cytoplasm (provide model)", cytoplasmic_granule="cytoplasmic granule (provide model)", ferritin="ferritin (provide model)", hfimpdh="IMPDH filament (provide model)", mip="microtubule inner protein (provide model)", mitochondrial_granule="mitochondrial granule (provide model)", nucleus="nucleus (provide model)", prohibitin="prohibitin (provide model)" }
+enum = { membrane="membrane", microtubule="microtubule", actin="actin", intermediate_filament="intermediate filament", mitochondrion="mitochondrion", nuclear_envelope="nuclear envelope", lipid_droplet="lipid droplet", void="void (sample boundary)", ice_particle="ice particle", chromatin="chromatin (provide model)", cytoplasm="cytoplasm (provide model)", cytoplasmic_granule="cytoplasmic granule (provide model)", hfimpdh="IMPDH filament (provide model)", mip="microtubule inner protein (provide model)", mitochondrial_granule="mitochondrial granule (provide model)", nucleus="nucleus (provide model)" }
 default = "membrane"
 condition = { arg="method", value="easymode" }
 

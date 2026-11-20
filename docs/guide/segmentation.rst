@@ -59,7 +59,7 @@ The same block can also segment cellular features with the pre-trained networks 
 
 * Set ``Method`` to ``easymode (pre-trained features)``
 
-* Choose the ``Feature`` (for example membrane, ribosome, microtubule, actin, mitochondrion, or void for the lamella boundary) and the probability ``Threshold``
+* Choose the ``Feature`` (for example membrane, microtubule, actin, mitochondrion, or void for the lamella boundary) and the probability ``Threshold``. To pick particles such as ribosomes or proteasomes, use :bdg-secondary:`Particle picking (easymode eval)` instead (see :doc:`/guide/picking3d`)
 
 * Optionally enable ``Use denoised`` (denoising generally helps) and ``Store probabilities`` to keep the probability map
 

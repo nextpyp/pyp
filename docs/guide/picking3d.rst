@@ -96,9 +96,9 @@ Fulltilt picking
 easymode picking
 ----------------
 
-:bdg-secondary:`Particle picking (easymode)` segments a feature with a pre-trained `easymode <https://mgflast.github.io/easymode/>`_ network and places particles in the resulting segmentation. No training or templates are needed (GPU recommended).
+:bdg-secondary:`Particle picking (easymode eval)` segments a feature with a pre-trained `easymode <https://mgflast.github.io/easymode/>`_ network and places particles in the resulting segmentation. No training or templates are needed (GPU recommended).
 
-#. Click ``Tomograms`` on :bdg-secondary:`Pre-processing` (or :bdg-secondary:`Denoising (eval)`) and choose :bdg-primary:`Particle picking (easymode)`
+#. Click ``Tomograms`` on :bdg-secondary:`Pre-processing` (or :bdg-secondary:`Denoising (eval)`) and choose :bdg-primary:`Particle picking (easymode eval)`
 
 #. Select the ``Feature`` (e.g. ribosome, TRiC, proteasome, or filaments such as microtubule and actin) and set ``Particle radius (A)``. Features marked ``(provide model)`` need a ``Model file (*.h5, *.scnm)``. You can also select a model file to use a different network for any feature, as described in :doc:`segmentation`
 
@@ -106,7 +106,7 @@ easymode picking
 
 #. Click :fa:`play` **Run**
 
-#. Inspect picks inside :bdg-secondary:`Particle picking (easymode)`. Enable ``Save segmentation`` to also keep the thresholded feature segmentation
+#. Inspect picks inside :bdg-secondary:`Particle picking (easymode eval)`. Enable ``Save segmentation`` to also keep the thresholded feature segmentation
 
 
 Geometry-based picking blocks
