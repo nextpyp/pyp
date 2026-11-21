@@ -82,7 +82,7 @@ from pyp.streampyp.params import (
 )
 from pyp.streampyp.web import Web
 from pyp.streampyp.logging import TQDMLogger
-from pyp.system import local_run, mpi, project_params, set_up, slurm
+from pyp.system import background, local_run, mpi, project_params, set_up, slurm
 from pyp.system.parent_micrographs import (
     RAW_METADATA_EXTENSIONS,
     apply_micrograph_rename_to_basename,
@@ -3507,10 +3507,6 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
     if not os.path.exists(f"{name}.rec"):
         symlink_relative(os.path.join(project_path, "mrc", f"{name}.rec"), f"{name}.rec")
 
-    t = timer.Timer(text="Virion/particle detection took: {}", logger=logger.info)
-    t.start()
-    # remove environment LD_LIBRARY_PATH conflicts
-
     if parameters.get("micromon_block") == "tomo-particles-eval":
         if os.path.exists(name+".spk"):
             os.remove(name+".spk")
@@ -3546,77 +3542,28 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         parameters["tomo_pick_vir_rad"] = parameters["tomo_vir_rad"] = parameters["tomo_spk_vir_rad"] = parameters["tomo_pick_rad"]
 
     # if in sessions or legacy pre-processing, run tomogram denoising and/or segmentation
+    denoise_branch = None
     if parameters.get("micromon_block") == "tomo-preprocessing" or parameters.get("micromon_block") == "":
-        output = ""
 
         # pack all metadata we have so far and save into a pickle file
         local_metadata = pyp_metadata.LocalMetadata(f"{name}.pkl", is_spr=False)
         local_metadata.loadFiles()
 
-        if not os.path.exists(name+"_den.rec"):
-            match parameters.get("tomo_denoise_method"):
-                case "isonet":
-                    if os.path.exists(project_params.resolve_path(parameters.get("tomo_denoise_isonet_model"))):
-                        output = isonet_tools.isonet_predict( name, project_path, parameters)
-                    else:
-                        logger.info("IsoNet model not found, skipping denoising")
-                case "isonet2":
-                    if os.path.exists(project_params.resolve_path(parameters.get("tomo_denoise_isonet2_predict_model"))):
-                        output = isonet_tools.isonet2_predict( name, project_path, parameters)
-                    else:
-                        logger.info("IsoNet2 model not found, skipping denoising")
-                case "topaz":
-                    topaz_temp = working_path / "topaz_temp"
-                    os.makedirs( topaz_temp, exist_ok=True)
-                    output = topaz.topaz_tomo_denoise(name, parameters, raw_rec_location=Path.cwd(), working_path=topaz_temp)
-                case "cryocare":
-                    if os.path.exists(project_params.resolve_path(parameters.get("tomo_denoise_cryocare_model"))):
-                        output = cryocare.cryocare_predict( working_path, project_path, name, parameters)
-                    else:
-                        logger.info("cryoCARE model not found, skipping denoising")
-                case "noise2map":
-                    first_half = name + "_half1.rec"
-                    second_half = first_half.replace("_half1.rec","_half2.rec")
+        # detection/extraction only read the raw tomogram here, so denoising + segmentation (GPU)
+        # can run in a child process while the CPUs do particle detection and extraction
+        overlap, reason = denoising_can_overlap_detection(name, parameters)
+        if overlap:
+            logger.info("Running denoising/segmentation in parallel with particle detection")
+            # read the GPU type now: the forked child must not call into CUDA itself
+            cuda_info.get_compute_capability()
+            branch_dir = prepare_denoise_segment_dir(name, working_path)
+            denoise_branch = background.start(
+                denoise_and_segment, (name, project_path, branch_dir, parameters), branch_dir, DENOISE_SEGMENT_LABEL
+            )
+        elif _denoising_pending(name, parameters) or _segmentation_pending(name, parameters):
+            logger.info(f"Running denoising/segmentation before particle detection: {reason}")
+            denoise_and_segment(name, project_path, working_path, parameters)
 
-                    for half_map in [first_half, second_half]:
-                        if not os.path.exists(half_map):
-                            parent_mrc_location = project_params.find_in_data_parents(
-                                parameters.get("data_parent"), "mrc", Path(half_map).name
-                            )
-                            assert parent_mrc_location is not None, f"Half-map {Path(half_map).name} not found in upstream block, please generate half-tomograms before running Noise2Map"
-
-                            # link half tomogram to mrc/ directory
-                            symlink_relative( parent_mrc_location, half_map )
-                    output = warptools_noise2map(first_half, parameters, tomogram=True)
-                case "easymode":
-                    easymode_temp = working_path / "easymode_temp"
-                    os.makedirs( easymode_temp, exist_ok=True)
-                    output = easymode.run_easymode_denoise(name, parameters, raw_rec_location=Path.cwd(), working_path=easymode_temp)
-                case _:
-                    pass
-            os.chdir(working_path)
-            if os.path.exists(output):
-                tomoswarm_epilogue( output, name, project_path, working_path, parameters, denoise = True, cleanup = False )
-
-        if (
-            os.path.exists(project_params.resolve_path(parameters.get("tomo_mem_model")))
-            or parameters.get("tomo_mem_method") == "easymode"
-        ) and not os.path.exists(name+"_seg.rec"):
-            new_reconstruction = ""
-            match parameters.get("tomo_mem_method"):
-                case "membrain":
-                    if os.path.exists(project_params.resolve_path(parameters.get("tomo_mem_model"))):
-                        new_reconstruction = MemBrain.run_membrain( project_path, name, parameters )
-                    else:
-                        logger.info("MemBrain model not found, skipping segmentation")
-                case "easymode":
-                    new_reconstruction = easymode.run_easymode_segmentation( name, parameters, working_path, project_path )
-                case _:
-                    new_reconstruction = Tardis.run_tardis( name, parameters )
-            os.chdir(working_path)
-            if os.path.exists(new_reconstruction):
-                tomoswarm_epilogue( new_reconstruction, name, project_path, working_path, parameters, segmentation = True, cleanup = False )
-        
         # if in sessions, set information for particle extraction according to current 2D classification settings
         if parameters.get("micromon_block") == "" and parameters.get("class2d_enable"): 
             parameters["tomo_ext_fmt"] = "3DAVG"
@@ -3628,18 +3575,29 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
             parameters["tomo_ext_bin"] = 1
  
     # particle detection and extraction
-    virion_coordinates, spike_coordinates, virion_mode, spike_mode, surface_mode = detect_tomo.detect_and_extract_particles( 
-        name,
-        parameters,
-        current_path,
-        project_path,
-        binning,
-        x, y,
-        zfact,
-        tilt_angles,
-        tilt_options,
-        exclude_virions )
+    t = timer.Timer(text="Virion/particle detection took: {}", logger=logger.info)
+    t.start()
+    try:
+        virion_coordinates, spike_coordinates, virion_mode, spike_mode, surface_mode = detect_tomo.detect_and_extract_particles(
+            name,
+            parameters,
+            current_path,
+            project_path,
+            binning,
+            x, y,
+            zfact,
+            tilt_angles,
+            tilt_options,
+            exclude_virions )
+    except BaseException:
+        if denoise_branch is not None:
+            background.stop(denoise_branch)
+        raise
     t.stop()
+
+    # wait for denoising/segmentation (raises if it failed, so the tilt-series fails as before)
+    if denoise_branch is not None:
+        background.join(denoise_branch, DENOISE_SEGMENT_LABEL)
 
     if (
         "tomo_vir_force" in parameters and parameters["tomo_vir_force"]
@@ -5821,6 +5779,167 @@ def tomoswarm_prologue(convert_to_32 = True):
     
     return args, name, project_path, working_path, parameters
     
+DENOISE_SEGMENT_LABEL = "denoise/segment"
+
+
+def _model_found(parameters, key, step, method, warn):
+    """Whether the trained model a method needs exists, warning (once per call site) when it doesn't."""
+    model = parameters.get(key)
+    if model and os.path.exists(project_params.resolve_path(model)):
+        return True
+    if warn:
+        logger.warning(
+            f"{step} is on, but the {method} trained model was not found ({model or 'not set'}): skipping {step.lower()}"
+        )
+    return False
+
+
+def _denoising_pending(name, parameters, warn=False):
+    """True when the session / pre-processing denoising step below has work to do.
+
+    Runs only when "Denoise tomograms" (tomo_denoise_enable) is on. The denoising blocks
+    don't offer that switch and don't come through here: they always denoise.
+    """
+    if not parameters.get("tomo_denoise_enable") or os.path.exists(name + "_den.rec"):
+        return False
+    method = parameters.get("tomo_denoise_method")
+    model_keys = {
+        "isonet": "tomo_denoise_isonet_model",
+        "isonet2": "tomo_denoise_isonet2_predict_model",
+        "cryocare": "tomo_denoise_cryocare_model",
+    }
+    if method in model_keys:
+        return _model_found(parameters, model_keys[method], "Denoising", method, warn)
+    return method in ("topaz", "noise2map", "easymode")
+
+
+def _segmentation_pending(name, parameters, warn=False):
+    """True when the session / pre-processing segmentation step below has work to do.
+
+    Runs only when "Segment tomograms" (tomo_mem_enable) is on. The segmentation blocks
+    don't offer that switch and don't come through here: they always segment.
+    """
+    if not parameters.get("tomo_mem_enable") or os.path.exists(name + "_seg.rec"):
+        return False
+    method = parameters.get("tomo_mem_method")
+    if method == "membrain":
+        return _model_found(parameters, "tomo_mem_model", "Segmentation", "MemBrain", warn)
+    # easymode and tardis use pre-trained networks
+    return True
+
+
+def denoising_can_overlap_detection(name, parameters):
+    """Whether denoising + segmentation can run alongside particle detection/extraction.
+
+    Returns ``(overlap, reason)``; ``reason`` says why not (empty when there is nothing to do).
+    Only called for sessions and pre-processing blocks, where detection/extraction read just the
+    raw tomogram (MemBrain's _seg.rec is only used by surface picking in tomo-picking-open).
+    """
+    denoise = _denoising_pending(name, parameters, warn=True)
+    segment = _segmentation_pending(name, parameters, warn=True)
+    if not denoise and not segment:
+        return False, ""
+    if parameters.get("tomo_spk_method") == "pyp-eval":
+        return False, "particle picking with a trained model also uses the GPU"
+    # these run only external commands; others use the joblib worker pool, which does not survive a fork
+    if denoise and parameters.get("tomo_denoise_method") != "isonet2":
+        return False, f"parallel mode is not supported for denoising with {parameters.get('tomo_denoise_method')}"
+    if segment and parameters.get("tomo_mem_method") != "membrain":
+        return False, f"parallel mode is not supported for segmentation with {parameters.get('tomo_mem_method')}"
+    return True, ""
+
+
+def prepare_denoise_segment_dir(name, working_path):
+    """Scratch folder for the background denoise/segment branch, with links to the inputs it reads.
+
+    A separate folder keeps the branch's temporary files (corrected_tomos/, seg_out/, preview PNGs,
+    fixed names such as CLUT.png) away from the files particle detection writes at the same time.
+    """
+    branch_dir = Path(working_path) / "denoise_segment"
+    if branch_dir.exists():
+        shutil.rmtree(branch_dir)
+    branch_dir.mkdir()
+    for suffix in (".rec", "_half1.rec", "_half2.rec", ".pkl", "_den.rec", "_seg.rec"):
+        source = Path(working_path) / f"{name}{suffix}"
+        if source.exists():
+            (branch_dir / source.name).symlink_to(source.resolve())
+    return branch_dir
+
+
+def denoise_and_segment(name, project_path, work_dir, parameters):
+    """Denoise and/or segment the tomogram for sessions and pre-processing blocks.
+
+    Runs in ``work_dir`` (the scratch folder, or the background branch's own folder) and copies
+    results to the project with tomoswarm_epilogue(cleanup=False).
+    """
+    t = timer.Timer(text="Denoising + segmentation took: {}", logger=logger.info)
+    t.start()
+
+    output = ""
+    if _denoising_pending(name, parameters):
+        match parameters.get("tomo_denoise_method"):
+            case "isonet":
+                if os.path.exists(project_params.resolve_path(parameters.get("tomo_denoise_isonet_model"))):
+                    output = isonet_tools.isonet_predict( name, project_path, parameters)
+                else:
+                    logger.info("IsoNet model not found, skipping denoising")
+            case "isonet2":
+                if os.path.exists(project_params.resolve_path(parameters.get("tomo_denoise_isonet2_predict_model"))):
+                    output = isonet_tools.isonet2_predict( name, project_path, parameters)
+                else:
+                    logger.info("IsoNet2 model not found, skipping denoising")
+            case "topaz":
+                topaz_temp = work_dir / "topaz_temp"
+                os.makedirs( topaz_temp, exist_ok=True)
+                output = topaz.topaz_tomo_denoise(name, parameters, raw_rec_location=Path.cwd(), working_path=topaz_temp)
+            case "cryocare":
+                if os.path.exists(project_params.resolve_path(parameters.get("tomo_denoise_cryocare_model"))):
+                    output = cryocare.cryocare_predict( work_dir, project_path, name, parameters)
+                else:
+                    logger.info("cryoCARE model not found, skipping denoising")
+            case "noise2map":
+                first_half = name + "_half1.rec"
+                second_half = first_half.replace("_half1.rec","_half2.rec")
+
+                for half_map in [first_half, second_half]:
+                    if not os.path.exists(half_map):
+                        parent_mrc_location = project_params.find_in_data_parents(
+                            parameters.get("data_parent"), "mrc", Path(half_map).name
+                        )
+                        assert parent_mrc_location is not None, f"Half-map {Path(half_map).name} not found in upstream block, please generate half-tomograms before running Noise2Map"
+
+                        # link half tomogram to mrc/ directory
+                        symlink_relative( parent_mrc_location, half_map )
+                output = warptools_noise2map(first_half, parameters, tomogram=True)
+            case "easymode":
+                easymode_temp = work_dir / "easymode_temp"
+                os.makedirs( easymode_temp, exist_ok=True)
+                output = easymode.run_easymode_denoise(name, parameters, raw_rec_location=Path.cwd(), working_path=easymode_temp)
+            case _:
+                pass
+        os.chdir(work_dir)
+        if os.path.exists(output):
+            tomoswarm_epilogue( output, name, project_path, work_dir, parameters, denoise = True, cleanup = False )
+
+    if _segmentation_pending(name, parameters):
+        new_reconstruction = ""
+        match parameters.get("tomo_mem_method"):
+            case "membrain":
+                if os.path.exists(project_params.resolve_path(parameters.get("tomo_mem_model"))):
+                    new_reconstruction = MemBrain.run_membrain( project_path, name, parameters )
+                else:
+                    logger.info("MemBrain model not found, skipping segmentation")
+            case "easymode":
+                new_reconstruction = easymode.run_easymode_segmentation( name, parameters, work_dir, project_path )
+            case _:
+                new_reconstruction = Tardis.run_tardis( name, parameters )
+        os.chdir(work_dir)
+        if os.path.exists(new_reconstruction):
+            tomoswarm_epilogue( new_reconstruction, name, project_path, work_dir, parameters, segmentation = True, cleanup = False )
+
+    t.stop()
+
+
 def tomoswarm_epilogue( new_reconstruction, name, project_path, working_path, parameters, denoise=False, segmentation=False, cleanup = True ):
     """ Save resulting tomogram and update corresponding images and metadata
 

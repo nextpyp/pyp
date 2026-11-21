@@ -4294,6 +4294,13 @@ hidden = [ "tomo_import_star" ]
 _name = "Tomogram denoising"
 _description = "Parameters for tomograms denoising"
 
+[tabs.tomo_denoise.enable]
+name = "Denoise tomograms"
+description = "Denoise each tomogram after it is reconstructed. Only offered by sessions and pre-processing blocks: the denoising blocks always denoise"
+type = "bool"
+default = false
+visible = [ "stream_tomo", "tomo_pre_process" ]
+
 [tabs.tomo_denoise.force]
 name = "Recalculate denoising"
 description = "If true, denoise tomograms"
@@ -4305,6 +4312,7 @@ hidden = true
 name = "Method"
 description = "Denoise tomograms with selected method"
 type = "enum"
+condition = { arg="enable", value="true", skip_if_hidden=true }
 enum = {isonet="isonet", isonet2="isonet2", cryocare="cryocare", topaz="topaz", noise2map="noise2map", easymode="easymode (pre-trained)"}
 default = "isonet"
 hidden = [ "tomo_denoise_train" ]
@@ -5476,10 +5484,18 @@ hidden = [ "tomo_denoise_eval", "stream_tomo", "tomo_pre_process" ]
 _name = "Tomogram segmentation"
 _description = "Parameters for tomogram segmentation"
 
+[tabs.tomo_mem.enable]
+name = "Segment tomograms"
+description = "Segment each tomogram after it is reconstructed (and denoised, if that is on). Only offered by sessions and pre-processing blocks: the segmentation blocks always segment"
+type = "bool"
+default = false
+visible = [ "stream_tomo", "tomo_pre_process" ]
+
 [tabs.tomo_mem.use_denoised]
 name = "Use denoised"
 description = "Use denoised tomograms if available"
 type = "bool"
+condition = { arg="enable", value="true", skip_if_hidden=true }
 default = true
 
 [tabs.tomo_mem.force]
@@ -5493,6 +5509,7 @@ hidden = true
 name = "Method"
 description = "Segmentation method"
 type = "enum"
+condition = { arg="enable", value="true", skip_if_hidden=true }
 enum = { membrain="membrain-seg (membranes)", tardis_mem="tardis (membranes)", tardis_actin="tardis (actin filaments)", tardis_mt="tardis (microtubules)", easymode="easymode (pre-trained features)" } 
 default = "membrain"
 
@@ -5734,6 +5751,7 @@ condition = { arg="connected_map", value="number" }
 name = "Thickness of slab to keep (unbinned voxels)"
 description = "Only keep connected components whose voxels lie entirely within a central slab of given thickness. -1 for no filtering."
 type = "int"
+condition = { arg="enable", value="true", skip_if_hidden=true }
 default = -1
 
 [tabs.tomo_mem.augmentation]
@@ -14372,11 +14390,12 @@ condition = { arg="transfer_all", value="true" }
 
 [tabs.stream.num_tilts]
 name = "Number of tilts"
-description="Total number of tilts in series"
+description="Total number of tilts in series (used to detect complete tilt-series when tilt information is inferred from filenames; with mdoc files, completeness comes from the mdoc)"
 type = "int"
 default = 1
 required = false
 hidden = ["stream_spr"]
+condition = { tab="movie", arg="source", value="pattern" }
 
 [tabs.stream.tilt_angles]
 name = "Tilt-angles"

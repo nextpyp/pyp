@@ -17,6 +17,7 @@ License: MIT (https://gist.github.com/f0k/63a664160d016a491b2cbea15913d549#gistc
 
 import sys
 import ctypes
+import functools
 
 from pyp.system.logging import logger
 
@@ -84,8 +85,13 @@ def get_cuda():
     except:
         return None
 
+@functools.lru_cache(maxsize=None)
 def get_compute_capability(device_index=0):
-    """Return ``(major, minor)`` for a CUDA device, or None when it cannot be read."""
+    """Return ``(major, minor)`` for a CUDA device, or None when it cannot be read.
+
+    Cached: the device does not change during a job, and a child forked from pyp (see
+    pyp.system.background) cannot safely call into CUDA again, so it reuses the parent's answer.
+    """
     cuda = get_cuda()
     if cuda is None:
         return None

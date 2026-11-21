@@ -50,6 +50,19 @@ def mdoc_prefixed_basename(series_name: str, basename: str, separator: str = "_"
     return series_name + separator + basename
 
 
+def mdoc_frame_name_variants(frame_name: str) -> list:
+    """Names a SubFramePath movie may have on disk, most literal first.
+
+    SerialEM writes tilt angles in brackets (``Position_04_001[-10.00]_EER.eer``),
+    which is often rewritten for storage/archiving (e.g. EMPIAR) by turning ``[`` into
+    ``_`` and dropping ``]`` (``Position_04_001_-10.00_EER.eer``).
+    """
+    variants = [frame_name]
+    if "[" in frame_name or "]" in frame_name:
+        variants.append(frame_name.replace("[", "_").replace("]", ""))
+    return variants
+
+
 def resolve_mdoc_frame_path(
     frame_name,
     *directories,
@@ -77,11 +90,13 @@ def resolve_mdoc_frame_path(
         if name and name not in candidates:
             candidates.append(name)
 
-    _add(frame_name)
+    for variant in mdoc_frame_name_variants(frame_name):
+        _add(variant)
     if series_name:
         _add(series_name)
         if prefix:
-            _add(mdoc_prefixed_basename(series_name, frame_name, separator))
+            for variant in mdoc_frame_name_variants(frame_name):
+                _add(mdoc_prefixed_basename(series_name, variant, separator))
 
     seen = set()
     dir_list = []

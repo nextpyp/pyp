@@ -253,6 +253,8 @@ def pyp_daemon(args):
     current_count = 0
     # Log a pattern mismatch once per distinct count, not once per file per pass.
     last_unmatched_report = None
+    # Missing-movie warning per mdoc, logged once until the missing file changes.
+    last_missing_report = {}
 
     import toml
 
@@ -501,16 +503,25 @@ def pyp_daemon(args):
                     if parameters["movie_source"] == "mdoc":
                         from pyp.preprocess import frames_from_mdoc
                         fileset = frames_from_mdoc([os.path.join( session_dir, "raw",f)], parameters)
+                        from pyp.utils.mdoc_frames import mdoc_frame_name_variants
                         for tilt in fileset:
-                            # check if file finished transferring
-                            signal_file = "%s/.%s" % (
-                                raw_dir,
-                                tilt[0],
-                            )
-                            if not os.path.exists(signal_file):
-                                logger.warning(f"{signal_file} doesn't exist")
+                            # check if file finished transferring; the movie may be stored
+                            # without the brackets SerialEM writes in SubFramePath
+                            signal_files = [
+                                "%s/.%s" % (raw_dir, name)
+                                for name in mdoc_frame_name_variants(str(tilt[0]))
+                            ]
+                            signal_file = signal_files[0]
+                            if not any(os.path.exists(s) for s in signal_files):
+                                # the daemon re-checks every pass: only log when the missing file changes
+                                if last_missing_report.get(f) != signal_file:
+                                    logger.warning(f"{signal_file} doesn't exist")
+                                    last_missing_report[f] = signal_file
                                 condition = False
                                 break
+                        else:
+                            # all movies present: report again if something goes missing later
+                            last_missing_report.pop(f, None)
                     else:
                         fileset = [Path(project_params.resolve_data_path(args["data_path"])).suffix]
                         if len(args["stream_transfer_fileset"]) > 0:

@@ -27,6 +27,7 @@ from pyp.streampyp.logging import TQDMLogger
 from pyp.system.logging import logger
 from pyp.utils.mdoc_frames import (
     as_bool,
+    mdoc_frame_name_variants,
     mdoc_prefixed_basename,
     mdoc_series_name_from_path,
     resolve_mdoc_frame_path,
@@ -265,7 +266,14 @@ def read_tilt_series(
                     # re-parses the mdoc and opens those names (get_image_dimensions /
                     # frame_list.txt); keeping the on-disk name as source.name left
                     # only 1_ts11_000.tif while IMOD looked for ts11_000.tif.
-                    arguments.append((str(source), tilt_image_filename))
+                    # Exception: when the movie only matched after dropping SerialEM's
+                    # [angle] brackets, keep the bracket-free on-disk name (brackets are
+                    # glob metacharacters); the later lookup resolves that variant too.
+                    tilt_basename = Path(str(tilt_image_filename).replace("\\", "/")).name
+                    if source.name in mdoc_frame_name_variants(tilt_basename)[1:]:
+                        arguments.append((str(source), source.name))
+                    else:
+                        arguments.append((str(source), tilt_image_filename))
                 else:
                     raise Exception(
                         f"{tilt_image_filename} indicated inside {name}.mdoc is not found in "
@@ -942,6 +950,10 @@ def resize_initial_model(mparameters, initial_model, frealign_initial_model):
 
 
 
+# (specified, mdoc) tilt-axis pairs already warned about in this process
+_reported_tilt_axis_mismatches = set()
+
+
 def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
     """ Obtain filename, tilt angles, scanning order from mdoc files
        It is possible that one mdoc file per tilt-series or one mdoc file per tilted image
@@ -1011,7 +1023,13 @@ def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
                 elif line.startswith("RotationAngle"):
                     axis_angle = float(line.split("=")[-1].strip())
                     if first and math.fabs(axis_angle-parameters["scope_tilt_axis"]) > 0.01:
-                        logger.warning(f"Specified tilt-axis angle {parameters['scope_tilt_axis']} does not match the value in the mdoc file {axis_angle}. If you want to use the value from the mdoc file, please specify {axis_angle} in the data import block.")
+                        # the session daemon re-reads every mdoc each pass: report each mismatch once
+                        mismatch = (parameters["scope_tilt_axis"], axis_angle)
+                        if mismatch not in _reported_tilt_axis_mismatches:
+                            _reported_tilt_axis_mismatches.add(mismatch)
+                            # SerialEM's RotationAngle uses a different reference than scope_tilt_axis, with an
+                            # offset that varies (often, not always, 90 degrees), so don't suggest copying it
+                            logger.warning(f"Specified tilt-axis angle {parameters['scope_tilt_axis']} differs from the RotationAngle in the mdoc file ({axis_angle}). SerialEM measures it from a different reference, so the two need not match; check that the Tilt-axis angle in the Microscope parameters is correct for this data.")
                         first = False
                     if False:
                         parameters["scope_tilt_axis"] = axis_angle
