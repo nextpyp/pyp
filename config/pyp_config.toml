@@ -3091,6 +3091,14 @@ type = "int"
 default = 0
 advanced = true
 
+[tabs.detect_easymode.margin]
+name = "Edge margin (voxels)"
+description = "Particles closer than this many tomogram voxels to any face of the tomogram (including top and bottom) are discarded"
+type = "int"
+default = 16
+min = 0
+advanced = true
+
 [tabs.detect_easymode.binning]
 name = "Binning"
 description = "Bin the segmentation by this factor before picking (faster, but less accurate for small particles)"

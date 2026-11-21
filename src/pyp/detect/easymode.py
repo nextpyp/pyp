@@ -450,26 +450,30 @@ def run_easymode_pick(name, parameters, project_path, binning, working_path=None
         m.voxel_size = pixel_size
     del segmentation
 
+    # Call Ais directly with the command easymode pick builds internally: easymode does not expose
+    # Ais' edge margin, and easymode 1.2.6 crashes after picking when --no_tomostar is used.
+    # spacing is in A, size in A^3; both use the voxel size from the header.
     options = (
-        f"--threshold {parameters.get('detect_easymode_threshold', 128)} "
-        f"--binning {max(1, int(parameters.get('detect_easymode_binning', 2)))} "
-        f"--spacing {parameters.get('detect_easymode_spacing', 100.0)} "
-        f"--size {parameters.get('detect_easymode_size', 10.0)} "
-        f"--min_particles {parameters.get('detect_easymode_min_particles', 0)} "
-        "--no_tomostar"
+        f"-threshold {parameters.get('detect_easymode_threshold', 128)} "
+        f"-spacing {parameters.get('detect_easymode_spacing', 100.0)} "
+        f"-size {parameters.get('detect_easymode_size', 10.0)} "
+        f"-b {max(1, int(parameters.get('detect_easymode_binning', 2)))} "
+        f"-p {max(1, min(os.cpu_count() or 1, 32))} "
+        f"-min-particles {parameters.get('detect_easymode_min_particles', 0)} "
+        f"-m {max(0, int(parameters.get('detect_easymode_margin', 16)))}"
     )
-    if parameters.get("detect_easymode_centroid"):
-        options += " --centroid"
     if parameters.get("detect_easymode_filament"):
         options += (
-            f" --filament --length {parameters.get('detect_easymode_length', 500.0)}"
+            f" -filament -length {parameters.get('detect_easymode_length', 500.0)}"
             f" --twist {parameters.get('detect_easymode_twist', 0.0)}"
         )
+    if parameters.get("detect_easymode_centroid"):
+        options += " -centroid"
 
     home = _setup_home(working_path)
     command = (
-        f"{get_easymode_path(home)}easymode pick {feature} "
-        f"--data {seg_dir} --output {out_dir} {options}"
+        f"{get_easymode_path(home)}ais pick -t {feature} "
+        f"-d {seg_dir} -ou {out_dir} {options}"
     )
     local_run.stream_shell_command(command)
 
