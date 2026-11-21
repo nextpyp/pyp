@@ -205,6 +205,51 @@ def check_parameter_consistency(parameters):
             "Attempting to extract particles without specifying a valid format.\n\tPlease specify a valid value for -extract_fmt"
         )
 
+    check_half_tomograms_for_denoising(parameters)
+
+
+def denoiser_needing_half_tomograms(parameters):
+    """Name of the denoiser that will read half-tomograms, or None.
+
+    Mirrors the conditions under which tomo_swarm runs denoising in sessions and
+    pre-processing blocks: a denoiser whose model file is missing is skipped
+    there, so it does not need half-tomograms either.
+    """
+    method = parameters.get("tomo_denoise_method")
+    if method == "noise2map":
+        return "Noise2Map"
+    if method == "cryocare":
+        if os.path.exists(resolve_path(parameters.get("tomo_denoise_cryocare_model"))):
+            return "cryoCARE"
+    elif method == "isonet2":
+        model = resolve_path(parameters.get("tomo_denoise_isonet2_predict_model"))
+        # noise-to-noise checkpoints read half-tomograms, and that is only visible in the name
+        if os.path.exists(model) and "n2n_" in os.path.basename(model):
+            return f"IsoNet2 noise-to-noise model {os.path.basename(model)}"
+    return None
+
+
+def check_half_tomograms_for_denoising(parameters):
+    """Fail before any processing when denoising will need half-tomograms that will never be made.
+
+    Without this, every tilt-series is aligned and reconstructed first, and the job
+    then fails in the denoiser on a missing *_half1.rec file.
+    """
+    if parameters.get("data_mode") != "tomo":
+        return
+    # only sessions ("") and pre-processing blocks denoise inside tomo_swarm
+    if parameters.get("micromon_block") not in ("", "tomo-preprocessing"):
+        return
+    if parameters.get("tomo_rec_generate_halves"):
+        return
+    denoiser = denoiser_needing_half_tomograms(parameters)
+    if denoiser:
+        raise Exception(
+            f"Denoising with {denoiser} requires half-tomograms, but half-tomogram generation is turned off. "
+            "Enable 'Generate half-tomograms' (tomo_rec_generate_halves) in the Tomogram reconstruction tab, "
+            "or choose a denoising method or model that does not use half-tomograms."
+        )
+
 
 # toml.dump writes Path values as "PosixPath('/abs/path')". argparse type=Path can
 # then wrap that string into a Path whose name is the literal repr. Dumping that

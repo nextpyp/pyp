@@ -199,6 +199,9 @@ def pyp_daemon(args):
             if boxsize % 2 > 0:
                 boxsize += 1
 
+    # fail before launching anything if the settings cannot work (e.g., denoising needs half-tomograms)
+    project_params.check_half_tomograms_for_denoising(parameters)
+
     project_params.save_pyp_parameters(parameters, session_dir)
 
     # set write access to group
@@ -301,6 +304,7 @@ def pyp_daemon(args):
                 new_parameters["extract_bnd"] = new_parameters["extract_box"]
 
             parameters = project_params.parameter_force_check(previous_parameters, new_parameters, project_dir=session_dir)
+            project_params.check_half_tomograms_for_denoising(parameters)
 
             # update args
             for key in { k for k in args.keys() & parameters.keys() if args[k] != parameters[k] and not k.endswith("_force") }:
@@ -379,7 +383,10 @@ def pyp_daemon(args):
             for key in different_values:
                 parameters[key] = new_parameters[key]
                 args[key] = new_parameters[key]
-            
+
+            # check before clearing any files
+            project_params.check_half_tomograms_for_denoising(parameters)
+
             try:
                 filelist = glob.glob( os.path.join( session_dir, "ctf", "*.*" ) )
                 filelist += glob.glob( os.path.join( session_dir, "mrc", "*.*" ) )
