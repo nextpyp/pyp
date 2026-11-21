@@ -412,6 +412,13 @@ EOF
 			exit 1
 		fi
 	done
+	# Volta GPUs run Relion's torch tools from the cu126 env (see externals.sh).
+	for f in /opt/miniforge3/envs/relion-5.1-cu126/bin/python /usr/local/bin/relion_torch_python; do
+		if [ ! -x "$f" ]; then
+			echo "ERROR: required file missing after cleanup: $f"
+			exit 1
+		fi
+	done
 	ldd /opt/relion-cpu/bin/relion_refine > /tmp/relion-cpu-ldd.txt 2>&1 || true
 	for lib in libmkl_core libimf libiomp5; do
 		if ! grep -q "$lib" /tmp/relion-cpu-ldd.txt; then

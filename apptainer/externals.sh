@@ -119,6 +119,121 @@ RELION_CPU_SIMD="${RELION_CPU_SIMD:--O3 -ip -g -mavx2 -mfma -restrict -D__GNUC__
 cd "$RELION_SRC"
 conda env create -f environment.yml
 
+# Blush, the class ranker and the amyloid tracer run on the PyTorch in a conda
+# env, not on Relion's CUDA kernels. Relion pins torch +cu128, whose wheels
+# cover sm_75..sm_120 but have no sm_70 code, so Blush fails on V100 ("no
+# kernel image is available"). The cu126 wheels of the same version cover
+# sm_50..sm_90. No single wheel covers both Volta and Blackwell, so a second,
+# smaller env carries cu126 torch with only what those three tools import.
+# relion_torch_python picks the env per node at run time. Relion does not link
+# libtorch, so the CUDA 12.8 toolkit build is unaffected. Both envs read the
+# weights from RELION_TORCH (TORCH_HOME in the wrappers), so they are stored once.
+RELION_LEGACY_ENV=relion-5.1-cu126
+RELION_LEGACY_PYTHON=/opt/miniforge3/envs/${RELION_LEGACY_ENV}/bin/python
+relion_torch_version=$(grep -oE 'torch==[0-9.]+' environment.yml | head -1)
+if [ -z "$relion_torch_version" ]; then
+	echo "ERROR: could not read the torch pin from ${RELION_SRC}/environment.yml"
+	exit 1
+fi
+# Versions match Relion's environment.yml. pandas and scikit-image come in
+# through starfile and skan.
+relion_legacy_yml=$(mktemp /tmp/relion-cu126.XXXXXX.yml)
+cat > "$relion_legacy_yml" << EOF
+name: ${RELION_LEGACY_ENV}
+channels:
+  - conda-forge
+dependencies:
+  - pip
+  - python=3.10
+  - setuptools=59.5.0
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cu126
+      - ${relion_torch_version}+cu126
+      - tqdm==4.65.0
+      - mrcfile==1.4.3
+      - starfile>=0.5.6
+      - loguru==0.7.0
+      - scikit-learn==1.3.0
+      - matplotlib==3.7.2
+      - pydantic==1.10.18
+      - typer==0.9.0
+      - click<8.2.0
+      - numpy==1.26.1
+      - scipy==1.11.2
+      - skan==0.12.2
+      - opencv-python-headless==4.10.0.84
+      - git+https://github.com/3dem/relion-classranker
+      - git+https://github.com/3dem/relion-blush
+EOF
+conda env create -f "$relion_legacy_yml"
+rm -f "$relion_legacy_yml"
+
+# get_arch_list() reads the compiled list from the wheel; no GPU is needed.
+check_torch_arch() {
+	local python=$1 arch=$2 arches
+	arches=$("$python" -c 'import torch; print(" ".join(torch.cuda.get_arch_list()))')
+	echo "${python}: torch CUDA architectures ${arches}"
+	if ! grep -qw "$arch" <<< "$arches"; then
+		echo "ERROR: ${python} torch has no ${arch} kernels"
+		exit 1
+	fi
+}
+check_torch_arch "$RELION_PYTHON" sm_120
+check_torch_arch "$RELION_LEGACY_PYTHON" sm_70
+"$RELION_LEGACY_PYTHON" -c 'import relion_blush, relion_classranker, starfile, mrcfile, skan, cv2, matplotlib, pandas, skimage'
+
+# Prints the Python that Relion's torch wrappers should use on this node.
+# RELION_TORCH_ENV=cu126|cu128 forces a choice. Otherwise any visible GPU below
+# compute capability 7.5 selects the cu126 env. With no nvidia-smi (CPU jobs
+# run without --nv) the default env is used, and torch runs on the CPU there.
+cat > /usr/local/bin/relion_torch_python << EOF
+#!/bin/bash
+default=${RELION_PYTHON}
+legacy=${RELION_LEGACY_PYTHON}
+EOF
+cat >> /usr/local/bin/relion_torch_python << 'EOF'
+case "${RELION_TORCH_ENV:-auto}" in
+	cu126) echo "$legacy"; exit 0 ;;
+	cu128) echo "$default"; exit 0 ;;
+esac
+use_legacy() {
+	[ -x "$legacy" ] || { echo "$default"; exit 0; }
+	echo "$legacy"
+	exit 0
+}
+# Slurm with GPU cgroups renumbers both CUDA_VISIBLE_DEVICES and nvidia-smi
+# from 0, so plain indices match. UUIDs are matched as given.
+visible=",${CUDA_VISIBLE_DEVICES:-},"
+is_visible() {
+	[ -z "${CUDA_VISIBLE_DEVICES:-}" ] && return 0
+	[[ "$visible" == *",$1,"* || "$visible" == *",$2,"* ]]
+}
+if gpus=$(nvidia-smi --query-gpu=index,uuid,compute_cap --format=csv,noheader 2>/dev/null); then
+	while IFS=', ' read -r index uuid cap; do
+		is_visible "$index" "$uuid" || continue
+		case "$cap" in
+			[0-9]*.[0-9]*) ;;
+			*) continue ;;
+		esac
+		major=${cap%%.*}
+		minor=${cap#*.}
+		if [ "$major" -lt 7 ] || { [ "$major" -eq 7 ] && [ "$minor" -lt 5 ]; }; then
+			use_legacy
+		fi
+	done <<< "$gpus"
+# Drivers older than R510 have no compute_cap field. Match Volta by name.
+elif gpus=$(nvidia-smi --query-gpu=index,uuid,name --format=csv,noheader 2>/dev/null); then
+	while IFS=', ' read -r index uuid name; do
+		is_visible "$index" "$uuid" || continue
+		case "$name" in
+			*V100*|*"TITAN V"*|*GV100*) use_legacy ;;
+		esac
+	done <<< "$gpus"
+fi
+echo "$default"
+EOF
+chmod 755 /usr/local/bin/relion_torch_python
+
 # ldd exits 1 when the NVIDIA driver library is absent. The image only has the
 # toolkit, so a pipeline with pipefail must not treat that as a link failure.
 ldd_text() {
@@ -372,6 +487,23 @@ EOF
 
 build_relion_gpu
 build_relion_cpu
+
+# Point the torch wrappers nextPYP uses at relion_torch_python. relion_refine
+# runs relion_python_blush from PATH, so this covers --blush too.
+for prefix in /opt/relion-gpu /opt/relion-cpu; do
+	for tool in blush classranker trace_amyloids; do
+		wrapper="${prefix}/bin/relion_python_${tool}"
+		if ! grep -q "^python_executable=\"${RELION_PYTHON}\"$" "$wrapper"; then
+			echo "ERROR: unexpected python_executable line in ${wrapper}"
+			grep -n python_executable "$wrapper" || true
+			exit 1
+		fi
+		sed -i 's|^python_executable=".*"$|python_executable="$(/usr/local/bin/relion_torch_python)"|' "$wrapper"
+	done
+done
+for env in cu126 cu128; do
+	echo "relion_torch_python with RELION_TORCH_ENV=${env}: $(RELION_TORCH_ENV=$env /usr/local/bin/relion_torch_python)"
+done
 
 # FETCH_WEIGHTS on the GPU build downloads ModelAngelo. nextPYP does not call it.
 relion_checkpoints="${RELION_TORCH}/hub/checkpoints"
