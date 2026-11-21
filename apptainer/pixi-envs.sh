@@ -255,6 +255,7 @@ fi
 #   mkdir -p ~/easymode && echo '{"MODEL_DIRECTORY": "/nfs/bartesaghilab/ab690/nextpyp/models/easymode"}' > ~/easymode/settings.txt
 #   easymode download membrane ribosome microtubule actin intermediate_filament tric vault proteasome npc \
 #     atp_synthase mitochondrion nuclear_envelope lipid_droplet void ice_particle n2n_direct ddw_direct iso_direct
+#   easymode download ribosome microtubule tric --version sv2-3d   # alternative versions in the Model version menu
 EASYMODE=/opt/pixi/easymode
 EASYMODE_VERSION=v1.2.6
 mkdir -p $EASYMODE

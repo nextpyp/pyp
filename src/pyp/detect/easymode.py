@@ -96,6 +96,22 @@ def _is_unset(value):
     return value is None or str(value).strip() in ("", "None", "none")
 
 
+def _feature_version(feature, version):
+    """Version to request for ``feature``. The UI only shows the version selector for features with
+    several versions, so a value left over from another feature falls back to the default."""
+    if _is_unset(version) or version == "default":
+        return "default"
+    try:
+        with open(os.path.join(get_model_directory(), "registry.json")) as f:
+            versions = json.load(f).get(feature, {}).get("models", {})
+    except Exception:
+        return version
+    if version not in versions:
+        logger.info(f"easymode {feature} has no version {version}, using its default version")
+        return "default"
+    return version
+
+
 def resolve_model(feature, version="default", model=None):
     """Pick the network used to segment ``feature``.
 
@@ -249,6 +265,7 @@ def easymode_segment(name, input_rec, feature, parameters, working_path, tta=2, 
     Returns the segmentation as a float32 array in nextPYP orientation, scaled to [0, 255].
     """
     working_path = Path(working_path)
+    version = _feature_version(feature, version)
     model_path = resolve_model(feature, version, model)
     home = _setup_home(working_path)
     pixel_size = tomogram_pixel_size(parameters)

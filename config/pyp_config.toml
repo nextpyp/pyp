@@ -3033,6 +3033,15 @@ type = "enum"
 enum = { ribosome="ribosome", tric="TRiC", vault="vault", proteasome="proteasome", npc="nuclear pore complex", atp_synthase="ATP synthase", microtubule="microtubule", actin="actin", intermediate_filament="intermediate filament", ferritin="ferritin (provide model)", prohibitin="prohibitin (provide model)", hfimpdh="IMPDH filament (provide model)", mip="microtubule inner protein (provide model)" }
 default = "ribosome"
 
+[tabs.detect_easymode.version]
+name = "Model version"
+description = "easymode network version (see 'easymode list'). default uses the recommended version for the selected feature (sv3-3d)"
+type = "enum"
+enum = { default="default (sv3-3d)", sv3-3d="sv3-3d", sv2-3d="sv2-3d" }
+default = "default"
+condition = { arg="feature", value=["ribosome","tric","microtubule"] }
+advanced = true
+
 [tabs.detect_easymode.rad]
 name = "Particle radius (A)"
 description = "Radius assigned to output particles"
@@ -3123,13 +3132,6 @@ name = "Save segmentation"
 description = "Save the thresholded segmentation of the selected feature (*_seg.rec)"
 type = "bool"
 default = false
-
-[tabs.detect_easymode.version]
-name = "Model version"
-description = "Model version tag (e.g. sv2-3d, sv3-3d). Use default to select the recommended version for the selected feature"
-type = "str"
-default = "default"
-advanced = true
 
 [tabs.detect_easymode.model]
 name = "Model file (*.h5, *.scnm)"
@@ -5475,6 +5477,15 @@ enum = { membrane="membrane", microtubule="microtubule", actin="actin", intermed
 default = "membrane"
 condition = { arg="method", value="easymode" }
 
+[tabs.tomo_mem.easymode_version]
+name = "Model version"
+description = "easymode network version (see 'easymode list'). default uses the recommended version for the selected feature (sv3-3d)"
+type = "enum"
+enum = { default="default (sv3-3d)", sv3-3d="sv3-3d", sv2-3d="sv2-3d" }
+default = "default"
+condition = { arg="easymode_feature", value=["microtubule"] }
+advanced = true
+
 [tabs.tomo_mem.easymode_threshold]
 name = "Threshold"
 description = "Threshold (0-1) applied to the predicted probabilities to produce the binary segmentation"
@@ -5488,14 +5499,6 @@ description = "Number of augmented copies of the tomogram to segment and average
 type = "int"
 default = 2
 condition = { arg="method", value="easymode" }
-
-[tabs.tomo_mem.easymode_version]
-name = "Model version"
-description = "Model version tag (e.g. sv2-3d, sv3-3d). Use default to select the recommended version for the selected feature"
-type = "str"
-default = "default"
-condition = { arg="method", value="easymode" }
-advanced = true
 
 [tabs.tomo_mem.easymode_model]
 name = "Model file (*.h5, *.scnm)"
@@ -15192,7 +15195,7 @@ name = "Relion, Threads per rank (J)"
 description = "Number of threads to run in parallel (only useful on multi-core machines)"
 type = "int"
 default = 2
-visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_class_refine" ]
+visible = [ "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_class_refine", "spr_initial_refine_relion", "tomo_initial_refine_relion" ]
 
 [tabs.slurm.relion_memory_per_task]
 name = "Relion, Memory per thread (GB)"
