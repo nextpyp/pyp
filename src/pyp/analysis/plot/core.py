@@ -19,7 +19,7 @@ from pyp.inout.metadata import pyp_metadata, cistem_star_file
 from pyp.analysis.image import contrast_stretch
 from pyp.system import project_params
 from pyp.system.local_run import run_shell_command
-from pyp.system.utils import get_imod_path, check_env
+from pyp.system.utils import get_imod_path, container_driver_libs_hidden
 from pyp.inout.metadata import pyp_metadata
 from pyp.inout.metadata.pyp_metadata import Relion
 
@@ -1281,6 +1281,7 @@ def calculate_z_binning(tomogram):
     x, z, y = imageio.get_image_dimensions(tomogram)
     return calculate_z_binning_from_size(x,y,z)
 
+@container_driver_libs_hidden()
 def tomo_slicer_gif(tomogram, output, flipyz=True, clipping=True, labels="", threshold=0):
     """tomo_slicer_gif - Generate a GIF animation from a tomogram navigating through its z slices 
 
@@ -1358,7 +1359,6 @@ def tomo_slicer_gif(tomogram, output, flipyz=True, clipping=True, labels="", thr
     # generate pngs for the middle slices
     starting_slice, ending_slice = 0, num_z_slices - 1
     output_pattern = Path(tomogram_flip).stem
-    check_env()
     command = "{0}/bin/mrc2tif -z {1},{2} -p -S {3},{4} {5} {6}".format(
         get_imod_path(),
         starting_slice,
@@ -1487,6 +1487,7 @@ def false_color(input, output):
     except:
        pass
 
+@container_driver_libs_hidden()
 def tomo_montage(input, output, dimensions=384):
     """tomo_slicer_gif - Generate a montage from an mrc file
 
@@ -1512,7 +1513,6 @@ def tomo_montage(input, output, dimensions=384):
     os.chdir( working_dir )
 
     # generate pngs
-    check_env()
     output_pattern = Path(input).stem
     command = "{0}/bin/mrc2tif -p -S {1},{2} {3} {4}".format(
         get_imod_path(),

@@ -1,4 +1,5 @@
 import os
+from contextlib import contextmanager
 from pwd import getpwnam
 from pyp.system.singularity import get_pyp_configuration
 
@@ -411,11 +412,27 @@ def get_ctffind_tilt_path():
 def get_shell_multirun_path():
     return "{0}/external/shell".format(os.environ["PYP_DIR"])
 
-def check_env():
-     # set environment to avoid potential lib conflicts
-    if os.environ.get("LD_LIBRARY_PATH") and  "/.singularity.d/libs" in os.environ["LD_LIBRARY_PATH"]:
-        current_env = os.environ["LD_LIBRARY_PATH"]
-        os.environ["LD_LIBRARY_PATH"] = current_env.replace("/.singularity.d/libs", "")
+@contextmanager
+def container_driver_libs_hidden():
+    """Run the enclosed commands without apptainer's host driver folder on LD_LIBRARY_PATH.
+
+    Some bundled tools (IMOD's mrc2tif, the TOMO virion tools) conflict with libraries
+    in /.singularity.d/libs, so they must not see it. The folder also holds the NVIDIA
+    driver (libcuda.so), so it is put back on exit: leaving it out made every later GPU
+    program in the job run without CUDA (MemBrain fell back to the CPU after denoising
+    previews were made).
+
+    Usable as ``with container_driver_libs_hidden():`` or as a function decorator.
+    """
+    original = os.environ.get("LD_LIBRARY_PATH")
+    if original and "/.singularity.d/libs" in original:
+        os.environ["LD_LIBRARY_PATH"] = original.replace("/.singularity.d/libs", "")
+        try:
+            yield
+        finally:
+            os.environ["LD_LIBRARY_PATH"] = original
+    else:
+        yield
 
 def is_dcc():
     # kept for compatibility

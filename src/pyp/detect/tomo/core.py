@@ -31,7 +31,7 @@ from pyp.system.utils import (
     get_tomo_path,
     get_imod_path,
     get_pytom_path,
-    check_env,
+    container_driver_libs_hidden,
     get_gpu_ids,
 )
 
@@ -517,26 +517,26 @@ def process_virion_multiprocessing(
 
         # Run segmentation
         # USAGE: virus_segment_membrane input.mrc iradius oradius weight iterations variances output.mrc
-        check_env()
+        with container_driver_libs_hidden():
 
-        weight = parameters["tomo_vir_seg_smoothness"]
-        iterations = parameters["tomo_vir_seg_iterations"]
-        variances = 10
-        command = f"{get_tomo_path()}/virus_segment_membrane {virion_name}_binned_nad.mrc {min_radius:.2f} {max_radius:.2f} {weight} {iterations} {variances} {virion_name}_binned_nad_seg.mrc"
-        local_run.run_shell_command(command)
-
-        if os.path.exists("%s_binned_nad.mrc" % (virion_name)):
-            # produce visualization for selecting thresholds of iso-surfaces
-            command = "{0}/virus_segment_membrane_select_threshold {1}_binned_nad".format(
-                get_tomo_path(), virion_name
-            )
-            local_run.run_shell_command(command)
-            command = "convert -resize 1080x360 {0}_binned_nad.png {0}_binned_nad.png".format(
-                virion_name
-            )
+            weight = parameters["tomo_vir_seg_smoothness"]
+            iterations = parameters["tomo_vir_seg_iterations"]
+            variances = 10
+            command = f"{get_tomo_path()}/virus_segment_membrane {virion_name}_binned_nad.mrc {min_radius:.2f} {max_radius:.2f} {weight} {iterations} {variances} {virion_name}_binned_nad_seg.mrc"
             local_run.run_shell_command(command)
 
-            img2webp(f"{virion_name}_binned_nad.png", f"{virion_name}_binned_nad.webp")
+            if os.path.exists("%s_binned_nad.mrc" % (virion_name)):
+                # produce visualization for selecting thresholds of iso-surfaces
+                command = "{0}/virus_segment_membrane_select_threshold {1}_binned_nad".format(
+                    get_tomo_path(), virion_name
+                )
+                local_run.run_shell_command(command)
+                command = "convert -resize 1080x360 {0}_binned_nad.png {0}_binned_nad.png".format(
+                    virion_name
+                )
+                local_run.run_shell_command(command)
+
+                img2webp(f"{virion_name}_binned_nad.png", f"{virion_name}_binned_nad.webp")
 
     # flipy if raw data is dm4
     if os.path.exists("isdm4"):
