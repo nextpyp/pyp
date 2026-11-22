@@ -1166,6 +1166,113 @@ def _required_scope_optics(parameters, context="Relion optics"):
     )
 
 
+def _try_scope_optics(parameters):
+    """Return scope optics or None when parameters are incomplete."""
+    try:
+        return _required_scope_optics(parameters, context="scope optics")
+    except Exception:
+        return None
+
+
+def _rewrite_micrograph_star_optics(path, parameters):
+    """Rewrite micrograph STAR optics from scope_* (local copy; never mutate a symlink target).
+
+    Older AutoPick/micrographs_autopick.star files hard-coded 0.84 A/px. Particle
+    Extraction must use scope_pixel so Relion reports the correct extracted angpix.
+    """
+    path = Path(path)
+    if not path.is_file() and not path.is_symlink():
+        return False
+    scope = _try_scope_optics(parameters)
+    if scope is None:
+        return False
+    pixel, voltage, cs, wgh = scope
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    lines = text.splitlines(keepends=True)
+    out = []
+    in_optics = False
+    in_loop = False
+    headers_done = False
+    labels = []
+    for line in lines:
+        trimmed = line.strip()
+        if trimmed.startswith("data_"):
+            in_optics = _star_table_key(trimmed) == "optics"
+            in_loop = False
+            headers_done = False
+            labels = []
+            out.append(line)
+            continue
+        if not in_optics:
+            out.append(line)
+            continue
+        if trimmed == "loop_":
+            in_loop = True
+            headers_done = False
+            labels = []
+            out.append(line)
+            continue
+        if in_loop and trimmed.startswith("_"):
+            labels.append(trimmed.split()[0])
+            headers_done = True
+            out.append(line)
+            continue
+        if in_loop and headers_done and trimmed and not trimmed.startswith("#"):
+            parts = trimmed.split()
+            while len(parts) < len(labels):
+                parts.append("0")
+            orig_i = _label_index(labels, "_rlnMicrographOriginalPixelSize")
+            pix_i = _label_index(labels, "_rlnMicrographPixelSize", "_rlnImagePixelSize")
+            volt_i = _label_index(labels, "_rlnVoltage")
+            cs_i = _label_index(labels, "_rlnSphericalAberration")
+            ac_i = _label_index(labels, "_rlnAmplitudeContrast")
+            if orig_i is not None and orig_i < len(parts):
+                parts[orig_i] = f"{pixel:.6f}"
+            if pix_i is not None and pix_i < len(parts):
+                parts[pix_i] = f"{pixel:.6f}"
+            if volt_i is not None and volt_i < len(parts):
+                parts[volt_i] = f"{voltage:.6f}"
+            if cs_i is not None and cs_i < len(parts):
+                parts[cs_i] = f"{cs:.6f}"
+            if ac_i is not None and ac_i < len(parts):
+                parts[ac_i] = f"{wgh:.6f}"
+            new_line = " ".join(parts)
+            if line.endswith("\r\n"):
+                new_line += "\r\n"
+            elif line.endswith("\n"):
+                new_line += "\n"
+            out.append(new_line)
+            continue
+        out.append(line)
+    new_text = "".join(out)
+    if new_text == text and not path.is_symlink():
+        return False
+    tmp = path.with_name(path.name + ".optics.tmp")
+    tmp.write_text(new_text, encoding="utf-8")
+    if path.is_symlink() or path.exists():
+        path.unlink()
+    tmp.replace(path)
+    return True
+
+
+def _heal_extract_autopick_optics(parameters):
+    """Make local AutoPick/micrographs_autopick.star optics match scope_* parameters."""
+    if not parameters:
+        return False
+    if _try_scope_optics(parameters) is None:
+        return False
+    path = _relion_existing("AutoPick", "micrographs_autopick.star")
+    if not path.is_file() and not path.is_symlink():
+        return False
+    if not _rewrite_micrograph_star_optics(path, parameters):
+        return False
+    logger.info(
+        "Rewrote AutoPick micrograph optics from scope parameters (%s)",
+        path,
+    )
+    return True
+
+
 def merge(micrographs, parameters=None):
 
     if parameters is None:
@@ -1859,6 +1966,8 @@ def prepare_extract_workspace(parameters):
                 "Picking did not write Relion AutoPick files, and the metadata pickles have no particles."
             )
         raise Exception("Cannot find micrographs to extract; run picking first")
+    # Stale AutoPick stars (pre-fix hardcoded 0.84) must not feed Relion extract.
+    _heal_extract_autopick_optics(parameters)
     data_set = parameters.get("data_set") or "extract"
     if not Path(f"{data_set}.micrographs_missing").is_file():
         _write_name_list(f"{data_set}.micrographs", names)
@@ -1975,6 +2084,7 @@ def extract(parameters, micrograph=None):
 
     _link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
     _link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
+    _heal_extract_autopick_optics(parameters)
 
     os.makedirs("Extract/Micrographs", exist_ok=True)
     os.makedirs("Extract/tmp", exist_ok=True)
@@ -1984,6 +2094,8 @@ def extract(parameters, micrograph=None):
         raise Exception("Cannot find AutoPick/micrographs_autopick.star for Particle Extraction")
     mics_dest = Path(f"Extract/tmp/{micrograph}_mics.star")
     _filter_star_by_micrograph(mics_src, mics_dest, micrograph, filter_tables=("micrographs",))
+    # Filtered copy can still carry ancestor optics if heal could not run earlier.
+    _rewrite_micrograph_star_optics(mics_dest, parameters)
 
     helical_options = _extract_helical_options(parameters)
     preprocess = f"{get_relion_path(parameters)}/relion_preprocess"
@@ -2077,12 +2189,16 @@ def _label_index(labels, *names):
 def _build_extract_optics_text(parameters):
     """Optics block matching Relion joinAllStarFiles (first extract or re-extract)."""
     extract_size, scale = _extract_box_scale(parameters)
+    _heal_extract_autopick_optics(parameters)
     reextract = _extract_has_class_selection(parameters)
     if reextract:
         select = _find_select_particles_star(parameters)
         if select is not None:
             text = _optics_from_particle_star(
-                select, extract_size, scale, _mic_angpix_by_optics_group()
+                select,
+                extract_size,
+                scale,
+                _mic_angpix_by_optics_group(parameters),
             )
             if text:
                 return text
@@ -2091,7 +2207,7 @@ def _build_extract_optics_text(parameters):
         Path("AutoPick/micrographs_autopick.star"),
     ):
         if rel.is_file():
-            text = _optics_from_micrographs_star(rel, extract_size, scale)
+            text = _optics_from_micrographs_star(rel, extract_size, scale, parameters)
             if text:
                 return text
     raise Exception("Cannot build Extract optics; missing AutoPick/micrographs_autopick.star")
@@ -2114,7 +2230,7 @@ def _required_star_optics_value(row, index, label, path):
     return raw if isinstance(raw, str) else f"{number:.6f}"
 
 
-def _optics_from_micrographs_star(path, extract_size, scale):
+def _optics_from_micrographs_star(path, extract_size, scale, parameters=None):
     labels, _rows, values = _read_star_loop(path, ("optics",))
     if not values:
         return ""
@@ -2125,6 +2241,7 @@ def _optics_from_micrographs_star(path, extract_size, scale):
     cs_i = _label_index(labels, "_rlnSphericalAberration")
     ac_i = _label_index(labels, "_rlnAmplitudeContrast")
     pix_i = _label_index(labels, "_rlnMicrographPixelSize", "_rlnImagePixelSize")
+    scope = _try_scope_optics(parameters) if parameters else None
     lines = [
         "# version 50001",
         "",
@@ -2143,27 +2260,37 @@ def _optics_from_micrographs_star(path, extract_size, scale):
         "_rlnCtfDataAreCtfPremultiplied #10 ",
     ]
     for row in values:
-        mic_angpix = float(
-            _required_star_optics_value(
-                row, pix_i, "_rlnMicrographPixelSize/_rlnImagePixelSize", path
-            )
-        )
-        image_angpix = mic_angpix * (float(extract_size) / float(scale)) if scale else mic_angpix
-        if orig_i is not None and orig_i < len(row):
-            orig = _required_star_optics_value(
-                row, orig_i, "_rlnMicrographOriginalPixelSize", path
-            )
-        else:
+        if scope is not None:
+            mic_angpix, voltage, cs, ac = scope
             orig = f"{mic_angpix:.6f}"
+            volt_s = f"{voltage:.6f}"
+            cs_s = f"{cs:.6f}"
+            ac_s = f"{ac:.6f}"
+        else:
+            mic_angpix = float(
+                _required_star_optics_value(
+                    row, pix_i, "_rlnMicrographPixelSize/_rlnImagePixelSize", path
+                )
+            )
+            if orig_i is not None and orig_i < len(row):
+                orig = _required_star_optics_value(
+                    row, orig_i, "_rlnMicrographOriginalPixelSize", path
+                )
+            else:
+                orig = f"{mic_angpix:.6f}"
+            volt_s = _required_star_optics_value(row, volt_i, "_rlnVoltage", path)
+            cs_s = _required_star_optics_value(row, cs_i, "_rlnSphericalAberration", path)
+            ac_s = _required_star_optics_value(row, ac_i, "_rlnAmplitudeContrast", path)
+        image_angpix = mic_angpix * (float(extract_size) / float(scale)) if scale else mic_angpix
         lines.append(
             " ".join(
                 [
                     row[name_i] if name_i is not None and name_i < len(row) else "opticsGroup1",
                     row[group_i] if group_i is not None and group_i < len(row) else "1",
                     orig,
-                    _required_star_optics_value(row, volt_i, "_rlnVoltage", path),
-                    _required_star_optics_value(row, cs_i, "_rlnSphericalAberration", path),
-                    _required_star_optics_value(row, ac_i, "_rlnAmplitudeContrast", path),
+                    volt_s,
+                    cs_s,
+                    ac_s,
                     f"{image_angpix:.6f}",
                     str(int(scale)),
                     "2",
@@ -2172,11 +2299,13 @@ def _optics_from_micrographs_star(path, extract_size, scale):
             )
         )
     lines.append("")
-    return "\n".join(lines) + "\n"
+    return chr(10).join(lines) + chr(10)
 
 
-def _mic_angpix_by_optics_group():
+def _mic_angpix_by_optics_group(parameters=None):
     """Micrograph angstrom/pixel keyed by optics group number and name."""
+    scope = _try_scope_optics(parameters) if parameters else None
+    scope_pixel = scope[0] if scope is not None else None
     for rel in (
         Path("relion/AutoPick/micrographs_autopick.star"),
         Path("AutoPick/micrographs_autopick.star"),
@@ -2185,18 +2314,21 @@ def _mic_angpix_by_optics_group():
             continue
         labels, _rows, values = _read_star_loop(rel, ("optics",))
         pix_i = _label_index(labels, "_rlnMicrographPixelSize", "_rlnImagePixelSize")
-        if pix_i is None:
+        if pix_i is None and scope_pixel is None:
             continue
         group_i = _label_index(labels, "_rlnOpticsGroup")
         name_i = _label_index(labels, "_rlnOpticsGroupName")
         by_group = {}
         for row in values:
-            if pix_i >= len(row):
-                continue
-            try:
-                pix = float(row[pix_i])
-            except (TypeError, ValueError):
-                continue
+            if scope_pixel is not None:
+                pix = scope_pixel
+            else:
+                if pix_i is None or pix_i >= len(row):
+                    continue
+                try:
+                    pix = float(row[pix_i])
+                except (TypeError, ValueError):
+                    continue
             if group_i is not None and group_i < len(row):
                 by_group[row[group_i]] = pix
             if name_i is not None and name_i < len(row):
@@ -2204,7 +2336,6 @@ def _mic_angpix_by_optics_group():
         if by_group:
             return by_group
     return {}
-
 
 def _optics_from_particle_star(path, extract_size, scale, mic_angpix_by_group=None):
     """Re-extract: keep particle-star optics groups, update pixel size and box."""

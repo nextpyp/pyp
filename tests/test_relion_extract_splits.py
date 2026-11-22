@@ -630,3 +630,81 @@ def test_publish_filament_particles_star_links_run_data(tmp_path, monkeypatch):
     assert particles.is_symlink()
     assert particles.resolve() == Path("Select/run_data.star").resolve()
     assert relion5._star_particle_count(particles) == 1
+
+def test_heal_extract_autopick_optics_rewrites_stale_pixel(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _optics_micrographs_star("relion/AutoPick/micrographs_autopick.star", ["micA"], pixel=0.84)
+    params = {
+        "scope_pixel": 1.08,
+        "scope_voltage": 300.0,
+        "scope_cs": 2.7,
+        "scope_wgh": 0.1,
+    }
+    assert relion5._heal_extract_autopick_optics(params)
+    text = Path("relion/AutoPick/micrographs_autopick.star").read_text(encoding="utf-8")
+    assert "1.080000" in text
+    assert "0.840000" not in text
+
+
+def test_heal_extract_autopick_optics_breaks_symlink_without_mutating_ancestor(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    ancestor = tmp_path / "ancestor" / "relion" / "AutoPick"
+    ancestor.mkdir(parents=True)
+    _optics_micrographs_star(ancestor / "micrographs_autopick.star", ["micA"], pixel=0.84)
+    local = Path("relion/AutoPick")
+    local.mkdir(parents=True)
+    local_star = local / "micrographs_autopick.star"
+    local_star.symlink_to(ancestor / "micrographs_autopick.star")
+    params = {
+        "scope_pixel": 1.08,
+        "scope_voltage": 300.0,
+        "scope_cs": 2.7,
+        "scope_wgh": 0.1,
+    }
+    assert relion5._heal_extract_autopick_optics(params)
+    assert not local_star.is_symlink()
+    assert "1.080000" in local_star.read_text(encoding="utf-8")
+    assert "0.840000" in (ancestor / "micrographs_autopick.star").read_text(encoding="utf-8")
+
+
+def test_prepare_extract_workspace_heals_stale_autopick_optics(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _optics_micrographs_star("relion/AutoPick/micrographs_autopick.star", ["micA"], pixel=0.84)
+    monkeypatch.setattr(relion5, "_link_relion_subfolder_files_from_ancestors", lambda *a, **k: None)
+    monkeypatch.setattr(relion5, "_extract_has_class_selection", lambda p: False)
+    relion5.prepare_extract_workspace(
+        {
+            "data_set": "dset",
+            "scope_pixel": 1.08,
+            "scope_voltage": 300.0,
+            "scope_cs": 2.7,
+            "scope_wgh": 0.1,
+        }
+    )
+    text = Path("relion/AutoPick/micrographs_autopick.star").read_text(encoding="utf-8")
+    assert "1.080000" in text
+    assert "0.840000" not in text
+
+
+def test_combine_extract_stars_uses_scope_pixel_over_stale_autopick(tmp_path):
+    import os
+
+    os.chdir(tmp_path)
+    _optics_micrographs_star("relion/AutoPick/micrographs_autopick.star", ["micA"], pixel=0.84)
+    _extract_star("relion/Extract/Micrographs/micA_extract.star", "micA", [(1.0, 2.0)])
+    count = relion5.write_combined_particles_star(
+        {
+            "extract_box": 256,
+            "extract_bin": 4,
+            "scope_pixel": 1.08,
+            "scope_voltage": 300.0,
+            "scope_cs": 2.7,
+            "scope_wgh": 0.1,
+        },
+        ["micA"],
+    )
+    text = Path("relion/Extract/particles.star").read_text(encoding="utf-8")
+    assert count == 1
+    assert "1.080000" in text
+    assert "4.320000" in text
+    assert "3.360000" not in text
