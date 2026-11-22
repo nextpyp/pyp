@@ -168,13 +168,21 @@ EOF
 conda env create -f "$relion_legacy_yml"
 rm -f "$relion_legacy_yml"
 
-# get_arch_list() reads the compiled list from the wheel; no GPU is needed.
+# torch.cuda.get_arch_list() returns [] when is_available() is False, which is
+# always the case in the build (no driver, no GPU). _cuda_getArchFlags() reads
+# the list compiled into the wheel directly. A CPU-only wheel has no such
+# function and torch.version.cuda is None there.
 check_torch_arch() {
 	local python=$1 arch=$2 arches
-	arches=$("$python" -c 'import torch; print(" ".join(torch.cuda.get_arch_list()))')
-	echo "${python}: torch CUDA architectures ${arches}"
+	arches=$("$python" -c '
+import torch
+flags = getattr(torch._C, "_cuda_getArchFlags", lambda: None)()
+print("torch", torch.__version__, "cuda", torch.version.cuda, "arches", flags or "")
+' 2>&1)
+	echo "${python}: ${arches}"
 	if ! grep -qw "$arch" <<< "$arches"; then
 		echo "ERROR: ${python} torch has no ${arch} kernels"
+		"$python" -m pip list 2>/dev/null | grep -iE '^(torch|nvidia-cuda-runtime)'
 		exit 1
 	fi
 }
@@ -499,7 +507,24 @@ for prefix in /opt/relion-gpu /opt/relion-cpu; do
 			exit 1
 		fi
 		sed -i 's|^python_executable=".*"$|python_executable="$(/usr/local/bin/relion_torch_python)"|' "$wrapper"
+		# torch loads libcudnn.so.9 from the env's nvidia-cudnn wheel, but
+		# cuDNN then dlopens libcudnn_cnn etc. through LD_LIBRARY_PATH, which
+		# lists /lib/x86_64-linux-gnu first. That picks up the apt cuDNN
+		# (cudnn9-cuda-12, 9.11+ has no sm_70 code) and conv3d fails on V100
+		# with "GET was unable to find an engine". Put each env's own cuDNN first.
+		sed -i '/^python_executable="\$(\/usr\/local\/bin\/relion_torch_python)"$/a export LD_LIBRARY_PATH="$(dirname "$(dirname "$python_executable")")/lib/python3.10/site-packages/nvidia/cudnn/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"' "$wrapper"
+		if ! grep -q 'nvidia/cudnn/lib' "$wrapper"; then
+			echo "ERROR: could not add the env cuDNN path to ${wrapper}"
+			exit 1
+		fi
 	done
+done
+for python in "$RELION_PYTHON" "$RELION_LEGACY_PYTHON"; do
+	cudnn_dir="$(dirname "$(dirname "$python")")/lib/python3.10/site-packages/nvidia/cudnn/lib"
+	if [ ! -f "${cudnn_dir}/libcudnn_cnn.so.9" ]; then
+		echo "ERROR: ${cudnn_dir}/libcudnn_cnn.so.9 not found"
+		exit 1
+	fi
 done
 for env in cu126 cu128; do
 	echo "relion_torch_python with RELION_TORCH_ENV=${env}: $(RELION_TORCH_ENV=$env /usr/local/bin/relion_torch_python)"
