@@ -158,10 +158,14 @@ def create_pyp_multirun_file(
     return mpirunfile
 
 
-def run_shell_command(command,log_level=logging.DEBUG):
+def run_shell_command(command,log_level=logging.DEBUG,drop_line=None):
+    """
+    drop_line, when given, picks stdout lines to leave out of the log, eg a tool's per-frame chatter.
+    It only affects what is logged: the returned output is always complete.
+    """
     _log_shell_message(log_level, command)
     [output, error] = subprocess.Popen(
-        command, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, 
+        command, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ).communicate()
     if len(output) > 0:
         _log_shell_message(
@@ -171,6 +175,7 @@ def run_shell_command(command,log_level=logging.DEBUG):
                     s
                     for s in output.split("\n")
                     if "your model does not fully load the pre-trained weight" not in s
+                    and (drop_line is None or not drop_line(s))
                 ]
             ),
         )
