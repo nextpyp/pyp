@@ -1056,22 +1056,18 @@ def milotrain(args):
     plt.savefig( os.path.join( train_folder, "milo_training.svgz"), bbox_inches="tight")
     plt.close()
 
-def _generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates ):
+def _render_3d_visualization(rec_file, train_folder, args, name, med_slice_index):
 
-    import pandas as pd
     import matplotlib.image
 
-    name = Path(rec_file).stem.replace('_rec3d','')
     output_montage = os.path.join(train_folder,name + '_3d_visualization_montage.webp')
-    
+
     rec = np.load(rec_file)
     hm = np.load(rec_file.replace('_rec3d.npy','_hm3d_simsiam.npy'))
-    
+
     dimensions = rec.shape
 
     weight = args.get('detect_milo_blend_ratio')
-
-    med_slice_index = 2 if args.get("detect_milo_compress") else 1
 
     for slice in range(int(rec.shape[0]//med_slice_index)):
         rec_slice = rec[slice * med_slice_index, :, :] / 255.0
@@ -1110,12 +1106,30 @@ def _generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates ):
     [shutil.copy2(image,train_folder) for image in image_list]
     [os.remove(image) for image in image_list]
 
+    return rec_output
+
+def _generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates, name=None ):
+
+    import pandas as pd
+
+    # rec_file is None when generation of tomogram visualizations is skipped:
+    # coordinates are still sent to the website (and subvolumes extracted if required)
+    skip_tomograms = rec_file is None
+
+    if name is None:
+        name = Path(rec_file).stem.replace('_rec3d','')
+
+    med_slice_index = 2 if args.get("detect_milo_compress") else 1
+
+    if not skip_tomograms:
+        rec_output = _render_3d_visualization(rec_file, train_folder, args, name, med_slice_index)
+
     # TODO: send tilt-series to website (may not need to send the CTF data, try with and without)
     from pyp.inout.utils import pyp_edit_box_files as imod
     from pyp.detect import tomo as detect_tomo
     from pyp import merge
     os.makedirs( os.path.join(project_dir, "sva"), exist_ok=True)
-    if os.path.exists(rec_output):
+    if skip_tomograms or os.path.exists(rec_output):
         # convert metadata to files
         pkl_file = f"{os.path.join(project_dir,'pkl',name)}.pkl"
 
@@ -1212,22 +1226,24 @@ def _generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates ):
 
         [ os.remove(f) for f in glob_name(name, '.*') ]
 
-def generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates):
+def generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates, name=None):
     import tempfile
     from contextlib import chdir
     from pyp.detect import tomo_subvolume_extract_is_required
 
     if tomo_subvolume_extract_is_required(args):
-        return _generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates)
+        return _generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates, name)
 
-    rec_file, train_folder, project_dir = map(os.path.abspath, (rec_file, train_folder, project_dir))
+    if rec_file is not None:
+        rec_file = os.path.abspath(rec_file)
+    train_folder, project_dir = map(os.path.abspath, (train_folder, project_dir))
 
     with tempfile.TemporaryDirectory(prefix="milo_plot_", dir=os.getcwd()) as work:
         if os.path.isfile(".pyp_config.toml"):
             shutil.copy2(".pyp_config.toml", work)
         Path(work, "project_folder.txt").write_text(project_dir + "\n")
         with chdir(work):
-            return _generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates)
+            return _generate_3d_plots(rec_file, train_folder, args, project_dir, coordinates, name)
 
 def miloeval(args):
 
@@ -1522,17 +1538,22 @@ def miloeval(args):
         command = f"cd {output_folder}; tar cvfz {train_folder}/milopyp_interactive.tbz interactive_info_parquet.gzip imgs/"
         local_run.run_shell_command(command, log_level=logging.TRACE)
 
-        # TODO: generate 3D tomogram visualization plots
-        color_file = os.path.join(output_folder,'all_colors.npy')
-        command = f"{NN_INIT_COMMANDS_3D} python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/visualize_3dhm.py --input {output_file} --color {color_file} --dir_simsiam {Path(output_file).parent} --rec_dir {rec_folder} --visualization_sphere \"{args['detect_milo_visualization_sphere']}\" --image_txt {imgs_file} 2>&1 | tee {scratch_train + '_plot3d.log'}"
-        local_run.stream_shell_command(command)
-
-        rec_files = glob.glob(str(Path(output_file).parent / '*_rec3d.npy'))
-
         mpi_args = []
-        for rec_file in rec_files:
-            name = Path(rec_file).stem.replace('_rec3d','')
-            mpi_args.append((rec_file, train_folder, args, project_dir, name_to_coordinates[name]))
+        if args.get('detect_milo_skip_tomograms'):
+            logger.info("Skipping generation of 3D tomogram visualizations")
+            for name, coordinates in name_to_coordinates.items():
+                mpi_args.append((None, train_folder, args, project_dir, coordinates, name))
+        else:
+            # generate 3D tomogram visualization plots
+            color_file = os.path.join(output_folder,'all_colors.npy')
+            command = f"{NN_INIT_COMMANDS_3D} python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/visualize_3dhm.py --input {output_file} --color {color_file} --dir_simsiam {Path(output_file).parent} --rec_dir {rec_folder} --visualization_sphere \"{args['detect_milo_visualization_sphere']}\" --image_txt {imgs_file} 2>&1 | tee {scratch_train + '_plot3d.log'}"
+            local_run.stream_shell_command(command)
+
+            rec_files = glob.glob(str(Path(output_file).parent / '*_rec3d.npy'))
+
+            for rec_file in rec_files:
+                name = Path(rec_file).stem.replace('_rec3d','')
+                mpi_args.append((rec_file, train_folder, args, project_dir, name_to_coordinates[name]))
 
         from pyp.detect import tomo_subvolume_extract_is_required
         if tomo_subvolume_extract_is_required(args):

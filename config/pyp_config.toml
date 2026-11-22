@@ -507,7 +507,7 @@ tabs = [ "data", "gain", "scope", "stream", "movie", "ctf", "detect", "detect_nn
 [blocks.stream_tomo]
 name= "Tomography Streaming"
 description = "Data streaming mode for tomography sessions"
-tabs = [ "data", "gain", "scope", "stream", "movie", "ctf", "tomo_ali", "tomo_rec", "tomo_denoise", "tomo_mem", "tomo_vir", "tomo_spk", "detect_nn3d", "class2d", "slurm" ]
+tabs = [ "data", "gain", "scope", "stream", "movie", "tomo_ali", "ctf", "tomo_rec", "tomo_denoise", "tomo_mem", "tomo_vir", "tomo_spk", "detect_nn3d", "class2d", "slurm" ]
 
 ########
 # Tabs #
@@ -3482,6 +3482,13 @@ hidden = [ "tomo_milo_train" ]
 [tabs.detect_milo.use_2d]
 name = "Plot 2D patches"
 description = "Use 2D instead of 3D patches"
+type = "bool"
+default = false
+hidden = [ "tomo_milo_train" ]
+
+[tabs.detect_milo.skip_tomograms]
+name = "Skip tomogram visualization"
+description = "Do not generate 3D tomogram visualizations (colored slices and montages). Coordinates are still saved"
 type = "bool"
 default = false
 hidden = [ "tomo_milo_train" ]
