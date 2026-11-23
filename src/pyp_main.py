@@ -9139,7 +9139,7 @@ if __name__ == "__main__":
                                 parameters["tomodrgn_vae_train_input_star"] = input_star
                             else:
                                 input_star = parameters["tomodrgn_vae_train_input_star"]
-                        
+
                         pre_processed_star_file = project_params.glob_in_data_parents(
                             parent_parameters["data_parent"], "train/*_preprocessed.star"
                         )[0]
