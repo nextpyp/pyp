@@ -160,8 +160,11 @@ def stage_warp_assets_from_native(parameters):
             "Confirm the upstream block produced pkl/ and mrc/ for each tilt-series."
         )
     # Preprocess .xf can be slightly non-orthogonal; snap rather than require
-    # the strict residual used by Warp particle export.
-    warptools._stage_native_imod_alignments(parameters, require_rigid=False)
+    # the strict residual used by Warp particle export. Always start from the
+    # upstream alignment: this block's own pkl/ holds the previous run's result.
+    warptools._stage_native_imod_alignments(
+        parameters, require_rigid=False, upstream_only=True
+    )
     warptools._import_native_alignments_to_warp(parameters)
     update_warp_xml_geometry(parameters)
     # miss-alignment looks for *.xml in the training/data directory; those live
@@ -459,12 +462,20 @@ def run_missalign_train(parameters):
     return data_dir
 
 
-def _axis_angle_to_xf_row(axis_angle_deg, dx_px, dy_px):
-    """Build one IMOD ``.xf`` row from in-plane axis angle (degrees) and pixel shifts."""
+def _axis_angle_to_xf_row(axis_angle_deg, offset_x_px, offset_y_px):
+    """Build one IMOD ``.xf`` row from a Warp axis angle (degrees) and axis offset (pixels).
+
+    Warp's ``AxisOffsetX/Y`` is expressed in the raw (unrotated) image frame,
+    whereas IMOD's ``dx, dy`` are applied after the rotation ``A``. The inverse of
+    WarpTools ``ts_import_alignments`` is therefore ``d = -A @ offset``.
+    """
     theta = math.radians(float(axis_angle_deg))
     c, s = math.cos(theta), math.sin(theta)
+    ox, oy = float(offset_x_px), float(offset_y_px)
+    dx = -(c * ox + s * oy)
+    dy = -(-s * ox + c * oy)
     # IMOD xf: a11 a12 a21 a22 dx dy
-    return [c, s, -s, c, float(dx_px), float(dy_px)]
+    return [c, s, -s, c, dx, dy]
 
 
 def warp_xml_to_rigid_xf_tlt(xml_path: Path, pixel_size_a: float):
@@ -526,7 +537,7 @@ def warp_xml_to_rigid_xf_tlt(xml_path: Path, pixel_size_a: float):
 
     xf = np.array(
         [
-            _axis_angle_to_xf_row(a, -ox / pixel_size_a, -oy / pixel_size_a)
+            _axis_angle_to_xf_row(a, ox / pixel_size_a, oy / pixel_size_a)
             for a, ox, oy in zip(axis, offset_x, offset_y)
         ],
         dtype=float,
@@ -534,9 +545,19 @@ def warp_xml_to_rigid_xf_tlt(xml_path: Path, pixel_size_a: float):
     return xf, angles.astype(float)
 
 
+def _iteration_dirs(warp_tiltseries: Path = WARP_TILTSERIES):
+    """``iterN`` snapshot folders written by miss-alignment, in numeric order."""
+    found = []
+    for folder in warp_tiltseries.glob("iter*"):
+        suffix = folder.name[len("iter"):]
+        if folder.is_dir() and suffix.isdigit():
+            found.append((int(suffix), folder))
+    return [folder for _, folder in sorted(found)]
+
+
 def _latest_iteration_xml(series_name: str) -> Optional[Path]:
     """Prefer the last miss-alignment iteration snapshot XML if present."""
-    iters = sorted(WARP_TILTSERIES.glob("iter*"), key=lambda p: p.name)
+    iters = _iteration_dirs()
     for folder in reversed(iters):
         candidate = folder / f"{series_name}.xml"
         if candidate.is_file():
@@ -574,21 +595,29 @@ def export_rigid_alignments_from_warp(parameters):
     return exported
 
 
-def load_missalign_alignments_for_series(name: str, working_path: Path | str = "."):
-    """Copy refined ``.xf`` / ``.tlt`` for one series into the working directory."""
+def load_missalign_alignments_for_series(
+    name: str, working_path: Path | str = ".", project_path: Path | str | None = None
+):
+    """Copy refined ``.xf`` / ``.tlt`` for one series into the working directory.
+
+    ``ali/`` lives in the project directory, while swarm jobs run from scratch,
+    so pass ``project_path`` to resolve it independently of the cwd.
+    """
     working_path = Path(working_path)
-    xf_src = MISSALIGN_ALIGNMENTS / f"{name}.xf"
-    tlt_src = MISSALIGN_ALIGNMENTS / f"{name}.tlt"
-    if not xf_src.is_file() or not tlt_src.is_file():
-        # Also accept project-root ali/ when cwd is scratch
-        project_xf = Path("ali") / f"{name}.xf"
-        project_tlt = Path("ali") / f"{name}.tlt"
-        if project_xf.is_file() and project_tlt.is_file():
-            xf_src, tlt_src = project_xf, project_tlt
-        else:
-            raise FileNotFoundError(
-                f"MissAlign alignments not found for {name} under {MISSALIGN_ALIGNMENTS}"
-            )
+    candidates = []
+    if project_path is not None:
+        candidates.append(Path(project_path) / MISSALIGN_ALIGNMENTS)
+    candidates.append(MISSALIGN_ALIGNMENTS)
+    for folder in candidates:
+        xf_src = folder / f"{name}.xf"
+        tlt_src = folder / f"{name}.tlt"
+        if xf_src.is_file() and tlt_src.is_file():
+            break
+    else:
+        raise FileNotFoundError(
+            f"MissAlign alignments not found for {name} under "
+            + ", ".join(str(c) for c in candidates)
+        )
     xf_dst = working_path / f"{name}.xf"
     tlt_dst = working_path / f"{name}.tlt"
     xf_dst.write_bytes(xf_src.read_bytes())
@@ -597,6 +626,64 @@ def load_missalign_alignments_for_series(name: str, working_path: Path | str = "
     if not rawtlt.exists():
         rawtlt.write_bytes(tlt_src.read_bytes())
     return xf_dst, tlt_dst
+
+
+def _iteration_label(setting) -> str:
+    alignment = setting.get("alignment")
+    if isinstance(alignment, (list, tuple)):
+        alignment = "x".join(str(v) for v in alignment)
+    return f"{alignment}, bin {setting.get('downsample', 1)}"
+
+
+def collect_missalign_loss(name: str, project_path: Path | str | None = None):
+    """Summarize miss-alignment's per-iteration optimization loss for one tilt series.
+
+    miss-alignment writes ``warp_tiltseries/iterN/{name}_alignment_loss.json`` for every
+    iteration (the top-level copy only holds the last one). Each iteration uses a
+    different model checkpoint and binning, so absolute losses are not comparable
+    across iterations; what is meaningful is how much each iteration lowered its own
+    loss. Returns ``None`` when no loss files exist (e.g. older runs).
+    """
+    import json
+
+    root = Path(project_path) if project_path is not None else Path(".")
+    settings = _shared_general_settings({}, Path("."))["iteration_settings"]
+    iterations = []
+    for folder in _iteration_dirs(root / WARP_TILTSERIES):
+        loss_file = folder / f"{name}_alignment_loss.json"
+        if not loss_file.is_file():
+            continue
+        try:
+            data = json.loads(loss_file.read_text())
+            values = [float(v) for v in data.get("all_loss_values") or []]
+            final = float(data.get("final_loss", values[-1] if values else "nan"))
+            initial = values[0] if values else final
+            steps = int(data.get("n_optimization_steps", len(values)))
+        except (ValueError, TypeError, OSError) as exc:
+            logger.warning("Skipping unreadable MissAlign loss file %s: %s", loss_file, exc)
+            continue
+        if not (math.isfinite(initial) and math.isfinite(final)):
+            continue
+        index = int(folder.name[len("iter"):])
+        label = _iteration_label(settings[index - 1]) if 0 < index <= len(settings) else ""
+        iterations.append(
+            {
+                "iteration": index,
+                "label": label,
+                "initial": initial,
+                "final": final,
+                "steps": steps,
+            }
+        )
+    if not iterations:
+        return None
+    return {
+        "iterations": iterations,
+        # positive = the optimizer lowered the loss; summed over iterations
+        "improvement": float(sum(it["initial"] - it["final"] for it in iterations)),
+        "final": iterations[-1]["final"],
+        "steps": int(sum(it["steps"] for it in iterations)),
+    }
 
 
 def missalign_export_enabled(parameters) -> bool:

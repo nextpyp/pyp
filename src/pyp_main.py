@@ -3257,6 +3257,15 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         logger.info("Ignoring existing results")
 
     t.stop()
+
+    # MissAlign infer: Warp staging symlinks the upstream .rec / _bin.ali into this
+    # block's mrc/, so tomo_is_done() is True. Force alignment/reconstruction here,
+    # *before* read_tilt_series(), so need_mrc_retrieval also builds the per-tilt
+    # *_square.mrc stacks that generate_aligned_tiltseries() needs.
+    if parameters.get("micromon_block") == "tomo-missalign-infer":
+        parameters["tomo_ali_force"] = True
+        parameters["tomo_rec_force"] = True
+
     # Read tilt-series (and imaging parameters)
 
     # if we already have the combined tilt-series, use that instead of the raw data
@@ -3325,9 +3334,33 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
     if parameters.get("micromon_block") == "tomo-missalign-infer":
         # Alignments were refined by the dataset-level missaligninfer job into ali/
         logger.info("Loading MissAlign-refined tilt-series alignments")
-        missalign_tools.load_missalign_alignments_for_series(name, Path("."))
+        missalign_tools.load_missalign_alignments_for_series(
+            name, Path("."), project_path=project_path
+        )
+        # Warp staging symlinks the upstream .rec / _bin.ali into this block's mrc/,
+        # so tomo_is_done() would skip both steps and keep the pre-MissAlign outputs.
+        # Force regeneration with the refined alignments (save_results replaces the
+        # symlinks with real files, leaving the upstream block untouched).
+        parameters["tomo_ali_force"] = True
+        parameters["tomo_rec_force"] = True
         if missalign_tools.missalign_export_enabled(parameters):
             parameters["tomo_ali_export"] = True
+        # per-iteration optimization loss, reported to the website with this series
+        try:
+            missalign_loss = missalign_tools.collect_missalign_loss(name, project_path)
+        except Exception as exc:
+            logger.warning(f"Could not read MissAlign loss for {name}: {exc}")
+            missalign_loss = None
+        if missalign_loss:
+            tilt_metadata["missalign_loss"] = missalign_loss
+            logger.info(
+                "MissAlign loss for {}: decreased by {:.4f} over {} iterations ({} steps)".format(
+                    name,
+                    missalign_loss["improvement"],
+                    len(missalign_loss["iterations"]),
+                    missalign_loss["steps"],
+                )
+            )
         additional_exclude_views = exclude_views
     elif project_params.tiltseries_align_is_done(metadata):
         logger.info("Using existing tilt-series alignments")

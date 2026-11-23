@@ -2743,15 +2743,33 @@ def _warp_export_parfile(parameters, *, create_if_missing=True):
     )
 
 
-def _resolve_native_pkl_path(parameters, micrograph):
-    pkl_path = Path(f"pkl/{micrograph}.pkl")
-    if not pkl_path.exists():
+def _resolve_native_pkl_path(parameters, micrograph, upstream_only=False):
+    """Find the pickle metadata for one tilt series.
+
+    By default the block's own ``pkl/`` wins. ``upstream_only`` skips it and reads
+    from the data ancestors: blocks such as MissAlign write their refined result
+    back into their own ``pkl/``, so re-running them would otherwise start from
+    the previous run's output instead of the upstream alignment.
+    """
+    local = Path(f"pkl/{micrograph}.pkl")
+    if not upstream_only:
+        if local.is_file():
+            return local
         found = project_params.find_in_data_ancestors(
             parameters.get("data_parent"), "pkl", f"{micrograph}.pkl"
         )
-        if found:
-            pkl_path = Path(found)
-    return pkl_path if pkl_path.is_file() else None
+        return Path(found) if found and Path(found).is_file() else None
+
+    # iter_data_ancestor_roots() yields the current block first; skip it explicitly
+    # (compare resolved paths: the same folder is reachable via /nfs and /fastrs).
+    here = Path.cwd().resolve()
+    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent")):
+        if not root or Path(root).resolve() == here:
+            continue
+        candidate = Path(root) / "pkl" / f"{micrograph}.pkl"
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def _find_native_sidecar_file(parameters, micrograph, suffix, subdirs=("ali", "mrc")):
@@ -2765,9 +2783,9 @@ def _find_native_sidecar_file(parameters, micrograph, suffix, subdirs=("ali", "m
     return local if local.is_file() else None
 
 
-def _load_native_tilt_series_metadata(parameters, micrograph):
+def _load_native_tilt_series_metadata(parameters, micrograph, upstream_only=False):
     """Load native alignment/CTF metadata for one tilt series."""
-    pkl_path = _resolve_native_pkl_path(parameters, micrograph)
+    pkl_path = _resolve_native_pkl_path(parameters, micrograph, upstream_only=upstream_only)
     if pkl_path is None:
         raise FileNotFoundError(
             f"Cannot find pickle metadata for native Warp export: {micrograph}"
@@ -2836,7 +2854,7 @@ def _nearest_rigid_2x2(matrices):
     return out
 
 
-def _stage_native_imod_alignments(parameters, *, require_rigid=True):
+def _stage_native_imod_alignments(parameters, *, require_rigid=True, upstream_only=False):
     """Write native IMOD .xf/.tlt files for Warp ts_import_alignments.
 
     CSP-refined tilt angles and shifts from the extended parfile are folded into
@@ -2847,6 +2865,9 @@ def _stage_native_imod_alignments(parameters, *, require_rigid=True):
 
     When ``require_rigid`` is False (MissAlign), near-rigid preprocess transforms
     are snapped to the nearest rotation instead of aborting on a tiny residual.
+
+    ``upstream_only`` (MissAlign) ignores this block's own ``pkl/``, which holds the
+    previous run's refined alignment, so every run starts from the upstream block.
     """
     imagelist = _read_native_imagelist(parameters)
     if not imagelist:
@@ -2869,7 +2890,9 @@ def _stage_native_imod_alignments(parameters, *, require_rigid=True):
     WARP_NATIVE_ALIGNMENTS_DIR.mkdir(parents=True, exist_ok=True)
     refined_series = 0
     for micrograph in imagelist:
-        meta = _load_native_tilt_series_metadata(parameters, micrograph)
+        meta = _load_native_tilt_series_metadata(
+            parameters, micrograph, upstream_only=upstream_only
+        )
         ali = meta.data["ali"]
         tlt = meta.data["tlt"]
         if hasattr(ali, "columns"):

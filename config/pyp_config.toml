@@ -14940,7 +14940,7 @@ name = "Split, Threads"
 description = "Number of threads used for processing each micrograph/tilt-series"
 type = "int"
 default = 1
-hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 
 [tabs.slurm.nodes]
 name = "Split, Nodes"
@@ -14972,7 +14972,7 @@ name = "Split, Memory per thread (GB)"
 description = "Amount of memory per thread to request for Split job"
 type = "int"
 default = 4
-hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 advanced = true
 
 [tabs.slurm.memory]
@@ -14988,14 +14988,14 @@ description = "Delete scratch folders from Split jobs that have been idle for th
 type = "int"
 default = 600
 advanced = true
-hidden = [ "map_post_process", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = [ "map_post_process", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 
 [tabs.slurm.bundle_size]
 name = "Split, Bundle size"
 description = "Number of micrographs/tilt-series to process sequentially in a Split job"
 type = "int"
 default = 1
-hidden = [ "map_post_process", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = [ "map_post_process", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 advanced = true
 
 [tabs.slurm.max_cpus]
@@ -15003,7 +15003,7 @@ name = "Split, Total threads"
 description = "Limit overall number of threads that can run simultaneously (0=follow slurm limits)"
 type = "int"
 default = 0
-hidden = [ "map_post_process", "stream_spr", "stream_tomo", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = [ "map_post_process", "stream_spr", "stream_tomo", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 advanced = true
 
 [tabs.slurm.max_memory]
@@ -15011,7 +15011,7 @@ name = "Split, Total memory (GB)"
 description = "Limit the total amount of memory that can be used simultaneously (0=follow slurm limits)"
 type = "int"
 default = 0
-hidden = [ "map_post_process", "stream_spr", "stream_tomo", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = [ "map_post_process", "stream_spr", "stream_tomo", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 advanced = true
 
 [tabs.slurm.gres]
@@ -15019,7 +15019,7 @@ name = "Split, Gres"
 description = "List of generic resource scheduling options (e.g., shrd=64,gpu:H100:1)"
 type = "str"
 default = ""
-hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 advanced = true
 
 [tabs.slurm.account]
@@ -15034,7 +15034,7 @@ name = "Split, Walltime (dd-hh:mm:ss)"
 description = "Max running time for Split job"
 type = "str"
 default = "1-00:00:00"
-hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 advanced = true
 
 [tabs.slurm.queue]
@@ -15056,14 +15056,14 @@ name = "Merge, Threads"
 description = "Number of threads used for Merge job"
 type = "int"
 default = 6
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 
 [tabs.slurm.merge_memory_per_task]
 name = "Merge, Memory per thread (GB)"
 description = "Amount of memory per thread for Merge job"
 type = "int"
 default = 4
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 advanced = true
 
 [tabs.slurm.merge_memory]
@@ -15078,7 +15078,7 @@ name = "Merge, Gres"
 description = "List of generic resource scheduling options (e.g., lscratch:500,shrd=64)"
 type = "str"
 default = ""
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 advanced = true
 
 [tabs.slurm.merge_account]
@@ -15093,7 +15093,7 @@ name = "Merge, Walltime (dd-hh:mm:ss)"
 description = "Max running time for Merge job"
 type = "str"
 default = "1-00:00:00"
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 advanced = true
 
 [tabs.slurm.merge_queue]
@@ -15110,7 +15110,7 @@ description = "Run the Merge job before the Split job to resume failed runs"
 type = "bool"
 default = false
 advanced = true
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 
 [tabs.slurm.merge_retries]
 name = "Merge, Number of retries"
@@ -15118,7 +15118,7 @@ description = "Number of times to retry launching failed Split jobs"
 type = "int"
 default = 1
 advanced = true
-hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train", "tomo_missalign_infer" ]
+hidden = ["stream_spa", "stream_tomo", "map_post_process", "stream_spr", "tomo_spr", "spr_import_raw", "spr_import_star", "spr_merge", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "tomo_particles_train", "tomo_milo_train", "tomo_milo_eval", "tomo_denoise_train", "tomo_drgn_vae", "tomo_drgn_analyze", "spr_drgn", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_select", "spr_helix_inimodel2d", "tomo_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 
 [tabs.slurm.daemon_tasks]
 name = "Pre-processing, Threads"

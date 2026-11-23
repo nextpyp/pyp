@@ -327,7 +327,9 @@ class Web:
                 "ctf_profiles": [l.tolist() for l in metadata["ctf_profiles"].values()],
                 "tilt_axis_angle": metadata["tilt_axis_angle"],
                 "virion_coordinates": virion_coords,
-                "spike_coordinates": spike_coords
+                "spike_coordinates": spike_coords,
+                # MissAlign infer only; older websites ignore unknown metadata keys
+                "missalign_loss": metadata.get("missalign_loss"),
             }
         )
 
