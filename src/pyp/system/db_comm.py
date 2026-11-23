@@ -301,6 +301,20 @@ def save_classes_to_website(name, metadata):
             logger.error("Failed to enter classes into database")
             raise
 
+def save_missalign_training_metrics_to_website(metrics):
+    """Send MissAlign (train) curves to the website; never fails the training job."""
+
+    if not Web.exists:
+        return False
+    try:
+        Web().write_missalign_training_metrics(metrics)
+        logger.trace("MissAlign training metrics entered into database successfully")
+        return True
+    except Exception:
+        logger.warning("Failed to enter MissAlign training metrics into database")
+        return False
+
+
 def save_drgnmap_to_website(epoch):
 
     # if there's no website, don't bother saving anything

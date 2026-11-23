@@ -452,7 +452,22 @@ def run_missalign_train(parameters):
         f"{_start_iteration_arg(parameters)}"
     )
     logger.info("Running miss-alignment train on %s", data_dir)
-    proc = local_run.stream_shell_command(cmd)
+
+    # keep the block's training plots current while the (hours-long) run goes on
+    import time
+
+    last_refresh = [time.monotonic()]
+    last_sent = [None]
+
+    def refresh_metrics(_line):
+        now = time.monotonic()
+        if now - last_refresh[0] >= 120:
+            last_refresh[0] = now
+            last_sent[0] = send_missalign_training_metrics(last_sent=last_sent[0])
+        return True
+
+    proc = local_run.stream_shell_command(cmd, observer=refresh_metrics)
+    send_missalign_training_metrics(last_sent=last_sent[0])
     local_run.require_shell_success(proc, cmd)
 
     # Point a stable model_run path at the training directory (iteration checkpoints live there).
@@ -753,6 +768,247 @@ def collect_missalign_loss(name: str, project_path: Path | str | None = None):
         "final": iterations[-1]["final"],
         "steps": int(sum(it["steps"] for it in iterations)),
     }
+
+
+# Lightning tag -> key in the website's MissAlignTrainingIteration
+_TRAINING_SCALARS = {
+    "train_loss": "trainLoss",
+    "triplet_loss": "tripletLoss",
+    "precision_reg": "precisionReg",
+    "train_score_aligned": "scoreAligned",
+    "train_score_misaligned": "scoreMisaligned",
+    "mean_precision": "meanPrecision",
+}
+
+
+def _pb_varint(buf, i):
+    result = shift = 0
+    while True:
+        byte = buf[i]
+        i += 1
+        result |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return result, i
+
+
+def _pb_fields(buf):
+    """Yield (field, wire_type, value) for one serialized protobuf message."""
+    i = 0
+    while i < len(buf):
+        key, i = _pb_varint(buf, i)
+        field, wire = key >> 3, key & 7
+        if wire == 0:
+            value, i = _pb_varint(buf, i)
+        elif wire == 1:
+            value, i = buf[i : i + 8], i + 8
+        elif wire == 5:
+            value, i = buf[i : i + 4], i + 4
+        elif wire == 2:
+            size, i = _pb_varint(buf, i)
+            value, i = buf[i : i + size], i + size
+        else:
+            raise ValueError(f"unsupported protobuf wire type {wire}")
+        yield field, wire, value
+
+
+def read_tfevents_scalars(path):
+    """Read scalar summaries from a TensorBoard event file without tensorboard.
+
+    Returns ``{tag: [(step, value), ...]}``. Only the pieces Lightning's
+    TensorBoardLogger writes are decoded: ``Event.step`` (2) and
+    ``Event.summary`` (5) -> ``Summary.value`` (1) -> ``tag`` (1) with either
+    ``simple_value`` (2) or a float ``TensorProto`` (8). A record still being
+    written (truncated tail) is ignored, so this is safe on a live file.
+    """
+    import struct
+
+    data = Path(path).read_bytes()
+    scalars = {}
+    i = 0
+    while i + 12 <= len(data):
+        (size,) = struct.unpack_from("<Q", data, i)
+        start = i + 12  # u64 length + u32 length crc
+        end = start + size
+        if end + 4 > len(data):
+            break
+        record = data[start:end]
+        i = end + 4  # u32 data crc
+        try:
+            step = 0
+            values = []
+            for field, wire, value in _pb_fields(record):
+                if field == 2 and wire == 0:
+                    step = value
+                elif field == 5 and wire == 2:
+                    for vfield, _, summary_value in _pb_fields(value):
+                        if vfield != 1:
+                            continue
+                        tag = number = None
+                        for sfield, swire, svalue in _pb_fields(summary_value):
+                            if sfield == 1 and swire == 2:
+                                tag = svalue.decode("utf-8", "replace")
+                            elif sfield == 2 and swire == 5:
+                                number = struct.unpack("<f", svalue)[0]
+                            elif sfield == 8 and swire == 2:
+                                for tfield, twire, tvalue in _pb_fields(svalue):
+                                    if tfield == 5 and twire == 5:
+                                        number = struct.unpack("<f", tvalue)[0]
+                                    elif tfield == 5 and twire == 2 and len(tvalue) >= 4:
+                                        number = struct.unpack_from("<f", tvalue)[0]
+                        if tag is not None and number is not None:
+                            values.append((tag, float(number)))
+        except (ValueError, IndexError, struct.error):
+            continue
+        for tag, number in values:
+            scalars.setdefault(tag, []).append((step, number))
+    return scalars
+
+
+def _training_run_index(version_dir: Path) -> Optional[int]:
+    """0-based miss-alignment iteration a lightning_logs/version_N folder trained.
+
+    Checkpoints are named ``{iteration}_epoch=...``; before the first one is saved
+    (or if they were pruned) fall back to the version number.
+    """
+    for ckpt in sorted((version_dir / "checkpoints").glob("*_epoch=*.ckpt")):
+        prefix = ckpt.name.split("_", 1)[0]
+        if prefix.isdigit():
+            return int(prefix)
+    suffix = version_dir.name[len("version_"):]
+    return int(suffix) if suffix.isdigit() else None
+
+
+def collect_missalign_training_metrics(project_path: Path | str | None = None):
+    """Gather per-iteration training curves for the MissAlign (train) block view.
+
+    Network training: Lightning logs one value per epoch (``steps_per_epoch``
+    optimizer steps) of the total loss, its triplet and precision-regularization
+    terms, the mean score the network gives to aligned vs. deliberately misaligned
+    patches, and the mean predicted precision, plus the learning rate.
+
+    Alignment: after training each iteration's network, miss-alignment refines the
+    training tilt-series with it and writes ``iterN/{name}_alignment_loss.json``.
+
+    The output uses the field names of the website's ``MissAlignTrainingMetrics``
+    and is sent through ``write_missalign_training_metrics``.
+    """
+    import json
+
+    root = Path(project_path) if project_path is not None else Path(".")
+    warp_root = root / WARP_TILTSERIES
+    settings = _shared_general_settings({}, Path("."))["iteration_settings"]
+
+    def label_for(iteration):
+        return _iteration_label(settings[iteration - 1]) if 0 < iteration <= len(settings) else ""
+
+    iterations = {}
+
+    def entry(iteration):
+        return iterations.setdefault(
+            iteration,
+            {
+                "iteration": iteration,
+                "label": label_for(iteration),
+                "epochs": [],
+                "steps": [],
+                **{key: [] for key in _TRAINING_SCALARS.values()},
+                "learningRate": [],
+                "tiltSeries": [],
+            },
+        )
+
+    logs = warp_root / "models" / "lightning_logs"
+    for version_dir in sorted(logs.glob("version_*")) if logs.is_dir() else []:
+        run_index = _training_run_index(version_dir)
+        if run_index is None:
+            continue
+        scalars = {}
+        for events in sorted(version_dir.glob("events.out.tfevents.*")):
+            try:
+                for tag, points in read_tfevents_scalars(events).items():
+                    scalars.setdefault(tag, []).extend(points)
+            except OSError as exc:
+                logger.warning("Skipping unreadable MissAlign event file %s: %s", events, exc)
+        losses = sorted(scalars.get("train_loss", []))
+        if not losses:
+            continue
+        item = entry(run_index + 1)
+        epoch_at = dict(scalars.get("epoch", []))
+        rates = sorted(scalars.get("learning_rate", []))
+        for tag, key in _TRAINING_SCALARS.items():
+            by_step = dict(scalars.get(tag, []))
+            item[key] = [by_step.get(step, float("nan")) for step, _ in losses]
+        for index, (step, _) in enumerate(losses):
+            item["steps"].append(int(step))
+            item["epochs"].append(int(round(epoch_at.get(step, index))) + 1)
+            earlier = [value for s, value in rates if s <= step]
+            item["learningRate"].append(earlier[-1] if earlier else float("nan"))
+
+    for folder in _iteration_dirs(warp_root):
+        index = int(folder.name[len("iter"):])
+        if index <= 0:
+            continue
+        for loss_file in sorted(folder.glob("*_alignment_loss.json")):
+            try:
+                data = json.loads(loss_file.read_text())
+                values = [float(v) for v in data.get("all_loss_values") or []]
+                final = float(data.get("final_loss", values[-1] if values else "nan"))
+                initial = values[0] if values else final
+                steps = int(data.get("n_optimization_steps", len(values)))
+            except (ValueError, TypeError, OSError):
+                continue
+            if not (math.isfinite(initial) and math.isfinite(final)):
+                continue
+            name = data.get("tilt_series") or loss_file.name[: -len("_alignment_loss.json")]
+            entry(index)["tiltSeries"].append(
+                {"name": str(name), "initialLoss": initial, "finalLoss": final, "steps": steps}
+            )
+
+    if not iterations:
+        return None
+
+    def clean(value):
+        # JSON has no NaN; the website treats null as a gap in the curve
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items()}
+        return value
+
+    return clean(
+        {
+            "iterations": [iterations[k] for k in sorted(iterations)],
+            "totalIterations": len(settings),
+        }
+    )
+
+
+def send_missalign_training_metrics(project_path: Path | str | None = None, last_sent: Optional[str] = None):
+    """Send the current training curves to the website if they changed.
+
+    Returns the JSON that is now on the website (``last_sent`` when nothing new
+    was sent), to pass back on the next call. Never raises: the metrics are a
+    convenience and must not fail training.
+    """
+    import json
+
+    from pyp.system.db_comm import save_missalign_training_metrics_to_website
+
+    try:
+        metrics = collect_missalign_training_metrics(project_path)
+        if metrics is None:
+            return last_sent
+        payload = json.dumps(metrics, sort_keys=True)
+        if payload == last_sent:
+            return last_sent
+        if save_missalign_training_metrics_to_website(metrics):
+            return payload
+    except Exception as exc:
+        logger.warning("Could not send MissAlign training metrics: %s", exc)
+    return last_sent
 
 
 def missalign_export_enabled(parameters) -> bool:

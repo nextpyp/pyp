@@ -358,6 +358,14 @@ class Web:
             epoch=epoch
         )
 
+    def write_missalign_training_metrics(self, metrics):
+
+        self._request(
+            "write_missalign_training_metrics",
+            webid=self.webid,
+            metrics=metrics
+        )
+
     def write_refinement_bundle(self, refinement_bundle_id, iteration):
 
         self._request(
