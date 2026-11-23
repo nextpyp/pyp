@@ -15331,14 +15331,6 @@ visible = [ "tomo_mcore_refine", "tomo_stack_extract", "tomo_missalign_train", "
 condition = { tab="extract", arg="particle_export", value="warp" }
 advanced = true
 
-[tabs.slurm.warp_account]
-name = "Warp/M, Slurm account"
-description = "Charge resources used by the Warp/M job to specified account"
-type = "str"
-default = ""
-visible = [ "tomo_missalign_train", "tomo_missalign_infer", "tomo_mcore_refine", "tomo_stack_extract" ]
-condition = { tab="extract", arg="particle_export", value="warp" }
-
 [tabs.slurm.profile]
 name = "Save profiling information"
 description = "Store diagram as pdf file"
