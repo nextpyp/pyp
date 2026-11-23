@@ -926,6 +926,16 @@ def resolve_data_mode(parameters_existing, parent_parameters=None):
     return "spr"
 
 
+def load_tomo_worker_parameters(block):
+    """Use the launcher's TOMO snapshot; keep explicit CLI and SPA parsing."""
+    if len(sys.argv) > 1:
+        return parse_arguments(block)
+    parameters = project_params.load_parameters()
+    if parameters and resolve_data_mode(parameters) == "tomo":
+        return parameters
+    return parse_arguments(block)
+
+
 def parse_arguments(block):
 
     # detect and reset failed runs
@@ -7236,7 +7246,7 @@ if __name__ == "__main__":
                 try:
                     del os.environ["relion_class3d_select"]
 
-                    parameters = parse_arguments("pre_process")
+                    parameters = load_tomo_worker_parameters("pre_process")
 
                     if parameters != 0:
                         from pyp.refine.relion import relion5
@@ -7313,7 +7323,7 @@ if __name__ == "__main__":
                 try:
                     del os.environ["relion_initial_refine"]
 
-                    parameters = parse_arguments("tomo_initial_refine_relion")
+                    parameters = load_tomo_worker_parameters("tomo_initial_refine_relion")
 
                     if parameters != 0:
 
@@ -7374,7 +7384,7 @@ if __name__ == "__main__":
                     del os.environ["relion_class3d"]
                     os.environ.pop("relion_refine", None)
 
-                    parameters = parse_arguments("relion_refine")
+                    parameters = load_tomo_worker_parameters("relion_refine")
 
                     if parameters != 0:
 
@@ -7397,7 +7407,7 @@ if __name__ == "__main__":
                 try:
                     del os.environ["relion_refine"]
 
-                    parameters = parse_arguments("relion_refine")
+                    parameters = load_tomo_worker_parameters("relion_refine")
 
                     if parameters != 0:
 
@@ -9715,7 +9725,7 @@ if __name__ == "__main__":
                 try:
                     del os.environ["warptools_refine"]
 
-                    parameters = parse_arguments("mcore_refine")
+                    parameters = load_tomo_worker_parameters("mcore_refine")
 
                     if parameters != 0:
                         if warptools.mcore_frame_series(parameters):
