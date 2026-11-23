@@ -2164,7 +2164,7 @@ def split(parameters):
             missalign_mem_per = int(parameters.get("slurm_warp_memory_per_task") or parameters.get("slurm_memory_per_task") or 4)
             missalign_gres = parameters.get("slurm_warp_gres") or parameters.get("slurm_gres") or ""
             missalign_wall = parameters.get("slurm_warp_walltime") or parameters.get("slurm_walltime") or "1-00:00:00"
-            missalign_queue = parameters.get("slurm_warp_queue") or partition_name
+            missalign_queue = partition_name
             missalign_account = parameters.get("slurm_warp_account") or parameters.get("slurm_account")
 
             # submit swarm jobs
@@ -2534,7 +2534,7 @@ def split(parameters):
                 missalign_mem_per = int(parameters.get("slurm_warp_memory_per_task") or parameters.get("slurm_memory_per_task") or 4)
                 missalign_gres = parameters.get("slurm_warp_gres") or parameters.get("slurm_gres") or "gpu:1"
                 missalign_wall = parameters.get("slurm_warp_walltime") or parameters.get("slurm_walltime") or "1-00:00:00"
-                missalign_queue = parameters.get("slurm_warp_queue") or get_gpu_queue(parameters) or partition_name
+                missalign_queue = get_gpu_queue(parameters) or partition_name
                 missalign_account = parameters.get("slurm_warp_account") or parameters.get("slurm_account")
                 id_train = slurm.submit_jobs(
                     "swarm",

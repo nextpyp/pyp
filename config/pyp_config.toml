@@ -15339,15 +15339,6 @@ default = ""
 visible = [ "tomo_missalign_train", "tomo_missalign_infer", "tomo_mcore_refine", "tomo_stack_extract" ]
 condition = { tab="extract", arg="particle_export", value="warp" }
 
-[tabs.slurm.warp_queue]
-name = "Warp/M, Partition"
-description = "SLURM partition to submit the Warp/M job"
-type = "str"
-default = ""
-visible = [ "tomo_missalign_train", "tomo_missalign_infer", "tomo_mcore_refine", "tomo_stack_extract" ]
-condition = { tab="extract", arg="particle_export", value="warp" }
-
-
 [tabs.slurm.profile]
 name = "Save profiling information"
 description = "Store diagram as pdf file"
