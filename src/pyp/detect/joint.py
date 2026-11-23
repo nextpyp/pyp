@@ -4,6 +4,7 @@ import os
 import shutil
 import glob
 import math
+import re
 import time
 from contextlib import contextmanager
 import numpy as np
@@ -752,6 +753,49 @@ def tomoeval(args,name):
         logger.error("A model is needed for 3D NN-based particle picking")
 
 
+def _resolve_milo_auto_inputs(args, *, include_model=False):
+    """Resolve workflow Auto paths when parent outputs are available at run time."""
+    filenames = {"detect_milo_read_patches": "3d_patch_info_train.npz"}
+    if args.get("detect_milo_use_iterative"):
+        filenames["detect_milo_patch_coordinates"] = "interactive_info_parquet.gzip"
+    auto_files = {
+        key: filename for key, filename in filenames.items()
+        if project_params.resolve_path(args.get(key)) == "auto"
+    }
+    auto_model = include_model and project_params.resolve_path(args.get("detect_milo_model")) == "auto"
+    if not auto_files and not auto_model:
+        return
+
+    parent = project_params.primary_data_parent(args.get("data_parent"))
+    if not parent:
+        raise ValueError("MiLoPYP Auto inputs require a parent block (data_parent)")
+    train_folder = Path(parent).resolve() / "train"
+    for key, filename in auto_files.items():
+        path = train_folder / filename
+        if not path.is_file():
+            raise FileNotFoundError(f"Cannot resolve {key}=auto: parent output not found: {path}")
+        args[key] = str(path)
+
+    if auto_model:
+        # Prefer checkpoints directly in train/. Older runs use dated subfolders.
+        folders = [train_folder]
+        if train_folder.is_dir():
+            folders.extend(sorted((p for p in train_folder.iterdir() if p.is_dir()), reverse=True))
+        for folder in folders:
+            checkpoints = []
+            for path in folder.glob("model_*.pth"):
+                match = re.fullmatch(r"model_([0-9]+)\.pth", path.name)
+                if match and path.is_file():
+                    checkpoints.append((int(match.group(1)), path))
+            if checkpoints:
+                args["detect_milo_model"] = str(max(checkpoints)[1])
+                break
+        else:
+            raise FileNotFoundError(
+                f"Cannot resolve detect_milo_model=auto: no model_<number>.pth checkpoints in {train_folder}"
+            )
+
+
 def milotrain(args):
     """Train NN for 3D cellular mining.
 
@@ -762,6 +806,8 @@ def milotrain(args):
     """
     if args.get('detect_milo_bidirectional_extract'):
         raise ValueError("Bidirectional extraction is not supported by CET-Pick")
+
+    _resolve_milo_auto_inputs(args)
 
     train_folder = os.path.join( os.getcwd(), "train" )
     train_image_list = os.path.join( train_folder, "current_list.txt" )
@@ -1254,6 +1300,8 @@ def miloeval(args):
     if args.get('detect_milo_bidirectional_extract'):
         raise ValueError("Bidirectional extraction is not supported by CET-Pick")
 
+    _resolve_milo_auto_inputs(args, include_model=True)
+
     project_dir = os.getcwd()
     train_folder = os.path.join( os.getcwd(), "train" ) 
     rec_folder = os.path.join( os.getcwd(), "mrc" ) 
@@ -1303,11 +1351,6 @@ def miloeval(args):
                         suffix = ""
 
                     f.write( file + "\t" + os.path.join( os.getcwd(), 'mrc', file + suffix + ".rec") + "\t" + os.path.join( os.getcwd(), 'mrc', file + "_bin.ali") + "\t" + os.path.join( os.getcwd(), 'train', file + ".rawtlt") + "\n" )                    
-
-    if "detect_milo_model" in args and args.get("detect_milo_model") == "auto":
-        training_folder = sorted(glob.glob( os.path.join( project_params.primary_data_parent(args.get("data_parent")), "train/*/" )))[-1]
-        model = sorted(glob.glob( os.path.join(training_folder, "*.pth" )))[-1]
-        args["detect_milo_model"] = model
 
     if 'detect_milo_model' in args.keys() and os.path.exists( project_params.resolve_path(args['detect_milo_model']) ):
         # setup local scratch area
