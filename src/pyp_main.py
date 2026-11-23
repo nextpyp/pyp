@@ -9664,9 +9664,9 @@ if __name__ == "__main__":
                 try:
                     del os.environ["warptools_export_particles"]
 
-                    # Stack extract does not include the Sample tab, so do not
-                    # parse as tomo_initial_reconstruct (requires particle_mw/rad).
-                    parameters = parse_arguments("tomo_stack_extract")
+                    # The launcher saved the complete parameters. Reinitializing
+                    # here can delete that config when raw/ is empty.
+                    parameters = project_params.load_parameters()
                     if parameters == 0:
                         raise Exception("Failed to load Warp particle export parameters")
                     warptools.export_particles_relion(parameters)
