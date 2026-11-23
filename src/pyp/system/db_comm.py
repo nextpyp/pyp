@@ -597,6 +597,15 @@ def load_tomo_results(name, parameters, project_path, working_path):
                 shutil.copy2(spk_file, dest)
 
 
+def _links_upstream_tilt_stack(parameters):
+    """Blocks whose ``mrc/{name}.mrc`` is a link to the upstream (unaligned) tilt stack.
+
+    MissAlign only refines the alignment, so its tilt stack is the upstream
+    block's original data; saving it again would duplicate the frame averages.
+    """
+    return parameters.get("micromon_block") == "tomo-missalign-infer"
+
+
 def save_tomo_results(name, parameters, current_path):
     """Save tomo swarm run results into original file path."""
     # TODO: follow sprswarm -- refactor to function
@@ -611,7 +620,7 @@ def save_tomo_results(name, parameters, current_path):
             os.path.join(current_path,"raw",name+".mrc"),
             os.path.join(current_path,"mrc",name+".mrc")
         )
-    elif parameters.get("movie_save_averages"):
+    elif parameters.get("movie_save_averages") and not _links_upstream_tilt_stack(parameters):
         files["mrc"].append('.mrc')
     files[
         "webp"
@@ -643,7 +652,7 @@ def save_tomo_results_lean(name, parameters, current_path):
             os.path.join(current_path,"raw",name+".mrc"),
             os.path.join(current_path,"mrc",name+".mrc")
         )
-    elif parameters.get("movie_save_averages"):
+    elif parameters.get("movie_save_averages") and not _links_upstream_tilt_stack(parameters):
         files["mrc"].append( '.mrc' )
 
     files[

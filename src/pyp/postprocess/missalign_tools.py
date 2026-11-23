@@ -566,6 +566,73 @@ def _latest_iteration_xml(series_name: str) -> Optional[Path]:
     return top if top.is_file() else None
 
 
+def fit_specimen_translation(ref_xf, xf, tilt_angles_deg):
+    """Fit the rigid 3D specimen translation that separates two IMOD alignments.
+
+    After the ``.xf`` rotation the tilt axis lies along Y, so translating the
+    specimen by ``(dX, dY, dZ)`` moves every aligned projection by
+    ``(dX cos(t) + dZ sin(t), dY)``. Returns ``(dX, dY, dZ, predicted)`` in pixels,
+    where ``predicted`` is the per-tilt ``(n, 2)`` shift that translation explains.
+    """
+    ref_xf = np.asarray(ref_xf, dtype=float)
+    xf = np.asarray(xf, dtype=float)
+    theta = np.radians(np.asarray(tilt_angles_deg, dtype=float).reshape(-1))
+    delta = xf[:, 4:6] - ref_xf[:, 4:6]
+    design = np.c_[np.cos(theta), np.sin(theta)]
+    (d_x, d_z), *_ = np.linalg.lstsq(design, delta[:, 0], rcond=None)
+    d_y = float(delta[:, 1].mean())
+    predicted = np.c_[design @ np.array([d_x, d_z]), np.full(len(theta), d_y)]
+    return float(d_x), d_y, float(d_z), predicted
+
+
+def keep_upstream_origin(series, xf, tlt, pixel, reference_dir=None):
+    """Undo miss-alignment's recentering so tomograms keep the upstream origin.
+
+    miss-alignment re-centres the specimen (mostly in Z) while it refines the
+    alignment. A rigid 3D translation does not change reconstruction quality, but
+    it moves the tomogram relative to the upstream block, so particle coordinates
+    picked or refined upstream would no longer line up. Subtract the best-fitting
+    translation relative to the staged input alignment; what remains is
+    miss-alignment's actual per-tilt correction.
+    """
+    reference_dir = Path(reference_dir or warptools.WARP_NATIVE_ALIGNMENTS_DIR)
+    ref_path = reference_dir / series / f"{series}.xf"
+    if not ref_path.is_file():
+        logger.warning(
+            "Cannot keep upstream origin for %s: staged input alignment %s not found",
+            series,
+            ref_path,
+        )
+        return xf
+    ref_xf = np.loadtxt(ref_path, ndmin=2)
+    if ref_xf.shape != xf.shape:
+        logger.warning(
+            "Cannot keep upstream origin for %s: %d staged vs %d refined tilts",
+            series,
+            len(ref_xf),
+            len(xf),
+        )
+        return xf
+    d_x, d_y, d_z, predicted = fit_specimen_translation(ref_xf, xf, tlt)
+    corrected = xf.copy()
+    corrected[:, 4:6] -= predicted
+    remaining = np.linalg.norm(corrected[:, 4:6] - ref_xf[:, 4:6], axis=1)
+    logger.info(
+        "%s: removed MissAlign recentering dX=%.1f dY=%.1f dZ=%.1f px (%.1f, %.1f, %.1f A); "
+        "per-tilt correction kept: median %.2f px, max %.2f px",
+        series,
+        d_x,
+        d_y,
+        d_z,
+        d_x * pixel,
+        d_y * pixel,
+        d_z * pixel,
+        float(np.median(remaining)),
+        float(remaining.max()),
+    )
+    return corrected
+
+
 def export_rigid_alignments_from_warp(parameters):
     """Write ``ali/{series}.xf`` and ``ali/{series}.tlt`` from Warp XML."""
     _ensure_dirs()
@@ -585,6 +652,8 @@ def export_rigid_alignments_from_warp(parameters):
         except Exception as exc:
             logger.warning("Skipping %s: %s", source, exc)
             continue
+        # keep the upstream tomogram origin so particle coordinates line up
+        xf = keep_upstream_origin(series, xf, tlt, pixel)
         xf_out = MISSALIGN_ALIGNMENTS / f"{series}.xf"
         tlt_out = MISSALIGN_ALIGNMENTS / f"{series}.tlt"
         np.savetxt(xf_out, xf, fmt="%13.7f")
