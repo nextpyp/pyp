@@ -490,13 +490,17 @@ def tomotrain(args):
         pkl_file = f"{os.path.join(project_folder,'pkl',series)}.pkl"
 
         metadata_object = pyp_metadata.LocalMetadata(pkl_file, is_spr=False)
+        import pandas as pd
+        tilt_metadata = pd.read_pickle(pkl_file)
+
+        # meta2PYP writes <series>.ctf (and .xf, etc.) into the per-series folder, and
+        # save_tiltseries_to_website reads them from the current directory, so send the
+        # tilt-series from inside that folder; otherwise the CTF (and tomogram dimensions)
+        # never reach the website
         with series_work_directory(series):
             metadata_object.meta2PYP(path=os.getcwd(),data_path=os.path.join(project_folder,"raw/"))
             os.remove(f'{series}_avgrot.txt')
-
-        import pandas as pd
-        tilt_metadata = pd.read_pickle(pkl_file)
-        save_tiltseries_to_website(series, tilt_metadata['web'])
+            save_tiltseries_to_website(series, tilt_metadata['web'])
 
     def obs(line):
         complete_marker = "PYP_VAL_DEBUG_COMPLETE:"
