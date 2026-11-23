@@ -502,6 +502,11 @@ def run_easymode_pick(name, parameters, project_path, binning, working_path=None
             # easymode/Ais coordinates are voxel indices of the segmentation volume ([depth, y, x] order):
             # rlnCoordinateX -> x, rlnCoordinateY -> y (tilt axis), rlnCoordinateZ -> depth
             coordinates = results[["rlnCoordinateX", "rlnCoordinateY", "rlnCoordinateZ"]].to_numpy(dtype="float")
+            # Ais bins the segmentation by b before picking and reports binned index * b, i.e. the first
+            # voxel of each bin rather than its centre; shift by (b - 1) / 2 to recentre the picks
+            # (applies to both blob and filament picking)
+            ais_binning = max(1, int(parameters.get("detect_easymode_binning", 2)))
+            coordinates += (ais_binning - 1) / 2.0
             coordinates *= binning
     else:
         logger.warning(f"easymode pick found no {feature} particles in {name}")
