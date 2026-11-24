@@ -33,6 +33,12 @@ Getting oriented
 
       Get Slack, Teams, Discord, or email messages when runs, sessions, transfers, or disks need attention.
 
+   .. grid-item-card:: :fa:`robot` AI assistants (MCP)
+      :link: /guide/mcp
+      :link-type: doc
+
+      Let Cursor or Claude check on, change, and run your sessions and projects.
+
 .. toctree::
    :hidden:
    :maxdepth: 2
@@ -40,6 +46,7 @@ Getting oriented
    overview
    workflows
    alarms
+   AI assistants (MCP)<mcp>
 
 Image processing
 ================
