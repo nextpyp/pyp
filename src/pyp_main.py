@@ -3535,7 +3535,7 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
             zero_tilt = min(tilt_res, key=lambda i: abs(float(flat_tilts[i])))
             ctf[12] = tilt_res[zero_tilt]
             np.savetxt("{}.ctf".format(name), ctf)
-            logger.info(f"Estimated CTF resolution (tilt {float(flat_tilts[zero_tilt]):.1f} degrees) = {ctf[12]:.2f} A")
+            logger.info(f"Estimated CTF resolution (tilt {float(flat_tilts[zero_tilt]):.1f} degrees) = {tilt_res[zero_tilt]:.2f} A")
 
     # erase fiducials if needed
     if need_recalculation:
