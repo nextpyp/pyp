@@ -96,6 +96,13 @@ data. Treat them as worked examples of complete protocols rather than general in
    :gutter: 3
    :class-container: nextpyp-cards
 
+   .. grid-item-card:: :fa:`chalkboard-teacher` SciLifeLab workshop
+      :link: /workshops/stockholm2026
+      :link-type: doc
+
+      One-day practical: on-the-fly processing, pre-processing, particle picking, MiLoPYP-2,
+      sub-tomogram averaging, and constrained single-particle tomography.
+
    .. grid-item-card:: :fa:`chalkboard-teacher` UW walk through
       :link: /workshops/uw
       :link-type: doc
@@ -125,6 +132,7 @@ data. Treat them as worked examples of complete protocols rather than general in
    :hidden:
    :maxdepth: 2
 
+   /workshops/stockholm2026
    /workshops/uw
    /workshops/dhvi
    /workshops/nysbc
