@@ -1,5 +1,5 @@
 #########################################################
-SciLifeLab workshop: high-resolution reconstruction
+SciLifeLab workshop: high-resolution refinement
 #########################################################
 
 In this session we take 19,972 HIV-1 Gag particles to a ~4 Å map using **constrained single-particle tomography (CSPT)**. Refinement from scratch takes too long for one session, so we start from pre-calculated alignments.
@@ -108,7 +108,7 @@ Reconstruction and particle filtering (45 min)
 .. admonition:: Checkpoint 3
   :class: tip
 
-  You should now have about 5,000 filtered particles. If not, clone the **Checkpoint 3** project.
+  You should now have about 5,000 filtered particles. If not, use :bdg-primary:`Import Workflow` to import **Workflow 3** and run it.
 
 High-resolution refinement (45 min)
 ===================================
@@ -218,7 +218,7 @@ Getting your results out
 Advanced topics (time permitting)
 =================================
 
-Demonstrated on the projector: 3D classification, cryoDRGN, MissAlign, easymode, and other new features.
+Demonstration: 3D classification, cryoDRGN, MissAlign, easymode, and other new features.
 
 Applying this to your own data
 ==============================
@@ -241,6 +241,6 @@ Day summary
   * Denoising (IsoNet2) and segmentation (MemBrain-Seg)
   * Sub-tomogram averaging
   * Constrained single-particle tomography to ~4 Å
-  * Exporting results to ChimeraX/ArtiaX and other software
+  * Visualizing results in ChimeraX/ArtiaX and exporting to other software
 
 Next: :doc:`after the workshop </workshops/stockholm2026_after>`.

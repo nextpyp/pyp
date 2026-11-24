@@ -531,6 +531,20 @@
 	background-color: rgba(255, 255, 255, 0.06);
 }
 
+/* Inside boxes (admonitions, dropdowns, nextpyp blocks) the box background is
+ * the same pale tint as inline code, so give inline code a contrasting fill. */
+[data-md-color-scheme="default"] .md-typeset :is(.admonition, details) :not(pre) > code {
+	color: #0a3a80;
+	font-weight: 500;
+	background-color: #ffffff;
+	box-shadow: inset 0 0 0 1px rgba(5, 124, 255, 0.45);
+}
+
+[data-md-color-scheme="slate"] .md-typeset :is(.admonition, details) :not(pre) > code {
+	background-color: rgba(255, 255, 255, 0.12);
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
 /*
  * Sphinx wraps blocks as .highlight > pre > code. Put the single frame on
  * .highlight (or a bare pre), and strip borders/backgrounds from the inner

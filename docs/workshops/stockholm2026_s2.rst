@@ -26,7 +26,7 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 
   * Click on :bdg-primary:`Create new project`, give the project a name, and select :bdg-primary:`Create`
 
-  * Select the new project from the **Projects** page and click :bdg-primary:`Open`
+  * Select the new project from the **Projects** page and click :bdg-primary:`Open` (or double-click the project to open it)
 
 .. nextpyp:: Step 2: Import raw tilt-series
   :collapsible: open
@@ -96,43 +96,44 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
     * - ``Alignment method`` :bdg-danger:`critical`
       - IMOD (fiducials)
       - This sample has gold beads, which give the most accurate alignment.
-      - Without fiducials (most lamellae), use a fiducial-free method such as AreTomo.
+      - Without fiducials (most lamellae), use IMOD patch tracking or AreTomo.
     * - ``Erase fiducials`` :bdg-success:`forgiving`
       - on
-      - Gold beads are very dense and create streaks in the tomogram.
+      - Gold beads have high contrast and create streaks in the tomogram.
       - Turn on whenever your sample has gold beads.
     * - ``Split, Threads`` :bdg-success:`forgiving`
-      - 41
-      - One thread per tilt processes all tilts at once.
-      - Match the number of tilts if your compute allows; fewer threads just take longer.
+      - 11
+      - Several tilts are processed in parallel, which speeds up pre-processing of each tilt-series.
+      - A moderate number (around 10) works well. Using one thread per tilt doesn't scale well: it uses many more resources without a matching speed-up.
 
   .. TODO: adjust Split, Threads after the load test with 24 simultaneous users.
 
   * Click :fa:`play` **Run** and follow the run in the **Jobs** panel
 
-  * When it finishes, open the block and look at the **Tilt-series**, **Plots**, **Table** and **Gallery** tabs
+  * You don't need to wait for the run to finish: open the block and look at the **Tilt-series**, **Plots**, **Table** and **Gallery** tabs as results come in
 
   .. dropdown:: 🔎 What should I look at?
 
-    * **Plots**: the defocus should be similar for all tilts of a tilt-series; the CTF fit should reach the resolution you set.
-    * **Tilt-series**: the aligned tilts should not jump around when you scroll through them; the residual error of the fiducial alignment should be small (a few pixels).
+    * **Plots**: the defocus distribution should be between 2.5-5.0 Å and the estimated resolution between 5-10 Å.
+    * **Tilt-series**: the aligned tilts should not jump around when you scroll through them and features should move in a horizontal line.
+    * **Logs**: the residual error of the fiducial alignment is reported in the logs of the run and should be small (a few pixels).
     * **Tomogram**: virions should look round in all three views.
 
   .. dropdown:: ⚙️ Expert note: CTF handedness
 
-    The sign of the defocus gradient across a tilted image tells you the handedness of the tilt geometry. A wrong handedness produces mirrored maps and limits resolution in CTF-corrected refinement. ``nextPYP`` checks it during CTF estimation; see the **Plots** tab.
+    The sign of the defocus gradient across a tilted image tells you the handedness of the tilt geometry. A wrong handedness produces mirrored maps and limits resolution in CTF-corrected refinement. ``nextPYP`` checks it during CTF estimation and reports the result in the logs of the run.
 
 .. admonition:: Checkpoint 1
   :class: tip
 
-  You should now have reconstructed tomograms of HIV-1 VLPs. If your pre-processing failed or is still running, clone the **Checkpoint 1** project.
+  You should now have reconstructed tomograms of HIV-1 VLPs. If your pre-processing failed or is still running, use :bdg-primary:`Import Workflow` to import **Workflow 1** and run it.
 
-  .. TODO: how to clone the checkpoint projects.
+  .. TODO: create Workflows 1–3 on the workshop instance.
 
 Filtering (15 min)
 ==================
 
-*Demonstrated on the projector using the SARS-CoV-2 dataset (EMPIAR-10453): 10 tilt-series and about 2,500 particles.*
+*Demonstrated using the SARS-CoV-2 dataset (EMPIAR-10453): 10 tilt-series and about 2,500 particles.*
 
 .. nextpyp:: Filtering tilt-series
   :collapsible: open
@@ -200,17 +201,52 @@ Size-based picking (EMPIAR-11306)
 .. nextpyp:: Import a session and pick by size
   :collapsible: open
 
-  * Click :bdg-primary:`Import Data`, select :bdg-primary:`Tomography (from Session)` and search for the session named ``TODO``. Click :bdg-primary:`Save` and run the block
+  * Click :bdg-primary:`Import Data`, select :bdg-primary:`Tomography (from Session)` and search for the session named ``EMPIAR-11306``. Click :bdg-primary:`Save` and run the block
 
-  * Click on ``Tomograms`` and select :bdg-primary:`Particle picking`. Set ``Detection method`` to *size-based* and set ``Particle radius (A)`` to ``TODO``
+  * Click on ``Tomograms`` and select :bdg-primary:`Particle picking`. On the **Particle detection** tab:
 
-  * Click :fa:`play` **Run**
+    - Set ``Detection method`` to *size-based*
 
-  .. TODO: session name, particle radius and any other parameters for EMPIAR-11306, with a parameter table.
+    - Set ``Particle radius (A)`` to 100
+
+    - Set ``Minimum distance between particles`` to 1
+
+    - Check ``Local refinement``
+
+    - Set ``Z-axis detection range (binned slices)`` to 80
+
+    - Set ``Particle detection threshold`` to 1.1
+
+    - Check ``Filter positions by relative contrast``
+
+  * Click :fa:`play` **Run**, then open the block to inspect the picked ribosomes
+
+  .. list-table::
+    :header-rows: 1
+    :widths: 22 12 33 33
+
+    * - Parameter
+      - Value
+      - Why
+      - For your own data
+    * - ``Particle radius (A)`` :bdg-danger:`critical`
+      - 100
+      - 80S ribosomes are about 250–300 Å across; size-based picking looks for blobs of this size.
+      - Measure a few particles in your tomograms with the measure tool and use about half the diameter.
+    * - ``Z-axis detection range (binned slices)`` :bdg-danger:`critical`
+      - 80
+      - Restricts picking to the slab occupied by the lamella, so nothing is picked in the empty space above and below it.
+      - Look at a side view of your tomograms and match the thickness of your sample.
+    * - ``Particle detection threshold`` :bdg-success:`forgiving`
+      - 1.1
+      - Higher values keep fewer, stronger detections; lower values pick more, including false positives.
+      - Adjust it by checking the picks on a few tomograms.
+
+  The other settings are the ones used in the :doc:`EMPIAR-11306 tutorial </tutorials/tomo_empiar_11306>`, which continues from these particles to a ~5 Å ribosome structure.
 
 .. dropdown:: Manual editing, template matching, and IMOD coordinates
 
-  * **Manual editing:** from a :bdg-secondary:`Particle picking` block menu, choose **Copy**, check **Copy files and data** and **Make automatically-picked particles editable**, then open the new block's **Particles** tab. Left-click adds a particle, right-click removes one.
+  * **Manual editing:** from a :bdg-secondary:`Particle picking` block menu, choose **Copy**, check **Copy files and data** and **Make automatically-picked particles editable**, then open the new block's **Particles** tab. Left-click adds a particle, right-click removes one. Navigate to other tilt-series to add or remove particles on those as well.
   * **Template matching** is also available; see :doc:`/guide/picking3d`.
   * Particle coordinates can be exported to and imported from IMOD; see :doc:`/guide/import_export`.
 
@@ -222,11 +258,9 @@ We will import a workflow that denoises and segments the SARS-CoV-2 tomograms (E
 .. nextpyp:: Import and run the workflow
   :collapsible: open
 
-  * Click :bdg-primary:`Import Workflow` and import the workflow named ``TODO``. The parameters are pre-set; click :bdg-primary:`Save`
+  * Click :bdg-primary:`Import Workflow` and import the workflow named **EMPIAR-10453 (Sars-CoV-2)**. The parameters are pre-set; click :bdg-primary:`Save`
 
   * Open the **Run** tab and start all blocks
-
-  .. TODO: name of the workflow on the workshop instance.
 
   The workflow contains:
 
@@ -245,14 +279,14 @@ We will import a workflow that denoises and segments the SARS-CoV-2 tomograms (E
     * - :bdg-secondary:`Denoising (eval)`
       - IsoNet2, pre-trained on this dataset
       - Denoising makes particles easier to see and helps MiLoPYP-2 in Session 3.
-      - Denoising models usually need re-training on your own data (:bdg-primary:`Denoising (train)`).
+      - Denoising models usually need re-training on your own data (see :doc:`/guide/denoising`).
 
-  ``nextPYP`` also supports Topaz-Denoise, IsoNet, Noise2Map and cryoCARE for denoising, and TARDIS for segmentation.
+  ``nextPYP`` also supports Topaz-Denoise, IsoNet1, Noise2Map, cryoCARE and easymode for denoising, and TARDIS and easymode for segmentation.
 
 Stretch goals
 =============
 
-* Re-run pre-processing with a fiducial-free alignment method (AreTomo) and compare the tomograms and alignment errors.
+* Re-run pre-processing with a fiducial-free alignment method (IMOD patch tracking or AreTomo3) and compare the tomograms and alignment errors.
 * Try template matching on the Gag tomograms.
 * Pick ribosomes on lamellae from mouse epithelial cells (EMPIAR-10987), following :doc:`the NYSBC practical </workshops/nysbc_day1>`.
 

@@ -9,7 +9,7 @@ Keep exploring
 
 * **Try it without installing anything:** `demo.nextpyp.app <https://demo.nextpyp.app>`_.
 
-* **Your workshop account** stays active for a while after the workshop, so you can revisit your projects.
+* **Your workshop account** stays active until **Sunday 6 December at 11:59 PM**, so you can keep running jobs and revisit your projects after the workshop.
 
 Use it on your own data
 =======================
@@ -25,15 +25,14 @@ Use it on your own data
 For facilities
 ==============
 
-``nextPYP`` supports multiple users and groups, on-the-fly sessions for both single-particle and tomography data, and runs on a workstation or a Slurm cluster. If you'd like to discuss running it at your facility, write to us.
+``nextPYP`` supports multiple users and groups, on-the-fly sessions for both single-particle and tomography data, and runs on a workstation or a Slurm cluster. If you'd like to discuss running it at your facility, contact us.
 
 Get help and give feedback
 ==========================
 
 * **Questions and discussions:** `GitHub Discussions <https://github.com/orgs/nextpyp/discussions>`_
-* **Email:** nextpyp.bartesaghilab@duke.edu
+* **Discord:** join the `nextPYP community on Discord <https://discord.gg/gM5sQPkb5x>`__
 * **Documentation:** :doc:`User Guide </guide/overview>`
 
-We'd love to hear what would help you use ``nextPYP`` on your own data, and which features or workflows you'd like to see.
+Your feedback helps us improve ``nextPYP``. Let us know what would help you use it on your own data, and which features or workflows you would find useful.
 
-.. TODO: confirm the email address and how long workshop accounts stay active.

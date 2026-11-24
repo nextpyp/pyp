@@ -1,6 +1,6 @@
-#######################################################################
+########################################################################
 SciLifeLab workshop: molecular pattern mining and sub-tomogram averaging
-#######################################################################
+########################################################################
 
 In this session we use **MiLoPYP-2** to find spike proteins on SARS-CoV-2 virions (EMPIAR-10453) without telling it what a spike looks like, then average the particles it finds into a 3D structure.
 
@@ -14,9 +14,9 @@ In this session we use **MiLoPYP-2** to find spike proteins on SARS-CoV-2 virion
 
   It is **membrane-aware**: using the segmentation from Session 2, it keeps only candidates at a sensible distance from a membrane, and orients patches perpendicular to the membrane, so all spikes look alike.
 
-  **Iterative exploration**: good patches are usually rare, so it's hard to find a cluster of only good ones. It is much easier to recognize clusters of *bad* patches. Each iteration removes the bad clusters and re-embeds what remains.
+  **Iterative exploration**: each iteration re-embeds a subset of the patches, and you decide which strategy to use: **keep the good clusters** (those that contain your molecule), or **remove the bad ones**. Removing bad clusters is often easier at first: good patches are usually rare, so a cluster of only good ones is hard to find, while clusters of *bad* patches are easy to recognize.
 
-You need the denoised tomograms and the segmentation from the workflow you launched in :doc:`Session 2 </workshops/stockholm2026_s2>`. If it didn't finish, clone the **Checkpoint 2** project.
+You need the denoised tomograms and the segmentation from the workflow you launched in :doc:`Session 2 </workshops/stockholm2026_s2>`.
 
 MiLoPYP-2 exploration (50 min)
 ==============================
@@ -48,6 +48,27 @@ MiLoPYP-2 exploration (50 min)
 
       * Click :fa:`play` **Run**
 
+      .. list-table::
+        :header-rows: 1
+        :widths: 22 12 33 33
+
+        * - Parameter
+          - Value
+          - Why
+          - For your own data
+        * - ``Bounding box (binned voxels)`` :bdg-danger:`critical`
+          - 72
+          - Patch size; large enough to include the spike and some surrounding context.
+          - About 1.5–2× the particle diameter in binned voxels.
+        * - ``DoG sizes`` / ``DoG cutoff`` :bdg-danger:`critical`
+          - 2,5 / 2
+          - Controls how many candidate positions are generated (difference-of-Gaussians blob detection).
+          - If too few candidates are found, lower the cutoff or adjust the sizes.
+        * - ``Min distance`` (surface) :bdg-danger:`critical`
+          - 5
+          - Keeps only candidates at a plausible distance from the membrane.
+          - Depends on how far your molecule sticks out of the membrane.
+
     .. md-tab-item:: Evaluation
 
       * Click on ``MiLoPYP model`` (output of the **first** :bdg-secondary:`MiLoPYP (train)` block) and select :bdg-primary:`MiLoPYP (eval)`
@@ -62,30 +83,18 @@ MiLoPYP-2 exploration (50 min)
 
       * Click :fa:`play` **Run**, then look at the clusters and note the ones that contain spikes
 
-  .. list-table::
-    :header-rows: 1
-    :widths: 22 12 33 33
+      .. list-table::
+        :header-rows: 1
+        :widths: 22 12 33 33
 
-    * - Parameter
-      - Value
-      - Why
-      - For your own data
-    * - ``Bounding box (binned voxels)`` :bdg-danger:`critical`
-      - 72
-      - Patch size; large enough to include the spike and some surrounding context.
-      - About 1.5–2× the particle diameter in binned voxels.
-    * - ``DoG sizes`` / ``DoG cutoff`` :bdg-danger:`critical`
-      - 2,5 / 2
-      - Controls how many candidate positions are generated (difference-of-Gaussians blob detection).
-      - If too few candidates are found, lower the cutoff or adjust the sizes.
-    * - ``Min distance`` (surface) :bdg-danger:`critical`
-      - 5
-      - Keeps only candidates at a plausible distance from the membrane.
-      - Depends on how far your molecule sticks out of the membrane.
-    * - ``Clusters`` :bdg-success:`forgiving`
-      - 30
-      - More clusters make it easier to separate good from bad patches, but there are more to inspect.
-      - 20–50 is typical.
+        * - Parameter
+          - Value
+          - Why
+          - For your own data
+        * - ``Clusters`` :bdg-success:`forgiving`
+          - 30
+          - More clusters make it easier to separate good from bad patches, but there are more to inspect.
+          - 20–50 is typical.
 
 .. nextpyp:: Iteration 2
   :collapsible: open
@@ -153,7 +162,7 @@ Refinement evaluation (5 min)
 .. admonition:: Checkpoint 2
   :class: tip
 
-  You should now have spike particles with sub-volumes extracted. If not, clone the **Checkpoint 2** project.
+  You should now have spike particles with sub-volumes extracted. If not, use :bdg-primary:`Import Workflow` to import **Workflow 2** and run it.
 
 Sub-tomogram averaging (55 min)
 ===============================
@@ -224,7 +233,7 @@ If everything went well, you should have a low-resolution map of the SARS-CoV-2 
 Applying this to your own data
 ==============================
 
-* **Use MiLoPYP-2 for an unknown or crowded sample**, where you don't have a template or don't know what to look for.
+* **Use MiLoPYP-2 for an unknown or crowded sample**, where you don't have a template or don't know what to look for. It works whether or not your sample has membranes: enable ``Surface constrained`` for membrane-associated molecules, and leave it off otherwise.
 * **Segmentation quality matters**: surface-constrained exploration is only as good as the membrane segmentation.
 * **Patch size and candidate detection** (bounding box, DoG settings) depend on your particle size.
 * **Iterate on bad clusters**: removing clusters of junk is easier than finding a perfectly clean cluster.

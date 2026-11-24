@@ -4,29 +4,39 @@ SciLifeLab workshop
 
 One-day practical on the ``nextPYP`` tomography pipeline, part of the *CryoET & Subtomogram Averaging* workshop at SciLifeLab, Solna (2–4 December 2026).
 
+.. toctree::
+   :hidden:
+   :maxdepth: 1
+
+   Session 1<stockholm2026_s1>
+   Session 2<stockholm2026_s2>
+   Session 3<stockholm2026_s3>
+   Session 4<stockholm2026_s4>
+   After the workshop<stockholm2026_after>
+
 .. tip::
 
-  **Split your browser window:** ``nextPYP`` on one side, these instructions on the other. Every value you need to type has a copy button.
+  **Split your browser window:** ``nextPYP`` on one side, these instructions on the other.
 
 How the day works
 =================
 
-* **Work at your own pace.** Each session starts with a short explanation on the projector. After that, follow the steps on these pages. If you finish early, try the *stretch goals*.
+* **Work at your own pace.** Each session starts with a short explanation. After that, follow the steps on these pages. If you finish early, try the *stretch goals*.
 
 * **Pairs are optional.** Each participant has a personal account, so you can work together on one screen and still keep your own project afterwards.
 
 * **Each step explains itself.** Values you set are listed in a **parameter table** with the reason for the value and how to choose it for your own data. Values marked :bdg-danger:`critical` are the ones to pay attention to; :bdg-success:`forgiving` ones can usually stay at their default.
 
-* **You can always catch up.** Each session has a **checkpoint**. If a job failed or you fell behind, clone the pre-computed project for that checkpoint and keep going.
+* **You can always catch up.** Each session has a **checkpoint**. If a job failed or you fell behind, import the pre-configured workflow for that checkpoint and keep going.
 
-* **Asking for help:** raise your hand or put a sticky note on your laptop.
+* **Asking for help:** raise your hand.
 
 Logging in
 ==========
 
-You will receive a one-time link to set your password. Please do this **before** the workshop starts.
+You will receive a one-time link to set your password. Please do this **before** the workshop starts. Your account stays active until **Sunday 6 December at 11:59 PM**.
 
-.. TODO: instance URL, login instructions, and how long accounts stay active.
+.. TODO: instance URL and login instructions.
 
 Datasets
 ========
@@ -35,8 +45,8 @@ Small subsets of the following EMPIAR entries are pre-loaded on the workshop ins
 
 #. Immature Gag protein from HIV-1 virus-like particles (`EMPIAR-10164 <https://www.ebi.ac.uk/empiar/EMPIAR-10164/>`_): pre-processing, geometry-based picking, and high-resolution refinement
 #. Spike protein from SARS-CoV-2 virions (`EMPIAR-10453 <https://www.ebi.ac.uk/empiar/EMPIAR-10453/>`_): filtering, denoising, segmentation, and MiLoPYP-2
-#. HeLa cell lamellae milled with an argon plasma FIB (`EMPIAR-11306 <https://www.ebi.ac.uk/empiar/EMPIAR-11306/>`_): size-based particle picking from a session
-#. Apoferritin (`EMPIAR-10025 <https://www.ebi.ac.uk/empiar/EMPIAR-10025/>`_): single-particle on-the-fly demo
+#. 80S ribosomes in plasma FIB lamellae of HeLa cells (`EMPIAR-11306 <https://www.ebi.ac.uk/empiar/EMPIAR-11306/>`_): size-based particle picking from a session
+#. T20S proteasome (`EMPIAR-10025 <https://www.ebi.ac.uk/empiar/EMPIAR-10025/>`_): single-particle on-the-fly demo
 
 Schedule
 ========
@@ -56,7 +66,7 @@ Schedule
   * - 13:30–15:30
     - :doc:`Session 3 </workshops/stockholm2026_s3>`: Molecular pattern mining and sub-tomogram averaging
   * - 16:00–17:30
-    - :doc:`Session 4 </workshops/stockholm2026_s4>`: High-resolution reconstruction
+    - :doc:`Session 4 </workshops/stockholm2026_s4>`: High-resolution refinement
   * - 17:30–17:50
     - Q&A and feedback. Then: :doc:`after the workshop </workshops/stockholm2026_after>`
 
@@ -93,13 +103,3 @@ Schedule
       :link-type: doc
 
       Using ``nextPYP`` on your own data.
-
-.. toctree::
-   :hidden:
-   :maxdepth: 1
-
-   Session 1<stockholm2026_s1>
-   Session 2<stockholm2026_s2>
-   Session 3<stockholm2026_s3>
-   Session 4<stockholm2026_s4>
-   After the workshop<stockholm2026_after>
