@@ -27,7 +27,7 @@ How the day works
 
 * **Each step explains itself.** Values you set are listed in a **parameter table** with the reason for the value and how to choose it for your own data. Values marked :bdg-danger:`critical` are the ones to pay attention to; :bdg-success:`forgiving` ones can usually stay at their default.
 
-* **You can always catch up.** Each session has a **checkpoint**. If a job failed or you fell behind, import the pre-configured workflow for that checkpoint and keep going.
+* **You can always catch up.** Each session has a **checkpoint**. If a job failed or you fell behind, either import the checkpoint's blocks from an archive (results included) or import the checkpoint's workflow and run it yourself.
 
 * **Asking for help:** raise your hand.
 

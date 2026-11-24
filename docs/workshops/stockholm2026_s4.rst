@@ -108,7 +108,13 @@ Reconstruction and particle filtering (45 min)
 .. admonition:: Checkpoint 3
   :class: tip
 
-  You should now have about 5,000 filtered particles. If not, use :bdg-primary:`Import Workflow` to import **Workflow 3** and run it.
+  You should now have about 5,000 filtered particles.
+
+  If not, you have two options:
+
+  * **Import the Checkpoint 3 blocks from an archive**: the blocks are added to your project together with their results, so you can continue right away.
+
+  * **Import Workflow 3 and run it**: use :bdg-primary:`Import Workflow` to add the pre-configured blocks to your project, then run them yourself.
 
 High-resolution refinement (45 min)
 ===================================

@@ -41,11 +41,9 @@ What to watch for in the demo (25 min)
 .. nextpyp:: Tomography sessions (EMPIAR-10164, EMPIAR-11306)
   :collapsible: open
 
-  * Each tilt-series is processed as soon as all its tilts have arrived: frame alignment, tilt-series alignment, CTF estimation, tomogram reconstruction and particle picking.
+  * Each tilt-series is processed as soon as all its tilts have arrived: frame alignment, tilt-series alignment, CTF estimation and tomogram reconstruction. Particle picking can also be added.
 
-  * For the HIV-1 VLPs (EMPIAR-10164), virions are detected and Gag is picked on their surface automatically; 2D classes are updated as particles accumulate.
-
-  * :bdg-primary:`Restart` re-runs only what is needed after you change a parameter; :bdg-primary:`Clear` starts from scratch.
+  * The HIV-1 VLP session (EMPIAR-10164) starts **without particle picking**. We'll come back to it in :doc:`Session 2 </workshops/stockholm2026_s2>`, after geometry-based picking, to add picking to the running session.
 
   * Raw data can be **linked**, **copied** or **moved** from the microscope into the session folder.
 

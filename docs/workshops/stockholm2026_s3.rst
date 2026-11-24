@@ -162,7 +162,13 @@ Refinement evaluation (5 min)
 .. admonition:: Checkpoint 2
   :class: tip
 
-  You should now have spike particles with sub-volumes extracted. If not, use :bdg-primary:`Import Workflow` to import **Workflow 2** and run it.
+  You should now have spike particles with sub-volumes extracted.
+
+  If not, you have two options:
+
+  * **Import the Checkpoint 2 blocks from an archive**: the blocks are added to your project together with their results, so you can continue right away.
+
+  * **Import Workflow 2 and run it**: use :bdg-primary:`Import Workflow` to add the pre-configured blocks to your project, then run them yourself.
 
 Sub-tomogram averaging (55 min)
 ===============================

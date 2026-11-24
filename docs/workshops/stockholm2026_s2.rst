@@ -126,9 +126,15 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 .. admonition:: Checkpoint 1
   :class: tip
 
-  You should now have reconstructed tomograms of HIV-1 VLPs. If your pre-processing failed or is still running, use :bdg-primary:`Import Workflow` to import **Workflow 1** and run it.
+  You should now have reconstructed tomograms of HIV-1 VLPs.
 
-  .. TODO: create Workflows 1–3 on the workshop instance.
+  If your pre-processing failed or is still running, you have two options:
+
+  * **Import the Checkpoint 1 blocks from an archive**: the blocks are added to your project together with their results, so you can continue right away.
+
+  * **Import Workflow 1 and run it**: use :bdg-primary:`Import Workflow` to add the pre-configured blocks to your project, then run them yourself.
+
+  .. TODO: create the Checkpoint 1–3 archives and Workflows 1–3 on the workshop instance; add the name of the import-from-archive option and where the archives are.
 
 Filtering (15 min)
 ==================
@@ -193,7 +199,17 @@ Geometry-based picking (EMPIAR-10164)
 
   * Open the **Run** tab and click :bdg-primary:`Start Run for 3 blocks`
 
-  * The demo session from Session 1 ran the same picking on the fly; look at its **2D classes** to see the Gag lattice.
+
+.. nextpyp:: Back to the on-the-fly session (demo)
+  :collapsible: open
+
+  The EMPIAR-10164 session from :doc:`Session 1 </workshops/stockholm2026_s1>` has been pre-processing tilt-series without picking particles. We now add the same geometry-based picking to the running session:
+
+  * In the session's **Virion detection** tab, set ``Virion radius`` to 500, ``Virion detection method`` to *auto*, ``Spike detection method`` to *uniform* and ``Size of equatorial band to restrict spike picking`` to 800
+
+  * On **Daemons** → **Data pre-processing**, click :bdg-info:`Restart`. Restart re-runs only what is needed after a parameter change, so picking is added without starting over (:bdg-primary:`Clear` would start everything from scratch).
+
+  * Later in the day we'll come back to the session to look at the **2D classes** of the picked Gag particles, which are updated as particles accumulate.
 
 Size-based picking (EMPIAR-11306)
 ---------------------------------

@@ -14,6 +14,14 @@ v0.7.4
 
    - New ``template-search (WarpTools)`` detection method for 3D particle picking. It runs the WarpTools CTF-aware template matching on the ``nextPYP`` tilt-series alignments and CTF, and keeps the matched orientations.
 
+   - New :bdg-secondary:`MissAlign (train)` and :bdg-secondary:`MissAlign (infer)` blocks to detect and correct tilt-series misalignment. Training shows loss curves that refresh while the job runs, and the inference block can follow the training block. A new **Alignment** tab shows per-tilt alignment and CTF data.
+
+   - Cryo-ET denoising, segmentation, and particle picking using pre-trained easymode models, including the new :bdg-secondary:`Particle picking (easymode)` block, selection of the model version for each feature, and user-provided model files. The segmentation block is now called :bdg-secondary:`Segmentation (pre-trained models)`. Denoising and segmentation can run in parallel with particle detection.
+
+   - Cancel a single job in a run, together with the jobs downstream of it, while the other jobs keep running.
+
+   - Sessions add a gain check, frame grouping, a choice of cluster template, grouped tabs, and better parsing of mdoc files into microscope parameters (including the number of tilts per series).
+
    - New 3D viewer for maps. Refinement and reconstruction blocks also show class resolution, particle counts, and accuracy, plus a 3D orientation distribution with reference axes.
 
    - New :bdg-secondary:`3D Class Selection` blocks for single-particle and tomography projects. They keep particles from selected Relion 3D classes.
@@ -117,6 +125,28 @@ v0.7.4
    - A finished install records the version in ``installed.toml`` and the choices already made in ``install.env``. Running ``./install`` again tells you to use ``nextpyp upgrade``. ``./install --check`` prints the installer SHA-256. The release-key check, what runs as root, and the support bundle are on :doc:`/start/security`.
 
    :fa:`plus-square` **Improvements**
+
+   - Group entries in the block menu by processing stage.
+
+   - MiLoPYP blocks accept **auto** for their training patches, coordinates, and model checkpoint, and read them from the upstream block. MiLoPYP (eval) can skip the slow 3D tomogram visualizations and reads cluster counts from its output files.
+
+   - When saving a workflow that contains paths, choose whether to keep each path or ask for it when the workflow is imported.
+
+   - Relion ab-initio uses a coarse-to-fine search to align the map to its symmetry axes. Map flips can be combined and are applied after processing.
+
+   - Validate tomography refinement results, masks, and M inputs before continuing; recover an interrupted M setup from verified inputs; and publish tomography masks together with their masked maps.
+
+   - Keep requested orientations, surface normals, and extraction CTF handedness through tomography picking, import, extraction, and Warp/M preparation. Map displays and M defaults inherit the extraction diameter.
+
+   - Show outliers in the filter table, report the total number of files in data import blocks without a 5,000-file cap, and list queued jobs in the Jobs panel.
+
+   - Limit log output streamed from cluster jobs so large logs do not overwhelm the browser, and smooth tomogram sprite and particle-marker rendering.
+
+   - Relion Blush runs on older GPUs through a separate legacy CUDA environment.
+
+   - Remove the ``slurm_warp_account`` and ``warp_queue`` parameters. Warp/M jobs use ``slurm_account`` and the standard GPU queue.
+
+   - Make ``nextpyp upgrade``, ``nextpyp prune``, and container fetching more robust: lock concurrent container downloads, reuse staged and legacy containers whose checksums match, recover from verification interrupted by a crash, color-code ``nextpyp doctor`` output, and fix permission issues with root-squashed file systems.
 
    - Accelerate contamination-mask dilation in size-based tomography picking with a KD-tree (on by default), and optionally export picked coordinates in IMOD format (``sva/*.spk``).
 
@@ -275,6 +305,28 @@ v0.7.4
    - Show at most six image previews, in a 2×3 layout. Remove the **Apply missing wedge** option from IsoNet2 refinement.
 
    :fa:`bug` **Bug fixes**
+
+   - Fix Relion particle extraction assigning a fixed pixel size and microscope parameters, and heal optics groups in AutoPick micrographs.
+
+   - Fix Relion zero masking, continuation of classification, and publication of results; fix premature or repeated ab-initio publication warnings, ab-initio startup with path-valued parameters, and Class3D publication stalls when a resolution is unavailable.
+
+   - Restore selected classes from :bdg-secondary:`Stack operations` blocks.
+
+   - Fix tomography extraction source selection and lower bounds, EER super-resolution sampling during Warp export, and M setup validation when data and metadata are in separate folders.
+
+   - Fix easymode surface-normal coordinates during extraction and recenter easymode picks after binning.
+
+   - Respect the requested in-plane spin setting and preserve particle orientations during native initialization.
+
+   - Remove the duplicated soft taper from tomography masks.
+
+   - Fix particle counts in 2D classification when all occupancies are zero, and restore 2D class selection in sessions.
+
+   - Avoid race conditions when creating missing symlinks, and read helix ab-initio output directly instead of from a file (more reliable on CephFS).
+
+   - List the number of classes instead of particles in helix reconstruction metadata.
+
+   - Fix the **Your Account** page blocking the website while it loads.
 
    - Reuse existing frame averages during sub-tomogram extraction instead of rebuilding them from frame shifts.
 
