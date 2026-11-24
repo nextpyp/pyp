@@ -1763,7 +1763,7 @@ def generate_list_of_all_subvolumes(parameters, particle_names=None):
                 radius = _fulltilt_radius(parameters)
             randomize_in_plane_rotations = (
                 policy.in_plane and radius > 0
-                and parameters.get("tomo_pick_method") != "pytom"
+                and parameters.get("tomo_pick_method") not in ("pytom", "warp")
             )
         else:
             if parameters.get("micromon_block") == "tomo-particles-eval":
@@ -1781,14 +1781,14 @@ def generate_list_of_all_subvolumes(parameters, particle_names=None):
                 randomize_in_plane_rotations = (
                     _fulltilt_radius(parameters) > 0
                     and bool(randomize_from_block)
-                    and parameters.get("tomo_pick_method") != "pytom"
+                    and parameters.get("tomo_pick_method") not in ("pytom", "warp")
                 )
             else:
                 randomize_in_plane_rotations = (
                     parameters.get("tomo_vir_rad", 0) > 0 and parameters.get("tomo_vir_detect_rand")
                     or parameters.get("tomo_spk_rad", 0) > 0 and parameters.get("tomo_spk_rand")
                     or parameters.get("tomo_pick_rad", 0) > 0 and randomize_from_block
-                ) and parameters.get("tomo_pick_method") != "pytom"
+                ) and parameters.get("tomo_pick_method") not in ("pytom", "warp")
         if randomize_in_plane_rotations:
             logger.info(f"Randomizing in-plane rotations")
 
@@ -3471,8 +3471,8 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         ctf[7] = y
         ctf[8] = parameters['tomo_rec_thickness'] + parameters['tomo_rec_thickness'] % 2
         ctf[11] = parameters['tomo_rec_binning']
-        ctf[12] = 0
-        
+        # ctf[12] (estimated resolution) is updated from the per-tilt CTF fits below
+
         binning = parameters['tomo_rec_binning']
         size_x = round(x / binning)
         size_x -= size_x % 2
@@ -3527,6 +3527,16 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
     tilt_metadata["ctf_values"] = ctf_values
     tilt_metadata["ctf_profiles"] = ctf_profiles
 
+    # report tilt-series resolution as the per-tilt CTF fit resolution at the tilt closest to 0 degrees
+    if ctf_mod.is_required_3d(parameters) and len(ctf_values) > 0:
+        tilt_res = {i: float(v[5]) for i, v in ctf_values.items() if np.size(v) > 5 and v[5] > 0}
+        if tilt_res:
+            flat_tilts = np.ravel(tilt_angles)
+            zero_tilt = min(tilt_res, key=lambda i: abs(float(flat_tilts[i])))
+            ctf[12] = tilt_res[zero_tilt]
+            np.savetxt("{}.ctf".format(name), ctf)
+            logger.info(f"Estimated CTF resolution (tilt {float(flat_tilts[zero_tilt]):.1f} degrees) = {ctf[12]:.2f} A")
+
     # erase fiducials if needed
     if need_recalculation:
 
@@ -3562,7 +3572,7 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
 
     # map new to old parameters during virion detection
     if parameters.get("micromon_block") == "tomo-picking":
-        if parameters["tomo_pick_method"] != "virions" and parameters["tomo_pick_method"] != "pytom":
+        if parameters["tomo_pick_method"] not in ("virions", "pytom", "warp"):
             parameters["tomo_spk_method"] = parameters["tomo_pick_method"]
         # use spike radius as virion radius
         if parameters.get("tomo_pick_method") == "virions":
@@ -6274,7 +6284,7 @@ def sync_parameters(parameters):
                     new_parameters[k.replace("tomo_pick_vir_","tomo_vir_")] = parameters[k]
             # map particle picking methods
             elif k == "tomo_pick_method":
-                if parameters[k] != "virions" and parameters[k] != "pytom":
+                if parameters[k] not in ("virions", "pytom", "warp"):
                     new_parameters["tomo_spk_method"] = parameters[k]
             # copy tomo_pick_ to tomo_spk
             elif k.startswith("tomo_pick_") and k.replace("tomo_pick_","") in specifications.get("tabs").get("tomo_pick") and ( "_vir_" not in k or parameters.get("tomo_pick_method") == "virions" ):
@@ -9520,7 +9530,7 @@ if __name__ == "__main__":
 
                     args = project_params.parse_arguments("tomo_warp_particle_picking")
 
-                    warptools.particle_picking()
+                    warptools.particle_picking(args)
                 
                     logger.info("nextPYP (warptools_picking) finished successfully")
                 except:

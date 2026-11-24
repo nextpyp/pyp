@@ -19,6 +19,92 @@ def centered_native_position(pick, pick_angpix, dimensions, coordinate_angpix):
             - np.asarray(dimensions, dtype=float) * float(coordinate_angpix) / 2)
 
 
+WARP_REFLECTION = np.diag([1.0, 1.0, -1.0])
+# Mirror of a template along X, as WarpTools --template_flip applies it.
+WARP_TEMPLATE_FLIP = np.diag([-1.0, 1.0, 1.0])
+# pyp box/spk XYZ is (x, y, thickness); the .rec file (and pytom) index frame is
+# (x, thickness, y): file = SWAP_YZ @ box (IMOD ``imodtrans -Y``).
+SWAP_YZ = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]])
+
+# Two candidate Warp frames, chosen per tilt-series by correlating volumes:
+#   mirrored=True:  warp = H box (the convention of the Warp particle export);
+#                   file = SWAP_YZ @ H @ warp is a rotation, so hands agree.
+#   mirrored=False: warp = box; file = SWAP_YZ @ warp is a reflection, so Warp's
+#                   tomogram has the opposite hand and the template must be flipped.
+
+
+def warp_to_rec_file_matrix(mirrored=True):
+    """Map centered Warp volume XYZ to centered pyp .rec file XYZ."""
+    return SWAP_YZ @ WARP_REFLECTION if mirrored else SWAP_YZ.copy()
+
+
+def warp_hand_matches_rec(mirrored=True):
+    """True when Warp's tomogram has the same hand as pyp's .rec."""
+    return np.linalg.det(warp_to_rec_file_matrix(mirrored)) > 0
+
+
+def warp_matching_to_native_pick(coords, warp_dimensions, warp_pixel, tomo_dimensions,
+                                 pick_angpix, coords_angpix=None, mirrored=True):
+    """Warp matching XYZ -> pyp box voxels (inverse of the export transform when mirrored).
+
+    ``coords`` are Warp matching STAR coordinates, normalized to [0, 1] of the
+    Warp volume when ``coords_angpix`` is None, otherwise in pixels of that size.
+    ``tomo_dimensions`` is the native binned tomogram (pkl ``tomo``) in which pyp
+    box/spk picks live, sampled at ``pick_angpix``. Both volumes share a centre.
+    """
+    coords = np.atleast_2d(np.asarray(coords, dtype=float))
+    extent = np.asarray(warp_dimensions, dtype=float) * float(warp_pixel)
+    if coords_angpix is None:
+        angstrom = coords * extent
+    else:
+        angstrom = coords * float(coords_angpix)
+    sign = np.diag(WARP_REFLECTION) if mirrored else np.ones(3)
+    centered = (angstrom - extent / 2) * sign
+    return np.asarray(tomo_dimensions, dtype=float) / 2 + centered / float(pick_angpix)
+
+
+def warp_matching_coords_are_normalized(coords):
+    """Warp template matching writes coordinates as fractions of the volume."""
+    coords = np.asarray(coords, dtype=float)
+    return coords.size > 0 and bool(np.all((coords >= -1e-6) & (coords <= 1 + 1e-6)))
+
+
+def warp_matching_to_rec_file_angles(angles, mirrored=True):
+    """Map Warp-frame RELION Eulers to the .rec file frame pytom normals use.
+
+    RELION/Warp Euler matrices rotate the reference into the particle. With M
+    the Warp->file map: same hand, pose M R; opposite hand, Warp matched the
+    X-flipped template F, and the pose of the original template is M R F.
+    Poses refer to the user's template (or its mirror if they asked to flip).
+    """
+    from pyp.analysis.geometry import relion_angles_from_matrix
+
+    matrix = warp_to_rec_file_matrix(mirrored)
+    right = np.eye(3) if warp_hand_matches_rec(mirrored) else WARP_TEMPLATE_FLIP
+    angles = np.atleast_2d(np.asarray(angles, dtype=float))
+    out = np.empty((len(angles), 3), dtype=float)
+    for index, (rot, tilt, psi) in enumerate(angles[:, :3]):
+        out[index] = relion_angles_from_matrix(
+            matrix @ relion_rotation_matrix(rot, tilt, psi) @ right
+        )
+    return out
+
+
+def warp_volume_to_rec_file(volume, mirrored=True):
+    """Resample a Warp (wz, wy, wx) array into pyp's .rec file (y, thickness, x) order.
+
+    mirrored: file[fz, fy, fx] = warp[nz - 1 - fy, fz, fx]; otherwise warp[fy, fz, fx].
+    """
+    volume = np.asarray(volume)
+    return np.ascontiguousarray(np.transpose(volume[::-1] if mirrored else volume, (1, 0, 2)))
+
+
+def rec_file_to_warp_volume(volume, mirrored=True):
+    """Inverse of ``warp_volume_to_rec_file``: pyp .rec array -> Warp (wz, wy, wx) array."""
+    volume = np.transpose(np.asarray(volume), (1, 0, 2))
+    return np.ascontiguousarray(volume[::-1] if mirrored else volume)
+
+
 def warp_coordinate_grid(settings_path):
     """Return the common Warp volume dimensions (pixels) and sampling (Å)."""
     root = ET.parse(settings_path).getroot()

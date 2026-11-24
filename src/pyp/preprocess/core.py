@@ -341,6 +341,9 @@ def read_tilt_series(
         or ( parameters.get("micromon_block") == "" and parameters.get("class2d_enable") and not os.path.exists(os.path.join(project_path,"sva",f"{name}_stack.mrc")) )
         or tomo_subvolume_extract_is_required(parameters)
         or tomo_vir_is_required(parameters)
+        # WarpTools tomograms for template matching are built from pyp's motion-corrected tilt stack
+        or ( parameters.get("micromon_block") == "tomo-picking" and parameters.get("tomo_pick_method") == "warp"
+             and parameters.get("tomo_pick_warp_reconstruct") )
         or not ctf_mod.is_done(metadata,parameters, name=name, project_dir=project_path) )
 
     if not need_mrc_retrieval:

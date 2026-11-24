@@ -12,6 +12,8 @@ v0.7.4
 
    - Search and download maps and masks from the EMDB.
 
+   - New ``template-search (WarpTools)`` detection method for 3D particle picking. It runs the WarpTools CTF-aware template matching on the ``nextPYP`` tilt-series alignments and CTF, and keeps the matched orientations.
+
    - New 3D viewer for maps. Refinement and reconstruction blocks also show class resolution, particle counts, and accuracy, plus a 3D orientation distribution with reference axes.
 
    - New :bdg-secondary:`3D Class Selection` blocks for single-particle and tomography projects. They keep particles from selected Relion 3D classes.

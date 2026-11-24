@@ -447,6 +447,8 @@ WARP_PICK_SUFFIX = "native_clean"
 WARP_INPUT_PATTERN = "*_native_clean.star"
 WARP_INTERNAL_PARTICLES_STAR = Path("relion/matching.star")
 WARP_INTERNAL_TOMOGRAMS_STAR = Path("relion/matching_tomograms.star")
+# Runtime-only key: restrict native->Warp helpers to a list of tilt-series names.
+WARP_IMAGELIST_OVERRIDE = "_warp_imagelist_override"
 
 # Closed-form Warp export (no per-dataset fudge constants). Particle orientations
 # come from mean_f(P_f^T · R_f) over cisTEM per-image rows; matching STAR picks are
@@ -799,7 +801,7 @@ def ts_ctf(parameters):
 
     local_run.stream_shell_command(command)
     
-def ts_reconstruct(parameters):
+def ts_reconstruct(parameters, angpix=10, input_data=None, settings=None, checked=False, dont_invert=False):
     """
     WarpTools - a collection of tools for EM data pre-processing
     Version 2.0.0
@@ -835,10 +837,20 @@ def ts_reconstruct(parameters):
     --workers                 List of remote workers to be used instead of locally spawned processes. Formatted as hostname:port, separated by spaces
     """
     
-    command = f"{get_warptools_path()}WarpTools ts_reconstruct --settings {WARP_EXPORT_SETTINGS} --angpix 10"
+    command = (
+        f"{get_warptools_path()}WarpTools ts_reconstruct"
+        f" --settings {settings or WARP_EXPORT_SETTINGS} --angpix {float(angpix):g}"
+    )
+    if input_data:
+        command += f" --input_data {shlex.quote(str(input_data))}"
+    if dont_invert:
+        command += " --dont_invert"
     command += f" --device_list {_warp_device_list_arg(parameters)}"
     command += f" --perdevice {_warp_perdevice(parameters, 'slurm_tasks')}"
-    local_run.stream_shell_command(command)
+    if checked:
+        _run_warptools_command(command)
+    else:
+        local_run.stream_shell_command(command)
 
 # optional
 def ts_import_alignments(parameters):
@@ -868,7 +880,7 @@ def ts_import_alignments(parameters):
 
 # Particle picking
 
-def ts_template_match(parameters):
+def ts_template_match(parameters, options=None, settings=None, checked=False):
     
     """    
     WarpTools - a collection of tools for EM data pre-processing
@@ -912,10 +924,20 @@ def ts_template_match(parameters):
     --workers                 List of remote workers to be used instead of locally spawned processes. Formatted as hostname:port, separated by spaces
     """
     
-    command = f"{get_warptools_path()}WarpTools ts_template_match --settings {WARP_EXPORT_SETTINGS} --tomo_angpix 10 --subdivisions 3 --template_emdb 15854 --template_diameter 130 --symmetry O --whiten --check_hand 2"
+    if options is None:
+        # EMPIAR-10491 tutorial defaults (apoferritin, EMD-15854)
+        options = ("--tomo_angpix 10 --subdivisions 3 --template_emdb 15854"
+                   " --template_diameter 130 --symmetry O --whiten --check_hand 2")
+    command = (
+        f"{get_warptools_path()}WarpTools ts_template_match"
+        f" --settings {settings or WARP_EXPORT_SETTINGS} {options}"
+    )
     command += f" --device_list {_warp_device_list_arg(parameters)}"
     command += f" --perdevice {_warp_perdevice(parameters, 'slurm_tasks')}"
-    local_run.stream_shell_command(command)
+    if checked:
+        _run_warptools_command(command)
+    else:
+        local_run.stream_shell_command(command)
 
 def threshold_picks(parameters):
     
@@ -3185,13 +3207,16 @@ def _inject_native_ctf_into_warp_xml(parameters, micrograph, ctf_values):
     tree.write(xml_path, encoding="utf-8", xml_declaration=True)
 
 
-def _inject_native_ctf_for_warp_export(parameters):
+def _inject_native_ctf_for_warp_export(parameters, center_plane_fallback=False):
     """Transfer original input-image-center fits onto the estimated plane.
 
     Synthesized Warp averages are sections of the native motion-corrected
     tilt stack. CTFFIND used those per-movie averages before tilt alignment;
     their physical image centers coincide, including centered square padding.
     This route does not import externally cropped/resampled CTF references.
+
+    ``center_plane_fallback`` (template matching, before any picks exist)
+    places the specimen plane at the tomogram centre when no vir/box Z is known.
     """
     pixel = _native_alignment_angpix(parameters)
     binning = _native_pick_binning(parameters)
@@ -3236,10 +3261,14 @@ def _inject_native_ctf_for_warp_export(parameters):
                 if is_stack_extract_block(parameters):
                     coords = _load_series_coordinates(series, parameters, meta.data)
         coords = np.asarray(coords, dtype=float) if coords is not None else np.empty((0, 0))
-        if coords.ndim != 2 or not len(coords) or coords.shape[1] < 3 or not np.all(np.isfinite(coords[:, 2])):
-            raise ValueError(f"Missing native specimen-plane estimate (vir/box Z) for {series}")
         dimensions = _native_tomo_dimensions_pixels(parameters, meta)
-        height = (dimensions[2] / 2 - binning * (coords[:, 2].min() + coords[:, 2].max()) / 2) * pixel
+        if coords.ndim != 2 or not len(coords) or coords.shape[1] < 3 or not np.all(np.isfinite(coords[:, 2])):
+            if not center_plane_fallback:
+                raise ValueError(f"Missing native specimen-plane estimate (vir/box Z) for {series}")
+            logger.info("%s: no specimen-plane estimate; assuming the tomogram centre for CTF", series)
+            height = 0.0
+        else:
+            height = (dimensions[2] / 2 - binning * (coords[:, 2].min() + coords[:, 2].max()) / 2) * pixel
         cameras, offsets, inverted = read_warp_geometry(WARP_TILTSERIES_DIR / f"{series}.xml")
         if len(cameras) != len(native) or inverted != _export_ctf_handedness(parameters):
             raise ValueError(f"Warp/native tilt count or CTF hand disagrees for {series}")
@@ -4359,7 +4388,14 @@ def _merge_preprocess_parameters(parameters, preprocess_root):
 
 
 def _read_native_imagelist(parameters):
-    """Read tilt-series names from upstream .films or .micrographs lists."""
+    """Read tilt-series names from upstream .films or .micrographs lists.
+
+    ``WARP_IMAGELIST_OVERRIDE`` in ``parameters`` restricts every native->Warp
+    helper to those series (per-tilt-series template matching in a swarm task).
+    """
+    override = parameters.get(WARP_IMAGELIST_OVERRIDE)
+    if override:
+        return list(override)
     data_set = parameters.get("data_set", "")
     patterns = (
         f"{data_set}.films",

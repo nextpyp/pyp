@@ -276,6 +276,7 @@ def needs_gpu(parameters):
                        or parameters["data_mode"] == "tomo" and "train" in parameters["tomo_vir_method"] 
                        or parameters["data_mode"] == "tomo" and "train" in parameters["tomo_spk_method"] and parameters["tomo_vir_method"] == "none"
                        or parameters["data_mode"] == "tomo" and "pytom" in parameters["tomo_pick_method"] and parameters["tomo_vir_method"] == "none"
+                       or parameters["data_mode"] == "tomo" and parameters["tomo_pick_method"] == "warp" and parameters["tomo_vir_method"] == "none"
                        )
     
     gpu_for_heterogeneity = "drgn" in block

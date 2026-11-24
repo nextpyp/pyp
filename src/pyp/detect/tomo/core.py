@@ -2024,6 +2024,21 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         plot.false_color(scores_webp_file, os.path.join( current_dir, name + '_score.webp'))
         os.chdir(current_dir)
 
+    elif parameters.get("tomo_pick_method") == "warp":
+
+        from pyp.detect.warp_tm import run_warp_template_match
+
+        box, scores, angles = run_warp_template_match(name, parameters, current_path)
+        if len(box):
+            # box is (x, y, thickness) in binned voxels; spike coordinates are unbinned
+            radius_in_pixels = parameters['tomo_pick_rad'] / parameters['scope_pixel']
+            coordinates = np.hstack( ( box * binning, radius_in_pixels * np.ones((box.shape[0],1)) ) )
+            if angles is not None:
+                # same .rec file frame and RELION convention as pytom normals
+                np.savetxt( f"{name}_normals.txt", angles)
+        elif os.path.exists(f"{name}_normals.txt"):
+            os.remove(f"{name}_normals.txt")
+
     # 4. import
     elif ( parameters.get("tomo_spk_method") == "import" or parameters.get("tomo_pick_method") == "import" ) and os.path.exists(f"{name}.spk"):
 

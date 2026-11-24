@@ -77,6 +77,30 @@ Uses `pytom-match-pick <https://sbc-utrecht.github.io/pytom-match-pick/>`_ (GPU 
 
     For EMDB templates with white density on a dark background, enable ``Invert`` so contrast matches your tomograms.
 
+Template search (WarpTools)
+---------------------------
+
+Uses the CTF-aware ``ts_template_match`` command from `WarpTools <https://warpem.github.io/warp/>`_ (GPU required).
+Each tilt-series is matched with its ``nextPYP`` alignment and per-tilt CTF, so picks land directly in the ``nextPYP`` tomograms:
+
+#. Set ``Detection method`` to ``template-search (WarpTools)``
+
+#. Provide a ``Template``, its ``Template symmetry``, and ``Particle radius (A)`` (the template diameter is twice the radius)
+
+#. Adjust ``Angular subdivisions`` (``3`` = 7.5° steps), ``Score threshold``, and the other search options as needed
+
+#. Click :fa:`play` **Run**
+
+Scores are normalized per tomogram (median 0, standard deviation 1), so one ``Score threshold`` works across a dataset; ``3`` is a good starting point.
+Correlation volumes are kept, and with ``Use existing scores, if available`` enabled you can change the threshold or the maximum number of particles without repeating the search.
+Matching runs at the pixel size of the ``nextPYP`` tomograms, and each pick keeps the orientation found by WarpTools as its initial orientation.
+By default the existing ``nextPYP`` tomograms are matched. Enable ``Recalculate tomograms with WarpTools`` to have WarpTools reconstruct each tomogram from the ``nextPYP`` alignments and CTF instead; this is slower because the motion-corrected tilt-series has to be rebuilt.
+
+.. tip::
+
+    Use a map with positive (white) density, such as an EMDB entry, and do not invert it: WarpTools inverts the tomogram contrast before matching.
+    For apoferritin (EMPIAR-10491) use EMD-15854 with ``O`` symmetry and a particle radius of 65 A.
+
 
 Fulltilt picking
 ----------------

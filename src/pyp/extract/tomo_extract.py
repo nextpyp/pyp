@@ -1019,7 +1019,7 @@ def _write_volume_rows(dest, rows):
 
 def _stack_random_normals(name, parameters, policy, coords, identifiers):
     """Record a draw by particle ID, independent of producer table row order."""
-    in_plane = policy.in_plane and policy.radius > 0 and parameters.get("tomo_pick_method") != "pytom"
+    in_plane = policy.in_plane and policy.radius > 0 and parameters.get("tomo_pick_method") not in ("pytom", "warp")
     order = sorted(range(len(identifiers)), key=lambda index: identifiers[index])
     key = [str(_stack_orientation_root(parameters)), policy.block, policy.mode, bool(in_plane),
            [identifiers[index] for index in order]]
@@ -1098,7 +1098,7 @@ def _identity_volume_rows(name, parameters, policy=None):
         raise ValueError(f"Virion orientations for {name} require populated parent orientations")
     if (policy is not None and policy.in_plane and policy.radius > 0
             and not (policy.mode == "random" and is_stack_extract_block(parameters))
-            and parameters.get("tomo_pick_method") != "pytom"):
+            and parameters.get("tomo_pick_method") not in ("pytom", "warp")):
         if is_stack_extract_block(parameters):
             identifiers = [f"{name}_spk{i:04d}.rec" for i in range(n_particles)]
             normals[:, 1] = _stack_random_normals(name, parameters, policy, coords, identifiers)[:, 1]
@@ -2132,7 +2132,7 @@ def _compatible_stack_volumes(parameters, names, source=None, producer_root=None
                     draw_coords = {particle: np.asarray(coords)[index, :3]
                                    for particle, index in zip(particles, indices)}
                 normals = _surface_initial_normals(name, policy, normal_coords)
-                in_plane = policy.in_plane and policy.radius > 0 and parameters.get("tomo_pick_method") != "pytom"
+                in_plane = policy.in_plane and policy.radius > 0 and parameters.get("tomo_pick_method") not in ("pytom", "warp")
                 spins = {}
                 if in_plane:
                     # Fitted and raw rows share the same pick-set cache key;
@@ -2149,7 +2149,7 @@ def _compatible_stack_volumes(parameters, names, source=None, producer_root=None
                 continue
             if policy.mode not in ("none", "random"):
                 continue
-            in_plane = policy.in_plane and policy.radius > 0 and parameters.get("tomo_pick_method") != "pytom"
+            in_plane = policy.in_plane and policy.radius > 0 and parameters.get("tomo_pick_method") not in ("pytom", "warp")
             if policy.mode == "random" or in_plane:
                 if block == "tomo-picking-closed":
                     if coords is None:
