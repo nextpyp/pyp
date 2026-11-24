@@ -207,8 +207,10 @@ EOF
     export PATH
     echo "export PATH=$PATH" >> "$APPTAINER_ENVIRONMENT"
 
-    # %environment PATH is overwritten by the snapshot above; re-append IMOD
-    # at runtime (single quotes) so `imod` is on PATH in apptainer shell/exec.
+    # %environment PATH is overwritten by the snapshot above; re-append pyp
+    # and IMOD at runtime (single quotes) so `pyp` / `imod` are on PATH in
+    # apptainer shell/exec (needed by nextpyp upgrade smoke: pyp --version).
+    echo 'export PATH=/opt/pyp/bin:$PATH' >> "$APPTAINER_ENVIRONMENT"
     echo 'export IMOD_DIR=/opt/IMOD' >> "$APPTAINER_ENVIRONMENT"
     echo 'export PATH=$PATH:$IMOD_DIR/bin' >> "$APPTAINER_ENVIRONMENT"
     # Default `relion_*` on PATH is the CUDA build. CPU jobs pass
@@ -217,7 +219,7 @@ EOF
 
     # Debian /etc/profile resets PATH on login shells before profile.d runs
     echo 'export IMOD_DIR=/opt/IMOD
-export PATH=$PATH:$IMOD_DIR/bin:/opt/relion-gpu/bin' > /etc/profile.d/imod.sh
+export PATH=/opt/pyp/bin:$PATH:$IMOD_DIR/bin:/opt/relion-gpu/bin' > /etc/profile.d/imod.sh
 
 	# make fontconfig cache persistent to prevent the infamous warning: "Fontconfig error: No writable cache directories"
 	fc-cache -fv
