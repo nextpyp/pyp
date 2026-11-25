@@ -2433,7 +2433,16 @@ def tomo_extract_coordinates(
     image_counter = 1
     global_spike_counter = 0
 
-    if "vir" in metadata:
+    # Virion detection (e.g. mesh) can keep its spikes as plain series-wide picks in
+    # "box" without any per-virion cut tables. Treat those as isolated particles,
+    # otherwise every virion is skipped and the series has no particles at all.
+    use_virions = "vir" in metadata and not (
+        "box" in metadata
+        and len(metadata["box"]) > 0
+        and not glob.glob(f"sva/{glob.escape(name)}_vir????_cut.txt")
+    )
+
+    if use_virions:
         virion_coordinates = metadata["vir"].to_numpy()
     elif os.path.exists("mod/%s.txt" % name):
         virion_coordinates = np.loadtxt(
@@ -2558,7 +2567,7 @@ EOF
                             "File {0} contains no spikes. Skipping".format(virion_file)
                         )
                         continue
-                elif "vir" not in metadata:
+                elif not use_virions:
                     # use origin if we are using isolated particles
                     spikes_in_virion = np.zeros([1, 7])
                     virion_bin = 1
