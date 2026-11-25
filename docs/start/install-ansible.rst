@@ -8,6 +8,10 @@ Installing with Ansible
 
    This page is temporarily unpublished. The Ansible install path is not listed on Get started.
 
+.. warning::
+
+   The role is experimental. It runs the same ``./install --non-interactive`` described on :doc:`install-settings`, and has not been exercised against the rebuilt installer on a real host yet.
+
 Use this when you already install your machines with Ansible and want nextPYP to fit into that workflow. The role is ``deploy/ansible/roles/nextpyp`` in the nextPYP repository, with two example playbooks, ``deploy/ansible/workstation.yml`` and ``deploy/ansible/cluster.yml``. Prerequisites are on :doc:`install`.
 
 What the role does
@@ -16,7 +20,7 @@ What the role does
 Read this before you commit a playbook. Good news: the role is small, and the installer does most of the work.
 
 * It creates ``nextpyp_install_dir``, reads the version recorded in ``installed.toml`` there, and, when none is recorded, downloads ``./install`` for ``nextpyp_version`` from ``nextpyp_www`` (or copies it from ``nextpyp_dist`` on an offline host) and runs ``./install --non-interactive`` in that directory.
-* The installer does the rest: it installs Apptainer and wget when ``nextpyp_install_deps`` is ``"true"`` (EPEL on Red Hat, the Apptainer ``.deb`` on Debian and Ubuntu), creates the service account and the folders, writes ``config.toml``, installs the systemd units, and starts the service. There is no separate ``useradd`` or package task in the role.
+* The installer does the rest: it installs Apptainer and wget when ``nextpyp_install_deps`` is ``"true"`` (EPEL on Red Hat, the Apptainer project's signed package archive on Ubuntu; on Debian, install Apptainer first, because the installer does not download a package and install it as root), creates the service account and the folders, writes ``config.toml``, installs the systemd units, and starts the service. There is no separate ``useradd`` or package task in the role.
 * When ``installed.toml`` records a different version than ``nextpyp_version``, the role runs ``nextpyp upgrade <version> <nextpyp_upgrade_options>`` (default ``--drain --timeout 2h``; see :doc:`upgrade`). An empty ``nextpyp_upgrade_options`` leaves the installed version alone.
 * After the install it compares ``web.auth`` and ``pyp.binds`` with ``nextpyp config get`` and sets them with ``nextpyp config set`` when they differ, then notifies ``nextpyp restart``. The folders are compared as a set, so a list that is already in place is not re-set. No other setting is reconciled on later runs; ``nextpyp_webhost``, ``nextpyp_slurm_host``, and the rest are read only by the first ``./install``. Change them later with ``nextpyp config set`` tasks of your own.
 * It passes ``PYP_NONINTERACTIVE=1``, so the installer never asks. The role's defaults match the wizard's (``login``, ``background``, ``create``, ``install_deps``), so the command-line defaults note from :ref:`install-command-line` does not apply.
@@ -61,7 +65,7 @@ Most playbooks only set a handful of these. The role variables are lowercase ``n
    * - ``nextpyp_admin``
      - ``""``
      - ``PYP_ADMIN``
-     - The everyday login that owns the program files. Empty keeps the ``become`` user. A play that connects as ``root`` directly needs this or ``nextpyp_allow_root_owner: "true"``, or the installer exits with code 8.
+     - The everyday login that owns the program files. Empty keeps the ``become`` user. A play that connects as ``root`` directly needs this or ``nextpyp_allow_root_owner: "true"``, or the installer stops before changing anything and exits with code 2.
    * - ``nextpyp_admin_group``
      - ``""``
      - ``PYP_ADMIN_GROUP``
@@ -93,7 +97,7 @@ Most playbooks only set a handful of these. The role variables are lowercase ``n
    * - ``nextpyp_profile``
      - ``workstation``
      - ``PYP_PROFILE``
-     - Ignored by a non-interactive install. The layout follows the folder variables.
+     - The layout follows the folder variables. ``cluster`` also lets an ordinary login account be the service account, which a cluster needs.
    * - ``nextpyp_fetch``
      - ``background``
      - ``PYP_FETCH``

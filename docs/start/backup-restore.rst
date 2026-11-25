@@ -2,7 +2,7 @@
 Backup and restore
 ==================
 
-The live database is ``local/db``. You can copy it while the website is running, or rely on the copy an upgrade makes before it starts the new version. Either way, a copy is cheap insurance, so it's worth taking one before anything risky.
+The live database is ``local/db``. The copy an upgrade makes is taken while the website is stopped, so it is always consistent. You can also copy it yourself at any time; a copy taken while the website is running is quick, but MongoDB may be in the middle of a write, so stop the website first for a copy you intend to rely on.
 
 
 Make a database copy
@@ -13,7 +13,7 @@ Make a database copy
    nextpyp backup-db
    nextpyp backup-db /path/to/db-copy
 
-With no path, the copy is ``local/db.manual-<timestamp>``. The website stays up while it runs. The copy uses a reflink when the filesystem can make one, so it shares disk blocks with the original until something changes. ``nextpyp doctor`` prints the database size and whether a snapshot would be instant.
+With no path, the copy is ``local/db.manual-<timestamp>``. The website is not stopped for it; when it is running, the command says ``The website is running`` and warns that such a copy may not be restorable. The copy uses a reflink when the filesystem can make one, so it shares disk blocks with the original until something changes. ``nextpyp doctor -v`` prints the database size, and reports a problem when the free space is less than that, because an upgrade could then not snapshot it.
 
 .. warning::
 
@@ -23,11 +23,11 @@ With no path, the copy is ``local/db.manual-<timestamp>``. The website stays up 
 The copy an upgrade makes
 -------------------------
 
-``nextpyp upgrade`` copies ``local/db`` to ``local/db.previous-<old-version>`` after the website has stopped and before the new version starts.
+``nextpyp upgrade`` copies ``local/db`` to ``local/db.previous-<old-version>`` after the website has stopped and before the new version starts. The copy is written under a temporary name and renamed when it is complete, so a directory with that name is always a whole snapshot. A snapshot left by an earlier upgrade of the same version is replaced by a fresh copy, unless that upgrade did not finish: then it holds the database from before that upgrade and is kept.
 
 .. note::
 
-   The copy is skipped when ``PYP_BACKUP_DB=false``, when there is not enough free space, or when the database is larger than ``PYP_BACKUP_DB_MAX_GB`` (50 by default) and nobody is at a terminal to accept it. In that last case, run ``nextpyp backup-db`` first.
+   Everything that can stop the snapshot is decided while the website is still running: not enough free space, a disk quota, or a database larger than ``PYP_BACKUP_DB_MAX_GB`` (50 by default). At a terminal the upgrade asks whether to copy a database over the limit; unattended, it stops before changing anything. A snapshot that cannot be taken stops the upgrade. To upgrade without one, set ``PYP_BACKUP_DB=false``; to copy a large database, set ``PYP_BACKUP_DB_MAX_GB`` above its size or run ``nextpyp backup-db`` first.
 
 If the new version doesn't work out, you can put the upgrade's copy back:
 
@@ -52,7 +52,7 @@ A database copy is enough to return to the previous version on the same machine.
 
 - ``config.toml`` in the shared exec directory
 - ``installed.toml`` in the install directory
-- ``nextPYP.sif`` and ``containers/pyp-<version>.sif``
+- ``releases/`` with ``current``, and ``containers/pyp-<version>-<hash>.sif``
 - the shared data directory, which holds project files
 
 .. note::

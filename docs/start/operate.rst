@@ -23,7 +23,7 @@ Start, stop, and status
    nextpyp version
    nextpyp latest
 
-``nextpyp status`` prints one screen: the service, the version, pending ``.new`` files, maintenance, the container download, a pending configuration, free space, and the database size. Add ``--json`` if you want the same facts as JSON.
+``nextpyp status`` prints one screen: the version and release, what manages the website and whether it runs and answers, its address, maintenance, the compute container and a download of it that is under way, free space, a pending configuration, ``.new`` copies of files you edited, and an upgrade that did not finish. Add ``--json`` if you want the same facts as JSON.
 
 ``nextpyp version`` prints the version recorded in ``installed.toml``. ``nextpyp latest`` prints the newest version number published in ``https://nextpyp.app/files/pyp/version-info.js``. The word ``latest`` in that file is the name of a directory, so the command prints the last version number in the list.
 
@@ -31,7 +31,7 @@ Start, stop, and status
 
 .. note::
 
-   If you run start, stop, or restart from an account that is not the service account, the command continues as the service account. That account owns the sockets and the log files.
+   Where systemd manages the website, ``nextpyp start``, ``stop`` and ``restart`` ask the unit to do it (``sudo systemctl ...``), so the unit's state and reality never drift apart. Elsewhere the website runs as the account that starts it: root becomes the service account first, and another account is told who to run it as. That account owns the sockets and the log files.
 
 .. note::
 
@@ -51,9 +51,9 @@ Check the install
 ``nextpyp check`` confirms the installation folders and the shared-data folder, and prints their paths. It's a quick way to see which folders the install is really using.
 
 ``nextpyp doctor`` prints ``doctor: ok`` or ``doctor: problems found`` on its first line.
-Checks that fail the verdict are printed as ``PROBLEM:`` lines (always visible).
-``WARN:`` lines are advisories and do not fail the verdict by themselves.
-Add ``-v`` for the full check list: the installed version, kept containers, database size, log permissions, and a configuration summary (listen address, authentication, and storage folders; no passwords or the mail command).
+Checks that fail the verdict are printed as ``PROBLEM:`` lines (always visible), each with the command that fixes it.
+The doctor only looks: it never repairs, undoes or completes anything, so it is safe to run at any time, including while an upgrade is in progress.
+Add ``-v`` for the full check list: the installed version and release, kept containers, free space, database size, the user switch, the service, and a configuration summary from the website itself (listen address, authentication, and storage folders; no passwords or the mail command).
 
 ``--smoke`` goes a step further and also runs the website container (``java -version``) and the compute container (``pyp --version`` under ``--pwd /tmp``, so a bare ``--no-home`` start does not keep cwd at ``/``). When this machine has ``nvidia-smi``, the smoke test runs that inside the compute container.
 
@@ -99,7 +99,7 @@ Jobs, maintenance, and the database
 
 Before planned downtime, use ``maintenance on`` to pause new jobs. It records who set it, when, and why, and the website shows that text until you run ``maintenance off``.
 
-``prune --when-idle`` deletes the previous container, but only when no job is still using it, so it's safe to run any time. ``backup-db`` copies ``local/db`` while the website stays up; see :doc:`backup-restore`.
+``prune --when-idle`` deletes the previous container, but only when no job is still using it, so it's safe to run any time. ``backup-db`` copies ``local/db`` without stopping the website; see :doc:`backup-restore` for when to stop it first.
 
 
 Configuration
@@ -121,7 +121,7 @@ Configuration
 
 You can change the live configuration without hand-editing the file. ``set`` keeps your comments and other lines, and an invalid value leaves the file unchanged. ``validate`` warns on an unknown key.
 
-Changes you want to review first go through the pending file. ``diff`` compares the live configuration with ``local/pending/config.toml``; a changed secret is named and its value is hidden. ``apply`` prints who saved the pending file and when, then applies it. ``configure`` asks the post-install questions again and writes the pending file; it does not reinstall.
+Changes you want to review first go through the pending file. ``diff`` compares the live configuration with ``local/pending/config.toml``; a changed secret is named and its value is hidden. ``apply`` prints who saved the pending file and when, then applies it. ``nextpyp configure`` asks the data-folder, network and login questions again and writes the pending file; it does not reinstall, and nothing changes until ``nextpyp config apply``.
 
 .. note::
 
@@ -155,7 +155,7 @@ A fresh install can start the website before the compute container has finished 
    nextpyp fetch-status --watch
    nextpyp fetch-containers
 
-``fetch-status`` prints the state recorded in ``containers/fetch-status.json`` (``downloading``, ``verifying``, ``verified``, or ``failed``). ``--watch`` repeats that line until the download finishes. If the download stopped, ``fetch-containers`` resumes it. When that file is absent, ``fetch-status`` says no download is recorded.
+``fetch-status`` prints the state recorded in ``containers/fetch-status.json`` (``downloading``, ``verifying``, ``verified``, or ``failed``). ``--watch`` repeats that line until the download finishes. If the download stopped, ``fetch-containers`` resumes it. When that file is absent, ``fetch-status`` says no download is recorded. Jobs are refused only while no compute container is installed: while the next version's container downloads beside a working one, the website shows the download and jobs keep running with the installed container.
 
 
 Linked users
@@ -169,10 +169,25 @@ These three commands run as root. The full procedure is on :doc:`linked-users`.
    sudo nextpyp user-remove <username>
    sudo nextpyp upgrade-users
 
-``user-add`` refuses when that person cannot open the shared data folder, and when that folder is mounted ``nosuid``. A setuid helper on a ``nosuid`` filesystem would not switch users, so it's better to hear about it now than when their first job fails.
+``user-add`` refuses when that person cannot open the shared data folder. With per-user setuid helpers it also refuses when ``shared/user-processors`` is mounted ``nosuid``: a setuid helper there would not switch users, so it's better to hear about it now than when their first job fails. After creating a helper it runs it once and checks which user it became.
 
-``nextpyp upgrade`` and ``nextpyp rollback`` run ``upgrade-users`` after the program files are in place. Each person is named. One account that cannot be refreshed is reported and does not undo the upgrade. When ``shared/user-processors`` exists but has no helpers, the step says so and continues.
+``nextpyp upgrade`` and ``nextpyp rollback`` refresh the per-user setuid helpers after the program files are in place. One account that cannot be refreshed is reported and does not undo the upgrade. ``sudo nextpyp upgrade-users`` does the same by hand and names each person. With ``web.userSwitch = "sudo"`` there are no per-user copies.
 
+
+Uninstall
+---------
+
+.. code-block:: bash
+
+   sudo /opt/nextpyp/uninstall          # a system install
+   ~/nextpyp/uninstall                  # a user-mode install
+   sudo /opt/nextpyp/uninstall --purge  # also delete the data
+
+``./uninstall`` (it runs ``nextpyp uninstall``) removes the program: the releases, the ``nextpyp`` command, the systemd unit, the helper and its sudo rule, and the ``/opt/nextpyp`` link. It stops the service first, and refuses while a website started by hand is still running.
+
+Everything your site made is left in place: the database and the shared data (``local/``, ``shared/``), ``config.toml``, ``workflows/``, ``templates/`` and the logs. Running ``./install`` in the same directory later adopts them again, with no ``--replace``.
+
+``--purge`` deletes those as well. It lists them and asks you to type ``purge`` at a terminal; without a terminal it refuses. The service account and the ``nextpyp-users`` group are never removed; the last lines of the output name them.
 
 Details
 -------
@@ -183,13 +198,13 @@ Details
 
 .. dropdown:: Start after an interrupted upgrade
 
-   ``nextpyp start`` undoes an interrupted upgrade before it launches the website, when a swap journal is still present.
+   When an upgrade or rollback was cut short (the machine went down in the middle), ``nextpyp start`` refuses to start the website on a half-switched install and tells you to run ``nextpyp recover``, which finishes or undoes it. See :doc:`upgrade`. On an install from before ``lib/nextpyp-core``, ``nextpyp start`` undoes an interrupted upgrade itself, when a swap journal is still present.
 
 .. dropdown:: Transcripts and log rotation
 
    Install, upgrade, and rollback transcripts are separate files under the install directory, named ``logs/<command>-<timestamp>.log``. Only the 20 newest transcripts are kept. ``./uninstall --purge`` names those files and deletes them after you type ``purge``.
 
-   Website logs under ``local/logs`` are capped by supervisord (50 MB, five backups) and by MongoDB's ``logRotate: reopen``. The installer writes ``nextpyp.logrotate`` for the host logrotate job.
+   Website logs under ``local/logs`` are capped by supervisord (50 MB, five backups) and by MongoDB's ``logRotate: reopen``. The installer writes ``nextpyp.logrotate`` in the install directory for the host logrotate job, and a system install also installs it as ``/etc/logrotate.d/nextpyp``.
 
 .. dropdown:: ``nextpyp config migrate``
 

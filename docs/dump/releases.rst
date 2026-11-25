@@ -44,16 +44,72 @@ there is no terminal. ``--bundle-dir`` also writes that directory's own ``releas
 
 A version already in the file is refused. The summary and the before-upgrade line cannot contain a double quote.
 
-``scripts/release-installer-hash.sh`` prints the SHA-256 of ``run/install``. Publish that value on the documentation site, not on the file server that hosts the installer. ``./install --check`` prints the hash of the file an administrator has.
+``scripts/release-installer-hash.sh <release-directory>`` prints the SHA-256 of the published ``install``. Give it the published directory: publishing stamps the version into the file, so its hash differs from ``run/install`` in the checkout (which is what the script hashes when it gets no argument, with a note saying so). Publish that value on the documentation site, not on the file server that hosts the installer. ``./install --check`` prints the hash of the file an administrator has.
+
+Publishing a channel
+====================
+
+``scripts/release-version.sh`` builds and publishes the rolling channels (``nightly``, ``test``).
+A channel is a link to one complete build:
+
+.. code-block:: text
+
+  /nfs/bartesaghilab/www/files/pyp/
+    nightly -> .builds/nightly@20261125T061500Z-a2765f2f10-Xk3mQp
+    .builds/nightly@<utc>-<commit>-<random>/    one build: every file, SHA256SUMS, SHA256SUMS.asc
+    .builds/nightly.history                     one line per switch of the channel
+    .docs/nightly/                              the documentation; every build links to it as docs/
+
+The stages are ``next``, ``pyp``, ``publish``, ``sign``, ``check`` and ``expose``.
+``publish`` copies the files into a new build under ``.builds/``; ``sign`` and ``check`` work on
+that staged build; ``expose`` switches the channel to it with a single rename. Until that rename,
+and whenever a stage fails or the run is interrupted, the channel keeps serving the previous
+build, whole and signed. A download never sees a manifest that does not match the files beside it.
+
+.. code-block:: bash
+
+  # on the build host, inside tmux
+  NIGHTLY=/nfs/bartesaghilab/www/files/pyp/test scripts/release-version.sh --version test
+  # only the later stages, for a build that is already staged
+  NIGHTLY=/nfs/bartesaghilab/www/files/pyp/test scripts/release-version.sh --from sign
+
+What the script enforces:
+
+- ``SHA256SUMS`` is written from the list of files the release staged, not from whatever is in
+  the directory. A file left there by hand, a staged file that is missing, or a source that
+  cannot be read stops the release.
+- A build is exposed only if its manifest is the one the ``check`` stage verified, signature
+  included. The signature is verified against the published keyring; without that keyring
+  nothing is signed.
+- A numbered version (``1.2.3``) that the channel already published is refused, because installed
+  copies would stop matching. ``--republish`` overrides this knowingly.
+- The previous builds are kept (``RELEASE_KEEP``, default 3 with the published one), so
+  ``scripts/release-version.sh --rollback`` can switch the channel back at once.
+
+A channel that is still a plain directory is converted once:
+
+.. code-block:: bash
+
+  NIGHTLY=/nfs/bartesaghilab/www/files/pyp/test scripts/release-version.sh --convert
+
+The directory becomes ``.builds/<channel>@converted-<utc>`` (kept, never removed by the script),
+its ``docs/`` moves to ``.docs/<channel>/``, and a link takes the channel's place. Between the two
+renames the channel does not exist, for an instant; run the conversion at a quiet time. If it is
+interrupted, run it again and it finishes.
+
+``cli/launcher``, which ``install-cli`` downloads, is taken from
+``build/pypLauncher/release/launcher`` in the ``next`` checkout (Gradle task
+``vmBuildPypLauncher``) or from ``LAUNCHER``. When neither exists the published copy is carried
+over and the release says so.
 
 Checksums and signature
 =======================
 
 Every release directory under ``/nfs/bartesaghilab/www/files/pyp`` carries ``SHA256SUMS`` and
 ``SHA256SUMS.asc``. The installer treats ``SHA256SUMS`` as the list of files to download and refuses
-a signature that does not come from the release key. After the release files are in place (and
-again after every ``nightly`` rebuild, since that directory is rewritten), run from the ``next``
-checkout:
+a signature that does not come from the release key. ``release-version.sh`` signs every build of
+a rolling channel in its ``sign`` stage. For a release directory filled by hand, run from the
+``next`` checkout once the files are in place:
 
 .. code-block:: bash
 
@@ -61,7 +117,9 @@ checkout:
 
 The script writes the checksums (skipping ``docs/``), signs them with the release subkey from
 ``~/.gnupg-nextpyp-release``, and verifies the result with the published keyring only, the way the
-installer does.
+installer does. The signature gets its final name only after that verification. The keyring is
+``nextpyp-archive-keyring.gpg`` in the directory above the release (or ``--keyring <file>``); if
+it is missing the script stops, because nobody could check what it signed.
 
 Release key
 -----------
@@ -69,8 +127,9 @@ Release key
 The release key is ``nextPYP Release Signing``, fingerprint
 ``B718 ABAD 58A8 687B F070 E4EF 6E7F B3FB 9344 BA32``, rsa4096, expiring 2028-11-03. The public
 key is published as ``/nfs/bartesaghilab/www/files/pyp/nextpyp-archive-keyring.gpg`` (binary; apt
-and the installer) and ``RPM-GPG-KEY-nextpyp`` (armored; dnf). The installer embeds the primary
-fingerprint in ``run/lib/nextpyp-ops.sh`` (``NP_RELEASE_FINGERPRINT``).
+and the release scripts) and ``RPM-GPG-KEY-nextpyp`` (armored; dnf). The ``nextpyp`` program carries
+the public key itself (``src/cli/keys/nextpyp-release.asc``) and its primary fingerprint
+(``RELEASE_FINGERPRINT`` in ``src/cli/src/verify.rs``); it needs no keyring on the host.
 
 The primary (master) key stays on the release manager's own machine and is never copied to NFS.
 The login node holds only a **signing subkey**, so unattended signing is possible and a compromise
@@ -122,9 +181,10 @@ subkey on the master machine (``gpg --edit-key $FPR``, ``key N``, ``revkey``), r
 files, and import a fresh subkey; installers already shipped keep working because they pin the
 primary fingerprint.
 
-Rotating the primary key: add the new fingerprint beside the old one in ``NP_RELEASE_FINGERPRINT``,
-ship a release signed by the new key, publish both public keys for one cycle, then drop the old
-fingerprint.
+Rotating the primary key: put the new public key and fingerprint into ``src/cli`` beside the old
+ones, ship a release that is still signed by the old key (so installed programs accept it and
+upgrade to one that knows the new key), then sign with the new key, and drop the old one only
+when no supported release trusts it alone.
 
 
 Documentation

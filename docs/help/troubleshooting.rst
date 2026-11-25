@@ -15,34 +15,52 @@ Messages from the installer
 ``Apptainer is not installed.``
     A command-line install (any ``PYP_*`` setting on the command line) does not install Apptainer. Add ``PYP_INSTALL_DEPS=true``, or install it by hand as shown on :doc:`/start/install`.
 
-``The storage folder is owned by root, but it should be owned your account``
-    A regular-account install needs the storage folder to be owned by you. ``sudo chown "$USER": <folder>``, then ``./install --interactive``.
+``The existing folder <path> is owned by root.``
+    The installer found a folder it needs and it belongs to another account: on a regular-account install every folder must be yours, and on a system install ``local`` and ``shared`` belong to the service account. ``sudo chown <account>: <folder>``, or choose another path, then run ``./install`` again.
 
-``Storage folder given by PYP_STORAGE not found``
-    The folder does not exist and ``PYP_CREATE`` was not ``true``. Create the folder, or re-run with ``PYP_CREATE=true``.
+``PYP_STORAGE: <path> does not exist; create it, or set PYP_CREATE=true to have it created.``
+    The folder does not exist and ``PYP_CREATE`` was not ``true``. Create the folder, or re-run with ``PYP_CREATE=true``. The same message names ``PYP_LOCAL``, ``PYP_SHARED_DATA`` or ``PYP_SHARED_EXEC`` when one of those is the folder that is missing.
 
-``Could not create /path/to/storage.``
-    ``PYP_CREATE=true`` was already set, and ``mkdir`` failed. The next line is the reason from ``mkdir``, usually permission denied. Create that folder as an account that can, give it to the installing account, then run ``./install`` again.
+``Could not create /path/to/storage for <account>.``
+    A system install could not create a folder, even as the account that should own it. The next line is the reason, and a network filesystem that squashes root is the usual one. Create that folder as an account that can, give it to the account the message names, then run ``./install`` again.
 
-``/opt/nextpyp/data is not allowed as a data folder.``
-    Data folders are extra microscopy directories opened inside the container. A path under ``/opt``, ``/usr``, ``/tmp``, or another system directory is refused, and ``config.toml`` is not written. Leave the question blank, or name the folder that holds the data.
+``PYP_BINDS: /opt/nextpyp/data is inside a system directory.``
+    Data folders are extra microscopy directories opened inside the container. A system directory, and anything under ``/opt``, ``/usr``, ``/var`` or ``/etc``, is refused before ``config.toml`` is written. Leave the question blank, or name the folder that holds the data. ``nextpyp config add pyp.binds`` applies the same rule later and words it ``<path> is not allowed as a data folder.``
 
-``nextpyp cannot enter /home/you.``
-    The storage folder is inside a directory the service account cannot search. A home directory is often mode ``750`` or ``700``, so only you can enter it. ``local``, ``shared``, and ``scratch`` are created by the service account, and ``mkdir`` then names that private directory instead of the folder it was asked to create. Choose a storage folder the account can enter, such as the install directory, or give the account search permission on the directory the message names.
+``The account nextpyp cannot reach <path>: it may not pass through /home/you.``
+    The folder is inside a directory the service account cannot search. A home directory is often mode ``750`` or ``700``, so only you can enter it. The installer finds this when you answer the question, or in its first pass over the settings, before it has created anything. Choose a folder the account can enter, or give the account search permission on the directory the message names (``chmod o+x``).
 
-``Using the answers saved in .wizard.env``
-    A previous run saved its answers. ``./install --interactive`` asks again with those answers as the defaults. Delete ``.wizard.env`` to start from scratch.
+``Using the answers saved by an earlier run.``
+    A previous run saved its answers in ``.np/answers`` in the install directory. ``./install --interactive`` asks again with those answers as the defaults, and a ``PYP_*`` setting on the command line wins over a saved answer. Delete ``.np/answers`` to start from scratch.
+
+``An earlier ./install in this directory did not finish. Continuing it.``
+    The install stopped partway: a download failed, a setting was wrong, or the website did not answer in time. Running ``./install`` again is the fix. Each step looks at what is already there and does only what is missing, with the settings the install was started with.
+
+``nextPYP is installed and was started, but the website does not answer yet.``
+    Everything is in place and the service was started; nothing answered on the website's port within the wait. A first start on a slow disk can take longer. Watch ``local/logs/micromon``, then run ``./install`` again: it continues from the start step. If the service itself did not start, the message is ``nextPYP is installed, but the service did not start.`` and ``journalctl -u nextPYP -n 50`` says why.
+
+``N settings have to be corrected before anything is installed.``
+    A command-line install checks every ``PYP_*`` setting first and lists all the problems at once, each line starting with the setting's name. Nothing was changed on the machine. Correct them and run the same command again.
+
+``The installer program does not match this installer.``
+    ``./install`` carries the SHA-256 of the ``nextpyp`` program of its release, and the program it found has another. Files of two releases were mixed, or a download was cut short. Download ``./install`` again and, for an offline install, copy the whole release folder again.
+
+``An upgrade to <version> did not finish (it stopped at <step>). Run: nextpyp recover``
+    The machine or the command was stopped in the middle of an upgrade or rollback. ``nextpyp start`` refuses until this is settled, and ``nextpyp doctor`` reports it without touching anything. ``nextpyp recover`` reads the record of what was being done and puts the install on one release; see :doc:`/start/upgrade`.
+
+``Release <version> was republished since this copy of it was fetched.``
+    A rolling channel (``test``, ``nightly``) got a new build after this install fetched its release, so the server no longer has the compute container that belongs to it. Fetch the new build with ``nextpyp upgrade <version>``; the container that jobs are running is left alone until then. Numbered versions are not republished.
 
 ``nextPYP is already installed. Nothing to do.``
     ``installed.toml`` exists, so the install finished. Change settings with ``nextpyp config set`` and upgrade with ``nextpyp upgrade``. ``./install --replace`` replaces the program files but keeps ``config.toml``. ``--force`` does the same.
 
 ``This folder already has an older nextPYP installation.``
-    The folder has program files such as ``nextPYP.sif`` and no ``installed.toml``, so ``nextpyp upgrade`` cannot take over. ``./install`` stops instead of leaving those files in place. Run ``./install --replace``. The existing ``config.toml`` is kept. ``--force`` does the same. The replaced files are kept in ``.previous/<process id>/``. Put them back with ``nextpyp rollback --accept-migrated-db``. That keeps the current database. An older replace that left ``name.previous-<process id>`` beside the live file is restored by the same command.
+    The folder has program files such as ``nextPYP.sif`` and no ``installed.toml``, so ``nextpyp upgrade`` cannot take over. ``./install`` stops instead of leaving those files in place. Run ``./install --replace``. The existing ``config.toml`` is kept. ``--force`` does the same. The files that were there are kept as a release of their own under ``releases/``, the database is snapshotted first, and ``nextpyp rollback`` goes back to them.
 
 ``This install is running as root, and no everyday login was named.``
     You ran ``./install`` as root directly rather than through ``sudo``. Add ``PYP_ADMIN=<your login>``, or ``PYP_ALLOW_ROOT_OWNER=true`` to keep root ownership.
 
-``Another install is running``
+``Another install or upgrade is in progress (pid N on <host>).``
     A second ``./install`` found the lock of the first. Wait for it, or remove the stale lock the message names if that process is gone.
 
 ``This machine is aarch64.``
@@ -180,11 +198,9 @@ These are the lines the installer and ``nextpyp doctor`` print. Search for the f
 .. admonition:: ERROR: alice cannot open /data/shared.
   :collapsible:
 
-  The full message continues: "A parent directory does not allow this account to search it, or the folder is missing." Then: "Give alice search permission on each parent. To start anyway, re-run with PYP_SKIP_PERMS_CHECK=true." The account name and the path are the ones from your install. ``nextpyp doctor`` then prints ``path:`` and a ``namei -l`` walk of that folder.
+  ``nextpyp user-add`` prints this when the person being linked cannot reach the shared data folder. The next lines name the directory that stops them (``That account may not pass through <dir>.``) and the fix (``chmod o+x <dir>``).
 
-  The check is whether that account can open the folder, including every parent directory. A mode bit on the folder itself can look fine while a parent of ``700`` still blocks the service account. Give the service account search permission on each parent, or put the shared folder somewhere that account can already open. ``PYP_SKIP_PERMS_CHECK=true`` skips the check.
-
-  ``nextpyp user-add`` refuses with the same line when the new user cannot open the shared data folder. A warning of the form ``bob cannot open /data/shared. Jobs for that user may fail.`` means an existing user-processor account is in that position. The upgrade still finishes.
+  The check walks every parent directory. A mode bit on the folder itself can look fine while a parent of ``700`` still blocks the account. For the website's own account, ``nextpyp doctor`` reports the same thing as ``PROBLEM: <account> cannot reach the shared folder <path>: it may not pass through <dir>.``, and ``./install`` refuses such a folder when it is named, before anything is created.
 
 .. admonition:: ERROR: This host already has nextPYP at /opt/nextpyp.
   :collapsible:
@@ -198,67 +214,69 @@ These are the lines the installer and ``nextpyp doctor`` print. Search for the f
 
   ``nextpyp start`` deletes ``host-processor-*`` and ``user-processor-*`` sockets in ``local/sock`` whose process is no longer running, and prints this line for each one. A live process is left alone. The start then continues.
 
-.. admonition:: WARN: The compute container did not see the GPU.
+.. admonition:: PROBLEM: The compute container did not see the GPU.
   :collapsible:
 
-  ``nextpyp doctor --smoke`` runs ``nvidia-smi`` inside the compute container when this machine has an NVIDIA GPU (``nvidia-smi`` on ``PATH``, ``/dev/nvidia0``, or ``/proc/driver/nvidia``). This warning means that command failed. On an AMD machine the same smoke test runs the container with ``--rocm`` and checks ``/dev/kfd``. When that device is missing it prints ``WARN: The compute container did not see the AMD GPU.`` The website container and the compute container are reported separately: ``The website container did not run.`` and ``The compute container did not run.`` The AppArmor section above is the usual cause when no container starts. The smoke test then names one cause: a missing AppArmor profile, SELinux Enforcing, or a missing setuid starter. A GPU warning with the other two succeeding means the container started and did not see the device. When ``nvidia-smi`` succeeds, the smoke test prints ``GPU driver:`` and ``CUDA:``. When it fails, it says the driver inside the container must match the host driver. When the AMD check succeeds it prints ``AMD GPU: /dev/kfd is visible.`` ``PYP_NV=false`` skips the NVIDIA flag. ``PYP_NV=true`` forces it on. ``PYP_ROCM=false`` skips the AMD flag. ``PYP_ROCM=true`` forces it on. Put either line in ``install.env`` in the installation folder so the service picks it up; from your own shell, set it in the environment of the command.
+  ``nextpyp doctor --smoke`` runs ``nvidia-smi`` inside the compute container when this machine has an NVIDIA GPU (``nvidia-smi`` on ``PATH``, ``/dev/nvidia0``, or ``/proc/driver/nvidia``). This line means that command failed. On an AMD machine the same smoke test runs the container with ``--rocm`` and checks ``/dev/kfd``. When that device is missing it prints ``PROBLEM: The compute container did not see the AMD GPU`` The website container and the compute container are reported separately: ``The website container did not run.`` and ``The compute container did not run.`` The AppArmor section above is the usual cause when no container starts. The smoke test then names one cause: a missing AppArmor profile, SELinux Enforcing, or a missing setuid starter. A GPU warning with the other two succeeding means the container started and did not see the device. When ``nvidia-smi`` succeeds, the smoke test prints ``GPU driver:`` and ``CUDA:``. When it fails, it says the driver inside the container must match the host driver. When the AMD check succeeds it prints ``AMD GPU: /dev/kfd is visible.`` ``PYP_NV=false`` skips the NVIDIA flag. ``PYP_NV=true`` forces it on. ``PYP_ROCM=false`` skips the AMD flag. ``PYP_ROCM=true`` forces it on. Put either line in ``install.env`` in the installation folder so the service picks it up; from your own shell, set it in the environment of the command.
 
-.. admonition:: WARN: This machine has a GPU, but the website counted 0 GPUs.
+.. admonition:: PROBLEM: This machine has a GPU, but the website counted 0 GPUs
   :collapsible:
 
   Standalone installs only. ``nextpyp doctor`` found a GPU on this machine, but the last ``available gpus:`` line the website wrote to ``local/logs/micromon`` says ``0``. Jobs that ask for a GPU will sit at ``The job is waiting for more resources to become available`` and never start; a new job that asks for one is now refused at submit time with ``This job asks for 1 GPU, but this standalone instance has 0``. The usual cause is a website container started without Apptainer's ``--nv`` flag, or without ``--rocm`` on an AMD machine. Add ``PYP_NV=true`` to ``install.env`` in the installation folder and run ``nextpyp restart``. On an AMD machine the same line is ``PYP_ROCM=true``. If the count stays at zero, set ``availableGpus`` under ``[standalone]`` in ``config.toml``; doctor then reports ``standalone GPUs: 0 (set by [standalone] availableGpus)`` and does not warn. The installer writes ``PYP_NV=true`` or ``PYP_ROCM=true`` itself when it finds that GPU, so a fresh install is normally not affected. See :ref:`the GPU entry in the computing reference<numgpus>`.
 
-.. admonition:: WARN: The website answers on 10.1.2.5, which is outside the trusted list.
+.. admonition:: PROBLEM: Reverse-proxy login has no web.trustedProxies, so every login is refused.
   :collapsible:
 
-  Reverse-proxy login trusts the user header only from ``127.0.0.1`` and ``::1`` until ``web.trustedProxies`` names the proxy. Doctor prints this when the website answers on a host that is not in that list. A user header from that address is ignored. Set ``web.trustedProxies`` to the proxy address, or bind the website to ``127.0.0.1``. See :doc:`/start/enable-remote-access`.
+  Reverse-proxy login trusts the user header only from ``127.0.0.1`` and ``::1`` until ``web.trustedProxies`` names the proxy. ``nextpyp doctor`` prints this when ``web.auth`` is ``reverse-proxy`` and the list is not set. Add the proxy's address with ``nextpyp config add web.trustedProxies <address>``, or bind the website to ``127.0.0.1`` and run the proxy on the same machine. ``nextpyp config set`` refuses the unsafe combination outright: ``Reverse-proxy login with the default trusted list must bind 127.0.0.1.`` See :doc:`/start/enable-remote-access`.
 
 .. admonition:: Not authenticated, access denied
   :collapsible:
 
-  A config written before ``web.trustedProxies`` existed has no such entry. With ``web.auth`` set to ``reverse-proxy``, the website then trusts the user header only from ``127.0.0.1`` and ``::1``. A login from any other proxy is refused with ``Not authenticated, access denied``. ``./install`` prints this when it keeps that config, and the closing summary has a ``trustedProxies: missing`` line. Add the proxy address to ``web.trustedProxies`` in ``config.toml`` and restart nextPYP. See :doc:`/start/enable-remote-access`.
+  A config written before ``web.trustedProxies`` existed has no such entry. With ``web.auth`` set to ``reverse-proxy``, the website then trusts the user header only from ``127.0.0.1`` and ``::1``. A login from any other proxy is refused with ``Not authenticated, access denied``. ``nextpyp doctor`` reports it as ``Reverse-proxy login has no web.trustedProxies``. Add the proxy address to ``web.trustedProxies`` in ``config.toml`` and restart nextPYP. See :doc:`/start/enable-remote-access`.
 
-.. admonition:: WARN: /data/shared is mounted nosuid
+.. admonition:: /data/shared/user-processors is mounted nosuid
   :collapsible:
 
-  On a setuid install the full warning says setuid user-processors will not switch users. ``user-add`` stops with ``ERROR: /data/shared is mounted nosuid``. A sudo install does not use that bit. If sudo itself fails, the message names the cause. ``sudo: a terminal is required`` means ``requiretty`` is set; the drop-in must contain ``!requiretty``. ``The service account cannot run /usr/libexec/nextpyp/user-processor through sudo`` means the drop-in is missing. ``the user is not allowed to run the helper`` means the account is not in ``usersGroup``. A line containing ``pam_access`` or ``pam_limits`` is a PAM denial, not a missing group. ``sock/`` must be setgid and owned by the service group, or the website cannot connect to a daemon started by sudo. Diagnose with ``sudo -n -u nextpyp sudo -n -l -u alice /usr/libexec/nextpyp/user-processor`` and ``sudo -n -u alice /usr/libexec/nextpyp/user-processor --expect-uid UID check``.
+  Only on a setuid install (``web.userSwitch = "setuid"``, or no such line). A setuid helper on a filesystem mounted ``nosuid`` does not switch users. ``nextpyp user-add`` stops with ``ERROR: /data/shared/user-processors is mounted nosuid.``, and ``nextpyp doctor`` reports ``PROBLEM: ... is on a filesystem mounted nosuid, so per-user helpers there cannot switch users.`` Move to the sudo helper with ``sudo nextpyp migrate-user-switch`` (it shows the plan first; ``--apply`` does it), or mount the filesystem ``suid``.
 
-.. admonition:: WARN: SELinux is Enforcing and restorecon is not installed.
+  A sudo install does not use that bit. If sudo itself refuses, ``user-add`` says ``<user> could not be run as uid N through the helper.`` and prints what sudo said. ``sudo: a terminal is required`` means ``requiretty`` is set; the rule in ``/etc/sudoers.d/nextpyp`` must contain ``!requiretty``. ``a password is required`` means the rule is missing or the person is not in the ``nextpyp-users`` group yet (a directory group can take minutes to show a new member).
+
+.. admonition:: SELinux is Enforcing. A container that does not start often needs its label restored.
   :collapsible:
 
-  After copying ``nextpyp`` into ``/usr/bin``, the installer runs ``restorecon -v`` when ``getenforce`` reports ``Enforcing``. Without that label, systemd can fail the service with ``203/EXEC``. This warning means SELinux is enforcing and ``restorecon`` is not installed. Install ``policycoreutils`` and run ``restorecon -v /usr/bin/nextpyp`` and ``restorecon -v /usr/bin/nextpyp-host-processor``. Permissive and Disabled systems skip the relabel.
+  ``nextpyp doctor --smoke`` adds this when a container did not run and ``getenforce`` reports ``Enforcing``. Run the ``restorecon -v`` command it prints on the container file, then run the smoke test again. The ``nextpyp`` command in ``/usr/bin`` is a few lines of shell that the installer writes in place, so it gets the right label by itself.
 
 .. admonition:: start request repeated too quickly
   :collapsible:
 
-  The ``nextPYP`` unit allows 3 starts in 60 seconds (``StartLimitIntervalSec=60``, ``StartLimitBurst=3``). After that, systemd stops trying and prints ``start request repeated too quickly``. Run ``nextpyp logs`` as root. That lists ``local/logs`` and prints the last 20 journal lines. A failed install start says ``nextPYP did not start`` and ``Run: nextpyp logs``.
+  The ``nextPYP`` unit allows 3 starts in 60 seconds (``StartLimitIntervalSec=60``, ``StartLimitBurst=3``). After that, systemd stops trying and prints ``start request repeated too quickly``. Run ``nextpyp logs`` as root: it prints the last 200 lines of the website log and the last 20 journal lines. An install whose service did not start says ``nextPYP is installed, but the service did not start.`` and points at ``journalctl -u nextPYP -n 50``.
 
-.. admonition:: web.webhost is http://127.0.0.1:8080, but SLURM is configured.
+.. admonition:: PROBLEM: web.webhost is http://127.0.0.1:8080, which compute nodes cannot reach.
   :collapsible:
 
-  ``nextpyp doctor`` prints this when ``[slurm]`` is set and ``web.webhost`` is a loopback URL. A compute node cannot open that address on the web server. Set ``web.webhost`` to the URL the compute nodes use. ``nextpyp doctor --path /data/project`` reports which ``pyp.binds`` entry covers a folder and whether the compute container can read and write it. ``bind: none`` means the container cannot see that path.
+  ``nextpyp doctor`` prints this when ``[slurm]`` is set and ``web.webhost`` is a loopback URL. A compute node cannot open that address on the web server. Set ``web.webhost`` to the URL the compute nodes use. ``nextpyp doctor --path /data/project`` says which ``pyp.binds`` entry opens a folder to the containers (or that none does, with the ``nextpyp config add pyp.binds`` command to add it), and whether the website's account can reach it.
 
 .. admonition:: example.lab does not resolve.
   :collapsible:
 
-  ``PYP_DOMAIN`` is the name Caddy uses for a public certificate. ``./install`` and ``nextpyp doctor`` warn ``example.lab does not resolve.`` or ``example.lab resolves to a private address.`` when that name has no public address. Caddy cannot obtain a certificate in either case. Use ``PYP_REMOTE=true`` and port 8080 instead of ``PYP_DOMAIN``.
+  ``PYP_DOMAIN`` is the name Caddy uses for a public certificate. ``./install`` and ``nextpyp doctor`` warn ``example.lab does not resolve.`` or ``example.lab resolves to <address>, a private address.`` when that name has no public address. Caddy cannot obtain a certificate in either case. Use ``PYP_REMOTE=true`` and port 8080 instead of ``PYP_DOMAIN``.
 
-.. admonition:: pyp.sif is a regular file. Do not replace it with wget -O.
+.. admonition:: The compute container is not installed, so jobs cannot run.
   :collapsible:
 
-  ``pyp.sif`` should be a symlink to ``pyp-<version>.sif``. ``wget -O containers/pyp.sif`` follows the symlink and truncates the versioned file while jobs still have it open. The versioned file is mode ``0444``. An account that can write the shared executables directory can still do that. Stop the download and run ``nextpyp upgrade`` so ``pyp.sif`` is a symlink again. If the size is still changing, doctor also says ``An old wget -O truncates the live container while jobs are using it.``
+  ``nextpyp doctor`` prints this when ``containers/pyp.sif`` is missing or points at a file that is gone, and no download is running. ``nextpyp fetch-containers`` downloads it again, verified against the release's signed manifest; ``nextpyp fetch-status --watch`` follows it. Do not replace the container by hand with ``wget -O containers/pyp.sif``: that follows the symlink and truncates the file while jobs still have it open.
 
-.. admonition:: Could not write in /data/containers. A disk quota is a likely cause.
+.. admonition:: Could not write in /data/local, so the database cannot be snapshotted.
   :collapsible:
 
-  The upgrade writes a small probe file before copying the container or the database. ``df`` can still show free space when the account is over its quota. The same sentence is used when a download or a database snapshot cannot write. ``quota -s`` or ``lfs quota`` is printed when that command shows a use marked over the limit, such as ``26G*``. Raise the quota, or delete files charged to this account, and run the same command again.
+  Before it stops the website, the upgrade writes a small probe file where the database snapshot will go. ``df`` can still show free space when the account is over its quota, which is why the next line says a disk quota is a likely cause. Check with ``quota -s`` (or ``lfs quota`` on Lustre), raise the quota or delete files charged to this account, and run the same command again. A download that cannot write says ``could not write the file on this machine`` with the system's reason, and one that would not fit says ``There is not enough disk space for the compute container.`` before it starts.
 
-.. admonition:: /data/containers is not responding (hung mount?)
+.. admonition:: A command that just sits there
   :collapsible:
 
-  A check of free space, a directory, a file size, or the database snapshot stopped after 10 seconds. The path is named in the warning. This usually means the filesystem is not answering, for example a hung network mount. Unmount it or wait until it answers, then run the same command again.
+  Every program nextpyp starts (``apptainer``, ``systemctl``, the download tool) has a time limit, and a wait shows what it is waiting for and for how long. A filesystem that does not answer at all, such as a hung network mount, can still block a plain file read with nothing printed. If a command is silent for minutes, check the mounts it uses (``df`` in another terminal hangs the same way), then run the same command again; nothing is left half-done.
 
-.. admonition:: This machine's clock differs from the release server
+.. admonition:: A certificate error from the release server
   :collapsible:
 
-  Before the download, the upgrade reads the ``Date`` header on ``SHA256SUMS``. This warning means the machine is more than five minutes away from that time. A certificate error then says ``This machine's clock makes the certificate look invalid.`` Set the clock and run the same command again. A certificate rejected for a missing CA still says ``update-ca-trust`` or ``ca-certificates``, and does not mention the clock.
+  The download tool's own message is printed. ``certificate is not yet valid`` or ``has expired`` usually means this machine's clock is wrong: set it and run the same command again. A certificate rejected for a missing authority means a corporate TLS inspection proxy: install its CA with ``update-ca-trust`` (RedHat-based) or ``update-ca-certificates`` (Debian-based).

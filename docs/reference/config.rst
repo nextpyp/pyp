@@ -47,11 +47,11 @@ Changing the file
 
 Edit ``config.toml`` in the shared executables folder. The symlink in the install directory points at that file. Then run ``nextpyp restart``. It runs ``nextpyp check`` first and leaves the website running if the check fails.
 
-``nextpyp config diff`` compares the live file with ``local/pending/config.toml``. It prints ``key: "old" -> "new"`` for a changed setting, and ``key added`` or ``key removed`` when a line is only on one side. A changed secret is named and its value is hidden. Identical keys are left out.
+``nextpyp config diff`` shows what ``local/pending/config.toml`` would change in the live file. It prints ``key: old -> new`` for each setting that would change, with ``(default)`` on the left when the key is not set yet. A changed secret is named and its value is hidden. Settings that would stay the same are left out.
 
-``local/pending/config.toml`` records who saved a setting and when. A secret key is refused and is not written there. ``nextpyp doctor`` warns when that file contains a secret, or when it is older than ``config.toml``.
+``local/pending/config.toml`` records who saved a setting and when. A secret key is refused by ``nextpyp config apply`` and is never taken from there. ``nextpyp status`` and ``nextpyp doctor -v`` say when a pending configuration is waiting.
 
-When the installer replaces a ``config.toml`` that is already in place, it saves ``config.toml.bak-<timestamp>`` with the same mode as the live file and keeps the five newest. Doctor warns when a backup's mode differs and prints the ``chmod`` command. Doctor also warns when ``config.toml`` contains a secret and is readable by everyone, and prints ``chmod 640``.
+Every change made with ``nextpyp config`` (``set``, ``add``, ``remove``, ``unset``, ``edit``, ``apply``, ``migrate``) first saves ``config.toml.bak-<timestamp>`` with the same mode as the live file, and the five newest are kept. The installer never replaces a ``config.toml`` that is already in place. Doctor reports a backup that is more open than the live file and prints the ``chmod`` command. Doctor also reports a ``config.toml`` that contains a secret and is readable by everyone, and prints ``chmod 640``.
 
 
 Complete Example
@@ -880,10 +880,10 @@ in different directories on different servers, there are two ways to fix it:
 
 :Type: string
 :Required: no
-:Default: ``setuid`` when the key is absent. A new install writes ``setuid``.
+:Default: ``setuid`` when the key is absent. A new install writes ``sudo``.
 :Description:
 	How the website becomes a linked operating-system user on this machine.
-	A new install reads ``PYP_USER_SWITCH`` (``setuid`` or ``sudo``; default ``setuid``).
+	A new install reads ``PYP_USER_SWITCH`` (``sudo`` or ``setuid``; default ``sudo``).
 	``setuid`` keeps a per-user copy under ``shared/user-processors``.
 	``sudo`` runs ``/usr/libexec/nextpyp/user-processor`` through sudo.
 	``sshkey`` is not valid here. Set that on ``slurm.userSwitch``.
@@ -931,8 +931,8 @@ in different directories on different servers, there are two ways to fix it:
 :Default: ``/usr/libexec/nextpyp/user-processor``
 :Description:
 	Helper on the login node. Point it at the shared copy only for the one-file
-	variant. ``doctor`` requires that path to be owned by root or the service
-	account and not group- or world-writable.
+	variant. That path must be owned by root and not group- or world-writable;
+	nothing checks this for you.
 
 ``/etc/nextpyp/user-processor.conf``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

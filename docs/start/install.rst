@@ -37,7 +37,7 @@ You'll also want:
 
         df -h
 
-  If the root filesystem is only a few tens of gigabytes (common on cloud images), mount a larger data disk first and put the install and storage folders there. An administrator install still copies ``nextpyp`` into ``/usr/bin`` on the OS disk, so leave a few hundred megabytes free on ``/`` even when the website and data live elsewhere. Command-line installs on a disk smaller than 1 TiB (storage) or 100 GiB (install folder) need ``PYP_STORAGE_OK=true`` / ``PYP_HERE_OK=true``; see :doc:`install-settings`.
+  If the root filesystem is only a few tens of gigabytes (common on cloud images), mount a larger data disk first and put the install and storage folders there. An administrator install puts only a few small files on the OS disk (the ``nextpyp`` command in ``/usr/bin`` is a three-line launcher, plus the systemd units and the sudo rule), so ``/`` needs no room to speak of when the website and data live elsewhere. Command-line installs on a disk smaller than 1 TiB (storage) or 100 GiB (install folder) need ``PYP_STORAGE_OK=true`` / ``PYP_HERE_OK=true``; see :doc:`install-settings`.
 
 * **GPU card(s) (optional)**
 
@@ -57,15 +57,18 @@ The website needs Apptainer_ (formerly Singularity) and ``wget`` or ``curl``. In
      .. tab-item:: Debian-based Linux (including Ubuntu)
        :sync: debian
 
-       Apptainer is not in the Debian or Ubuntu repositories. Download the package from the Apptainer project and install it with ``apt-get``, which also installs its dependencies:
+       Apptainer is not in the Debian or Ubuntu repositories. On Ubuntu, the Apptainer project publishes a signed package archive:
 
        .. code-block:: bash
 
-         sudo apt-get install -y wget
-         wget https://github.com/apptainer/apptainer/releases/download/v1.3.4/apptainer_1.3.4_amd64.deb
-         sudo apt-get install -y ./apptainer_1.3.4_amd64.deb
+         sudo apt-get install -y wget software-properties-common
+         sudo add-apt-repository -y ppa:apptainer/ppa
+         sudo apt-get update
+         sudo apt-get install -y apptainer
 
-       Ubuntu 23.10 and later also need an AppArmor profile for Apptainer. ``PYP_INSTALL_DEPS`` writes ``/etc/apparmor.d/apptainer`` and reloads AppArmor; by hand, see :doc:`/help/troubleshooting`.
+       On Debian, download the package from the `Apptainer releases <https://github.com/apptainer/apptainer/releases>`_, compare its checksum with the one published there, and install it with ``sudo apt-get install -y ./apptainer_<version>_amd64.deb``. ``PYP_INSTALL_DEPS`` does not do this for you: the installer never downloads a package from a web page and installs it as root.
+
+       Ubuntu 23.10 and later also need an AppArmor profile for Apptainer; the package from the archive above installs one. If Apptainer still fails with ``Permission denied``, see :doc:`/help/troubleshooting`.
 
      .. tab-item:: RedHat-based Linux (including CentOS and Rocky Linux)
        :sync: rhel
@@ -79,7 +82,7 @@ The website needs Apptainer_ (formerly Singularity) and ``wget`` or ``curl``. In
          sudo dnf install -y epel-release
          sudo dnf install -y apptainer wget
 
-   These are the same commands ``PYP_INSTALL_DEPS=true`` runs, in the same order. They are listed by ``./install --print-root-steps`` and skipped when Apptainer is already installed and a downloader is present. ``./install`` then runs ``apptainer --version``. A command that exists but cannot read ``/etc/apptainer/apptainer.conf`` stops the install. A root install also requires that directory to be searchable and that file to be readable by other accounts, because the account that runs nextPYP is not root.
+   On RedHat-based systems and on Ubuntu these are the same commands ``PYP_INSTALL_DEPS=true`` runs, in the same order. They are listed by ``./install --print-root-steps`` and skipped when Apptainer is already installed and a downloader is present. On other systems ``PYP_INSTALL_DEPS=true`` stops and says so. ``./install`` then runs ``apptainer --version``. A command that exists but cannot read ``/etc/apptainer/apptainer.conf`` stops the install. A root install also requires that directory to be searchable and that file to be readable by other accounts, because the account that runs nextPYP is not root.
 
 How the installer checks downloads, what runs as root, and which account does what are described in the :doc:`security` page.
 
@@ -138,7 +141,7 @@ The tabs below (and later on this page) follow those choices. Pick the combinati
                sudo mkdir -p /PATH/TO/YOUR/DISK/nextpyp
                sudo chown "<your login>": /PATH/TO/YOUR/DISK/nextpyp
 
-            Replace ``/PATH/TO/YOUR/DISK`` with the mount point ``df -h`` showed, for example ``/mnt/data``. Give that folder at the *Storage folder* question. Do not put data under ``/opt``, ``/srv``, ``/usr``, ``/var``, ``/etc``, or ``/tmp``: the configuration tool refuses system folders.
+            Replace ``/PATH/TO/YOUR/DISK`` with the mount point ``df -h`` showed, for example ``/mnt/data``. Give that folder at the *Storage folder* question. Do not put data under ``/opt``, ``/srv``, ``/usr``, ``/var``, ``/etc``, or ``/tmp``: the installer and ``nextpyp config`` refuse system folders.
 
             **Make a folder for the program.** This folder holds the installer, the website container, and the database. A few hundred megabytes is enough. Your home folder works:
 
@@ -194,7 +197,7 @@ The tabs below (and later on this page) follow those choices. Pick the combinati
          .. tab-item:: Compute cluster
             :sync: cluster
 
-            Create the folders under :ref:`install-cluster-folders` before you run the installer. If the filesystem is squashed, ask your storage team to create the folders. The installer refuses to create folders on a root-squashed export.
+            Create the folders under :ref:`install-cluster-folders` before you run the installer. On a root-squashed export root cannot create or hand over folders. The installer then creates each folder as the account that should own it, which works when that account may write in the parent; when it cannot, it stops with ``Could not create <folder> for <account>`` and you ask your storage team to create that folder.
 
             The service account must already exist in your directory service (LDAP or similar) with the same UID on the web server, the login nodes, and the shared filesystem, and with a shell that can run commands over SSH. That account is an ordinary directory login, not a local ``nologin`` system user. The installer accepts it when the install profile is cluster. If the account is not found, the installer creates a local system account that the cluster does not know, so avoid that on a real cluster.
 
@@ -322,7 +325,7 @@ The install script downloads the website container (about 400 MiB) and sets ever
 
       .. tip::
 
-         If ``./install`` stops with an error, fix the cause and run ``./install --interactive``. A plain ``./install`` would reuse the answers it saved — including the one that failed.
+         A wrong answer is caught at the question and asked again. If ``./install`` stops later (a download fails, the website does not come up), fix the cause and run ``./install`` again: it continues from where it stopped. ``./install --interactive`` asks the questions again, with your earlier answers as the defaults.
 
    .. tab-item:: I'm using an administrator account
       :sync: admin
@@ -382,7 +385,7 @@ Press Enter to accept the default shown in brackets. The wizard asks only the qu
    * - ``Install directory``
      - ``/opt/nextpyp`` when you can write there, otherwise the current folder
      - everyone
-     - Where the program files go. The folder you ran ``./install`` from is the usual answer. ``Downloads`` and ``/tmp`` are refused.
+     - Where the program files go. The folder you ran ``./install`` from is the usual answer. For ``Downloads``, ``/tmp`` or a temporary filesystem the installer asks ``Use it anyway? [y/N]``.
    * - ``Service account``
      - ``nextpyp``
      - administrator
@@ -394,7 +397,7 @@ Press Enter to accept the default shown in brackets. The wizard asks only the qu
    * - ``Storage folder``
      - the mount point of the largest filesystem with at least 1 TiB
      - workstation
-     - Type the folder you created in step 1, not the bare mount point. ``/`` is refused. The installer prints a ``Local filesystems:`` list with sizes in KiB first.
+     - Type the folder you created in step 1, not the bare mount point. ``/`` is refused. The installer prints a ``Local filesystems:`` list of the local disks with their sizes first, and suggests ``<mount point>/nextpyp`` on the largest one of at least 1 TiB.
    * - ``Shared data folder``
      - ``/opt/nextpyp/shared``
      - cluster
@@ -410,7 +413,7 @@ Press Enter to accept the default shown in brackets. The wizard asks only the qu
    * - ``Scratch folder (must exist on every node)``
      - ``/scratch/nextpyp``
      - cluster
-     - Node-local fast storage on every compute node. The installer does not create or check it on the nodes. The next prompt, ``Confirm that path exists on every compute node? [y/N]``, defaults to ``Y``; answering ``N`` stops the install.
+     - Node-local fast storage on every compute node. The installer does not create or check it on the nodes. The next prompt, ``Confirm that path exists on every compute node? [Y/n]``, defaults to ``Y``; answering ``n`` asks for the scratch folder again.
    * - ``Data folders, separated by colons (blank for none)``
      - blank
      - everyone
@@ -422,7 +425,7 @@ Press Enter to accept the default shown in brackets. The wizard asks only the qu
    * - ``SLURM login host, or 'local' if this machine is the controller``
      - ``local``
      - cluster
-     - ``local`` means ``sbatch`` runs on this machine. On a web server that submits through SSH, type the login node's hostname; the installer then asks ``Folder containing sbatch`` (default ``/usr/bin``). When a login host is set, the installer later asks ``Record <host> in known_hosts now? [Y/n]``. Set the GPU partition in the :doc:`SLURM template </reference/templates>`.
+     - ``local`` means ``sbatch`` runs on this machine. On a web server that submits through SSH, type the login node's hostname; the installer then asks ``Folder containing sbatch`` (default ``/usr/bin``). When a login host is set, the installer creates an SSH key for the service account if it has none, says so, and records the login host's key in ``known_hosts``. Set the GPU partition in the :doc:`SLURM template </reference/templates>`.
    * - ``URL the cluster will use``
      - ``http://<this hostname>:8080``
      - cluster
@@ -440,7 +443,9 @@ Press Enter to accept the default shown in brackets. The wizard asks only the qu
      - everyone
      - Shown after the plan. ``n`` saves the answers and stops without installing.
 
-The answers are saved in ``.wizard.env`` in the folder where ``./install`` was started. They are used again only if the install did not finish. Once ``installed.toml`` exists, ``./install`` prints ``nextPYP is already installed. Nothing to do.`` and exits; change settings with ``nextpyp config set`` instead (see :doc:`operate`). Replacing program files on an older install is on :doc:`install-settings`.
+Each answer is checked when you give it. A path that is not absolute, a system directory, a file where a folder is needed, a folder the service account could not reach: the installer says what is wrong with the value you typed and asks the same question again, keeping your earlier answers. Nothing on the machine is changed until you answer the last question.
+
+The answers are saved in ``.np/answers`` in the install directory, as plain ``NAME=value`` lines that are read as data and never run. They are the defaults the next time, and a ``PYP_*`` setting you give on the command line always wins over a saved answer. If an install stops partway (a download fails, the website does not come up), run ``./install`` again: it continues from where it stopped, with the settings it was started with. Once the install has finished, ``./install`` prints ``nextPYP is already installed. Nothing to do.`` and exits; change settings with ``nextpyp config set`` instead (see :doc:`operate`). Replacing program files on an older install is on :doc:`install-settings`.
 
 What a successful run looks like
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -483,8 +488,8 @@ The lines that matter are the plan, then ``Website is answering.`` and ``Finishe
          - Submit jobs to SLURM on ...
          - Listen on the network. Authentication: login
          ...
-         [root] Create an ed25519 key for ... so the website can reach ...
-         Add this public key to ... if it is not this machine.
+         Creating an SSH key for ... so the website can reach ...: ...
+         Add this public key to ...@... if that is another machine: ...
          Website is answering.
          Finished installing nextPYP ...
 

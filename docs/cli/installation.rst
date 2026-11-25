@@ -129,15 +129,25 @@ The next step is to run the installer.
 
   ./install-cli
 
+The installer puts the tools into the current directory. Run it from a directory of its own: inside a nextPYP web install it stops, because it would replace that install's ``cli/`` folder and version record.
+
+``install-cli`` is the same short script as the website's ``./install``, under another name: it finds the ``nextpyp`` program of the release, checks it against the SHA-256 stamped into the script, and that program does the work. Every file is checked against the release's signed manifest before it is used (see :doc:`/start/security`), the release is kept whole under ``releases/``, and the commands (``pyp``, ``psp``, ``csp`` and the others) are links through ``current``, so a failed or interrupted run never leaves a half-replaced command behind.
+
+Running ``./install-cli`` of a newer release in the same directory switches to it in one step and keeps the previous release; ``./install-cli --rollback`` goes back to it. ``PYP_INSTALL_DIR=/some/dir ./install-cli`` installs into another directory.
+
+**SSH key.** Submitting jobs to SLURM on another host needs an SSH key without a passphrase that may log in to your account. The installer makes one only when it is asked to: ``PYP_SSH_KEY=true ./install-cli``, or ``PYP_SLURM_HOST`` set, or a ``y`` to its question at a terminal. An existing ``~/.ssh/id_ed25519`` or ``~/.ssh/id_rsa`` is used as it is. Otherwise it says that no key was made and leaves ``~/.ssh`` alone.
+
 After the installation finishes (it should not take more than a couple of minutes), ``PYP`` is almost ready to use.
 All that's left is to confirm (or modify) the configuration file.
 
 The container file
 ~~~~~~~~~~~~~~~~~~
 
-The compute container is stored as ``pyp-<version>.sif``, mode ``0444``, and ``pyp.sif`` is a symlink to that file. ``config.toml`` still names ``pyp.sif``, so the path does not change when you install another version. A job that already has the versioned file open keeps reading it.
+When a nextPYP web install is on the same machine (``/opt/nextpyp``, or the directory named by ``PYP_WEB_INSTALL``), its compute container is used by reference: ``pyp.sif`` is a link to it and nothing is downloaded. ``PYP_CONTAINER_SOURCE=/path/to/pyp.sif`` does the same for a container you already have.
 
-An existing regular ``pyp.sif`` (not a symlink) is moved aside to ``.previous/<process id>/pyp.sif`` before the symlink is created. An existing regular ``pyp-<version>.sif`` is kept, and the new download stays in ``.staging/<version>/pyp.sif``. A second run leaves an existing ``config.toml`` in place.
+Otherwise the container is downloaded (about 44 GiB) with a progress line, and a download that was stopped continues where it was. It is checked against the release's manifest and stored as ``containers/pyp-<version>-<hash>.sif``, where ``<hash>`` is the start of its SHA-256; a file gets that name only after the check, and ``pyp.sif`` is a link to it. ``config.toml`` names ``pyp.sif``, so the path does not change when you install another version, and a job that already has the versioned file open keeps reading it.
+
+An existing regular ``pyp.sif`` from an older installer is kept as ``pyp-before-<version>.sif``. A second run leaves an existing ``config.toml`` in place.
 
 
 Step 4: Review configuration

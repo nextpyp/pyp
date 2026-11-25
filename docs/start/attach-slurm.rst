@@ -118,7 +118,7 @@ If you see an error, a timeout, or no response, don't worry. Look in this order:
 
 #. ``nextpyp logs micromon`` on the web server (with ``sudo`` on an administrator install): SSH errors appear here.
 #. ``shared/log`` on the shared filesystem: the job's own output. A job that started but cannot reach the website logs the address it tried, which is ``web.webhost``.
-#. ``nextpyp doctor``: checks ``known_hosts``, the helper, and the GPU flags.
+#. ``nextpyp doctor``: checks the helper and its sudo rule, that compute nodes can reach ``web.webhost``, and the GPU settings. It does not look at ``known_hosts``; the installer records the login host's key when it creates the SSH key, and says so.
 
 See :doc:`troubleshooting</help/troubleshooting>` for more.
 
@@ -134,7 +134,7 @@ A cluster login node with no GPU device keeps today's ``--nv`` on GPU jobs until
 
 .. tip::
 
-   Not sure the GPUs are visible from inside the container? ``nextpyp doctor --smoke`` runs ``nvidia-smi`` inside the compute container, and on an AMD machine checks that ``/dev/kfd`` is visible. When the NVIDIA check fails it prints ``WARN: The compute container did not see the GPU.``
+   Not sure the GPUs are visible from inside the container? ``nextpyp doctor --smoke`` runs ``nvidia-smi`` inside the compute container, and on an AMD machine checks that ``/dev/kfd`` is visible. When the NVIDIA check fails it prints ``PROBLEM: The compute container did not see the GPU.``
 
 Next: run jobs as each user
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

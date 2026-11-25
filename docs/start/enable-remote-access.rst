@@ -75,13 +75,14 @@ Before you start, you'll need two things:
 
 If you gave the wizard a public domain name, or passed ``PYP_DOMAIN`` on the command line, the installer already did this, so there's nothing to run. Check with ``sudo systemctl status nextPYP-rprox`` below.
 
-``install-rprox`` is downloaded by ``./install``. Navigate to the install folder, inspect the script, mark it executable, and run it with the domain name:
+To add the proxy to an install that does not have it, run ``install-rprox`` from the install folder with the domain name:
 
 .. code-block:: bash
 
   cd /opt/nextpyp
-  sudo chmod u+x install-rprox
   sudo PYP_DOMAIN=myserver.myorganization.org ./install-rprox
+
+It is the same as ``sudo nextpyp rprox myserver.myorganization.org``. Nothing is downloaded: the proxy container is part of the installed release, and an upgrade brings its proxy along. ``sudo nextpyp rprox --remove`` (or ``./current/uninstall-rprox``) takes the proxy away again, and ``./uninstall`` removes it with everything else.
 
 .. note::
 
@@ -98,7 +99,7 @@ A successful start looks like:
 .. code-block::
 
     ● nextPYP-rprox.service - nextPYP-rprox
-         Loaded: loaded (/lib/systemd/system/nextPYP-rprox.service; enabled; vendor preset: enabled)
+         Loaded: loaded (/etc/systemd/system/nextPYP-rprox.service; enabled; vendor preset: enabled)
          Active: active (running) since Thu 2023-11-16 21:44:24 UTC; 21s ago
        Main PID: 3101 (starter)
           Tasks: 22 (limit: 4558)

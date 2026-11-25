@@ -8,6 +8,10 @@ From a package
 
    This page is temporarily unpublished. The package install path is not listed on Get started.
 
+.. warning::
+
+   The packages are experimental and are not built for the current release. The installer was rebuilt around the ``nextpyp`` program, and the packaging described below has not been moved to it yet: on a host that has the package, ``./install`` refuses to run, and ``nextpyp configure`` no longer performs a package's first-time setup. Use :doc:`install` until this page says otherwise.
+
 If your site tracks software with ``dnf`` or ``apt``, this page is for you. There is an RPM for Rocky Linux and other Red Hat systems, and a DEB for Debian and Ubuntu.
 
 The package installs:

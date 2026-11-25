@@ -2,52 +2,58 @@
 Moving to another server
 ========================
 
-Moving takes two parts: copy the install to the new machine, then point every absolute path at the new folders.
+Moving takes three parts: copy the data to the new machine, correct the paths in ``config.toml``, and run ``./install`` there. The installer sets up the program around the data it finds; you do not copy the program.
 
 .. warning::
 
-   ``installed.toml`` is the one ``nextpyp`` reads first. A path left at the old machine's location is the path the next command uses, even when ``config.toml`` already names the new folder. If a command goes looking for the old machine's folders, check ``installed.toml`` first.
+   Do not copy the install directory's program files (``releases/``, ``current``, ``nextpyp``, ``installed.toml``, ``install.env``) and edit them by hand. Several of them hold the old machine's paths, and ``./install`` writes all of them correctly for the new one.
 
 If all you need is a database-only backup, you don't need this page. See :doc:`backup-restore`.
 
 
-1. Copy the trees
------------------
+1. Copy the data
+----------------
 
-Copy these, keeping the same owner for each:
+Stop the website on the old machine first, so the database is quiet while it moves. Then copy these, keeping the same owner for each (the service account must exist on the new machine with the same name):
 
-- the install directory (``nextPYP.sif``, ``nextpyp``, ``installed.toml``, ``install.env``, ``workflows/``)
 - ``local/``, which holds the database
 - the shared data directory, which holds project files
-- the shared exec directory (``config.toml`` and ``containers/pyp-<version>.sif``, with ``pyp.sif`` a symlink to the versioned file)
+- ``config.toml`` from the shared exec directory, into the shared exec directory on the new machine
+- ``workflows/`` and ``templates/`` from the install directory, if you changed any
 
-.. tip::
-
-   Stop the website on the old machine before you copy ``local/``, so the database is quiet while it moves.
+The compute container does not have to be copied: the installer downloads it. To save the download, copy ``containers/pyp-<version>-<hash>.sif`` somewhere on the new machine and name it with ``PYP_CONTAINER_SOURCE``.
 
 
-2. Edit the path records
-------------------------
+2. Correct the paths in ``config.toml``
+---------------------------------------
 
-On the new host, work through these in order:
-
-#. Edit ``installed.toml`` so ``localDir``, ``sharedDir``, and ``sharedExecDir`` are the new folders.
-#. Edit the same three locations in ``install.env`` (``PYP_LOCAL``, ``PYP_SHARED_DATA``, ``PYP_SHARED_EXEC``).
-#. Edit ``config.toml`` for every absolute path it still has, including ``web.localDir``, ``web.sharedDir``, ``web.sharedExecDir``, ``pyp.container``, ``pyp.scratch``, ``pyp.binds``, ``slurm.templatesDir``, and ``web.webhost``. See :doc:`/reference/config`.
+On the new host, edit ``config.toml`` for every absolute path it still has: ``web.localDir``, ``web.sharedDir``, ``web.sharedExecDir``, ``pyp.scratch``, ``pyp.binds``, ``slurm.templatesDir``, and ``web.webhost``. Remove a ``pyp.container`` line unless you set it on purpose. See :doc:`/reference/config`.
 
 .. note::
 
    ``web.webhost`` is the URL of the website as seen from a compute node, so it needs to change if the web server's hostname does. It is not the same setting as ``web.host``, which is the address the website binds to on the web server.
 
-If the install directory itself moved, the systemd unit's ``ExecStart`` may still name the old ``nextpyp``. Point it at the new path, then run ``systemctl daemon-reload``. A unit that starts ``/usr/bin/nextpyp`` is already independent of the install directory.
+
+3. Install around the data
+--------------------------
+
+Download ``./install`` of the **same version** the old machine ran (``nextpyp version`` there), and run it in the new install directory, naming the folders you copied:
+
+.. code-block:: shell
+
+   sudo PYP_USER=nextpyp \
+     PYP_LOCAL=/new/local PYP_SHARED_DATA=/new/shared PYP_SHARED_EXEC=/new/sharedExec \
+     ./install
+
+The installer says ``Using the existing configuration file`` and keeps it. It refuses to go on if ``config.toml`` names other folders than the ones you gave, so the website and the ``nextpyp`` command can never disagree about where the data is. It then installs the program, the systemd unit and the ``nextpyp`` command for the new paths, and starts the website on the database you copied. Upgrade afterwards, if you want a newer version, with ``nextpyp upgrade``.
 
 
-3. Check and start
-------------------
+4. Check
+--------
 
 .. code-block:: shell
 
    nextpyp check
-   nextpyp start
+   nextpyp doctor
 
-``nextpyp check`` prints the folders it resolved. Confirm they are the new ones before you start.
+``nextpyp check`` prints the folders it resolved. Confirm they are the new ones.

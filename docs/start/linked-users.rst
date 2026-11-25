@@ -26,27 +26,27 @@ Under the hood, the website needs a safe way to "become" the person who owns a p
 
 Which account does what is tabulated on :doc:`security`.
 
-**setuid** (default)
-  This is the easy one, and the one most sites should keep. A per-user copy of ``user-processor`` lives under ``shared/user-processors``, owned by that person, with the setuid bit. The service account runs that copy and becomes the person. No sudoers rule is needed. On a cluster, login nodes use the same copies as long as they see the same shared folder. This is the mode nextPYP used for linked users before the sudo backend existed.
+**setuid**
+  The mode nextPYP used before the sudo backend existed, and what an install made then still uses. A per-user copy of ``user-processor`` lives under ``shared/user-processors``, owned by that person, with the setuid bit. The service account runs that copy and becomes the person. No sudoers rule is needed. On a cluster, login nodes use the same copies as long as they see the same shared folder.
 
   .. tip::
 
      The shared data folder must not be mounted ``nosuid``, because the setuid bit would be ignored there. If your site forbids setuid on that filesystem, use **sudo** instead.
 
-**sudo**
-  Prefer to avoid setuid files? One root-owned helper at ``/usr/libexec/nextpyp/user-processor`` is run through ``sudo -u <user>``. ``/etc/sudoers.d/nextpyp`` allows the service account to run exactly that program as members of ``web.usersGroup`` (``nextpyp-users`` by default). The helper is not setuid, so a shared folder mounted ``nosuid`` is fine. Every SLURM login node needs the same three files (the helper, the group, and the sudoers drop-in); see :doc:`/reference/hpc-request`. Compute nodes do not.
+**sudo** (default for a new install)
+  No setuid files. One root-owned helper at ``/usr/libexec/nextpyp/user-processor`` is run through ``sudo -u <user>``. ``/etc/sudoers.d/nextpyp`` allows the service account to run exactly that program as members of ``web.usersGroup`` (``nextpyp-users`` by default). The helper is not setuid, so a shared folder mounted ``nosuid`` is fine. Every SLURM login node needs the same three files (the helper, the group, and the sudoers drop-in); see :doc:`/reference/hpc-request`. Compute nodes do not.
 
 **sshkey** (login nodes only)
   A third option, just for the login nodes. Set ``slurm.userSwitch = "sshkey"``. The web host stays on setuid or sudo. On the login node, SSH as the linked person runs the helper through an ``authorized_keys`` forced command. Per-user keys live under ``shared/os-users/<user>/``. The administration page and the user's own account page show the line to append to that person's ``~/.ssh/authorized_keys``. Install the helper, ``/usr/libexec/nextpyp/user-processor``, on each login node; the sudoers drop-in and users group are not used for this backend.
 
-A new install writes ``web.userSwitch = "setuid"`` when ``PYP_USER_SWITCH`` is unset. To choose explicitly at install time:
+A new install writes ``web.userSwitch = "sudo"`` when ``PYP_USER_SWITCH`` is unset, and a system install sets up the helper, the ``nextpyp-users`` group and the sudo rule. An install whose ``config.toml`` has no ``web.userSwitch`` line (one made before the setting existed) uses setuid. To choose explicitly at install time:
 
 .. code-block:: bash
 
   PYP_USER_SWITCH=setuid ./install
   PYP_USER_SWITCH=sudo ./install
 
-Changed your mind later? ``sudo nextpyp config set web.userSwitch setuid`` (or ``sudo``) updates the key; restart the website after changing it. ``nextpyp migrate-user-switch`` moves an existing setuid install to sudo. To go back to setuid, set the key and run ``user-add`` again for each person.
+Changed your mind later? ``sudo nextpyp migrate-user-switch`` shows what moving an existing setuid install to sudo would do, and changes nothing; ``--apply`` does it (the helper, the group, the sudo rule, each linked person, and the key), and ``--apply --delete`` also removes the old per-user helpers. ``--revert`` sets the key back to setuid while those helpers still exist. Restart the website after either.
 
 
 Add each person
@@ -60,7 +60,7 @@ Do the first step once per mode, and the next two for every person you link.
 
    **sudo.** Install the helper, the group, and the sudoers drop-in on the web server and on every SLURM login node. An administrator ``./install`` with ``web.userSwitch = "sudo"`` does the web server after the systemd units are in place; its transcript shows those steps as ``[root]`` lines, and ``sudo nextpyp doctor`` reports if any is missing. For login nodes that are not the web host, use :doc:`/reference/hpc-request`, which is written to be handed to your cluster administrators.
 
-   **sshkey.** Keep setuid or sudo on the web host. Install the helper on every login node (the ``nextpyp-login`` package, ``sudo nextpyp install-login-node``, or by hand). Set ``slurm.userSwitch`` to ``sshkey`` with ``nextpyp config set`` or ``nextpyp config edit``.
+   **sshkey.** Keep setuid or sudo on the web host. Install the helper on every login node: copy ``user-processor`` from the release there and run ``sudo nextpyp install-login-node --helper <file> --sha256 <its line in SHA256SUMS>``, or do the same three things by hand (the helper in ``/usr/libexec/nextpyp``, the ``nextpyp-users`` group, the sudo rule). Set ``slurm.userSwitch`` to ``sshkey`` with ``nextpyp config set`` or ``nextpyp config edit``.
 
    .. note::
 
@@ -82,7 +82,7 @@ Do the first step once per mode, and the next two for every person you link.
 
       If your users group lives in a directory service rather than on this machine, ``user-add`` can't edit it. It leaves the group alone and tells you so. Ask your directory administrators to add the person to ``web.usersGroup``, then run the command again. The Admin :bdg-primary:`Check` button in the next step repeats the same check per login address.
 
-   ``user-add`` refuses when that person cannot open the shared data folder: ``ERROR: alice cannot open /data/shared.`` Give that person access to the folder, then run it again. On a setuid install it also refuses a shared folder mounted ``nosuid``: ``ERROR: /data/shared is mounted nosuid``, because a setuid helper there would not switch users. See :doc:`troubleshooting</help/troubleshooting>`.
+   ``user-add`` refuses when that person cannot open the shared data folder: ``ERROR: alice cannot open /data/shared.``, followed by the directory that stops them. Give that person access, then run it again. On a setuid install it also refuses when the helper folder is mounted ``nosuid``: ``ERROR: /data/shared/user-processors is mounted nosuid.``, because a setuid helper there would not switch users. See :doc:`troubleshooting</help/troubleshooting>`.
 
    Made a mistake? ``sudo nextpyp user-remove <username>`` undoes the add (and on a setuid install removes their helper copy).
 

@@ -51,7 +51,9 @@ Four accounts show up in an administrator install. On a regular-account install 
 Manifest signature
 ------------------
 
-A published ``SHA256SUMS.asc`` is checked with ``gpg``. The installer trusts only the release-key fingerprint embedded in it. You don't have to import anything: the public key is fetched from the release server next to the files, and a key whose fingerprint does not match the embedded one is refused.
+Every file of a release is fetched and checked by the ``nextpyp`` program (``lib/nextpyp-core`` in a release), for a first install, an upgrade and the compute container alike. It checks the release signature itself, with the public key built into it, so ``gpg`` is not needed on the host, and it fails closed: a release that publishes no ``SHA256SUMS.asc`` is refused unless ``PYP_ALLOW_UNSIGNED=true`` is set in the environment, and a signature that does not verify, or was made by another key, is refused and cannot be overridden. ``SHA256SUMS`` is the complete list of a release: every file it names is downloaded, checked against its SHA-256 before it gets its name, and a file that does not match is discarded rather than kept. Only when all of them match is the release given its directory under ``releases/``. ``nextpyp verify-dist <directory>`` runs the same checks on a local copy of a release.
+
+``./install`` itself is a short shell script. It carries the SHA-256 of the ``nextpyp`` program of its release, stamped in when the release was published, and refuses to run a program with another hash. The program then checks itself against the signed manifest before it changes anything, so a downloaded ``./install`` is tied to its release twice: by the stamped hash, and by the release key. You don't have to import anything.
 
 The release key is
 
@@ -65,9 +67,9 @@ and is published at ``https://nextpyp.app/files/pyp/nextpyp-archive-keyring.gpg`
 
 .. tip::
 
-   On a host without network access, place the keyring beside ``SHA256SUMS`` in the ``PYP_DIST`` directory or set ``PYP_RELEASE_KEYRING=/path/to/nextpyp-archive-keyring.gpg``.
+   On a host without network access nothing extra is needed: the key is inside the ``nextpyp`` program. Copy ``SHA256SUMS.asc`` along with ``SHA256SUMS`` into the ``PYP_DIST`` directory.
 
-If you want a missing signature to stop the install, set ``PYP_REQUIRE_SIGNATURE=true``. It refuses a missing signature, a missing ``gpg``, a missing public key, or a rejected signature. A signature from any other key is refused either way.
+A missing signature always stops the install or upgrade. ``PYP_ALLOW_UNSIGNED=true``, in the environment of that one command, is the only way past it, and it never accepts a signature that is present and wrong.
 
 
 Reverse-proxy login
@@ -103,7 +105,7 @@ Details
 
 .. dropdown:: How the signature check is isolated
 
-   The check uses a private gpg home inside the install directory, mode ``0700``, and removes it when the check finishes. It does not use ``~/.gnupg``. The release check writes the server's error text and response headers in that same directory, mode ``0600``, and removes those files when the check finishes.
+   The check runs inside the ``nextpyp`` program: no ``gpg`` is started, no keyring is read from the host, and ``~/.gnupg`` is never used. Downloads land in ``releases/.incoming/`` and are never run from there.
 
 .. dropdown:: How ``nextpyp upgrade`` runs itself
 
@@ -113,8 +115,8 @@ Details
 
    Root is used for the service account itself, for folders that account must own, for the copies of ``nextpyp`` and ``nextpyp-host-processor`` in ``/usr/bin`` (or ``/usr/local/bin`` when ``/usr/bin`` is read-only), and for the systemd unit. Each of those steps is printed with a ``[root]`` prefix before it runs. A copy into ``/usr/bin`` or a unit directory is hashed again immediately before it is installed. The bytes are staged beside the root step, mode ``0600``, and that copy is removed after the step. It is not placed in ``/tmp``.
 
-   ``./install --print-root-steps`` prints those steps as a script you can review. ``./install --dry-run`` prints the plan and changes nothing. Direct root logins are asked which everyday account should own the program files. ``PYP_ADMIN`` is the non-interactive form. ``PYP_ALLOW_ROOT_OWNER=true`` keeps the program files owned by root. Otherwise the first upgrade of a root-owned install gives those program files to the administrator and says this happens once. It does not change ``local/`` or ``shared/``. ``nextpyp doctor`` reports ``layout: root-owned``, ``layout: admin-owned``, or mixed ownership. ``PYP_ADOPT_HARDLINK=true`` links a file the administrator already owns instead of copying it. ``PYP_RELEASE_FINGERPRINT`` replaces the embedded fingerprint; several fingerprints are separated by commas.
+   ``./install --print-root-steps`` prints those steps as a script you can review. ``./install --dry-run`` prints the plan and changes nothing. Direct root logins are asked which everyday account should own the program files. ``PYP_ADMIN`` is the non-interactive form. ``PYP_ALLOW_ROOT_OWNER=true`` keeps the program files owned by root. A command that root starts on an install somebody else owns (``sudo nextpyp upgrade``) does the work in the install directory as that owner, and keeps root only for the few steps that need it: stopping and starting the unit, and the files outside the install directory. ``nextpyp doctor`` reports program files that do not belong to the recorded owner. The release key is built into the ``nextpyp`` program and cannot be replaced by a setting.
 
 .. dropdown:: Rotating the release key
 
-   Add the new fingerprint beside the current one in ``run/lib/nextpyp-ops.sh`` (``NP_RELEASE_FINGERPRINT``), sign a release with the new key, publish the new key in both keyring files, and ship that installer. Remove the old fingerprint only after every supported release was signed by a key that is still listed.
+   The key the program trusts is ``src/cli/keys/nextpyp-release.asc``, with its fingerprint in ``src/cli/src/verify.rs`` (``RELEASE_FINGERPRINT``). Add the new key there, build and publish a release signed with the old key that carries the new one, and only then sign with the new key. Remove the old key only after every supported release trusts the new one.

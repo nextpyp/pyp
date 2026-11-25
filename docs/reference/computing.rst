@@ -282,7 +282,7 @@ Troubleshooting GPU issues
 
   :ref:`First, see how many GPUs nextPYP was able to detect.<numgpus>`
   ``nextpyp doctor`` does this check for you on a standalone install: when this machine has a GPU but the
-  website counted none, it prints ``WARN: This machine has a GPU, but the website counted 0 GPUs.`` along
+  website counted none, it prints ``PROBLEM: This machine has a GPU, but the website counted 0 GPUs`` along
   with the fix. When the count is not zero it prints ``standalone GPUs: N``.
 
   If you know your machine has NVidia GPUs, but ``nextPYP`` only detected zero GPUs,
@@ -307,7 +307,7 @@ Troubleshooting GPU issues
   ``nextpyp doctor --smoke`` from your shell, set it in the environment:
   ``PYP_NV=true nextpyp doctor --smoke``. ``nextpyp doctor --smoke`` checks an AMD GPU by running
   the container with ``--rocm`` and looking for ``/dev/kfd``. When that device is missing it prints
-  ``WARN: The compute container did not see the AMD GPU.``
+  ``PROBLEM: The compute container did not see the AMD GPU``
 
   If the count is still zero after that, the CUDA libraries are present but detection itself failed.
 

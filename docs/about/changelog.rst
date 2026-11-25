@@ -116,6 +116,12 @@ v0.7.4
 
    :fa:`download` **Installation and upgrades**
 
+   - The installer was rebuilt around one ``nextpyp`` program. ``./install`` and ``./install-cli`` are now short scripts that check that program and run it; every file of a release is verified against the signed manifest before it is used, with no ``gpg`` needed on the host. Each release is kept whole under ``releases/`` and ``current`` points at the one in use, so an upgrade or rollback is one switch, and ``nextpyp recover`` finishes or undoes one that was interrupted. See :doc:`/start/install`, :doc:`/start/upgrade` and :doc:`/start/security`.
+
+   - The setup questions check each answer as you give it and ask again when it cannot work. A command-line install reports every wrong setting in one run, before it changes anything. An install that stopped partway continues when ``./install`` is run again.
+
+   - ``./uninstall`` removes the program and leaves your data, and a later ``./install`` in the same directory adopts it; ``--purge`` deletes the data after asking. ``nextpyp doctor`` only reports and never changes an install.
+
    - ``nextpyp upgrade`` downloads the new version while the website stays up, checks it, then swaps it in. A failed check restores the previous files. ``nextpyp rollback`` restores the previous version, and ``--with-db`` also restores the database snapshot. See :doc:`/start/upgrade`.
 
    - A job keeps the container it started with. ``nextpyp maintenance on`` pauses new jobs. ``nextpyp prune --when-idle`` removes the previous container after the jobs that still use it have finished.

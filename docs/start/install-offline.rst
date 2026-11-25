@@ -56,25 +56,19 @@ What ``PYP_DIST`` expects
 
 ``PYP_DIST`` must be a directory. If it is missing, the installer prints ``Folder not found:`` and the path. The same variable works for ``nextpyp upgrade``. It is a one-time folder and is not written into ``install.env``.
 
-When ``rsync`` is installed, that local copy uses ``rsync -a --partial``, so a copy that was stopped continues on the next run. Without ``rsync``, the file is copied with ``cp``. Every file named in ``SHA256SUMS`` is installed, including a workflow that is not in the built-in list.
+Every file named in ``SHA256SUMS`` is installed, including a workflow that is not in the built-in list. A copy that was stopped continues on the next run.
 
-The folder needs these files, with ``pyp.sif`` beside the others:
+The folder needs every file that ``SHA256SUMS`` lists, with ``pyp.sif`` beside the others. The bundle made by ``scripts/release-bundle.sh`` holds exactly those, minus ``pyp.sif``. The ones you will recognise:
 
-- ``nextPYP.sif``
-- ``pyp.sif``
-- ``nextpyp``
-- ``host-processor``
-- ``user-processor``
-- ``uninstall``
-- ``install-rprox``
-- ``lib/nextpyp-ops.sh``
-- ``lib/nextpyp-phase2.sh``
-- ``nextpyp-config``
-- ``workflows/spr_tutorial.toml``
-- ``workflows/tomo_tutorial.toml``
-- ``workflows/class_tutorial.toml``
+- ``install``, ``install-cli`` and ``uninstall`` (short scripts)
+- ``lib/nextpyp-core`` (the ``nextpyp`` program, which does the work) and ``nextpyp`` (the script that runs it)
+- ``nextPYP.sif``, ``host-processor``, ``user-processor``
+- ``workflows/``, ``templates/`` and ``cli/``
+- ``SHA256SUMS`` and ``SHA256SUMS.asc``
 
-Put ``SHA256SUMS`` in that folder as well, so the check can run. ``nextpyp upgrade`` checks every file against it. ``SHA256SUMS.asc`` and the release keyring are how the signature is checked. On a machine with no network, place ``nextpyp-archive-keyring.gpg`` beside ``SHA256SUMS``, or set ``PYP_RELEASE_KEYRING`` to that file. See :doc:`security`.
+``./install`` checks the program against the hash stamped into ``./install``, and the program checks every file against ``SHA256SUMS`` and the signature before anything is installed, so a file missing from the folder stops the install before it changes the machine. ``lib/nextpyp-core verify-dist <folder>`` runs the same check by itself. The key is inside the program; no keyring file is needed. See :doc:`security`.
+
+With ``PYP_DIST`` the compute container is copied during the install, whatever ``PYP_FETCH`` says: a download service started later would not know where the folder is.
 
 Proxies and services
 --------------------
