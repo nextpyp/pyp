@@ -1,3 +1,5 @@
+# setup.py reads the version from it
+include nextpyp.toml
 graft bin
 graft config
 graft singularity

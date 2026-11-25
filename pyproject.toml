@@ -1,6 +1,8 @@
 [project]
 name = "nextPYP"
-version = "0.7.4"
+# The version is not written here. It is read from nextpyp.toml (by setup.py), the one file
+# that pyp, the website, the nextpyp command and the documentation all take it from.
+dynamic = ["version"]
 authors = [
   { name="Alberto Bartesaghu", email="alberto.bartesaghi@duke.edu" },
 ]
