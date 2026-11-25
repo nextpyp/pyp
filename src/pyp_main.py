@@ -227,13 +227,33 @@ def mapped_associated_basename(source_basename: str, stem_map: dict, used: set) 
     return unique_symlink_name(source_basename, used)
 
 
+# Import blocks that reuse the source results as-is: they link the source files
+# and only publish the existing metadata instead of re-processing each item.
+LIGHTWEIGHT_IMPORT_BLOCKS = (
+    "sp-merge",
+    "sp-merge-particles",
+    "tomo-merge",
+    "tomo-merge-particles",
+)
+
+
+def is_lightweight_import(parameters):
+    # keyed on the block alone: these blocks only ever import, and the merge step
+    # clears data_import before it re-submits failed items
+    return (parameters.get("micromon_block") or "") in LIGHTWEIGHT_IMPORT_BLOCKS
+
+
 def associated_data_folders(parameters):
     folders = ["mrc", "webp"]
+    if is_lightweight_import(parameters):
+        # the per-item metadata is all an import needs; "log" stays unlinked so
+        # this block's swarm logs never write through into the source's logs
+        folders.append("pkl")
     if parameters.get("data_retrieve"):
         folders.extend(["pkl", "box", "log", "csp", "mod"])
         if "movie_ali" in parameters and not parameters["movie_ali"]:
             folders.extend(["ali", "ctf"])
-    return folders
+    return list(dict.fromkeys(folders))
 
 
 def is_gain_file(path):
@@ -2845,6 +2865,58 @@ def sprswarm_epilogue(name, current_path, working_path, parameters, auto_binning
         shutil.rmtree(working_path)
 
 
+def publish_imported_item(project_path, filename, is_spr):
+    """Publish one micrograph/tilt-series of an import block without re-processing it.
+
+    The import already linked the source's raw, mrc, webp and pkl files into this block,
+    so frame averages, tilt-series alignments, tomograms and sub-volumes from the source
+    are reused as they are. Only the metadata stored in the pkl file is sent to the website.
+
+    Returns False (and leaves everything untouched) when this is not a lightweight import
+    or the source has no metadata for this item, so the caller falls back to processing it.
+    """
+
+    project_path = Path(project_params.resolve_path(project_path))
+    parameters = project_params.load_pyp_parameters(project_path)
+    if not parameters or not is_lightweight_import(parameters):
+        return False
+
+    name = os.path.basename(filename)
+    pkl_file = project_path / "pkl" / f"{name}.pkl"
+    if not pkl_file.exists():
+        logger.warning(f"No source metadata found for {name}, processing it from scratch")
+        return False
+
+    metadata = pyp_metadata.LocalMetadata(str(pkl_file), is_spr=is_spr)
+    # meta2PYP writes some files (e.g. the tilt-series radial average) in the layout the
+    # website expects only when parameters are set. refresh_entries() would also do this,
+    # but it can rewrite the pkl, which here is a link into the source.
+    metadata.parameters = parameters
+    web_metadata = None if is_spr else metadata.data.get("web")
+    if not is_spr and web_metadata is None:
+        logger.warning(f"Source metadata for {name} has no tilt-series summary, processing it from scratch")
+        return False
+
+    working_path = Path(os.environ["PYP_SCRATCH"]) / name
+    shutil.rmtree(working_path, ignore_errors=True)
+    working_path.mkdir(parents=True, exist_ok=True)
+    cwd = os.getcwd()
+    try:
+        os.chdir(working_path)
+        logger.info(f"Reusing existing results for {name} from the import source")
+        if is_spr:
+            metadata.meta2PYP(path=working_path)
+            save_micrograph_to_website(name)
+        else:
+            metadata.meta2PYP(path=working_path, data_path=str(project_path / "raw") + "/")
+            save_tiltseries_to_website(name, web_metadata)
+    finally:
+        os.chdir(cwd)
+        shutil.rmtree(working_path, ignore_errors=True)
+
+    return True
+
+
 @timer.Timer(
     "spr_swarm", text="Total time elapsed (spr_swarm): {}", logger=logger.info
 )
@@ -2891,6 +2963,9 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
     skip : bool
         Whether to ignore existing results
     """
+
+    if not skip and publish_imported_item(project_path, filename, is_spr=True):
+        return
 
     # set-up working area and retrieve existing results
     name, current_path, working_path, parameters, metadata = sprswarm_prologue(
@@ -3121,6 +3196,9 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
     skip : bool
         Whether to ignore existing results
     """
+
+    if not skip and publish_imported_item(project_path, filename, is_spr=False):
+        return
 
     project_path = project_params.resolve_path(project_path)
     filename = project_params.resolve_path(filename)

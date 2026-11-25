@@ -1926,13 +1926,20 @@ def _validate_particle_orientation_membership(name, rows, metadata, root, parame
     """Check the same model identities when importing or consuming its poses."""
     particles = [Path(row[-1]).stem for row in rows]
     vir = metadata.get("vir")
+    virion_expected = None
     if vir is not None and len(vir):
         if parameters is None:
             raise ValueError(f"Cannot validate virion identities for {name} without parameters")
         positions = _closed_surface_particle_coords(root, name, parameters)
-        expected = {Path(particle).stem for particle in positions
-                    if re.search(r"_vir\d+_spk\d+\.(?:mrc|rec)$", particle)}
-        actual = set(particles)
+        virion_expected = {Path(particle).stem for particle in positions
+                           if re.search(r"_vir\d+_spk\d+\.(?:mrc|rec)$", particle)}
+        # Virion detection (e.g. mesh) can keep its spikes as plain series-wide picks
+        # in "box" with no per-virion cut tables; those carry {name}_spk#### identities
+        # and are checked against "box" below.
+        if not virion_expected and particles and metadata.get("box") is not None:
+            virion_expected = None
+    if virion_expected is not None:
+        expected, actual = virion_expected, set(particles)
     elif metadata.get("box") is not None:
         expected = set(range(len(metadata["box"])))
         actual = set()
