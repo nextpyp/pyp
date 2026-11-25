@@ -2025,7 +2025,98 @@ def _extract_micrograph_file(micrograph, mics_star=None):
     raise Exception(f"Cannot find micrograph image for {micrograph}")
 
 
-def _prepare_extract_scratch(project, scratch, micrograph, mics_dest, select_dest):
+_REGENERABLE_MOVIE_EXTENSIONS = (".tif", ".tiff", ".mrc", ".mrcs", ".eer")
+
+
+def _regenerate_extract_micrograph(parameters, micrograph, job_root):
+    """Rebuild one frame average from the raw movie and the stored frame alignments.
+
+    Sessions and pre-processing blocks do not keep frame averages, so particles
+    imported from them reach Particle Extraction without any. Only this micrograph
+    is rebuilt, and only because extraction needs its pixels. The result is kept
+    in this block's mrc/ and linked into relion/Micrographs/, as picking does.
+    """
+    from pyp.inout.image.core import get_image_dimensions, get_image_mode
+    from pyp.preprocess import core as preprocess_core
+
+    job_root = Path(job_root).resolve()
+    pkl = job_root / "pkl" / f"{micrograph}.pkl"
+    if not pkl.is_file():
+        found = project_params.find_in_data_ancestors(
+            parameters.get("data_parent"), "pkl", f"{micrograph}.pkl"
+        )
+        pkl = Path(found) if found else None
+    raw = None
+    for ext in _REGENERABLE_MOVIE_EXTENSIONS:
+        candidate = job_root / "raw" / f"{micrograph}{ext}"
+        if candidate.is_file():
+            raw = candidate
+            break
+    if pkl is None or not pkl.is_file() or raw is None:
+        raise Exception(
+            f"Cannot find micrograph image for {micrograph}, and cannot rebuild it "
+            f"(frame alignments: {'found' if pkl is not None and pkl.is_file() else 'missing'}, "
+            f"raw movie: {'found' if raw is not None else 'missing or unsupported format'})"
+        )
+
+    scratch_root = (os.environ.get("PYP_SCRATCH") or "").strip() or tempfile.gettempdir()
+    work = Path(scratch_root) / f"{micrograph}_average"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    cwd = Path.cwd()
+    try:
+        os.chdir(work)
+        logger.info(f"No frame average found for {micrograph}, rebuilding it from the raw movie")
+        metadata = pyp_metadata.LocalMetadata(str(pkl), is_spr=True)
+        metadata.meta2PYP(path=work)
+        if not Path(f"{micrograph}.xf").is_file():
+            raise Exception(f"Cannot rebuild {micrograph}: no frame alignments in {pkl}")
+        shutil.copy2(raw, work / raw.name)
+        dims = get_image_dimensions(raw.name)
+        preprocess_core.regenerate_average_quick(
+            micrograph, dict(parameters), dims, [raw.name], project_dir=str(job_root),
+        )
+        average = work / f"{micrograph}.avg"
+        if not average.is_file():
+            raise Exception(f"Rebuilding the frame average for {micrograph} produced no output")
+
+        mrc_dir = job_root / "mrc"
+        mrc_dir.mkdir(exist_ok=True)
+        staged = mrc_dir / f".{micrograph}.mrc.partial"
+        if parameters.get("movie_depth") and get_image_mode(str(average)) != 12:
+            local_run.run_shell_command(
+                f"{get_imod_path()}/bin/newstack -quiet -mode 12 '{average}' '{staged}'"
+            )
+        else:
+            shutil.copy2(average, staged)
+        target = mrc_dir / f"{micrograph}.mrc"
+        os.replace(staged, target)
+    finally:
+        os.chdir(cwd)
+        shutil.rmtree(work, ignore_errors=True)
+
+    link_dir = job_root / "relion" / "Micrographs"
+    link_dir.mkdir(parents=True, exist_ok=True)
+    link = link_dir / f"{micrograph}.mrc"
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    symlink_relative(target, link)
+    return target
+
+
+def _ensure_extract_micrograph(parameters, micrograph, mics_star):
+    """Find this micrograph's frame average, rebuilding it when no ancestor kept one."""
+    try:
+        return _extract_micrograph_file(micrograph, mics_star)
+    except Exception:
+        pass
+    # extract() runs from the job's relion/ folder
+    job_root = Path.cwd().parent if Path.cwd().name == "relion" else Path.cwd()
+    _regenerate_extract_micrograph(parameters, micrograph, job_root)
+    return _extract_micrograph_file(micrograph, mics_star)
+
+
+def _prepare_extract_scratch(project, scratch, micrograph, mics_dest, select_dest, parameters=None):
     """Copy the micrograph to $PYP_SCRATCH/{name} and mirror Relion relative paths."""
     if scratch.exists():
         shutil.rmtree(scratch)
@@ -2033,7 +2124,10 @@ def _prepare_extract_scratch(project, scratch, micrograph, mics_dest, select_des
     (scratch / "Extract" / "Micrographs").mkdir(parents=True)
     (scratch / "Extract" / "tmp").mkdir(parents=True)
 
-    src = _extract_micrograph_file(micrograph, project / mics_dest)
+    if parameters is not None:
+        src = _ensure_extract_micrograph(parameters, micrograph, project / mics_dest)
+    else:
+        src = _extract_micrograph_file(micrograph, project / mics_dest)
     dest_mic = scratch / "Micrographs" / src.name
     logger.info(f"Copying {src} to local scratch")
     shutil.copy2(src, dest_mic)
@@ -2135,7 +2229,7 @@ def extract(parameters, micrograph=None):
     project = Path.cwd()
     scratch = _extract_scratch_workdir(micrograph)
     if scratch is not None:
-        _prepare_extract_scratch(project, scratch, micrograph, mics_dest, select_dest)
+        _prepare_extract_scratch(project, scratch, micrograph, mics_dest, select_dest, parameters)
         os.chdir(scratch)
     try:
         proc = local_run.stream_shell_command(command)
