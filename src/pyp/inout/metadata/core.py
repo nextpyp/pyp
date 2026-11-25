@@ -622,6 +622,10 @@ def use_existing_alignments(parameters, new_name):
 
 
 def get_new_input_list(parameters, inputlist):
+    if project_params.imports_without_particles(parameters):
+        # data imports leave the source particles behind, so nothing is excluded for lacking them
+        return inputlist
+
     newinput_dict = {}
     if "spr" in parameters["data_mode"]:
         is_spr = True

@@ -148,6 +148,20 @@ def get_relevant_films(parameters, array_job_num):
     ]
 
 
+# Data imports ("From nextPYP") bring in micrographs/tilt-series only. Particles
+# from the source project or session are left behind; the particle imports
+# ("From nextPYP (particles)") are the blocks that carry them.
+PARTICLE_FREE_IMPORT_BLOCKS = ("sp-merge", "tomo-merge")
+
+# per-item metadata entries that hold particle coordinates
+PARTICLE_METADATA_KEYS = ("box", "vir")
+PARTICLE_WEB_KEYS = ("virion_coordinates", "spike_coordinates")
+
+
+def imports_without_particles(parameters):
+    return (parameters.get("micromon_block") or "") in PARTICLE_FREE_IMPORT_BLOCKS
+
+
 def get_missing_files(parameters, inputlist, exhaustive=True):
     missing_files = []
     logger.info("Looking for failed jobs")

@@ -1624,7 +1624,11 @@ def spr_merge(parameters, check_for_missing_files=True):
         clean_list = inputlist
 
     pool = multiprocessing.Pool()
-    if "detect_rad" in parameters and parameters["detect_rad"] and parameters["detect_rad"] > 0:
+    if (
+        "detect_rad" in parameters and parameters["detect_rad"] and parameters["detect_rad"] > 0
+        # data imports carry no particles, so there is no particle parameter file to build
+        and not project_params.imports_without_particles(parameters)
+    ):
 
         # update/compute global frame weights
         # pool.apply_async( generateGlobalFrameWeights, args=( parameters['data_set'] ) )
@@ -1745,6 +1749,10 @@ def generate_list_of_all_subvolumes(parameters, particle_names=None):
         from pyp.extract.tomo_extract import write_imported_volumes
 
         return write_imported_volumes(parameters)
+
+    if project_params.imports_without_particles(parameters):
+        # data imports carry no particles, so there are no sub-volumes to list
+        return None
 
     if (
         detect.tomo_spk_is_required(parameters)
@@ -2888,14 +2896,29 @@ def publish_imported_item(project_path, filename, is_spr):
         return False
 
     metadata = pyp_metadata.LocalMetadata(str(pkl_file), is_spr=is_spr)
-    # meta2PYP writes some files (e.g. the tilt-series radial average) in the layout the
-    # website expects only when parameters are set. refresh_entries() would also do this,
-    # but it can rewrite the pkl, which here is a link into the source.
-    metadata.parameters = parameters
     web_metadata = None if is_spr else metadata.data.get("web")
     if not is_spr and web_metadata is None:
         logger.warning(f"Source metadata for {name} has no tilt-series summary, processing it from scratch")
         return False
+
+    if project_params.imports_without_particles(parameters):
+        # Keep this block's own copy of the metadata without the source's particles.
+        # write() replaces the link to the source with a file, so the source is untouched.
+        for key in project_params.PARTICLE_METADATA_KEYS:
+            metadata.data.pop(key, None)
+        if web_metadata is not None:
+            web_metadata = {
+                key: value for key, value in web_metadata.items()
+                if key not in project_params.PARTICLE_WEB_KEYS
+            }
+            metadata.data["web"] = web_metadata
+        metadata.write()
+
+    # meta2PYP writes some files (e.g. the tilt-series radial average) in the layout the
+    # website expects only when parameters are set. refresh_entries() would also do this,
+    # but it can rewrite the pkl, which here is a link into the source. Set them only
+    # after the write above, which would otherwise also record gain references.
+    metadata.parameters = parameters
 
     working_path = Path(os.environ["PYP_SCRATCH"]) / name
     shutil.rmtree(working_path, ignore_errors=True)

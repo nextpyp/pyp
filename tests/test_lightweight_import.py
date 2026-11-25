@@ -135,3 +135,20 @@ def test_closed_surface_identities_still_required(tmp_path, monkeypatch):
     _membership(tmp_path, monkeypatch, ["TS_01_vir0000_spk0000"], closed_surface=surface)
     with pytest.raises(ValueError, match="membership does not match"):
         _membership(tmp_path, monkeypatch, ["TS_01_spk0000", "TS_01_spk0001", "TS_01_spk0002"], closed_surface=surface)
+
+
+def test_only_data_imports_drop_particles():
+    from pyp.system import project_params
+
+    assert project_params.imports_without_particles({"micromon_block": "sp-merge"})
+    assert project_params.imports_without_particles({"micromon_block": "tomo-merge"})
+    assert not project_params.imports_without_particles({"micromon_block": "sp-merge-particles"})
+    assert not project_params.imports_without_particles({"micromon_block": "tomo-merge-particles"})
+
+
+def test_data_imports_keep_items_without_particles():
+    from pyp.inout.metadata.core import get_new_input_list
+
+    # picking parameters inherited from the source would otherwise drop every micrograph
+    parameters = {"micromon_block": "sp-merge", "data_mode": "spr", "detect_rad": 80, "detect_method": "all"}
+    assert get_new_input_list(parameters, ["a", "b"]) == ["a", "b"]
