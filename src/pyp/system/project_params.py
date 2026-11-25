@@ -2025,7 +2025,9 @@ def parse_from_groups(groups, my_parameters=0):
                                 groups[group][parameter], "description"
                             )
                         )
-                    description = groups[group][parameter]["description"]
+                    # argparse fills in help text with the % operator, so a percent sign
+                    # in a description ("25% overlap") has to be doubled to be printed
+                    description = groups[group][parameter]["description"].replace("%", "%%")
 
                     if "type" not in groups[group][parameter]:
                         raise Exception(
@@ -2344,7 +2346,8 @@ def parse_arguments(mode):
             if not key.startswith("_"):
                 option = "-" + key
                 long_option = "-" + option
-                description = configuration[key]["help"]
+                # a percent sign has to be doubled for argparse (see parse_from_groups)
+                description = configuration[key]["help"].replace("%", "%%")
                 partype = configuration[key]["type"]
 
                 # if is required
