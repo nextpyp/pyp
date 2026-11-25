@@ -55,7 +55,7 @@ Checks that fail the verdict are printed as ``PROBLEM:`` lines (always visible).
 ``WARN:`` lines are advisories and do not fail the verdict by themselves.
 Add ``-v`` for the full check list: the installed version, kept containers, database size, log permissions, and a configuration summary (listen address, authentication, and storage folders; no passwords or the mail command).
 
-``--smoke`` goes a step further and also runs the website container (``java -version``) and the compute container (``pyp --version``). When this machine has ``nvidia-smi``, the smoke test runs that inside the compute container.
+``--smoke`` goes a step further and also runs the website container (``java -version``) and the compute container (``pyp --version`` under ``--pwd /tmp``, so a bare ``--no-home`` start does not keep cwd at ``/``). When this machine has ``nvidia-smi``, the smoke test runs that inside the compute container.
 
 .. tip::
 

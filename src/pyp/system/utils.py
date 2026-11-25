@@ -466,7 +466,8 @@ def parse_logger_level():
         parameters = parse_params_from_file(config, params_file_path)
     elif os.path.exists('.pyp_config.toml'):
         parameters = project_params.load_pyp_parameters('.')
-    elif ( Path.cwd().parents[0] / '.pyp_config.toml' ).exists:
+    # cwd can be "/" (e.g. apptainer exec --no-home); parents[0] is then IndexError.
+    elif Path.cwd().parents and (Path.cwd().parents[0] / '.pyp_config.toml').exists():
         parameters = project_params.load_pyp_parameters('..')
     else:
         parser = argparse.ArgumentParser(add_help=False)

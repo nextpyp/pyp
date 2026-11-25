@@ -6354,6 +6354,16 @@ if __name__ == "__main__":
 
     try:
 
+        # nextpyp doctor --smoke (and similar) run: pyp --version
+        # Exit before logger/config setup so a bare container probe does not need
+        # a host config or a project cwd.
+        if len(sys.argv) == 2 and sys.argv[1] in ("--version", "-V"):
+            if "PYP_DIR" not in os.environ:
+                print("ERROR: You must define environment variable $PYP_DIR", file=sys.stderr)
+                sys.exit(1)
+            print(toml.load(os.path.join(os.environ["PYP_DIR"], "nextpyp.toml"))["version"])
+            sys.exit(0)
+
         # set logging level
         log_level = parse_logger_level()
         logger.setLevel(log_level)

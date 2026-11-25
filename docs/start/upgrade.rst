@@ -131,7 +131,7 @@ Details
 
    Activation is refused while the system service, the user service, an Apptainer instance named ``nextPYP``, or a live processor socket is still running. ``nextpyp upgrade`` stops the website itself. The upgrade does not roll back on its own if the start after the swap fails; use ``nextpyp rollback`` if the new version does not come up cleanly.
 
-   An upgrade runs ``nextpyp doctor --smoke`` after the swap (website ``java -version``, compute ``pyp --version``, and ``nvidia-smi`` inside the compute container when this machine has it) and restores the previous version if a container does not start.
+   An upgrade runs ``nextpyp doctor --smoke`` after the swap (website ``java -version``, compute ``pyp --version`` with ``--pwd /tmp``, and ``nvidia-smi`` inside the compute container when this machine has it). When a container does not start, the upgrade restores the previous version if a database snapshot exists; otherwise it leaves the new files in place and tells you to run ``nextpyp rollback --accept-migrated-db``.
 
    .. note::
 
