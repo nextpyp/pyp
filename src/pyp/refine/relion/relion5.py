@@ -7273,11 +7273,16 @@ def _parse_relion_resolution_log_line(line, tracker):
     if "CurrentResolution=" not in line:
         return
 
-    res_match = re.search(r"CurrentResolution=\s*([0-9.+-eE]+)", line)
+    res_match = re.search(r"CurrentResolution=\s*(\S+)", line)
     if not res_match:
         return
 
-    resolution = float(res_match.group(1))
+    try:
+        resolution = float(res_match.group(1))
+    except ValueError:
+        return
+    if not np.isfinite(resolution) or resolution <= 0:
+        return
     iteration = tracker.get("iteration")
     if iteration is None:
         iteration = len(tracker["iterations"]) + 1
@@ -8035,21 +8040,24 @@ def _relion_model_fsc(model_path, class_num):
 
 
 def _relion_class_resolution(model_path, class_num, split_halves):
-    """Keep RELION's current bandwidth distinct from Class3D's class estimate."""
+    """Return an optional resolution estimate; zero means unavailable to the website."""
+    model_path = Path(model_path)
+    if not model_path.is_file():
+        raise FileNotFoundError(f"Missing RELION model: {model_path}")
     if split_halves:
         value = _star_scalar(model_path, ("_rlnCurrentResolution",))
     else:
         table = pyp_metadata.parse_star_tables(str(model_path)).get("data_model_classes")
         if table is None or class_num > len(table):
             raise ValueError(f"Missing class {class_num}: {model_path}")
-        value = table.iloc[class_num - 1]["rlnEstimatedResolution"]
-    if (not split_halves and Path(model_path).parent.parent.name == "Class3D"
-            and value is not None and np.isposinf(float(value))):
-        # RELION can report inf for a class without an estimated resolution.
-        return 0.0  # Existing website metadata sentinel; retain the native STAR.
-    if value is None or not np.isfinite(float(value)) or float(value) <= 0:
-        raise ValueError(f"Invalid RELION resolution: {model_path}")
-    return float(value)
+        value = table.iloc[class_num - 1].get("rlnEstimatedResolution")
+    try:
+        resolution = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    # An unavailable estimate does not invalidate a complete map or its tables.
+    # Keep the native value in the STAR; omit it from numerical web histories.
+    return resolution if np.isfinite(resolution) and resolution > 0 else 0.0
 
 
 def _validate_relion_final_products(job_dir, class_num):
@@ -8335,7 +8343,7 @@ def _publish_auto_refine_class_map(
     if not _mrc_volume_is_complete(half1_path) or not _mrc_volume_is_complete(half2_path):
         return
 
-    if iteration > 0:
+    if iteration > 0 and parameters.get("data_mode") != "tomo":
         model_path = job_dir / f"run_it{iteration:03d}_half1_model.star"
         resolution = _star_scalar(model_path, ("_rlnCurrentResolution",))
         if resolution is None:
@@ -8373,17 +8381,18 @@ def _publish_auto_refine_full_class_map(
 ):
     """Publish one Refine3D class map from 3D classification (K>1, no half maps)."""
     job_dir = Path(job_dir)
-    model_path = job_dir / f"run_it{iteration:03d}_model.star"
-    resolution = _star_scalar(model_path, ("_rlnCurrentResolution",))
-    if resolution is None:
-        raise FileNotFoundError(f"Incomplete Class3D model: {model_path}")
+    if parameters.get("data_mode") != "tomo":
+        model_path = job_dir / f"run_it{iteration:03d}_model.star"
+        resolution = _star_scalar(model_path, ("_rlnCurrentResolution",))
+        if resolution is None:
+            raise FileNotFoundError(f"Incomplete Class3D model: {model_path}")
 
-    if iteration in resolution_tracker["iterations"]:
-        index = resolution_tracker["iterations"].index(iteration)
-        resolution_tracker["resolutions"][index] = float(resolution)
-    else:
-        resolution_tracker["iterations"].append(iteration)
-        resolution_tracker["resolutions"].append(float(resolution))
+        if iteration in resolution_tracker["iterations"]:
+            index = resolution_tracker["iterations"].index(iteration)
+            resolution_tracker["resolutions"][index] = float(resolution)
+        else:
+            resolution_tracker["iterations"].append(iteration)
+            resolution_tracker["resolutions"].append(float(resolution))
 
     source_bld = Path(str(map_file).replace(".mrc", "_angdist.bild"))
     _publish_auto_refine_map_assets(
