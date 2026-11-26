@@ -192,6 +192,42 @@ def test_shell_command_preserves_model_paths_and_device(picking_case, use_gpu):
     assert invocation["pythonpath"].split(":")[0] == str(case.fulltilt)
 
 
+def test_own_upstream_particles_become_binned_flipped_prompts(picking_case):
+    case = picking_case
+    # unbinned website coordinates (x, y, z=depth, r); binning is 8, binned depth is 256
+    np.savetxt("TS_01.next", [[1600, 800, 400, 300], [800, 1600, 1200, 300]])
+    case.prepare()
+
+    np.testing.assert_array_equal(np.load("prompts.npy"), [[200, 100, 206], [100, 200, 106]])
+    assert Path("TS_01_prompts.npy").is_file()
+
+
+def test_other_series_upstream_particles_used_for_cross_instance(picking_case):
+    case = picking_case
+    (case.project / "next").mkdir()
+    (case.project / "mrc").mkdir()
+    np.savetxt(case.project / "next" / "TS_02.next", [[1600, 800, 400, 300]])
+    (case.project / "next" / "TS_00.next").write_text("")  # no particles: skipped
+    np.savetxt(case.project / "next" / "virion_thresholds.next", [[0, 0, 1]])
+    (case.project / "mrc" / "TS_02.rec").write_text("")
+    case.images[str(case.project / "mrc" / "TS_02_bin.ali")] = np.arange(12).reshape(3, 2, 2)
+    case.dimensions[str(case.project / "mrc" / "TS_02.rec")] = [480, 192, 464]
+    case.sources["TS_02"] = (case.angles, [])
+    case.prepare()
+
+    np.testing.assert_array_equal(np.load("prompts.npy"), [[200, 100, 142]])
+    np.testing.assert_array_equal(np.load("prompts_dimensions.npy"), [480, 192, 464])
+
+
+def test_train_prompts_take_priority_over_upstream_particles(picking_case):
+    case = picking_case
+    case.add_prompt(case.name, [[200, 200, 128]])
+    np.savetxt("TS_01.next", [[1600, 800, 400, 300]])
+    case.prepare()
+
+    np.testing.assert_array_equal(np.load("prompts.npy"), [[200, 200, 128]])
+
+
 def test_missing_prompts_raise_file_not_found(picking_case):
     case = picking_case
     with pytest.raises(FileNotFoundError, match="No Fulltilt prompt files.*TS_01"):
