@@ -284,8 +284,12 @@ def needs_gpu(parameters):
     gpu_for_mcore = block in ("tomo-mcore-refine", "sp-mcore-refine")
 
     # Train is a dedicated multi-GPU job. Infer alignment is submitted separately
-    # as missaligninfer with use_gpu=True; the follow-on tomoswarm uses normal CTF/rec rules.
-    gpu_for_missalign = block == "tomo-missalign-train"
+    # as missaligninfer with use_gpu=True; the follow-on tomoswarm always forces
+    # reconstruction with the refined alignments, so it needs a GPU for AreTomo.
+    gpu_for_missalign = block == "tomo-missalign-train" or (
+        block == "tomo-missalign-infer"
+        and "aretomo" in str(parameters.get("tomo_rec_method", "")).lower()
+    )
 
     gpu_for_relion = (block or "") in RELION_GPU_BLOCKS and relion_wants_gpu(parameters)
 
