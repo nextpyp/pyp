@@ -281,7 +281,7 @@ def needs_gpu(parameters):
     
     gpu_for_heterogeneity = "drgn" in block
 
-    gpu_for_mcore = block == "tomo-mcore-refine"
+    gpu_for_mcore = block in ("tomo-mcore-refine", "sp-mcore-refine")
 
     # Train is a dedicated multi-GPU job. Infer alignment is submitted separately
     # as missaligninfer with use_gpu=True; the follow-on tomoswarm uses normal CTF/rec rules.

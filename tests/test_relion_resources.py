@@ -197,3 +197,19 @@ def test_class2d_vdam_ignores_relion_nodes():
     assert launcher == "/opt/relion/bin/relion_refine"
     assert "mpirun" not in launcher
     assert "srun" not in launcher
+
+
+def test_refine3d_with_inherited_em_default_still_forces_odd_ranks():
+    # Loaded parameters carry the Class2D optimizer default into Refine3D.
+    allocation = resources.relion_slurm_allocation(
+        _parameters(
+            micromon_block="sp-relion-refinement",
+            slurm_relion_nodes=1,
+            slurm_relion_tasks=12,
+            slurm_relion_j=2,
+            relion_refine_general_k=1,
+            relion_refine_orientations_auto_refine=False,
+            relion_classify_optimize_optimizer="em",
+        )
+    )
+    assert allocation["mpi_ranks"] == 5

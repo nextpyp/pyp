@@ -456,6 +456,50 @@ WARP_IMAGELIST_OVERRIDE = "_warp_imagelist_override"
 # positions; coordinates are written as Relion-5 centered Å.
 
 
+def _warp_import_options(parameters):
+    """Gain, flip and EER options shared by every Warp settings file."""
+    extra_options = ""
+    if parameters.get("gain_fliph"):
+        extra_options += " --gain_flip_x"
+
+    if parameters.get("gain_flipv"):
+        extra_options += " --gain_flip_y"
+
+    # pyp gain_rotation is # of 90° turns; odd values swap axes (Warp --gain_transpose).
+    if abs(int(parameters.get("gain_rotation") or 0)) % 2 == 1:
+        extra_options += " --gain_transpose"
+
+    # pyp movie_eer_frames = successive EER frames per virtual frame.
+    # Warp --eer_ngroups: negative value specifies frames per virtual frame.
+    data_suffix = Path(
+        project_params.resolve_data_path(parameters.get("data_path"))
+    ).suffix.lower()
+    if data_suffix == ".eer":
+        eer_frames = int(parameters.get("movie_eer_frames") or 1)
+        if eer_frames > 0:
+            extra_options += f" --eer_ngroups {-eer_frames}"
+
+    primary_gain = project_params.primary_gain_reference(parameters.get("gain_reference")) or ""
+    if primary_gain:
+        extra_options += f" --gain_path {shlex.quote(primary_gain)}"
+    return extra_options
+
+
+def frameseries_settings_command(parameters, folder_data, output, extension,
+                                 folder_processing="warp_frameseries"):
+    """WarpTools create_settings for frame series (overall exposure per movie)."""
+    return (
+        f"{get_warptools_path()}WarpTools create_settings "
+        f"--folder_data {shlex.quote(str(folder_data))} "
+        f"--folder_processing {folder_processing} "
+        f"--output {output} "
+        f"--extension '{extension}' "
+        f"--angpix {parameters.get('scope_pixel')} "
+        f"{_warp_import_options(parameters)} "
+        f"--exposure {parameters.get('scope_dose_rate')}"
+    )
+
+
 def create_settings(parameters, tomo_dimensions=None):
     
     """
@@ -482,42 +526,17 @@ def create_settings(parameters, tomo_dimensions=None):
     --tomo_dimensions      X, Y, and Z dimensions of the full tomogram in unbinned pixels, separated by 'x', e.g. 4096x4096x1000
     """
 
-    extra_options = ""
-    if parameters.get("gain_fliph"):
-        extra_options += " --gain_flip_x"
-
-    if parameters.get("gain_flipv"):
-        extra_options += " --gain_flip_y"
-
-    # pyp gain_rotation is # of 90° turns; odd values swap axes (Warp --gain_transpose).
-    if abs(int(parameters.get("gain_rotation") or 0)) % 2 == 1:
-        extra_options += " --gain_transpose"
-
-    # pyp movie_eer_frames = successive EER frames per virtual frame.
-    # Warp --eer_ngroups: negative value specifies frames per virtual frame.
+    extra_options = _warp_import_options(parameters)
     data_suffix = Path(
         project_params.resolve_data_path(parameters.get("data_path"))
     ).suffix.lower()
-    if data_suffix == ".eer":
-        eer_frames = int(parameters.get("movie_eer_frames") or 1)
-        if eer_frames > 0:
-            extra_options += f" --eer_ngroups {-eer_frames}"
-
-    # create frame series settings file
-    primary_gain = project_params.primary_gain_reference(parameters.get("gain_reference")) or ""
-    if primary_gain:
-        extra_options += f" --gain_path {shlex.quote(primary_gain)}"
     import_extension = f"*{data_suffix}" if data_suffix else "*.tif"
     WARP_ROOT.mkdir(parents=True, exist_ok=True)
-    command = (
-        f"{get_warptools_path()}WarpTools create_settings "
-        f"--folder_data {str(Path(project_params.resolve_data_path(parameters.get('data_path'))).parents[0])} "
-        f"--folder_processing warp_frameseries "
-        f"--output {WARP_FRAMESERIES_SETTINGS} "
-        f"--extension '{import_extension}' "
-        f"--angpix {parameters.get('scope_pixel')} "
-        f"{extra_options} "
-        f"--exposure {parameters.get('scope_dose_rate')}"
+    command = frameseries_settings_command(
+        parameters,
+        folder_data=str(Path(project_params.resolve_data_path(parameters.get('data_path'))).parents[0]),
+        output=WARP_FRAMESERIES_SETTINGS,
+        extension=import_extension,
     )
     local_run.stream_shell_command(command)
     
@@ -4111,6 +4130,24 @@ MCORE_RELION_STAGED = (
     "run_class001.mrc",
 )
 MCORE_IMPORT_PENDING = Path("m/relion_import.pending.json")
+MCORE_TOMO_BLOCKS = ("tomo-mcore-refine", "tomo_mcore_refine")
+MCORE_SPA_BLOCKS = ("sp-mcore-refine", "spr_mcore_refine")
+MCORE_BLOCKS = MCORE_TOMO_BLOCKS + MCORE_SPA_BLOCKS
+
+
+def mcore_frame_series(parameters):
+    """True when this M block refines single-particle frame series, not tilt series."""
+    block = str(parameters.get("micromon_block") or "")
+    if block in MCORE_SPA_BLOCKS:
+        return True
+    if block in MCORE_TOMO_BLOCKS:
+        return False
+    return parameters.get("data_mode") == "spr"
+
+
+def _mcore_series_dir(parameters):
+    """Warp processing folder that holds the M source and per-item XML."""
+    return WARP_FRAMESERIES_DIR if mcore_frame_series(parameters) else WARP_TILTSERIES_DIR
 
 
 def _is_materialized_file(path):
@@ -4308,6 +4345,13 @@ def _validate_mcore_staged_relion(parameters):
 def _validate_mcore_relion_inputs(directory):
     """Require paired maps and a nonempty uniquely identified split population."""
     directory = Path(directory)
+    _validate_mcore_relion_maps(directory)
+    _validate_mcore_tomo_particles(directory)
+
+
+def _validate_mcore_relion_maps(directory):
+    """Require staged Refine3D maps on one physical grid, complete and nonempty."""
+    directory = Path(directory)
     grid = None
     for name in MCORE_RELION_STAGED:
         path = directory / name
@@ -4332,6 +4376,11 @@ def _validate_mcore_relion_inputs(directory):
                 signal = signal or np.any(values != 0)
         if not signal:
             raise ValueError(f"Empty Refine3D map for M: {path}")
+
+
+def _validate_mcore_tomo_particles(directory):
+    """Tilt-series Refine3D particles need unique identities and both halves."""
+    directory = Path(directory)
     columns, rows = _read_star_loop_rows(directory / "run_data.star", "particles")
     required = ("rlnTomoName", "rlnTomoParticleId", "rlnRandomSubset")
     if not rows or not set(required).issubset(columns):
@@ -6037,7 +6086,7 @@ def _mcore_input_producer(parameters):
         m = root_path / "m"
         pending = (root_path / MCORE_IMPORT_PENDING).exists()
         geometry = (m / "relion_geometry.ready").exists()
-        if block in ("tomo-mcore-refine", "tomo_mcore_refine") or population or pending or geometry:
+        if block in MCORE_BLOCKS or population or pending or geometry:
             if pending:
                 raise ValueError(f"Nearest M producer has unfinished first-import setup; rerun that M block: {root_path}")
             if geometry and not (m / "relion_curvature.ready").is_file():
@@ -6386,8 +6435,9 @@ def _read_source_name_from_population(population_path):
     return name
 
 
-def _chained_mcore_source_rel(data_set):
-    return f"../{WARP_ROOT.name}/warp_tiltseries/{data_set}.source"
+def _chained_mcore_source_rel(data_set, series_dir=None):
+    series_dir = Path(series_dir or WARP_TILTSERIES_DIR)
+    return f"../{WARP_ROOT.name}/{series_dir.name}/{data_set}.source"
 
 
 def _write_adapted_mcore_population(parameters, upstream_population):
@@ -6401,7 +6451,7 @@ def _write_adapted_mcore_population(parameters, upstream_population):
     """
     data_set = parameters.get("data_set")
     population_name = _resolve_mcore_population_name(parameters)
-    source_rel = _chained_mcore_source_rel(data_set)
+    source_rel = _chained_mcore_source_rel(data_set, _mcore_series_dir(parameters))
     content = Path(upstream_population).read_text(encoding="utf-8")
     local_population = Path(_population_path(parameters))
     local_population.parent.mkdir(parents=True, exist_ok=True)
@@ -6418,7 +6468,7 @@ def _write_adapted_mcore_population(parameters, upstream_population):
 
 def _materialize_chained_mcore_source(parameters, upstream_population):
     """Copy the registered source, keeping its Name, GUID and item inventory intact."""
-    local_source = WARP_TILTSERIES_DIR / f"{parameters.get('data_set')}.source"
+    local_source = _mcore_series_dir(parameters) / f"{parameters.get('data_set')}.source"
     if not _is_materialized_file(local_source):
         relative = _read_population_source_path(upstream_population)
         if not relative:
@@ -6975,7 +7025,13 @@ def create_species(parameters):
     half1 = parameters.get('mcore_relion_half1') or _relion_refine3d_path(parameters, 'run_half1_class001_unfil.mrc')
     half2 = parameters.get('mcore_relion_half2') or _relion_refine3d_path(parameters, 'run_half2_class001_unfil.mrc')
     particles = parameters.get('mcore_relion_particles') or _relion_refine3d_path(parameters, 'run_data.star')
-    particles, angpix_coords = _mtools_particle_inputs(parameters, particles)
+    angpix_shifts = None
+    if mcore_frame_series(parameters):
+        from pyp.postprocess import warptools_fs
+
+        particles, angpix_coords, angpix_shifts = warptools_fs.mtools_particle_inputs(parameters, particles)
+    else:
+        particles, angpix_coords = _mtools_particle_inputs(parameters, particles)
     sidecar = Path(particles).name == "particles_mtools.star"
     species_name = _ensure_mcore_species_name(parameters)
     diameter = _mtools_cli_number(
@@ -7001,6 +7057,8 @@ def create_species(parameters):
     )
     if angpix_coords:
         command += f" --angpix_coords {_mtools_cli_number(angpix_coords)}"
+        if angpix_shifts:
+            command += f" --angpix_shifts {_mtools_cli_number(angpix_shifts)}"
     elif sidecar:
         logger.warning(
             "Tilt-series pixel size unknown; MTools will scale the converted coordinates by rlnImagePixelSize"
@@ -7870,15 +7928,19 @@ def mcore_iterate(parameters):
         binary_options += " --refine_particles"
     if parameters.get('mcore_refine_mag'):
         binary_options += " --refine_mag"
-    if parameters.get('mcore_refine_doming'):
-        binary_options += " --refine_doming"
-    if parameters.get('mcore_refine_stageangles'):
-        binary_options += " --refine_stageangles"
-    volumewarp = parameters.get('mcore_refine_volumewarp', '')
-    if volumewarp:
-        binary_options += f" --refine_volumewarp {volumewarp}"
-    if parameters.get('mcore_refine_tiltmovies'):
-        binary_options += " --refine_tiltmovies"
+    frame_series = mcore_frame_series(parameters)
+    if frame_series:
+        # Doming is the only frame-series-specific geometry; tilt options do not apply.
+        if parameters.get('mcore_refine_doming'):
+            binary_options += " --refine_doming"
+    else:
+        if parameters.get('mcore_refine_stageangles'):
+            binary_options += " --refine_stageangles"
+        volumewarp = parameters.get('mcore_refine_volumewarp', '')
+        if volumewarp:
+            binary_options += f" --refine_volumewarp {volumewarp}"
+        if parameters.get('mcore_refine_tiltmovies'):
+            binary_options += " --refine_tiltmovies"
 
     if parameters.get('mcore_ctf_defocus'):
         binary_options += " --ctf_defocus"
@@ -7911,7 +7973,8 @@ def mcore_iterate(parameters):
         f" --ctf_minresolution {parameters.get('mcore_ctf_minresolution', 8)}{binary_options}"
     )
     inventory = None
-    if int(parameters.get("mcore_refine_iter", 3)) > 0:
+    # Ordinary weight receipts describe tomography correlations only.
+    if int(parameters.get("mcore_refine_iter", 3)) > 0 and not frame_series:
         inventory = mcore_weights.producer_inventory(
             population, parameters.get("mcore_refine_min_particles", 1))
     result = _run_mcore_with_publishing(parameters, command)

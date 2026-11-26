@@ -44,7 +44,9 @@ def relion_refine_uses_random_halves(parameters):
         "spr_class_refine",
     ):
         return False
-    if parameters.get("relion_classify_optimize_optimizer"):
+    # Only VDAM skips the split. Parameter loading fills every tab's defaults,
+    # so the Class2D "em" default also reaches Refine3D and must not count.
+    if parameters.get("relion_classify_optimize_optimizer") == "vdam":
         return False
     if parameters.get("relion_refine_general_split_random_halves"):
         return True
@@ -85,7 +87,9 @@ def class2d_relion_allocation(parameters):
     EM can spread MPI ranks over ``slurm_relion_nodes``. VDAM cannot run under
     MPI, so a stored Nodes value is ignored and the job stays on one node.
     """
-    return relion_slurm_allocation(class2d_relion_parameters(parameters))
+    return relion_slurm_allocation(
+        class2d_relion_parameters(parameters), random_halves=False
+    )
 
 
 def class2d_refine_mpi_ranks(parameters):
@@ -112,10 +116,11 @@ def class2d_refine_launcher(parameters, relion_path):
     return f"{relion_path}/relion_refine"
 
 
-def relion_slurm_allocation(parameters):
+def relion_slurm_allocation(parameters, random_halves=None):
     """Map the Relion Resources section onto sbatch knobs.
 
     Adds the MPI rank count to the generic node-shaped reservation.
+    ``random_halves`` overrides the gold-standard check (Class2D passes False).
     """
     allocation = slurm_node_allocation(parameters, prefix=RELION_SLURM_PREFIX)
 
@@ -126,7 +131,9 @@ def relion_slurm_allocation(parameters):
         1, math.floor(allocation["cores_per_node"] / threads_per_rank)
     )
     mpi_ranks = int(ranks_per_node * allocation["nodes"])
-    if relion_refine_uses_random_halves(parameters):
+    if random_halves is None:
+        random_halves = relion_refine_uses_random_halves(parameters)
+    if random_halves:
         mpi_ranks = max(3, mpi_ranks)
         if mpi_ranks % 2 == 0:
             mpi_ranks -= 1

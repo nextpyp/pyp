@@ -1105,7 +1105,7 @@ def parse_arguments(block):
             )
             parameters["data_mode"] = resolved_data_mode
         except:
-            if block in ("tomo_initial_refine_relion", "relion_refine", "tomo_mcore_refine"):
+            if block in ("tomo_initial_refine_relion", "relion_refine", "tomo_mcore_refine", "mcore_refine"):
                 # Worker parsing failures must not fall through to a success message.
                 raise
             type, value, traceback = sys.exc_info()
@@ -1468,6 +1468,14 @@ def parse_arguments(block):
         from pyp.postprocess import warptools
 
         warptools.symlink_upstream_warp_root_from_parent(parameters)
+        warptools.symlink_upstream_mcore_from_parent(parameters)
+    elif (
+        parameters.get("micromon_block") == "sp-mcore-refine"
+        and parameters.get("data_parent")
+    ):
+        from pyp.postprocess import warptools
+
+        # Frame-series Warp state is synthesized by the Launch step, not inherited here.
         warptools.symlink_upstream_mcore_from_parent(parameters)
 
     return parameters
@@ -9670,10 +9678,16 @@ if __name__ == "__main__":
                 try:
                     del os.environ["warptools_mcore_launch"]
 
-                    parameters = parse_arguments("tomo_mcore_refine")
+                    # "mcore_refine" selects tomo_mcore_refine or spr_mcore_refine by data mode.
+                    parameters = parse_arguments("mcore_refine")
 
                     if parameters != 0:
-                        warptools.prepare_mcore_refine(parameters)
+                        if warptools.mcore_frame_series(parameters):
+                            from pyp.postprocess import warptools_fs
+
+                            warptools_fs.prepare_spa_mcore_refine(parameters)
+                        else:
+                            warptools.prepare_mcore_refine(parameters)
                         project_params.save_parameters(parameters)
                         slurm.launch_mcore_refine(parameters)
 
@@ -9687,10 +9701,15 @@ if __name__ == "__main__":
                 try:
                     del os.environ["warptools_refine"]
 
-                    parameters = parse_arguments("tomo_mcore_refine")
+                    parameters = parse_arguments("mcore_refine")
 
                     if parameters != 0:
-                        warptools.refinement(parameters)
+                        if warptools.mcore_frame_series(parameters):
+                            from pyp.postprocess import warptools_fs
+
+                            warptools_fs.refinement(parameters)
+                        else:
+                            warptools.refinement(parameters)
                 
                     logger.info("nextPYP (warptools_refine) finished successfully")
                 except:

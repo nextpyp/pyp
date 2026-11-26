@@ -2,7 +2,7 @@
 Warp/M and M-core
 =========================
 
-``nextPYP`` integrates pieces of the Warp/M ecosystem for tomography.
+``nextPYP`` integrates pieces of the Warp/M ecosystem for tomography and single-particle (frame-series) projects.
 
 :bdg-secondary:`M-core refinement` is the supported Warp/M stage today: M / MCore high-resolution refinement that consumes Relion Refine3D-style outputs.
 
@@ -40,6 +40,26 @@ In ``nextPYP`` those are produced by :bdg-secondary:`Relion refinement` and pass
 
 You can chain :bdg-secondary:`M-core refinement` into another M-core block when you want successive M stages.
 
+
+Single-particle frame series
+----------------------------
+
+Single-particle projects use the same :bdg-secondary:`M-core refinement` block after the SPA :bdg-secondary:`Relion refinement` block.
+Because SPA movies are pre-processed natively, nextPYP builds the Warp frame-series state M needs from its own metadata:
+
+* every movie that carries refined particles is linked under ``warp/frames/``
+* ``warp/warp_frameseries/<movie>.xml`` records the global frame motion from pre-processing (``.xf`` drift) and the per-micrograph CTF
+* ``warp/warp_frameseries.settings`` holds the gain, pixel size and exposure
+
+As in tomography, the first M-core block imports the Relion half-maps, mask and particles, and runs the M setup check (``MCore --iter 0``).
+Refinement runs when that block is re-run or when another M-core block is chained after it.
+Frame-series refinement accepts image warp, particle poses, magnification, doming and the CTF options.
+Stage angles, volume warp and tilt-movie options are tilt-series only and are hidden.
+
+.. note::
+
+  The frame-series metadata comes from pyp's motion correction, not from Warp's.
+  Check that the resolution of the first M-core setup check is close to the Relion refinement it started from before refining further.
 
 Connection rules
 ----------------
