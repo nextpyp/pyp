@@ -197,17 +197,126 @@ pixi add --pypi "IsoNet2 @ file:///opt/pixi/IsoNet2"
 # takes the newest conda-forge build (2.14.1). Keep the 2.13 CUDA 12.9 build.
 # %post has no GPU driver. system-requirements lets the solve assume
 # CUDA 12.9; CONDA_OVERRIDE_CUDA satisfies the install-time __cuda check.
+#
+# WARP_SRC picks where the binaries come from (build.sh sets it):
+#   prebuilt          the warp conda package (also used when it is unset)
+#   folder or URL     compiled here from that git repository. build.sh
+#                     clones the nextPYP fork on the host and mounts it at
+#                     /src/warp, because the fork is private.
+# Either way they land in the same pixi environment, which also carries the
+# libraries they load at run time (libtorch, CUDA 12.9, FFTW, libtiff), so
+# get_warptools_path() does not need to know which one was used.
 WARP=/opt/pixi/warp
+WARP_VERSION=2.0.0dev41
+WARP_SRC=${WARP_SRC:-prebuilt}
+WARP_REF=${WARP_REF:-}
+WARP_ENV=$WARP/.pixi/envs/default
 mkdir -p $WARP
 cd $WARP
-pixi init -c warpem -c nvidia/label/cuda-12.9.2 -c conda-forge
+if [ "$WARP_SRC" = prebuilt ]; then
+	pixi init -c warpem -c nvidia/label/cuda-12.9.2 -c conda-forge
+else
+	pixi init -c nvidia/label/cuda-12.9.2 -c conda-forge
+fi
 cat >> pixi.toml << 'EOF'
 
 [system-requirements]
 cuda = "12.9"
 EOF
 CONDA_OVERRIDE_CUDA=12.9 pixi add python=3.11.9
-CONDA_OVERRIDE_CUDA=12.9 pixi add 'pytorch=2.13.0=*cuda129*' warp=2.0.0dev41
+if [ "$WARP_SRC" = prebuilt ]; then
+	CONDA_OVERRIDE_CUDA=12.9 pixi add 'pytorch=2.13.0=*cuda129*' warp=$WARP_VERSION
+else
+	# Same steps as warp's conda-recipe/build.sh. The package lists come from
+	# conda-recipe/meta.yaml: WARP_RUN_DEPS stay in the image, WARP_BUILD_DEPS
+	# are removed once the binaries exist.
+	WARP_RUN_DEPS=(
+		'pytorch=2.13.0=*cuda129*' libtiff fontconfig fftw
+		cuda-version=12.9 cuda-cudart libcufft libcublas libcurand cuda-nvrtc
+	)
+	WARP_BUILD_DEPS=(
+		'cmake<4' cxx-compiler=1.3 sysroot_linux-64=2.28 dotnet=10.0 cuda-nvcc=12.9
+		cuda-cudart-dev cuda-cudart-static libcufft-dev libcublas-dev libcurand-dev cuda-nvrtc-dev
+	)
+	CONDA_OVERRIDE_CUDA=12.9 pixi add "${WARP_RUN_DEPS[@]}"
+	CONDA_OVERRIDE_CUDA=12.9 pixi add "${WARP_BUILD_DEPS[@]}"
+
+	WARP_BUILD=/build/warp
+	rm -rf "$WARP_BUILD"
+	mkdir -p "$WARP_BUILD/home"
+	# With no WARP_REF this builds the commit the source has checked out.
+	# Only committed changes are cloned.
+	warp_depth="--depth 1"
+	if [ -d "$WARP_SRC" ]; then
+		# git ignores --depth for a local path, and warns about it
+		warp_depth=
+	fi
+	# The source belongs to whoever ran build.sh and %post runs as root, so
+	# git refuses to read it ("dubious ownership"). `git -c safe.directory`
+	# does not help: a clone reads a local source through a second git
+	# process that drops -c settings. A config file is passed on, and unlike
+	# `git config --global` it does not write into the folder bound at /root.
+	printf '[safe]\n\tdirectory = *\n' > "$WARP_BUILD/gitconfig"
+	GIT_CONFIG_GLOBAL="$WARP_BUILD/gitconfig" git clone $warp_depth ${WARP_REF:+--branch "$WARP_REF"} "$WARP_SRC" "$WARP_BUILD/src"
+	GIT_CONFIG_GLOBAL="$WARP_BUILD/gitconfig" git -C "$WARP_BUILD/src" log -1 --format='Building Warp from %H (%cd)'
+
+	(
+		# dotnet and NuGet write under HOME. build.sh binds the host's ~/.ssh
+		# to /root, so keep them in the build folder instead.
+		export HOME="$WARP_BUILD/home"
+		export DOTNET_CLI_HOME="$HOME" NUGET_PACKAGES="$HOME/nuget"
+		export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false
+		export CONDA_OVERRIDE_CUDA=12.9
+		# dotnet normally leaves its MSBuild nodes and compiler server running
+		# for several minutes. They outlive %post on the build host, keep the
+		# deleted build tree open, and a rebuild that connects to them through
+		# /tmp fails with CS2001. Compile in-process and keep temp files here.
+		export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false DOTNET_CLI_USE_MSBUILD_SERVER=0
+		export TMPDIR="$WARP_BUILD/tmp"
+		mkdir -p "$TMPDIR"
+		# Still set to the fulltilt environment from the top of this script.
+		unset CUDA_HOME TORCH_CUDA_ARCH_LIST
+		# The compiler, CUDA and dotnet packages are configured by their
+		# activation scripts (CC, CXX, CMAKE_ARGS, DOTNET_ROOT), which are not
+		# written for set -eu.
+		warp_activate=$(pixi shell-hook --manifest-path "$WARP/pixi.toml")
+		set +eu
+		eval "$warp_activate"
+		set -eu
+		cd "$WARP_BUILD/src"
+		./scripts/build-native-unix.sh -j "$(nproc)"
+		./scripts/publish-unix.sh
+		dotnet build-server shutdown > /dev/null 2>&1 || true
+	)
+
+	# Remove the toolchain before copying the binaries in, so that pixi only
+	# ever touches files it installed itself.
+	cd $WARP
+	CONDA_OVERRIDE_CUDA=12.9 pixi remove "${WARP_BUILD_DEPS[@]%%[<=]*}"
+
+	WARP_PUBLISH=$WARP_BUILD/src/Release/linux-x64/publish
+	mkdir -p "$WARP_ENV/bin" "$WARP_ENV/lib"
+	cp "$WARP_PUBLISH"/{EstimateWeights,Frankenmap,MCore,MTools,MrcConverter,Noise2Half,Noise2Map,Noise2Mic,Noise2Tomo,WarpTools,WarpWorker,WarpWorker2} "$WARP_ENV/bin/"
+	cp "$WARP_PUBLISH"/*.pdb "$WARP_PUBLISH"/*.config "$WARP_ENV/bin/"
+	cp "$WARP_PUBLISH"/{libLibTorchSharp.so,libNativeAcceleration.so,libSkiaSharp.so} "$WARP_ENV/lib/"
+	rm -rf "$WARP_BUILD"
+fi
+# Start the tools the way get_warptools_path() does. A missing library here
+# would otherwise only show up when a Warp/M block runs.
+(
+	export HOME=$(mktemp -d)
+	export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}:$WARP_ENV/lib"
+	for lib in libNativeAcceleration.so libLibTorchSharp.so; do
+		if ldd "$WARP_ENV/lib/$lib" | grep 'not found'; then
+			echo "ERROR: $lib has unresolved libraries"
+			exit 1
+		fi
+	done
+	for tool in WarpTools MTools MCore; do
+		"$WARP_ENV/bin/$tool" --help > /dev/null
+	done
+	rm -rf "$HOME"
+)
 
 # Install miss-alignment (Warp-ecosystem tilt-series alignment refinement).
 # Requires CUDA 12.9, torch 2.8, and torch-projectors from the warpem index.
