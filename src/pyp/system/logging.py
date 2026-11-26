@@ -35,8 +35,8 @@ def get_verbose_level(parameters):
             return logging.INFO
         elif parameters.get('slurm_verbose'):
             return logging.DEBUG
-    else:
-        return logging.INFO    
+
+    return logging.INFO
 
 def initialize_pyp_logger(
     log_name: str = "pyp",
