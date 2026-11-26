@@ -70,6 +70,8 @@ v0.7.4
 
    - New Warp/M refinement pipeline and MCore blocks for Relion/Warp/M workflows.
 
+   - :bdg-secondary:`M-core refinement` for single-particle projects, after the SPA :bdg-secondary:`Relion refinement` block. ``nextPYP`` builds the Warp frame-series state that M needs from its own motion correction and CTF, so movies do not have to be pre-processed again in Warp. Frame-series refinement supports image warp, particle poses, magnification, doming, and the CTF options. See :doc:`/guide/warp_mcore`.
+
    - Split single-particle pre-processing into dedicated blocks for pure pre-processing, denoising, segmentation, and particle picking.
 
    - Single-particle micrograph denoising (training and evaluation) using Topaz.
@@ -129,6 +131,10 @@ v0.7.4
    - ``nextpyp restart`` runs ``nextpyp check`` before it stops the website. ``nextpyp doctor``, ``nextpyp doctor --smoke``, ``nextpyp logs``, ``nextpyp support-bundle``, ``nextpyp backup-db``, ``nextpyp config diff``, and ``nextpyp fetch-status`` are on :doc:`/start/operate`.
 
    - A finished install records the version in ``installed.toml`` and the choices already made in ``install.env``. Running ``./install`` again tells you to use ``nextpyp upgrade``. ``./install --check`` prints the installer SHA-256. The release-key check, what runs as root, and the support bundle are on :doc:`/start/security`.
+
+   - The command-line tools are also published on PyPI as ``nextpyp-cli``. After ``pip install nextpyp-cli``, ``pyp-setup`` downloads and checks the compute container of that version and writes ``config.toml``. See :doc:`/cli/installation`.
+
+   - When the install owner is not the website's account, or the installer runs under ``sudo`` or a strict ``umask``, each change is now made as the account that owns it, so files such as ``config.toml`` stay readable by the website. ``nextpyp logs``, ``nextpyp doctor``, and the support bundle say when access was denied instead of reporting a missing file or a passed check. A failed SLURM key setup stops the install. The hourly prune timer is on by default for system installs (``PYP_PRUNE_TIMER=false`` turns it off).
 
    :fa:`plus-square` **Improvements**
 
@@ -311,6 +317,8 @@ v0.7.4
    - Show at most six image previews, in a 2×3 layout. Remove the **Apply missing wedge** option from IsoNet2 refinement.
 
    :fa:`bug` **Bug fixes**
+
+   - Fix the log level of ``pyp`` commands run from the command line without a verbosity setting; they log at INFO again.
 
    - Fix Relion particle extraction assigning a fixed pixel size and microscope parameters, and heal optics groups in AutoPick micrographs.
 

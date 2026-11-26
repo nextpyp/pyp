@@ -154,33 +154,45 @@ Alternative to Step 3: install with ``pip``
 
 The same commands are published on PyPI as ``nextpyp-cli``. The package holds ready-to-run programs, not Python code, so it has no Python dependencies; it needs Python 3.6 or newer only to run ``pip``, and works on 64-bit x86 Linux. Apptainer (Step 2) is still required.
 
-Install it into a virtual environment. Recent distributions (Ubuntu 23.04 and later, Debian 12 and later, recent Fedora) refuse a plain ``pip install`` into the system Python with ``error: externally-managed-environment``; a virtual environment avoids that and needs no admin privileges.
-
 .. code-block:: bash
 
-  python3 -m venv /nfs/data/apps/PYP/venv
-  /nfs/data/apps/PYP/venv/bin/pip install nextpyp-cli
-
-If ``python3 -m venv`` fails on Ubuntu or Debian, install the ``python3-venv`` package first (``sudo apt-get install -y python3-venv``).
+  pip install nextpyp-cli
 
 To install a specific version, use ``nextpyp-cli==<version>``. Only numbered releases are published on PyPI.
+
+.. admonition:: ``error: externally-managed-environment``? Install into a virtual environment
+  :collapsible:
+
+  Recent distributions (Ubuntu 23.04 and later, Debian 12 and later, recent Fedora) refuse ``pip install`` into the system Python with this error. Install into a virtual environment instead; it needs no admin privileges:
+
+  .. code-block:: bash
+
+    python3 -m venv /nfs/data/apps/PYP/venv
+    /nfs/data/apps/PYP/venv/bin/pip install nextpyp-cli
+
+  If ``python3 -m venv`` fails on Ubuntu or Debian, install the ``python3-venv`` package first (``sudo apt-get install -y python3-venv``).
+
+  The commands are then in ``/nfs/data/apps/PYP/venv/bin``: run ``pyp-setup`` from there below, upgrade with that folder's ``pip``, and in Step 6 put that folder on your ``PATH`` instead of the installation folder:
+
+  .. code-block:: bash
+
+    export PATH=$PATH:/nfs/data/apps/PYP/venv/bin
 
 The container is too large for PyPI, so fetch it with ``pyp-setup``, from the folder that should hold it:
 
 .. code-block:: bash
 
   cd /nfs/data/apps/PYP
-  /nfs/data/apps/PYP/venv/bin/pyp-setup
+  pyp-setup
 
 ``pyp-setup`` downloads the container of the exact version you installed, checks it against the release's signed manifest and against the hash that came with the package, and writes ``config.toml`` in the current folder (or in ``PYP_INSTALL_DIR``). It reuses a web install's container and honors ``PYP_CONTAINER_SOURCE`` in the same way as the installation script (see `The container file`_), and it leaves an existing ``config.toml`` in place.
 
-To upgrade, run ``pip install --upgrade nextpyp-cli`` with the same ``pip`` and then ``pyp-setup`` again: each version needs its own container.
+To upgrade, run ``pip install --upgrade nextpyp-cli`` and then ``pyp-setup`` again: each version needs its own container.
 
-Then continue with Step 4. In Step 6, put the virtual environment's ``bin`` folder on your ``PATH`` instead of the installation folder:
+Then continue with Step 4. In Step 6, ``pip`` has already put the commands on your ``PATH``, so only ``PYP_CONFIG`` needs to be set:
 
 .. code-block:: bash
 
-    export PATH=$PATH:/nfs/data/apps/PYP/venv/bin
     export PYP_CONFIG=/nfs/data/apps/PYP/config.toml
 
 
