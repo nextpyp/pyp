@@ -6461,17 +6461,18 @@ def describe_allocation(tasks_per_node):
 
 if __name__ == "__main__":
 
-    try:
+    # nextpyp doctor --smoke and the upgrade's check before the switch run: pyp --version
+    # Exit before logger/config setup so a bare container probe does not need a host config
+    # or a project cwd. It stays outside the try below: that bare except turns any exit,
+    # sys.exit(0) included, into a traceback and exit status 1.
+    if len(sys.argv) == 2 and sys.argv[1] in ("--version", "-V"):
+        if "PYP_DIR" not in os.environ:
+            print("ERROR: You must define environment variable $PYP_DIR", file=sys.stderr)
+            sys.exit(1)
+        print(toml.load(os.path.join(os.environ["PYP_DIR"], "nextpyp.toml"))["version"])
+        sys.exit(0)
 
-        # nextpyp doctor --smoke (and similar) run: pyp --version
-        # Exit before logger/config setup so a bare container probe does not need
-        # a host config or a project cwd.
-        if len(sys.argv) == 2 and sys.argv[1] in ("--version", "-V"):
-            if "PYP_DIR" not in os.environ:
-                print("ERROR: You must define environment variable $PYP_DIR", file=sys.stderr)
-                sys.exit(1)
-            print(toml.load(os.path.join(os.environ["PYP_DIR"], "nextpyp.toml"))["version"])
-            sys.exit(0)
+    try:
 
         # set logging level
         log_level = parse_logger_level()
