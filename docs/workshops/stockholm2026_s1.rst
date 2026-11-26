@@ -38,6 +38,8 @@ What to watch for in the demo (25 min)
 
   * Note the **Plots**, **Table** and **Gallery** views, which update as new data comes in.
 
+  * Under **View**, look at **Scatter** (plot any two table columns and lasso micrographs), **Micrographs** (step through micrographs one at a time) and **2D Classes** (class averages from the session).
+
 .. nextpyp:: Tomography sessions (EMPIAR-10164, EMPIAR-11306)
   :collapsible: open
 
@@ -63,8 +65,10 @@ What to watch for in the demo (25 min)
 .. dropdown:: 🏭 Facility note
   :color: info
 
-  Sessions can be exported in ``.star`` format for downstream processing in other software, or imported into a project to continue towards structure determination. Session 2 uses an imported session (EMPIAR-11306).
+  The number of sessions that can run concurrently is only limited by the available compute resources.
 
-  For a step-by-step version you can follow on your own, see the :doc:`tomography session tutorial </tutorials/stream_tomo>` and the :doc:`NYSBC on-the-fly practical </workshops/nysbc_day2>`.
+  Sessions can be exported in ``.star`` format for downstream processing in other software (the status of each export shows up in the **Exports** card of the **Data I/O** tab), or imported into a project to continue towards structure determination. Importing a session into a project avoids unnecessary re-calculation: processing continues from where the session left off. From a project, you can import either just the micrographs/tilt-series, or the micrographs/tilt-series together with their particles. We demonstrate this in Session 2 with an imported session (EMPIAR-11306).
+
+  For a step-by-step version you can follow on your own, see the :doc:`tomography session tutorial </tutorials/stream_tomo>`.
 
 Next: :doc:`Session 2 </workshops/stockholm2026_s2>`.

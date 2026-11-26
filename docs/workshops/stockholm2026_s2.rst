@@ -11,7 +11,7 @@ In this session you will turn raw tilt-series of HIV-1 virus-like particles into
 
   #. **Align the movie frames** of each tilt to undo beam-induced motion (each tilt is recorded as a short movie).
   #. **Estimate the CTF** (the microscope's contrast transfer function), which depends on defocus and changes across a tilted image.
-  #. **Align the tilt-series**: find how the images are shifted and rotated relative to each other. Here we use gold fiducial beads as landmarks.
+  #. **Align the tilt-series**: find how the images are shifted and rotated relative to each other. Here, we will demonstrate alignment using gold fiducials.
   #. **Reconstruct the tomogram**: back-project the aligned images into a 3D volume.
 
   ``nextPYP`` runs all four steps in a single :bdg-secondary:`Pre-processing` block.
@@ -150,6 +150,8 @@ Filtering (15 min)
 
   * Downstream blocks can then process only the tilt-series in a filter (``Filter tomograms`` dropdown), which saves time and removes bad data early.
 
+  * Bad **tilts** within a tilt-series can also be removed: ignore them one at a time from the tilt navigation bar of the **Tilt-series** view, or in batch across all tilt-series in the block by image index or tilt angle (e.g. all tilts above 54°). Ignored tilts are left out of alignment and reconstruction until you include them again.
+
 Particle picking (30 min)
 =========================
 
@@ -217,7 +219,11 @@ Size-based picking (EMPIAR-11306)
 .. nextpyp:: Import a session and pick by size
   :collapsible: open
 
-  * Click :bdg-primary:`Import Data`, select :bdg-primary:`Tomography (from Session)` and search for the session named ``EMPIAR-11306``. Click :bdg-primary:`Save` and run the block
+  * Click :bdg-primary:`Import Data`, go to the **Tomography** tab and click :bdg-primary:`From nextPYP`. A :bdg-secondary:`Tomography (from nextPYP)` block appears on the Graph
+
+  * Open the block's **Parameters** tab. On the **Sources** tab, set **Search in** to ``Sessions``, type ``EMPIAR-11306`` in the ``Search sessions...`` box and click the result to add it under **Selected sources**
+
+  * Click :fa:`play` **Run**
 
   * Click on ``Tomograms`` and select :bdg-primary:`Particle picking`. On the **Particle detection** tab:
 
@@ -274,7 +280,7 @@ We will import a workflow that denoises and segments the SARS-CoV-2 tomograms (E
 .. nextpyp:: Import and run the workflow
   :collapsible: open
 
-  * Click :bdg-primary:`Import Workflow` and import the workflow named **EMPIAR-10453 (Sars-CoV-2)**. The parameters are pre-set; click :bdg-primary:`Save`
+  * Click :bdg-primary:`Import Workflow` and import the workflow named **EMPIAR-10453 (SARS-CoV-2)**. The parameters are pre-set; click :bdg-primary:`Save`
 
   * Open the **Run** tab and start all blocks
 
@@ -303,13 +309,13 @@ Stretch goals
 =============
 
 * Re-run pre-processing with a fiducial-free alignment method (IMOD patch tracking or AreTomo3) and compare the tomograms and alignment errors.
-* Try template matching on the Gag tomograms.
-* Pick ribosomes on lamellae from mouse epithelial cells (EMPIAR-10987), following :doc:`the NYSBC practical </workshops/nysbc_day1>`.
+* Train an IsoNet2 model on half-tomograms (enable ``Generate half-tomograms`` in pre-processing) and compare the result with the pre-trained denoising.
+* Clean up the segmentations with ``Filter connected components`` to remove carbon edges and small false positives.
 
 Applying this to your own data
 ==============================
 
-* **Calibrated pixel size, voltage and tilt-axis angle**: get these right first; everything else depends on them.
+* **Calibrated pixel size, voltage and tilt-axis angle**: get these right first; everything else depends on them. If ``.mdoc`` files are available, pixel size and voltage can be imported from them. The mdoc tilt-axis angle is shown for reference only, since SerialEM measures it from a different axis (the offset is often, but not always, 90°).
 * **Fiducials or not**: this decides the tilt-series alignment method.
 * **Sample thickness**: thick samples need a lower CTF fit resolution and a thicker tomogram.
 * **Particle size and geometry**: decide which picking method fits your sample, and measure sizes in your own tomograms.

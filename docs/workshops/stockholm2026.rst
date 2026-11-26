@@ -43,10 +43,10 @@ Datasets
 
 Small subsets of the following EMPIAR entries are pre-loaded on the workshop instance:
 
+#. T20S proteasome (`EMPIAR-10025 <https://www.ebi.ac.uk/empiar/EMPIAR-10025/>`_): single-particle on-the-fly demo
 #. Immature Gag protein from HIV-1 virus-like particles (`EMPIAR-10164 <https://www.ebi.ac.uk/empiar/EMPIAR-10164/>`_): pre-processing, geometry-based picking, and high-resolution refinement
 #. Spike protein from SARS-CoV-2 virions (`EMPIAR-10453 <https://www.ebi.ac.uk/empiar/EMPIAR-10453/>`_): filtering, denoising, segmentation, and MiLoPYP-2
 #. 80S ribosomes in plasma FIB lamellae of HeLa cells (`EMPIAR-11306 <https://www.ebi.ac.uk/empiar/EMPIAR-11306/>`_): size-based particle picking from a session
-#. T20S proteasome (`EMPIAR-10025 <https://www.ebi.ac.uk/empiar/EMPIAR-10025/>`_): single-particle on-the-fly demo
 
 Schedule
 ========
