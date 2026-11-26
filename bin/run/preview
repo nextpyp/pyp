@@ -1,0 +1,6 @@
+#!/bin/bash
+# Preview image of an MRC, DM4, TIFF or EER file, for the website's file browser.
+# Runs the script directly, in isolated mode, so that none of the pyp package is
+# imported: the website waits on this, and those imports take about two seconds.
+here=$(cd "$(dirname "$0")" && pwd)
+exec python3 -I "${here}/../../src/pyp/inout/image/preview.py" "$@"
