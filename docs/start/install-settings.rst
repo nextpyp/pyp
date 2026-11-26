@@ -29,7 +29,7 @@ The same ``./install`` takes its answers as ``PYP_*`` variables. **Any** ``PYP_*
      - ``none``: no login page, single-user mode. Pass ``PYP_AUTH=login``.
    * - ``PYP_FETCH``
      - ``background``
-     - foreground on a fresh directory: the installer waits for the 44 GiB download. Pass ``PYP_FETCH=background``. A directory that already has ``installed.toml``, ``local/``, ``shared/``, or ``config.toml`` downloads in the background. Pass ``PYP_FETCH=wait`` to wait.
+     - foreground on a fresh directory: the installer waits for the compute container download (tens of GiB). Pass ``PYP_FETCH=background``. A directory that already has ``installed.toml``, ``local/``, ``shared/``, or ``config.toml`` downloads in the background. Pass ``PYP_FETCH=wait`` to wait.
    * - ``PYP_PROFILE``
      - ``cluster`` when ``sbatch`` is on ``PATH``, otherwise ``workstation``
      - With ``./install --interactive``, ``cluster`` or ``workstation`` forces that question set (needed when ``sbatch`` is not on ``PATH``). Without ``--interactive``, the setting alone skips the questions; the layout then follows the folder variables (``PYP_STORAGE`` vs ``PYP_SHARED_DATA`` / ``PYP_SHARED_EXEC``), and ``[slurm]`` is written when ``PYP_SLURM_HOST`` or ``PYP_SLURM_LOCAL=true`` is set.

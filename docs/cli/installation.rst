@@ -145,9 +145,43 @@ The container file
 
 When a nextPYP web install is on the same machine (``/opt/nextpyp``, or the directory named by ``PYP_WEB_INSTALL``), its compute container is used by reference: ``pyp.sif`` is a link to it and nothing is downloaded. ``PYP_CONTAINER_SOURCE=/path/to/pyp.sif`` does the same for a container you already have.
 
-Otherwise the container is downloaded (about 44 GiB) with a progress line, and a download that was stopped continues where it was. It is checked against the release's manifest and stored as ``containers/pyp-<version>-<hash>.sif``, where ``<hash>`` is the start of its SHA-256; a file gets that name only after the check, and ``pyp.sif`` is a link to it. ``config.toml`` names ``pyp.sif``, so the path does not change when you install another version, and a job that already has the versioned file open keeps reading it.
+Otherwise the container (tens of GiB) is downloaded with a progress line, and a download that was stopped continues where it was. It is checked against the release's manifest and stored as ``containers/pyp-<version>-<hash>.sif``, where ``<hash>`` is the start of its SHA-256; a file gets that name only after the check, and ``pyp.sif`` is a link to it. ``config.toml`` names ``pyp.sif``, so the path does not change when you install another version, and a job that already has the versioned file open keeps reading it.
 
 An existing regular ``pyp.sif`` from an older installer is kept as ``pyp-before-<version>.sif``. A second run leaves an existing ``config.toml`` in place.
+
+Alternative to Step 3: install with ``pip``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The same commands are published on PyPI as ``nextpyp-cli``. The package holds ready-to-run programs, not Python code, so it has no Python dependencies; it needs Python 3.6 or newer only to run ``pip``, and works on 64-bit x86 Linux. Apptainer (Step 2) is still required.
+
+Install it into a virtual environment. Recent distributions (Ubuntu 23.04 and later, Debian 12 and later, recent Fedora) refuse a plain ``pip install`` into the system Python with ``error: externally-managed-environment``; a virtual environment avoids that and needs no admin privileges.
+
+.. code-block:: bash
+
+  python3 -m venv /nfs/data/apps/PYP/venv
+  /nfs/data/apps/PYP/venv/bin/pip install nextpyp-cli
+
+If ``python3 -m venv`` fails on Ubuntu or Debian, install the ``python3-venv`` package first (``sudo apt-get install -y python3-venv``).
+
+To install a specific version, use ``nextpyp-cli==<version>``. Only numbered releases are published on PyPI.
+
+The container is too large for PyPI, so fetch it with ``pyp-setup``, from the folder that should hold it:
+
+.. code-block:: bash
+
+  cd /nfs/data/apps/PYP
+  /nfs/data/apps/PYP/venv/bin/pyp-setup
+
+``pyp-setup`` downloads the container of the exact version you installed, checks it against the release's signed manifest and against the hash that came with the package, and writes ``config.toml`` in the current folder (or in ``PYP_INSTALL_DIR``). It reuses a web install's container and honors ``PYP_CONTAINER_SOURCE`` in the same way as the installation script (see `The container file`_), and it leaves an existing ``config.toml`` in place.
+
+To upgrade, run ``pip install --upgrade nextpyp-cli`` with the same ``pip`` and then ``pyp-setup`` again: each version needs its own container.
+
+Then continue with Step 4. In Step 6, put the virtual environment's ``bin`` folder on your ``PATH`` instead of the installation folder:
+
+.. code-block:: bash
+
+    export PATH=$PATH:/nfs/data/apps/PYP/venv/bin
+    export PYP_CONFIG=/nfs/data/apps/PYP/config.toml
 
 
 Step 4: Review configuration

@@ -93,7 +93,7 @@ Configure and start
    * ``/etc/systemd/system/nextPYP-fetch.service.d/install.conf``
 
 #. Leaves ``/usr/bin/nextpyp`` and the unit files to the package.
-#. Enables and starts ``nextPYP``, then starts ``nextPYP-fetch`` for the 44 GiB compute container in the background.
+#. Enables and starts ``nextPYP``, then starts ``nextPYP-fetch`` for the compute container (tens of GiB) in the background.
 
 Follow the compute download with:
 

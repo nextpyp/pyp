@@ -213,7 +213,7 @@ A cluster install separates the folders that a workstation install keeps under o
     All data shared between the web server and the compute nodes, on the networked filesystem, mounted at the same path everywhere. Owned by the service account (or your login on a regular-account cluster install). It grows to tens or hundreds of terabytes. Example: ``/nfs/nextpyp/shared``.
 
 ``PYP_SHARED_EXEC`` (required)
-    Executables and configuration shared with the compute nodes, including the 44 GiB compute container. On the networked filesystem, owned by an administrator account or ``root`` (or your login on a regular-account cluster install), readable but not writable by the service account on an administrator install. Example: ``/nfs/nextpyp/sharedExec``.
+    Executables and configuration shared with the compute nodes, including the compute container (tens of GiB). On the networked filesystem, owned by an administrator account or ``root`` (or your login on a regular-account cluster install), readable but not writable by the service account on an administrator install. Example: ``/nfs/nextpyp/sharedExec``.
 
 ``PYP_SCRATCH`` (required)
     Temporary space for jobs, on fast local disk **on each compute node**, at the same path on every node. Hundreds of gigabytes at a minimum. The installer does not create or check it on the nodes. When jobs run as linked users (:doc:`linked-users`), every user writes here, so use mode ``1777`` or a per-job path. Example: ``/scratch/nextpyp``.
@@ -286,7 +286,7 @@ A cluster install separates the folders that a workstation install keeps under o
 3. Run it
 ---------
 
-The install script downloads the website container (about 400 MiB) and sets everything up, then starts a background download of the compute container (about 44 GiB). The website is usable before that download finishes. When Apptainer is missing, the installer installs it as a root step (only when using an administrator account).
+The install script downloads the website container (about 400 MiB) and sets everything up, then starts a background download of the compute container (tens of GiB; the installer prints its size). The website is usable before that download finishes. When Apptainer is missing, the installer installs it as a root step (only when using an administrator account).
 
 .. tab-set::
    :sync-group: install_web_user
@@ -639,7 +639,7 @@ Words used on these pages
       The program that runs nextPYP's software in portable seld-contained images called containers. The installer installs it when it is missing.
 
    container
-      One file holding a program and everything it needs. nextPYP has two: the website container (``nextPYP.sif``, about 400 MiB) and the compute container (``pyp.sif``, about 44 GiB).
+      One file holding a program and everything it needs. nextPYP has two: the website container (``nextPYP.sif``, about 400 MiB) and the compute container (``pyp.sif``, tens of GiB).
 
    bind
       Telling a container which of your folders it may see. nextPYP cannot see your data until its folders are bound. The list of bound folders is the ``pyp.binds`` setting.
