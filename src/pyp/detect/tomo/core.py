@@ -8,6 +8,7 @@ import pickle
 import mrcfile
 import shlex
 import trimesh
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -945,7 +946,7 @@ def build_virion(virion, binning, virion_size, x, y, tilt_options, name, virion_
 
     # Restrict upper Y and calculate padding (Y is actually Z in the reconstructed virion)
     if lslice > x - 1:
-        ypad_up = lslice - x
+        ypad_up = lslice - (x - 1)
         lslice = x - 1
 
     # Restrict lower Y and calculate padding
@@ -1010,7 +1011,7 @@ def build_virion_unbinned(
 
     # Restrict upper Y and calculate padding (Y is actually Z in the reconstructed virion)
     if lslice > y - 1:
-        ypad_up = lslice - y
+        ypad_up = lslice - (y - 1)
         lslice = y - 1
 
     # Restrict lower Y and calculate padding
@@ -1347,6 +1348,49 @@ def _load_tilt_angles_and_excludes_for_series(series_name, project_path):
                 break
 
     return angles, excludes
+
+
+def _fulltilt_prompts_from_next(next_file, rec_file, binning):
+    """Convert particles sent by the website into Fulltilt prompts.
+
+    The website writes unbinned (x, y, z[, r]) coordinates, z being depth. Fulltilt expects
+    [x, y, z] in binned tomogram voxels with z flipped (the inverse of the conversion
+    applied to its output). Returns None if there are no coordinates.
+    """
+    if not os.path.exists(next_file) or os.stat(next_file).st_size == 0:
+        return None
+    coordinates = np.loadtxt(next_file, ndmin=2, dtype=float)
+    if coordinates.size == 0:
+        return None
+    _, depth, _ = get_image_dimensions(rec_file)
+    prompts = coordinates[:, :3] / float(binning)
+    prompts[:, 2] = depth - prompts[:, 2]
+    return prompts
+
+
+def _write_fulltilt_prompts_from_particles(name, current_path, project_path, binning):
+    """Write *_prompts.npy from the particles sent by the website (manual, or auto if
+    the upstream block has no manual particles). Prefers this tilt-series' own particles;
+    otherwise uses the first tilt-series that has particles (cross-instance)."""
+    prompts = _fulltilt_prompts_from_next(f"{name}.next", f"{name}.rec", binning)
+    if prompts is not None:
+        np.save(f"{name}_prompts.npy", prompts)
+        logger.info(f"Using {prompts.shape[0]} upstream particle(s) from {name} as Fulltilt prompts")
+        return
+
+    next_files = sorted(glob.glob(os.path.join(current_path, "next", "*.next")))
+    for next_file in next_files:
+        series = Path(next_file).stem
+        if series == "virion_thresholds" or series.endswith("_exclude_views"):
+            continue
+        rec_file = os.path.join(project_path, "mrc", f"{series}.rec")
+        if not os.path.exists(rec_file):
+            continue
+        prompts = _fulltilt_prompts_from_next(next_file, rec_file, binning)
+        if prompts is not None:
+            np.save(f"{series}_prompts.npy", prompts)
+            logger.info(f"Using {prompts.shape[0]} upstream particle(s) from {series} as Fulltilt prompts for {name}")
+            return
 
 
 def detect_and_extract_particles( name, parameters, current_path, project_path, binning, x, y, zfact, tilt_angles, tilt_options, exclude_virions ):
@@ -2110,8 +2154,13 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
         np.savetxt(f"{name}_fulltilt.tlt", fulltilt_angles, fmt="%.2f")
 
         # copy prompts to working directory
-        for prompt_file in glob.glob(os.path.join(project_path, "train", "*_prompts.npy")):
+        train_prompts = glob.glob(os.path.join(project_path, "train", "*_prompts.npy"))
+        for prompt_file in train_prompts:
             shutil.copy2(prompt_file, os.getcwd())
+
+        # otherwise build prompts from the upstream particles sent by the website
+        if not train_prompts:
+            _write_fulltilt_prompts_from_particles(name, current_path, project_path, binning)
 
         if not os.path.exists(f"{name}_prompts.npy"):
             prompts_tiltseries = sorted(glob.glob('*_prompts.npy'))  # IMPORTANT: deterministic
@@ -2669,7 +2718,7 @@ EOF
 
             # Restrict upper Y and calculate padding (Y is actually Z in the reconstructed virion)
             if lslice > y - 1:
-                ypad_up = lslice - y
+                ypad_up = lslice - (y - 1)
                 lslice = y - 1
 
             # Restrict lower Y and calculate padding
