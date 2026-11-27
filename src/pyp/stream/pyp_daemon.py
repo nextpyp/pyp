@@ -29,44 +29,51 @@ from pyp.inout.metadata import pyp_metadata
 
 from pyp.system.logging import logger
 
-def needs_gpu_job(parameters,session_dir):
+def needs_gpu_job(parameters, session_dir, names):
     """
-    Determines whether a GPU is required for a specific job based on the provided parameters 
-    and session directory.
+    Whether the job that processes the given movies or tilt-series needs a GPU.
+
+    Each item is judged by its own metadata. An item that has none yet is new and
+    needs everything done: a GPU when frames are aligned with MotionCor, or tilt-series
+    are aligned or reconstructed with AreTomo. An item that has metadata only needs a
+    GPU for the steps its metadata is missing, as after a restart that forces them.
+
     Args:
-        parameters (dict): A dictionary containing job parameters. Expected keys include:
-            - "data_mode" (str): Specifies the data mode, "spr" or "tomo".
-            - "movie_no_frames" (bool): Indicates whether the data has no frames.
-            - "movie_ali" (str): Specifies the movie alignment method, e.g., "motioncor".
-            - "tomo_ali_method" (str): Specifies the tomogram alignment method, e.g., "aretomo".
-            - "tomo_rec_method" (str): Specifies the tomogram reconstruction method, e.g., "aretomo".
-        session_dir (str): The path to the session directory containing metadata files.
+        parameters (dict): pyp parameters
+        session_dir (str): the session directory, which holds the pkl folder
+        names (list): the items the job will process
     Returns:
-        bool: True if a GPU is required for the job, False otherwise.
-    Notes:
-        - The function checks for the presence of `.pkl` files in the session directory's "pkl" subfolder.
-        - If `.pkl` files are found, metadata is loaded to determine GPU requirements based on the 
-            presence of "drift" or "ali" keys and the specified alignment or reconstruction methods.
-        - If no `.pkl` files are found, GPU requirements are determined solely based on the parameters.
+        bool: True if any of the items needs a GPU
     """
-    
-    gpu = needs_gpu(parameters)
-    
-    pkl_files = glob.glob(os.path.join(session_dir,"pkl","*.pkl"))
-    if len(pkl_files) > 0:
-        pklname = pkl_files[0]
 
-        metadata_object = pyp_metadata.LocalMetadata(pklname, "spr" in parameters["data_mode"])
-        metadata = metadata_object.data
+    if needs_gpu(parameters):
+        return True
 
-        if not "drift" in metadata and not parameters.get("movie_no_frames") and parameters.get('movie_ali') == "motioncor":
-            gpu = True
-        elif not "ali" in metadata and "aretomo" in parameters.get("tomo_ali_method"):
-            gpu = True
-    elif not parameters.get("movie_no_frames") and parameters.get('movie_ali') == "motioncor" or "aretomo" in parameters.get("tomo_ali_method") or "aretomo" in parameters.get("tomo_rec_method"):
-        gpu = True
+    is_spr = "spr" in parameters["data_mode"]
+    aligns_frames_on_gpu = not parameters.get("movie_no_frames") and parameters.get("movie_ali") == "motioncor"
+    aligns_tilts_on_gpu = "aretomo" in parameters.get("tomo_ali_method")
+    reconstructs_on_gpu = "aretomo" in parameters.get("tomo_rec_method")
 
-    return gpu
+    # new items first: they need no file read to decide
+    existing = []
+    for name in names:
+        pklname = os.path.join(session_dir, "pkl", name + ".pkl")
+        if os.path.exists(pklname):
+            existing.append(pklname)
+        elif aligns_frames_on_gpu or aligns_tilts_on_gpu or reconstructs_on_gpu:
+            return True
+
+    if not (aligns_frames_on_gpu or aligns_tilts_on_gpu):
+        return False
+
+    for pklname in existing:
+        metadata = pyp_metadata.LocalMetadata(pklname, is_spr).data
+        if not "drift" in metadata and aligns_frames_on_gpu:
+            return True
+        elif not "ali" in metadata and aligns_tilts_on_gpu:
+            return True
+
+    return False
 
 def pyp_daemon(args, web_keys=None):
     if "refine_model" in args.keys() and args["refine_model"] != None:
@@ -630,7 +637,7 @@ def pyp_daemon(args, web_keys=None):
             run_shell_command("chmod u+x '{0}'".format(swarm_file), log_level=logging.NOTSET)
 
             # submit jobs to batch system
-            gpu = needs_gpu_job(parameters,session_dir)
+            gpu = needs_gpu_job(parameters, session_dir, tobesubmitted)
             if gpu:
                 queue = get_gpu_queue(parameters)
             else:
