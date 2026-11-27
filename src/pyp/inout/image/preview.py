@@ -43,9 +43,12 @@ import numpy as np
 
 MARKER = b"NXPV1\n"
 
-MRC_EXTENSIONS = ("mrc", "mrcs", "map", "ccp4", "rec")
+MRC_EXTENSIONS = ("mrc", "mrcs", "map", "ccp4", "rec", "ali")
 # files that hold a 3D map or tomogram whatever their dimensions
 VOLUME_EXTENSIONS = ("map", "ccp4", "rec")
+# IMOD's aligned tilt series, sorted by angle: the middle section is the least
+# tilted, which shows the sample far better than an average of every tilt
+TILT_SERIES_EXTENSIONS = ("ali",)
 EXTENSIONS = MRC_EXTENSIONS + ("dm4", "tif", "tiff", "eer")
 
 TIFF_MAGICS = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
@@ -102,14 +105,15 @@ def choose_mode(fmt, extension, nx, ny, nz):
     """What to show for a file: "single", "slice" (the middle one) or "average".
 
     Nothing in these formats says whether a stack is a movie or a volume, so
-    this goes by shape. Movies are averaged; maps, tomograms and particle
-    stacks show their middle slice.
+    this goes by shape, or by extension where that settles it. Movies are
+    averaged; maps, tomograms, tilt series and particle stacks show their
+    middle slice.
     """
     if nz <= 1:
         return "single"
     if fmt == "eer":
         return "average"
-    if extension in VOLUME_EXTENSIONS:
+    if extension in VOLUME_EXTENSIONS or extension in TILT_SERIES_EXTENSIONS:
         return "slice"
     frame = min(nx, ny)
     if frame >= MOVIE_MIN_FRAME and nz < MOVIE_MAX_DEPTH_RATIO * frame:

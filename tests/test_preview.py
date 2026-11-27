@@ -74,6 +74,8 @@ def decode(webp):
         ("mrc", "mrc", (928, 928, 464), "slice"),
         ("mrc", "rec", (4096, 4096, 300), "slice"),
         ("mrc", "map", (512, 512, 40), "slice"),
+        # aligned tilt series: shaped like a movie, but the middle tilt is the one to show
+        ("mrc", "ali", (4096, 4096, 41), "slice"),
         # particle and class-average stacks: frames too small to be a movie
         ("mrc", "mrcs", (256, 256, 20), "slice"),
         ("mrc", "mrcs", (64, 64, 5), "slice"),
