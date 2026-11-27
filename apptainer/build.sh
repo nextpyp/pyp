@@ -46,7 +46,15 @@ export git_mojit="$foundat"
 export APPTAINER_TMPDIR=/scratch/scratch
 export TMPDIR=/scratch/tmp
 
-# WarpTools is compiled inside the image from the nextPYP fork of Warp.
+# WarpTools comes from the prebuilt warp conda package. Compiling it from
+# the nextPYP fork of Warp is switched off: set warp_from_source=true to
+# turn it back on. That also needs, as when it was in use:
+#   - --build-arg warp_src="$warp_src" --build-arg warp_ref="${WARP_REF:-}"
+#     in the apptainer build command below
+#   - mkdir -p "$APPTAINER_ROOTFS/src/warp" in %setup of pyp.def
+#   - export WARP_SRC='{{ warp_src }}' WARP_REF='{{ warp_ref }}' before
+#     pixi-envs.sh is sourced in %post of pyp.def
+# Options:
 #   WARP_SRC  A git URL, a local checkout, or "prebuilt" to install the warp
 #             conda package instead of compiling.
 #   WARP_REF  Branch or tag to build. The default is main for a URL and the
@@ -57,7 +65,8 @@ export TMPDIR=/scratch/tmp
 # the image, so changes that are not committed are left out.
 WARP_SRC=${WARP_SRC:-git@gitlab.cs.duke.edu:nextpyp/warp.git}
 warp_src=prebuilt
-if [ "$WARP_SRC" != prebuilt ]; then
+warp_from_source=false
+if [ "$warp_from_source" = true ] && [ "$WARP_SRC" != prebuilt ]; then
     if [ -d "$WARP_SRC" ]; then
         if [ -n "$(git -c safe.directory='*' -C "$WARP_SRC" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
             echo "WARNING: ${WARP_SRC} has uncommitted changes, which will not be built"
@@ -137,8 +146,6 @@ apptainer build \
     --build-arg git_cryoluge="$git_cryoluge" \
     --build-arg git_csp2="$git_csp2" \
     --build-arg git_mojit="$git_mojit" \
-    --build-arg warp_src="$warp_src" \
-    --build-arg warp_ref="${WARP_REF:-}" \
     -B /scratch:/tmp -B ~/.ssh/:/root \
     pyp.sif \
     apptainer/pyp.def

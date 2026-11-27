@@ -302,7 +302,9 @@ else
 	rm -rf "$WARP_BUILD"
 fi
 # Start the tools the way get_warptools_path() does. A missing library here
-# would otherwise only show up when a Warp/M block runs.
+# would otherwise only show up when a Warp/M block runs. Only for binaries
+# compiled here: the prebuilt package was never checked this way.
+if [ "$WARP_SRC" != prebuilt ]; then
 (
 	export HOME=$(mktemp -d)
 	export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}:$WARP_ENV/lib"
@@ -317,6 +319,7 @@ fi
 	done
 	rm -rf "$HOME"
 )
+fi
 
 # Install miss-alignment (Warp-ecosystem tilt-series alignment refinement).
 # Requires CUDA 12.9, torch 2.8, and torch-projectors from the warpem index.
