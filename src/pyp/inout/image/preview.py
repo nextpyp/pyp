@@ -4,9 +4,10 @@
 The website runs this when a file is clicked in its file browser, so it has to
 answer quickly for files of any size:
 
-  * It never loads a whole file. Single images and the middle slice of a volume
-    are read in strips; a movie is averaged one frame at a time, the way the
-    import blocks preview raw data.
+  * It never holds a whole file. Single images and the middle slice of a volume
+    are read in strips, the slice taken across the volume's thinnest side (a
+    slice across X still has to read every section, so it costs the most). A
+    movie shows the average of its middle 5% of frames, read one at a time.
   * It gives up on its own. Past --max-seconds a movie preview is finished from
     the frames read so far, and anything else stops with an error.
   * It starts fast, which means not importing the pyp package (about two
@@ -29,6 +30,7 @@ import argparse
 import importlib.util
 import io
 import json
+import math
 import os
 import shutil
 import signal
@@ -49,6 +51,8 @@ VOLUME_EXTENSIONS = ("map", "ccp4", "rec")
 # IMOD's aligned tilt series, sorted by angle: the middle section is the least
 # tilted, which shows the sample far better than an average of every tilt
 TILT_SERIES_EXTENSIONS = ("ali",)
+# stacks of separate 2D images: slicing across them would mix unrelated pictures
+STACK_EXTENSIONS = ("mrcs",) + TILT_SERIES_EXTENSIONS
 EXTENSIONS = MRC_EXTENSIONS + ("dm4", "tif", "tiff", "eer")
 
 TIFF_MAGICS = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
@@ -61,6 +65,8 @@ STRIP_PIXELS = 16 * 1024 * 1024
 # a movie is a thin stack of detector-sized frames
 MOVIE_MIN_FRAME = 512
 MOVIE_MAX_DEPTH_RATIO = 0.1
+# a movie preview averages this share of the frames, from the middle of the movie
+AVERAGED_FRACTION = 0.05
 
 
 class PreviewError(Exception):
@@ -121,6 +127,49 @@ def choose_mode(fmt, extension, nx, ny, nz):
     return "slice"
 
 
+def choose_axis(extension, nx, ny, nz):
+    """Which axis a slice of a volume is taken across: "x", "y" or "z".
+
+    The thinnest one, so the picture is the volume's largest plane: a 512 x 124
+    x 720 tomogram shows a 512 x 720 XZ slice. Z wins ties, and stacks of 2D
+    images are always shown one image at a time.
+    """
+    if extension in STACK_EXTENSIONS or nz <= min(nx, ny):
+        return "z"
+    return "y" if ny <= nx else "x"
+
+
+def middle_frames(nz):
+    """The frames a movie preview averages: (first, count), the middle 5%, at least one."""
+    count = max(1, min(nz, math.ceil(nz * AVERAGED_FRACTION)))
+    return (nz - count) // 2, count
+
+
+def eer_groups(nz, size):
+    """How IMOD splits `nz` EER frames when asked to sum them `size` at a time.
+
+    It makes ceil(nz / size) groups and spreads the frames evenly over them,
+    the smaller groups first: 434 frames in sums of 22 are 6 groups of 21 then
+    14 of 22. Returns the (first frame, frame count) of each group.
+    """
+    count = -(-nz // size)
+    base, extra = divmod(nz, count)
+    groups = []
+    first = 0
+    for group in range(count):
+        frames = base + (1 if group >= count - extra else 0)
+        groups.append((first, frames))
+        first += frames
+    return groups
+
+
+def middle_eer_group(nz, size):
+    """(index, first frame, frame count) of the group nearest the middle of the movie."""
+    groups = eer_groups(nz, size)
+    index = min(range(len(groups)), key=lambda g: abs(2 * groups[g][0] + groups[g][1] - nz))
+    return (index,) + groups[index]
+
+
 def bin_factor(nx, ny, size):
     """The whole-number binning that brings the longer side down to `size` or less."""
     b = -(-max(nx, ny) // size)
@@ -150,17 +199,31 @@ class Source:
     dtype = None
     pixel_a = None
 
+    # True when slices across X or Y can be read, see plane()
+    planes = False
+
     def section(self, index, b, budget):
         raise NotImplementedError
 
+    def plane(self, axis, index, b, budget):
+        """The slice across `axis` at `index`, binned by `b`.
+
+        Rows run along Z, so a "y" plane is (nz, nx) and an "x" plane (nz, ny).
+        A "z" plane is just a section.
+        """
+        if axis == "z":
+            return self.section(index, b, budget)
+        raise NotImplementedError
+
     def average(self, b, budget):
-        """Average the sections, returning the result and how many went into it.
+        """Average the middle frames: (image, first frame, frames used, stopped early).
 
         Stops early once the budget is spent, as long as it has something to show.
         """
+        first, wanted = middle_frames(self.nz)
         total = None
         count = 0
-        for index in range(self.nz):
+        for index in range(first, first + wanted):
             if count > 0 and budget.expired():
                 break
             try:
@@ -174,7 +237,7 @@ class Source:
             else:
                 total += frame
             count += 1
-        return total / np.float32(count), count
+        return total / np.float32(count), first, count, count < wanted
 
     def close(self):
         pass
@@ -226,11 +289,41 @@ class MrcSource(RawSource):
         if mx > 0 and xlen > 0 and np.isfinite(xlen):
             self.pixel_a = xlen / mx
 
+    planes = True
+
     def read_rows(self, index, row_start, row_count):
         try:
             return self.header_module.read_section(self.f, self.header, index, row_start, row_count)
         except ValueError as e:
             raise Unsupported(str(e))
+
+    def plane(self, axis, index, b, budget):
+        if axis == "z":
+            return self.section(index, b, budget)
+        if axis == "y":
+            # one row of each section: a short read per section
+            def line(z):
+                return self.read_rows(z, index, 1)[0]
+            width = self.nx
+        elif axis == "x":
+            # one column of each section, which takes the whole section to read;
+            # sections are small when X is the thinnest side
+            def line(z):
+                rows = []
+                strip = max(1, STRIP_PIXELS // self.nx)
+                for row in range(0, self.ny, strip):
+                    budget.check()
+                    rows.append(self.read_rows(z, row, min(strip, self.ny - row))[:, index])
+                return np.concatenate(rows)
+            width = self.ny
+        else:
+            raise ValueError(f"no such axis: {axis}")
+        rows = self.nz // b
+        out = np.empty((rows, width // b), dtype=np.float32)
+        for row in range(rows):
+            budget.check()
+            out[row] = bin2d(np.stack([line(row * b + i) for i in range(b)]), b)[0]
+        return out
 
     def close(self):
         self.f.close()
@@ -387,15 +480,23 @@ class ImodSource(Source):
         )
 
     def average(self, b, budget):
+        first, count = middle_frames(self.nz)
         if self.fmt == "eer":
-            # the command the import blocks use to sum an EER movie, at
-            # physical resolution and in float so the counts cannot overflow
+            # IMOD can sum EER frames in groups as it reads them, decoding only
+            # the group asked for: far faster than reading the frames one by one.
+            # Its groups don't fall exactly on the middle 5%; take the nearest.
+            env = dict(self.env, IMOD_READ_EER_Z_SUMMING=str(count))
+            group, first, count = middle_eer_group(self.nz, count)
             convert = lambda out: run_imod(
-                "clip", ["flipx", "-m", "2", "-es", "0", "-ez", self.nz, self.path, out], budget, env=self.env
+                "newstack", ["-quiet", "-mode", "2", "-secs", group, self.path, out], budget, env=env
             )
         else:
-            convert = lambda out: run_imod("avgstack", [], budget, env=self.env, stdin=f"{self.path}\n{out}\n/\n")
-        return self._reduced(b, budget, convert), self.nz
+            # section numbers from 0, last one included
+            last = first + count - 1
+            convert = lambda out: run_imod(
+                "avgstack", [], budget, env=self.env, stdin=f"{self.path}\n{out}\n{first},{last}\n"
+            )
+        return self._reduced(b, budget, convert), first, count, False
 
 
 def file_extension(path):
@@ -482,12 +583,21 @@ def make_preview(path, size, budget):
             info["pixelA"] = round(source.pixel_a, 4)
 
         if mode == "average":
-            image, frames = source.average(b, budget)
-            info.update(frames=frames, partial=frames < nz)
-        else:
-            index = nz // 2 if mode == "slice" else 0
-            image = source.section(index, b, budget)
+            image, first, frames, partial = source.average(b, budget)
+            info.update(firstFrame=first, frames=frames, partial=partial)
+        elif mode == "slice":
+            axis = choose_axis(file_extension(path), nx, ny, nz) if source.planes else "z"
+            across = {"x": nx, "y": ny, "z": nz}[axis]
+            index = across // 2
+            if axis != "z":
+                width = nx if axis == "y" else ny
+                b = bin_factor(width, nz, size)
+                info.update(axis=axis)
+            image = source.plane(axis, index, b, budget)
             info.update(section=index)
+        else:
+            image = source.section(0, b, budget)
+            info.update(section=0)
 
         webp = to_webp(image, source.bottom_up)
         info.update(width=int(image.shape[1]), height=int(image.shape[0]))

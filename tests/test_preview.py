@@ -194,24 +194,141 @@ def test_volume_shows_its_middle_slice(tmp_path):
         source.close()
 
 
-def test_movie_is_averaged_over_all_frames(tmp_path):
-    nz, n = 4, 512
-    data = np.stack([np.full((n, n), float(z), dtype=np.float32) for z in range(nz)])
-    path = tmp_path / "movie.mrc"
+@pytest.mark.parametrize(
+    "extension, shape, expected",
+    [
+        ("mrc", (256, 256, 256), "z"),
+        ("mrc", (928, 928, 464), "z"),
+        ("rec", (512, 124, 720), "y"),
+        ("mrc", (124, 512, 720), "x"),
+        ("map", (300, 200, 200), "z"),  # ties go to z
+        ("mrc", (300, 200, 400), "y"),
+        ("mrcs", (64, 64, 5000), "z"),  # particle stacks are never sliced across
+        ("ali", (512, 124, 720), "z"),
+    ],
+)
+def test_choose_axis_takes_the_thinnest_side(extension, shape, expected):
+    assert pv.choose_axis(extension, *shape) == expected
+
+
+def _labelled_volume(nx, ny, nz):
+    """Every voxel holds its own coordinates, so any slice shows where it came from."""
+    z, y, x = np.meshgrid(np.arange(nz), np.arange(ny), np.arange(nx), indexing="ij")
+    return (x + 1000 * y + 1000000 * z).astype(np.float32)
+
+
+@pytest.mark.parametrize(
+    "shape, axis, expected_slice",
+    [
+        # (nx, ny, nz): the example from the request, Y the thinnest side
+        ((40, 10, 60), "y", lambda v: v[:, 5, :]),
+        ((10, 40, 60), "x", lambda v: v[:, :, 5]),
+    ],
+)
+def test_volume_shows_its_largest_middle_plane(tmp_path, shape, axis, expected_slice):
+    nx, ny, nz = shape
+    data = _labelled_volume(nx, ny, nz)
+    path = tmp_path / "tomogram.rec"
+    write_mrc(path, data, 2)
+    info, webp = pv.make_preview(str(path), 512, budget())
+    assert info["mode"] == "slice"
+    assert info["axis"] == axis
+    assert info["section"] == 5
+    wide = nx if axis == "y" else ny
+    assert (info["width"], info["height"]) == (wide, nz)
+    assert decode(webp).shape == (nz, wide)
+
+    source = pv.MrcSource(str(path))
+    try:
+        assert np.array_equal(source.plane(axis, 5, 1, budget()), expected_slice(data))
+    finally:
+        source.close()
+
+
+@pytest.mark.parametrize("axis", ["x", "y"])
+def test_plane_is_binned_like_a_section(tmp_path, axis):
+    data = _labelled_volume(16, 16, 8)
+    path = tmp_path / "volume.mrc"
     write_mrc(path, data, 2)
     source = pv.MrcSource(str(path))
     try:
-        assert pv.choose_mode("mrc", "mrc", source.nx, source.ny, source.nz) == "average"
-        image, frames = source.average(2, budget())
+        plane = data[:, 3, :] if axis == "y" else data[:, :, 3]
+        expected = plane.reshape(4, 2, 8, 2).mean(axis=(1, 3))
+        assert np.allclose(source.plane(axis, 3, 2, budget()), expected)
     finally:
         source.close()
-    assert frames == nz
+
+
+def test_large_plane_is_binned_to_the_preview_size(tmp_path):
+    data = np.zeros((1200, 20, 600), dtype=np.uint8)  # nz, ny, nx
+    path = tmp_path / "tall.mrc"
+    write_mrc(path, data, 0)
+    info, webp = pv.make_preview(str(path), 512, budget())
+    assert info["axis"] == "y"
+    assert max(info["width"], info["height"]) <= 512
+    assert decode(webp).shape == (info["height"], info["width"])
+
+
+@pytest.mark.parametrize(
+    "nz, expected",
+    [
+        (2, (0, 1)),
+        (4, (1, 1)),
+        (20, (9, 1)),
+        (40, (19, 2)),
+        (60, (28, 3)),
+        (100, (47, 5)),
+        (434, (206, 22)),
+    ],
+)
+def test_middle_frames_are_five_percent_from_the_middle(nz, expected):
+    assert pv.middle_frames(nz) == expected
+
+
+@pytest.mark.parametrize(
+    "nz, size, expected",
+    [
+        # what IMOD 5 did with a 434-frame movie from EMPIAR-10424
+        (434, 22, [(0, 21), (21, 21)]),
+        (434, 5, [(0, 4), (4, 5), (9, 5)]),
+        (434, 8, [(0, 7), (7, 7), (14, 7)]),
+        (40, 2, [(0, 2), (2, 2), (4, 2)]),
+    ],
+)
+def test_eer_groups_follow_imod(nz, size, expected):
+    groups = pv.eer_groups(nz, size)
+    assert groups[: len(expected)] == expected
+    assert sum(count for _, count in groups) == nz
+    assert all(first == prev + n for (prev, n), (first, _) in zip(groups, groups[1:]))
+
+
+def test_middle_eer_group_is_the_one_nearest_the_middle():
+    # IMOD sums frames 192-213 as group 9 of a 434-frame movie, and 214-235 as
+    # group 10, whose middle is nearer the movie's (frame 217)
+    assert pv.eer_groups(434, 22)[9] == (192, 22)
+    assert pv.middle_eer_group(434, 22) == (10, 214, 22)
+    assert pv.middle_eer_group(40, 2) == (9, 18, 2)
+
+
+def test_movie_is_averaged_over_its_middle_frames(tmp_path):
+    # every frame holds its own number, so the average says which were read
+    nz, n = 40, 512
+    data = np.stack([np.full((n, n), z, dtype=np.uint8) for z in range(nz)])
+    path = tmp_path / "movie.mrc"
+    write_mrc(path, data, 0)
+    source = pv.MrcSource(str(path))
+    try:
+        assert pv.choose_mode("mrc", "mrc", source.nx, source.ny, source.nz) == "average"
+        image, first, frames, partial = source.average(2, budget())
+    finally:
+        source.close()
+    assert (first, frames, partial) == (19, 2, False)
     assert image.shape == (n // 2, n // 2)
-    assert np.allclose(image, np.mean(range(nz)))
+    assert np.allclose(image, 19.5)
 
     info, _ = pv.make_preview(str(path), 256, budget())
     assert info["mode"] == "average"
-    assert info["frames"] == nz
+    assert (info["firstFrame"], info["frames"]) == (19, 2)
     assert info["partial"] is False
     assert (info["width"], info["height"]) == (256, 256)
 
@@ -226,7 +343,7 @@ def test_average_settles_for_the_frames_read_when_time_runs_out(tmp_path):
         def expired(self):
             return self.read >= self.frames
 
-    nz, n = 6, 512
+    nz, n = 60, 16  # averages frames 28, 29 and 30
     data = np.stack([np.full((n, n), float(z), dtype=np.float32) for z in range(nz)])
     path = tmp_path / "movie.mrc"
     write_mrc(path, data, 2)
@@ -241,11 +358,11 @@ def test_average_settles_for_the_frames_read_when_time_runs_out(tmp_path):
 
     source.section = counted
     try:
-        image, frames = source.average(1, spent)
+        image, first, frames, partial = source.average(1, spent)
     finally:
         source.close()
-    assert frames == 2
-    assert np.allclose(image, 0.5)
+    assert (first, frames, partial) == (28, 2, True)
+    assert np.allclose(image, 28.5)
 
 
 def test_no_time_at_all_is_an_error_not_an_empty_picture(tmp_path):
@@ -295,14 +412,16 @@ def test_tiff_stack_is_read_page_by_page(tmp_path):
     try:
         assert (source.nx, source.ny, source.nz) == (n + 80, n, pages)
         assert np.array_equal(source.section(1, 1, budget()), frames[1].astype(np.float32))
-        image, count = source.average(1, budget())
+        # three pages: the middle 5% is the middle page alone
+        image, first, count, partial = source.average(1, budget())
     finally:
         source.close()
-    assert count == pages
-    assert np.allclose(image, np.mean(frames, axis=0))
+    assert (first, count) == (1, 1)
+    assert np.array_equal(image, frames[1].astype(np.float32))
 
     info, _ = pv.make_preview(str(path), 512, budget())
-    assert info["format"] == "tiff" and info["mode"] == "average" and info["frames"] == pages
+    assert info["format"] == "tiff" and info["mode"] == "average"
+    assert (info["firstFrame"], info["frames"]) == (1, 1)
 
 
 def test_tiff_with_an_mrc_name_is_read_as_tiff(tmp_path):
