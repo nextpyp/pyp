@@ -1031,6 +1031,15 @@ default = 25.0
 condition = { arg="ali", value="motioncor" }
 hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 
+[tabs.movie.motioncor_batch]
+name = "Align all tilts in one run"
+description = "Run MotionCor3 once per tilt-series instead of once per tilt (TIFF and EER movies only)"
+type = "bool"
+default = false
+condition = { arg="ali", value="motioncor" }
+advanced = true
+hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
+
 [tabs.movie.save_averages]
 name = "Save frame averages"
 description = "Save frame averages to project directory"

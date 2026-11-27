@@ -4614,6 +4614,151 @@ def sum_gain_correct_frames(movie, average, parameters, micrograph=None, apply_g
                 logger.info(f"{gain_reference_file} dimensions are {x} x {y}")
             raise Exception("Failed to apply gain reference")
 
+def _adjust_eer_frames(parameters, total_frames):
+
+    # make sure eer frames to averawge is divisible by total number of fractions
+    if total_frames % parameters["movie_eer_frames"] != 0:
+        factors = [i for i in range(1, total_frames + 1) if total_frames % i == 0]
+        closest = min(factors, key=lambda x: abs(x - parameters["movie_eer_frames"]))
+        logger.warning(f"Total number of fractions in the EER movie ({total_frames}) is not divisible by the number of frames ({parameters['movie_eer_frames']}). Using {closest} frames instead.")
+        parameters["movie_eer_frames"] = int(closest)
+
+def _motioncor3_input_tag(suffix):
+    """The MotionCor3 tag that names its input, picked from the format of the movies."""
+    if 'mrc' in suffix:
+        return "-InMrc"
+    elif 'tif' in suffix:
+        return "-InTiff"
+    elif 'eer' in suffix:
+        return "-InEer"
+    raise Exception(f"MotionCor3 cannot read movies in {suffix} format")
+
+def _motioncor3_options(parameters, total_frames, suffix):
+    """
+    Every MotionCor3 option but where the movies are read from and where the results are written,
+    so a run on one movie and a run on all the tilts of a series are set up the same way.
+    Meant to run from a folder one level below the movies, which is where the gain reference is.
+    """
+
+    pixel = float(parameters["scope_pixel"])
+    binning = float(parameters["data_bin"])
+    voltage = float(parameters["scope_voltage"])
+    init_dose = float(parameters["scope_init_dose"])
+    dose_rate = float(parameters["scope_dose_rate"])
+    mag_major = float(parameters["scope_mag_major"])
+    mag_minor = float(parameters["scope_mag_minor"])
+    distort_angle = float(parameters["scope_distort_ang"])
+
+    is_eer = _motioncor3_input_tag(suffix) == "-InEer"
+
+    # patch tracking
+    patches_x = parameters["movie_motioncor_patch_x"] if "movie_motioncor_patch_x" in parameters else 1
+    patches_y = parameters["movie_motioncor_patch_y"] if "movie_motioncor_patch_y" in parameters else 1
+    if patches_x + patches_y > 2:
+        patches = f" -Patch {parameters['movie_motioncor_patch_x']} {parameters['movie_motioncor_patch_y']}"
+        if parameters.get("movie_motioncor_patch_overlap"):
+            patches += f" {parameters['movie_motioncor_patch_overlap']}"
+    else:
+        patches = ""
+
+    eer_options = ""
+    if is_eer:
+        eer_frames_perimage = int(parameters["movie_eer_frames"])
+        eer_superres_factor = int(parameters["movie_eer_reduce"])
+        eer_options = f" -EerSampling {eer_superres_factor} -Group {eer_frames_perimage}"
+
+    if (
+        parameters.get("gain_reference")
+        and os.path.exists(project_params.resolve_path(parameters["gain_reference"]))
+    ):
+        gain_reference_file = project_params.resolve_path(parameters["gain_reference"])
+        gain_file = os.path.basename(gain_reference_file)
+        gain = f" -Gain ../{gain_file}"
+
+        # If both -RotGain and -FlipGain are enabled, the gain reference will be rotated first and flipped next.
+        if "gain_flipv" in parameters.keys() and parameters["gain_flipv"]:
+            gain += f" -FlipGain 1"
+        elif "gain_fliph" in parameters.keys() and parameters["gain_fliph"]:
+            gain += f" -FlipGain 2"
+        if "gain_rotation" in parameters.keys() and abs(int(parameters["gain_rotation"])) >= 0:
+            gain += f" -RotGain {parameters['gain_rotation']}"
+    else:
+        gain = ""
+
+    frame_options = ""
+    if parameters["movie_first"] > 0:
+        frame_options += f" -Throw {parameters['movie_first']}"
+    if parameters["movie_last"] != -1:
+        frame_options += f" -Trunc {total_frames - parameters['movie_last']}"
+    if parameters["movie_group"] > 1 and not is_eer:
+        frame_options += f" -Group {parameters['movie_group']}"
+    frame_options += f" -Bft {parameters['movie_motioncor_bfactor_global']} {parameters['movie_motioncor_bfactor_local']}"
+    frame_options += f" -Tol {parameters['movie_motioncor_tol']} -Iter {parameters['movie_motioncor_iter']}"
+    frame_options += f" -SumRange {parameters['movie_motioncor_sumrange_min']} {parameters['movie_motioncor_sumrange_max']}"
+    if parameters.get("movie_motioncor_phase_only"):
+        frame_options += " -PhaseOnly"
+    if parameters.get("movie_motioncor_corr_interp"):
+        frame_options += " -CorrInterp"
+    if parameters.get("movie_motioncor_in_frame_motion"):
+        frame_options += " -InFmMotion"
+
+    if parameters["movie_motioncor_frameref"] > 0:
+        frame_ref = parameters['movie_motioncor_frameref'] if parameters['movie_motioncor_frameref'] <= total_frames else total_frames
+        frame_options += f" -FmRef {frame_ref}"
+
+    dose_weighting_options = ""
+    if parameters["movie_weights"]:
+        assert dose_rate/total_frames > 0.01, f"Dose per frame is too low to perform dose weighting (dose_rate/total_frames = {dose_rate}/{total_frames} = {dose_rate/total_frames})"
+        dose_weighting_options += f" -InitDose {init_dose} -FmDose {dose_rate/total_frames} -PixSize {pixel} -kV {voltage}" 
+        dose_weighting_options += " -Cs 0" # NOT do CTF estimation
+
+    mag_correction_options = ""
+    if parameters["movie_magcorr"]:
+        mag_correction_options += f" -Mag {mag_major} {mag_minor} {distort_angle}"
+
+    if parameters["tomo_rec_generate_halves"]:
+        frame_options += " -SplitSum 1"
+
+    return f"\
+-FtBin {binning} \
+{eer_options} \
+{gain} \
+{frame_options} \
+{patches} \
+{dose_weighting_options} \
+{mag_correction_options} \
+-Gpu {get_gpu_ids(parameters,base_zero=True,separator=' ')}"
+
+def _motioncor3_average_suffix(parameters):
+    """What MotionCor3 adds to the name of the average pyp keeps: dose weighted or not, and over which frames."""
+    if parameters["movie_weights"]:
+        if parameters['movie_motioncor_sumrange_min'] == 0 and parameters['movie_motioncor_sumrange_max'] == 0:
+            return "_DW"
+        else:
+            return "_DWS"
+    else:
+        return ""
+
+def _save_motioncor3_shifts(parameters, shifts, suffix, shifts_file):
+    """Write the shifts of one movie, given as rows of [ frame, x, y ], in the text format the .xf file is made from."""
+    # only keep shift values for integrated frames if using eer movies
+    if _motioncor3_input_tag(suffix) == "-InEer":
+        shifts = shifts[::int(parameters["movie_eer_frames"]),:]
+    if parameters.get("movie_force_integer"):
+        shifts = shifts.round()
+    np.savetxt(shifts_file,shifts[:,1:],fmt="%.4f")
+
+def _shifts_to_xf(name, pixel):
+    """Convert the shifts of one movie to an .xf file."""
+    shifts = np.loadtxt(name + "_shifts.txt", comments="#", ndmin=2)
+
+    xfshifts = np.zeros((shifts.shape[0], 6))
+    xfshifts[:, 0] = 1
+    xfshifts[:, 3] = 1
+    xfshifts[:, 4] = shifts[:, 0] / pixel
+    xfshifts[:, 5] = shifts[:, 1] / pixel
+    np.savetxt(name + ".xf", xfshifts, fmt="%13.7f")
+
 def align_movie_frames(parameters, name, suffix, isfirst = False):
 
     tmp_directory = name
@@ -4638,24 +4783,9 @@ def align_movie_frames(parameters, name, suffix, isfirst = False):
 
     x, y, total_frames = get_image_dimensions(f"../{movie_file}")
 
-    # make sure eer frames to averawge is divisible by total number of fractions
-    if total_frames % parameters["movie_eer_frames"] != 0:
-        factors = [i for i in range(1, total_frames + 1) if total_frames % i == 0]
-        closest = min(factors, key=lambda x: abs(x - parameters["movie_eer_frames"]))
-        logger.warning(f"Total number of fractions in the EER movie ({total_frames}) is not divisible by the number of frames ({parameters['movie_eer_frames']}). Using {closest} frames instead.")
-        parameters["movie_eer_frames"] = int(closest)
+    _adjust_eer_frames(parameters, total_frames)
 
     if 'motioncor' in parameters["movie_ali"]:
-
-        # patch tracking
-        patches_x = parameters["movie_motioncor_patch_x"] if "movie_motioncor_patch_x" in parameters else 1
-        patches_y = parameters["movie_motioncor_patch_y"] if "movie_motioncor_patch_y" in parameters else 1
-        if patches_x + patches_y > 2:
-            patches = f" -Patch {parameters['movie_motioncor_patch_x']} {parameters['movie_motioncor_patch_y']}"
-            if parameters.get("movie_motioncor_patch_overlap"):
-                patches += f" {parameters['movie_motioncor_patch_overlap']}"
-        else:
-            patches = ""
 
         """
         -InMrc
@@ -4712,69 +4842,6 @@ def align_movie_frames(parameters, name, suffix, isfirst = False):
         -TiffOrder       1
         -CorrInterp      0
         """
-
-        if 'mrc' in suffix:
-            input = f"-InMrc ../{movie_file}"
-        elif 'tif' in suffix:
-            input = f"-InTiff ../{movie_file}"
-        elif 'eer' in suffix:
-            input = f"-InEer ../{movie_file}"
-
-            eer_frames_perimage = int(parameters["movie_eer_frames"])
-            eer_superres_factor = int(parameters["movie_eer_reduce"])
-            input = f"{input} -EerSampling {eer_superres_factor} -Group {eer_frames_perimage}"
-
-        if (
-            parameters.get("gain_reference")
-            and os.path.exists(project_params.resolve_path(parameters["gain_reference"]))
-        ):
-            gain_reference_file = project_params.resolve_path(parameters["gain_reference"])
-            gain_file = os.path.basename(gain_reference_file)
-            gain = f" -Gain ../{gain_file}"
-
-            # If both -RotGain and -FlipGain are enabled, the gain reference will be rotated first and flipped next.
-            if "gain_flipv" in parameters.keys() and parameters["gain_flipv"]:
-                gain += f" -FlipGain 1"
-            elif "gain_fliph" in parameters.keys() and parameters["gain_fliph"]:
-                gain += f" -FlipGain 2"
-            if "gain_rotation" in parameters.keys() and abs(int(parameters["gain_rotation"])) >= 0:
-                gain += f" -RotGain {parameters['gain_rotation']}"
-        else:
-            gain = ""
-
-        frame_options = ""
-        if parameters["movie_first"] > 0:
-            frame_options += f" -Throw {parameters['movie_first']}"
-        if parameters["movie_last"] != -1:
-            frame_options += f" -Trunc {total_frames - parameters['movie_last']}"
-        if parameters["movie_group"] > 1 and "EerSampling" not in input:
-            frame_options += f" -Group {parameters['movie_group']}"
-        frame_options += f" -Bft {parameters['movie_motioncor_bfactor_global']} {parameters['movie_motioncor_bfactor_local']}"
-        frame_options += f" -Tol {parameters['movie_motioncor_tol']} -Iter {parameters['movie_motioncor_iter']}"
-        frame_options += f" -SumRange {parameters['movie_motioncor_sumrange_min']} {parameters['movie_motioncor_sumrange_max']}"
-        if parameters.get("movie_motioncor_phase_only"):
-            frame_options += " -PhaseOnly"
-        if parameters.get("movie_motioncor_corr_interp"):
-            frame_options += " -CorrInterp"
-        if parameters.get("movie_motioncor_in_frame_motion"):
-            frame_options += " -InFmMotion"
-
-        if parameters["movie_motioncor_frameref"] > 0:
-            frame_ref = parameters['movie_motioncor_frameref'] if parameters['movie_motioncor_frameref'] <= total_frames else total_frames
-            frame_options += f" -FmRef {frame_ref}"
-
-        dose_weighting_options = ""
-        if parameters["movie_weights"]:
-            assert dose_rate/total_frames > 0.01, f"Dose per frame is too low to perform dose weighting (dose_rate/total_frames = {dose_rate}/{total_frames} = {dose_rate/total_frames})"
-            dose_weighting_options += f" -InitDose {init_dose} -FmDose {dose_rate/total_frames} -PixSize {pixel} -kV {voltage}" 
-            dose_weighting_options += " -Cs 0" # NOT do CTF estimation
-
-        mag_correction_options = ""
-        if parameters["movie_magcorr"]:
-            mag_correction_options += f" -Mag {mag_major} {mag_minor} {distort_angle}"
-            
-        if parameters["tomo_rec_generate_halves"]:
-            frame_options += " -SplitSum 1"
 
         """
         Usage: MotionCor3 Tags
@@ -5030,17 +5097,15 @@ def align_movie_frames(parameters, name, suffix, isfirst = False):
 
         require_cuda_program("MotionCor3")
         command = f"{get_motioncor3_path()} \
-{input} \
+{_motioncor3_input_tag(suffix)} ../{movie_file} \
 -OutMrc {name}.mrc \
--FtBin {binning} \
-{gain} \
 -OutAln {os.getcwd()} \
-{frame_options} \
-{patches} \
-{dose_weighting_options} \
-{mag_correction_options} \
--Gpu {get_gpu_ids(parameters,base_zero=True,separator=' ')}"
-        [ output, error ] = run_shell_command(command)
+{_motioncor3_options(parameters, total_frames, suffix)}"
+        # MotionCor3 prints every frame's shift on every pass, ~85% of a tilt series' log. The same
+        # shifts are in the .aln file read below, so they are left out of the log.
+        [ output, error ] = run_shell_command(
+            command, drop_line=lambda line: line.startswith("...... Frame (")
+        )
 
         if "Segmentation fault" in error or "Killed" in error:
             raise Exception(error)
@@ -5050,13 +5115,7 @@ def align_movie_frames(parameters, name, suffix, isfirst = False):
             raise Exception(output)
 
         # rename frame average
-        if parameters["movie_weights"]:
-            if parameters['movie_motioncor_sumrange_min'] == 0 and parameters['movie_motioncor_sumrange_max'] == 0:
-                shutil.move( name + "_DW.mrc", f"../{aligned_average}")
-            else:
-                shutil.move( name + "_DWS.mrc", f"../{aligned_average}")
-        else:
-            shutil.move( name + ".mrc", f"../{aligned_average}")
+        shutil.move( name + _motioncor3_average_suffix(parameters) + ".mrc", f"../{aligned_average}")
 
         if os.path.exists(name + "_ODD.mrc") and os.path.exists(name + "_EVN.mrc"):
             shutil.move( name + "_ODD.mrc", f"../{name}_half1.avg")
@@ -5073,12 +5132,7 @@ def align_movie_frames(parameters, name, suffix, isfirst = False):
                     newf.write(line)
         newf.close()
         shifts = np.loadtxt(f"{name}_clean.aln",ndmin=2)
-        # only keep shift values for integrated frames if using eer movies
-        if "EerSampling" in input:
-            shifts = shifts[::eer_frames_perimage,:]
-        if parameters.get("movie_force_integer"):
-            shifts = shifts.round()
-        np.savetxt(f"../{name}_shifts.txt",shifts[:,1:],fmt="%.4f")
+        _save_motioncor3_shifts(parameters, shifts, suffix, f"../{name}_shifts.txt")
 
     elif 'unblur' in parameters["movie_ali"]:
 
@@ -5273,19 +5327,131 @@ EOF
     shutil.rmtree(tmp_directory)
     os.remove(f"{movie_file}")
     # convert shifts to .xf file
-    shifts = np.loadtxt(name + "_shifts.txt", comments="#", ndmin=2)
-
-    xfshifts = np.zeros((shifts.shape[0], 6))
-    xfshifts[:, 0] = 1
-    xfshifts[:, 3] = 1
-    xfshifts[:, 4] = shifts[:, 0] / pixel
-    xfshifts[:, 5] = shifts[:, 1] / pixel
-    np.savetxt(name + ".xf", xfshifts, fmt="%13.7f")
+    _shifts_to_xf(name, pixel)
 
     # average aligned stack and save
     aligned_average = mrc.read(name + ".avg")
 
     return aligned_average
+
+# MotionCor3 copies file names into 256-character buffers without checking that they fit
+MOTIONCOR3_LONGEST_NAME = 200
+
+def _collect_motioncor3_tilt(parameters, name, suffix, results):
+    """
+    Move what a single run on all the tilts wrote for one of them to the folder of the movies, under
+    the names align_movie_frames() uses. Returns False, having moved nothing, if the average or the
+    shifts are missing.
+    """
+    average = f"{results}/{name}{_motioncor3_average_suffix(parameters)}.mrc"
+    # the shifts of whole frames are logged under one name or the other, depending on whether patches were aligned too
+    logs = [f"{results}/{name}{kind}.log" for kind in ("-Patch-Full", "-Full")]
+    logs = [log for log in logs if os.path.exists(log)]
+    if not os.path.exists(average) or len(logs) == 0:
+        return False
+
+    # one row per frame: frame number, shift in x, shift in y
+    shifts = np.loadtxt(logs[0], comments="#", ndmin=2)
+    if shifts.shape[0] == 0 or shifts.shape[1] != 3:
+        return False
+
+    shutil.move(average, f"../{name}.avg")
+    odd, even = f"{results}/{name}_ODD.mrc", f"{results}/{name}_EVN.mrc"
+    if os.path.exists(odd) and os.path.exists(even):
+        shutil.move(odd, f"../{name}_half1.avg")
+        shutil.move(even, f"../{name}_half2.avg")
+    _save_motioncor3_shifts(parameters, shifts, suffix, f"../{name}_shifts.txt")
+    return True
+
+def align_tilt_movies_motioncor3(parameters, names, suffix):
+    """
+    Align the frames of all the tilts of a tilt-series in a single MotionCor3 run (-Serial 1), so the
+    program starts, loads the gain reference and sets up the GPU once rather than once per tilt.
+
+    Leaves what align_movie_frames() leaves when called on each tilt: {name}.avg, {name}.xf,
+    {name}_shifts.txt and, when asked for, the two half averages, and removes the movies.
+
+    A tilt whose results do not turn up is aligned on its own with align_movie_frames(). MotionCor3
+    1.1.1 skips a movie it cannot load or save and still ends as if all went well, and in this mode
+    it does not load MRC movies at all, so those are all aligned one at a time.
+    """
+    require_cuda_program("MotionCor3")
+
+    pixel = float(parameters["scope_pixel"])
+    tag = _motioncor3_input_tag(suffix)
+
+    # Movies of the same dimensions go in one run: the dose per frame and the frames to leave out are
+    # worked out from the number of frames, and every option applies to all the movies of a run. A
+    # tilt-series is usually a single run.
+    groups = {}
+    if tag != "-InMrc":
+        for name in names:
+            if len(name + suffix) <= MOTIONCOR3_LONGEST_NAME:
+                groups.setdefault(tuple(get_image_dimensions(name + suffix)), []).append(name)
+
+    aligned = set()
+    if len(groups) > 0:
+        # one level below the movies, which is where the options expect to find the gain reference
+        work_directory = "motioncor3_batch"
+        shutil.rmtree(work_directory, ignore_errors=True)
+        os.mkdir(work_directory)
+        os.chdir(work_directory)
+        try:
+            for index, (dimensions, group) in enumerate(groups.items()):
+                total_frames = dimensions[2]
+                _adjust_eer_frames(parameters, total_frames)
+
+                # MotionCor3 takes every file in the input folder and names what it writes after
+                # them, so the folder has links to the movies of this run and nothing else
+                movies, results = f"in_{index}", f"out_{index}"
+                os.mkdir(movies)
+                os.mkdir(results)
+                for name in group:
+                    os.symlink(os.path.join("..", "..", name + suffix), os.path.join(movies, name + suffix))
+
+                # The shifts are read from the logs of -LogDir, not the .aln files of -OutAln: in
+                # this mode there is one .aln file open for all the movies, and it is switched to
+                # the next movie while the current one is still being aligned.
+                command = f"{get_motioncor3_path()} \
+{tag} {movies}/ \
+-InSuffix {suffix} \
+-Serial 1 \
+-OutMrc {results}/ \
+-LogDir {results}/ \
+{_motioncor3_options(parameters, total_frames, suffix)}"
+                [ output, error ] = run_shell_command(
+                    command, drop_line=lambda line: line.startswith("...... Frame (")
+                )
+
+                if "Segmentation fault" in error or "Killed" in error:
+                    raise Exception(error)
+
+                if "no CUDA-capable device is detected" in output or "All GPUs are in use" in output:
+                    logger.error('A GPU must be available for MotionCor3 to run')
+                    raise Exception(output)
+
+                for name in group:
+                    if _collect_motioncor3_tilt(parameters, name, suffix, results):
+                        aligned.add(name)
+        finally:
+            os.chdir("..")
+            shutil.rmtree(work_directory)
+
+        for name in names:
+            if name in aligned:
+                _shifts_to_xf(name, pixel)
+                os.remove(name + suffix)
+
+        logger.info(f"MotionCor3 aligned {len(aligned)} of {len(names)} tilts in {len(groups)} run(s)")
+
+    leftover = [name for name in names if name not in aligned]
+    if len(leftover) > 0:
+        if tag == "-InMrc":
+            logger.warning("MotionCor3 cannot align MRC movies in a single run, aligning one tilt at a time")
+        else:
+            logger.warning(f"Aligning the tilts MotionCor3 left out of the single run one at a time: {', '.join(leftover)}")
+        for name in leftover:
+            align_movie_frames(parameters, name, suffix)
 
 def generate_thumbnail(aligned_average, name, parameters):
 

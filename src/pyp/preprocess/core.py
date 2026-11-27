@@ -762,7 +762,12 @@ def read_tilt_series(
                 t = timer.Timer(text="Gain correction + frame alignment took: {}", logger=logger.info)
                 t.start()
                 logger.info(f"Processing movie frames using: {parameters['movie_ali']}")
-                if cuda_info.is_gpu_available() and 'motioncor' in parameters["movie_ali"]:
+                if cuda_info.is_gpu_available() and 'motioncor' in parameters["movie_ali"] and parameters.get("movie_motioncor_batch"):
+                    # all the tilts in a single MotionCor3 run
+                    align.align_tilt_movies_motioncor3(
+                        parameters, [tilt[0].replace(file_format, "") for tilt in sorted_tilts], file_format
+                    )
+                elif cuda_info.is_gpu_available() and 'motioncor' in parameters["movie_ali"]:
                     with tqdm(desc="Progress", total=len(sorted_tilts), file=TQDMLogger()) as pbar:
                         for tilt in sorted_tilts:
                             frame_name = tilt[0].replace(file_format, "")

@@ -8,6 +8,7 @@ from .core import (
     sum_gain_correct_frames,
     align_stack_super,
     align_movie_frames,
+    align_tilt_movies_motioncor3,
     align_tilt_series,
     concatenate_par_files,
     csp_refinement,
