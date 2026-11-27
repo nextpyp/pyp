@@ -132,6 +132,34 @@ Cluster submission settings (threads, memory, walltime, Gres) are listed by phas
 .. tip::
     To check the status of a job, go to the **Jobs** tab, click on the icon :fa:`file-alt text-primary` next to the job, and select the **Launch** tab.
 
+.. _shared-sites:
+
+Limits on shared sites
+----------------------
+
+An administrator can limit how many threads and GPUs each job uses, in the ``[web]`` section of ``config.toml``. Users with the Admin permission are not limited.
+
+The limits can also be set on the **Setup** tab of the administration page, under **Resource limits**. Leave a number empty for no limit. The values are saved for review rather than applied straight away: run ``nextpyp config apply``, then ``nextpyp restart``.
+
+.. code-block:: toml
+
+    [web]
+    maxProjectsPerUser = 1        # one project per user
+    allowParallelJobRuns = false  # one block at a time in that project
+    maxCpusPerJob = 64            # threads one job may hold at once
+    maxGpusPerJob = 2             # GPUs one job may hold at once
+    maxCpusPerGpu = 12            # threads a GPU job may ask for, per GPU
+    maxMemoryGiBPerCpu = 8        # memory a job may ask for, in GB per thread
+
+With these limits:
+
+- A job that asks for more than the limits on its own is refused, and the job's log names the limit. For example: ``This job asks for 16 threads, but this site allows 8 per job.`` The thread fields in the :fa:`cogs` **Resources** tab stop at ``maxCpusPerJob``.
+- A Split job runs only as many tasks at once as fit within ``maxCpusPerJob`` and ``maxGpusPerJob``. ``Split, Total threads`` can still set a lower limit.
+- A job that uses GPUs may ask for at most ``maxCpusPerGpu`` threads for each GPU, so it cannot book all the cores of a server with several cards.
+- A job may ask for at most ``maxMemoryGiBPerCpu`` GB of memory for each thread. The memory-per-thread fields in the :fa:`cogs` **Resources** tab stop at this value, and ``0`` (all the memory of a node) is refused.
+
+Together with one project per user and one block at a time, these act as a limit per user. Each key is optional and is described in :ref:`web.maxCpusPerJob` and the entries after it.
+
 .. _logging:
 
 Logging

@@ -875,6 +875,103 @@ in different directories on different servers, there are two ways to fix it:
 	The minimum length accepted for new passwords.
 	This setting only applies when ``web.auth`` is ``login``.
 
+.. _web.maxProjectsPerUser:
+
+``maxProjectsPerUser``
+~~~~~~~~~~~~~~~~~~~~~~
+
+:Type: integer
+:Required: no
+:Default: no limit
+:Description:
+	The most projects one user may own. Creating another one fails with a message.
+
+``allowParallelJobRuns``
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Type: boolean
+:Required: no
+:Default: true
+:Description:
+	When ``true``, blocks of a project that do not depend on each other run at the same time.
+	When ``false``, a project runs one block at a time.
+
+.. _web.maxCpusPerJob:
+
+``maxCpusPerJob``
+~~~~~~~~~~~~~~~~~
+
+:Type: integer, at least 1
+:Required: no
+:Default: no limit
+:Description:
+	The most threads one job may hold at once.
+	A job that asks for more on its own is refused with a message that names the limit.
+	For an array job, such as the Split step of a block, the website lowers how many elements run at once,
+	so all the running elements together stay within the limit.
+	Users can still choose a lower limit with **Split, Total threads** in the **Resources** tab.
+
+	Users with the Admin permission are not limited.
+	The **Resources** tab stops the thread fields at this value for everyone else.
+
+	The limit applies to each job, not to each user.
+	It becomes a limit per user when ``maxProjectsPerUser = 1`` and ``allowParallelJobRuns = false``,
+	and the user does not also run a session.
+	In standalone mode (no ``[slurm]`` section) only the refusal applies, not the array limit.
+
+	See :ref:`shared-sites`.
+
+:Examples:
+	``maxCpusPerJob = 64``
+
+``maxGpusPerJob``
+~~~~~~~~~~~~~~~~~
+
+:Type: integer, at least 0
+:Required: no
+:Default: no limit
+:Description:
+	The most GPUs one job may hold at once. It works like ``maxCpusPerJob``.
+	``0`` refuses every job that asks for a GPU.
+
+:Examples:
+	``maxGpusPerJob = 2``
+
+``maxCpusPerGpu``
+~~~~~~~~~~~~~~~~~
+
+:Type: integer, at least 1
+:Required: no
+:Default: no limit
+:Description:
+	The most threads a job that uses GPUs may ask for, for each GPU it asks for.
+	With ``maxCpusPerGpu = 12``, a job with one GPU may use 12 threads and a job with two GPUs may use 24.
+	A job that asks for more is refused with a message that names the limit.
+	Jobs that use no GPU are not affected.
+
+	Use it so a job that needs one card cannot book all the cores of a server with several cards.
+	Users with the Admin permission are not limited.
+
+:Examples:
+	``maxCpusPerGpu = 12``
+
+``maxMemoryGiBPerCpu``
+~~~~~~~~~~~~~~~~~~~~~~
+
+:Type: integer, at least 1
+:Required: no
+:Default: no limit
+:Description:
+	The most memory a job may ask for, in GB for each thread it asks for.
+	With ``maxMemoryGiBPerCpu = 8``, a job with 4 threads may ask for up to 32 GB.
+	A job that asks for more is refused with a message that names the limit,
+	and so is a job that asks for all the memory of a node (a memory per thread of ``0``).
+	The **Resources** tab stops the memory-per-thread fields at this value.
+	Users with the Admin permission are not limited.
+
+:Examples:
+	``maxMemoryGiBPerCpu = 8``
+
 ``userSwitch``
 ~~~~~~~~~~~~~~
 
