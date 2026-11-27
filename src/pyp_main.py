@@ -6595,6 +6595,8 @@ if __name__ == "__main__":
 
                     # parse arguments (same as pyp parser)
                     parameters = project_params.load_parameters()
+                    # keys the website sent explicitly (it omits values equal to their default)
+                    web_keys = set(parameters.keys()) if parameters else set()
                     args = project_params.parse_parameters(parameters,"stream",parent_parameters["data_mode"])
 
                     # extract tilt-angles from dm4 header before compressing
@@ -6612,7 +6614,7 @@ if __name__ == "__main__":
                         args['movie_pattern'] = args['movie_pattern'].replace( data_path.suffix, '.' + args['stream_compress'] )
                         project_params.save_pyp_parameters(args,session_dir)
 
-                    pyp_daemon.pyp_daemon(args)
+                    pyp_daemon.pyp_daemon(args, web_keys=web_keys)
                 except:
                     raise
 

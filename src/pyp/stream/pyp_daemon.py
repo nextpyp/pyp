@@ -68,7 +68,7 @@ def needs_gpu_job(parameters,session_dir):
 
     return gpu
 
-def pyp_daemon(args):
+def pyp_daemon(args, web_keys=None):
     if "refine_model" in args.keys() and args["refine_model"] != None:
         print(args["refine_model"])
         model = project_params.resolve_path(args["refine_model"])
@@ -274,6 +274,12 @@ def pyp_daemon(args):
             nextpyp_saved = "pypd.restart"
             new_parameters = project_params.load_parameters(path=session_dir, param_file_name=nextpyp_saved)
 
+            # the website omits parameters set to their default value, so a key it sent
+            # before but not now means the user reset it to the default
+            new_web_keys = set(new_parameters.keys())
+            reset_to_default = (web_keys or set()) - new_web_keys
+            web_keys = new_web_keys
+
             # restart won't consider data path and data mode parameters which should reset whole session
             new_parameters["data_path"] = previous_parameters["data_path"]
             if "data_mode" not in new_parameters.keys():
@@ -293,7 +299,9 @@ def pyp_daemon(args):
                             continue
                         #if "copyToNewBlock" in specs and not specs["copyToNewBlock"]:
                         if f"{t}_{p}" not in new_parameters:
-                            if f"{t}_{p}" in parameters:
+                            if f"{t}_{p}" in reset_to_default and "default" in specs:
+                                new_parameters[f"{t}_{p}"] = specs["default"]
+                            elif f"{t}_{p}" in parameters:
                                 new_parameters[f"{t}_{p}"] = parameters[f"{t}_{p}"]
                             elif "default" in specs:
                                 new_parameters[f"{t}_{p}"] = specs["default"]
@@ -350,6 +358,7 @@ def pyp_daemon(args):
             previous_parameters = parameters
             nextpyp_saved = "pypd.clear"
             new_parameters = project_params.load_parameters(path=session_dir, param_file_name=nextpyp_saved)
+            web_keys = set(new_parameters.keys())
 
             new_parameters["data_path"] = previous_parameters["data_path"]
             if "data_mode" not in new_parameters.keys():
