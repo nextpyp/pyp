@@ -240,6 +240,40 @@ def test_tomo_sidecar_links_exact_source_members(tmp_path, monkeypatch):
     assert members["_rlnTomoTomogramsFile"] == parent / "relion/tomograms.star"
 
 
+def test_tomo_sidecar_names_members_without_project_path(tmp_path, monkeypatch):
+    # Relion reads a name containing '@' as index@stack, and project paths
+    # hold the user's e-mail address.
+    project = tmp_path / "users/someone@duke.edu/projects/p"
+    parent = project / "tomo-stack-extract-a"
+    opt, particles = _producer(parent, None)
+    child = project / "tomo-initial-refine-relion-b/relion"
+    child.mkdir(parents=True)
+    monkeypatch.chdir(child)
+    ios = relion5._materialize_tomo_ios(opt)
+    text = Path(ios).read_text()
+    assert "@" not in text
+    assert "   ../../tomo-stack-extract-a/relion/particles.star\n" in text
+    assert "   ../../tomo-stack-extract-a/relion/tomograms.star\n" in text
+    members = relion5._resolved_tomo_ios_members(ios)
+    assert members["_rlnTomoParticlesFile"] == particles.resolve()
+    assert members["_rlnTomoTomogramsFile"] == (parent / "relion/tomograms.star").resolve()
+
+
+def test_tomo_ios_outside_working_directory_keeps_absolute_members(tmp_path, monkeypatch):
+    # A set whose relion directory is not Relion's working directory keeps
+    # absolute names, which both readers resolve the same way.
+    opt, particles = _producer(tmp_path / "parent", "Class3D", 25)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    destination = tmp_path / "parent/relion/Select3D/optimisation_set.star"
+    destination.parent.mkdir(parents=True)
+    members = relion5._resolved_tomo_ios_members(opt)
+    relion5._write_tomo_ios(opt, destination, members)
+    assert str(particles.resolve()) in destination.read_text()
+    assert relion5._resolved_tomo_ios_members(destination) == members
+
+
 def _write_movies_tomograms(relion, name="tilt7"):
     (relion / f"{name}_tomograms.star").write_text(
         "data_global\n\nloop_ \n"

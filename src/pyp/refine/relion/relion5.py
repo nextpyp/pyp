@@ -6232,12 +6232,27 @@ def _resolved_tomo_ios_members(opt_set):
     return members
 
 
+def _relion_member_name(path, destination):
+    """Name a member file relative to the Relion working directory.
+
+    Relion reads a file name containing '@' as `index@stack`, never as a STAR
+    file, and project paths hold the user's e-mail address. Relion resolves a
+    relative name against its working directory, _resolved_tomo_ios_members
+    against the set's relion directory; only where they agree is it relative.
+    """
+    path = Path(path).resolve()
+    cwd = Path.cwd().resolve()
+    if _tomo_ios_root(Path(destination).resolve()).resolve() != cwd:
+        return str(path)
+    return os.path.relpath(path, cwd)
+
+
 def _write_tomo_ios(source, destination, members):
     lines = []
     for line in Path(source).read_text().splitlines(keepends=True):
         fields = shlex.split(line, comments=True)
         if fields and fields[0] in members:
-            line = f"{fields[0]}   {shlex.quote(str(members[fields[0]]))}\n"
+            line = f"{fields[0]}   {shlex.quote(_relion_member_name(members[fields[0]], destination))}\n"
         lines.append(line)
     destination = Path(destination)
     if destination.exists() or destination.is_symlink():
