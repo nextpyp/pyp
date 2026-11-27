@@ -7116,6 +7116,7 @@ type = "path"
 path = { type="files" }
 input = { type="initialModel" }
 copyToNewBlock = false
+required = [ "spr_coarse_refine" ]
 hidden = [ "tomo_flexible_refine", "tomo_map_clean" ]
 
 [tabs.refine.parfile_tomo]

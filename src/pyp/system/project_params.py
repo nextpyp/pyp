@@ -2040,7 +2040,9 @@ def parse_from_groups(groups, my_parameters=0):
                     # required?
                     required = False
                     if "required" in groups[group][parameter].keys():
-                        required = groups[group][parameter]["required"]
+                        # a list names the blocks that require it; the website
+                        # enforces that, so the command line treats it as optional
+                        required = groups[group][parameter]["required"] is True
                         # check if value was already provided
                         if (
                             my_parameters != 0
