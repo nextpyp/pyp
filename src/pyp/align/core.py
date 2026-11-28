@@ -5337,17 +5337,94 @@ EOF
 # MotionCor3 copies file names into 256-character buffers without checking that they fit
 MOTIONCOR3_LONGEST_NAME = 200
 
-def _collect_motioncor3_tilt(parameters, name, suffix, results):
+# Share of the job's memory the movies queued up by a single MotionCor3 run may take. The rest is
+# for MotionCor3's own buffers and for pyp.
+MOTIONCOR3_QUEUE_SHARE = 0.5
+
+# bytes per pixel of the MRC modes a TIFF movie may come in as
+_MRC_MODE_BYTES = {0: 1, 1: 2, 2: 4, 6: 2, 12: 2, 101: 1}
+
+def _job_memory():
+    """Bytes of memory this job may use: what SLURM gave it or, outside SLURM, what is free. None if unknown."""
+    for variable, factor in (("SLURM_MEM_PER_NODE", 1), ("SLURM_MEM_PER_CPU", None)):
+        try:
+            megabytes = int(os.environ.get(variable, ""))
+        except ValueError:
+            continue
+        if megabytes <= 0:
+            continue
+        if factor is None:
+            try:
+                factor = int(os.environ.get("SLURM_CPUS_ON_NODE", "1"))
+            except ValueError:
+                factor = 1
+        return megabytes * max(1, factor) * 1024 * 1024
+    try:
+        return int(os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
+    except (ValueError, OSError, AttributeError):
+        return None
+
+def _motioncor3_loaded_movie_bytes(parameters, dimensions, movie, suffix):
+    """
+    Memory MotionCor3 takes for one movie once loaded. In a run on several movies it reads movies
+    faster than it aligns them, and keeps every movie read and not yet aligned in memory, with no
+    limit on how many.
+    """
+    width, height, frames = dimensions
+    if _motioncor3_input_tag(suffix) == "-InEer":
+        # IMOD gives the size of an EER movie at 4x super-resolution (16384 for a 4096 camera)
+        if width >= 8192 and height >= 8192:
+            width, height = width // 4, height // 4
+        # MotionCor3 renders the frames at 1x, 2x or 4x the size of the camera for an -EerSampling
+        # of 1, 2 or 3, one byte per pixel
+        factor = {2: 2, 3: 4}.get(int(parameters.get("movie_eer_reduce", 1)), 1)
+        return width * factor * height * factor * frames
+    try:
+        bytes_per_pixel = _MRC_MODE_BYTES.get(get_image_mode(movie), 4)
+    except Exception:
+        bytes_per_pixel = 4
+    return width * height * frames * bytes_per_pixel
+
+def _motioncor3_movies_per_run(movie_bytes, memory):
+    """How many movies a single MotionCor3 run can be given without running out of memory."""
+    if memory is None or movie_bytes <= 0:
+        return None
+    return max(1, int(memory * MOTIONCOR3_QUEUE_SHARE // movie_bytes))
+
+def _complete_mrc(path):
+    """True if the MRC file is as long as its header says, i.e. it was not cut short while being written."""
+    try:
+        header = np.fromfile(path, dtype=np.int32, count=24)
+        if header.size < 24:
+            return False
+        nx, ny, nz, mode = (int(value) for value in header[:4])
+        extended = int(header[23])
+        expected = 1024 + extended + nx * ny * nz * _MRC_MODE_BYTES.get(mode, 4)
+        return os.path.getsize(path) >= expected
+    except (OSError, ValueError):
+        return False
+
+def _motioncor3_error(error):
+    """What MotionCor3 wrote to stderr, without the warnings libtiff writes for every frame of an EER movie."""
+    lines = [line for line in error.splitlines() if not line.startswith("TIFFReadDirectory: Warning")]
+    return "\n".join(lines).strip()
+
+def _collect_motioncor3_tilt(parameters, name, suffix, results, check_complete=False):
     """
     Move what a single run on all the tilts wrote for one of them to the folder of the movies, under
     the names align_movie_frames() uses. Returns False, having moved nothing, if the average or the
-    shifts are missing.
+    shifts are missing, or, with check_complete, if an average was cut short.
     """
     average = f"{results}/{name}{_motioncor3_average_suffix(parameters)}.mrc"
     # the shifts of whole frames are logged under one name or the other, depending on whether patches were aligned too
     logs = [f"{results}/{name}{kind}.log" for kind in ("-Patch-Full", "-Full")]
     logs = [log for log in logs if os.path.exists(log)]
     if not os.path.exists(average) or len(logs) == 0:
+        return False
+    odd, even = f"{results}/{name}_ODD.mrc", f"{results}/{name}_EVN.mrc"
+    if check_complete and not all(
+        _complete_mrc(image) for image in (average, odd, even) if image == average or os.path.exists(image)
+    ):
         return False
 
     # one row per frame: frame number, shift in x, shift in y
@@ -5356,7 +5433,6 @@ def _collect_motioncor3_tilt(parameters, name, suffix, results):
         return False
 
     shutil.move(average, f"../{name}.avg")
-    odd, even = f"{results}/{name}_ODD.mrc", f"{results}/{name}_EVN.mrc"
     if os.path.exists(odd) and os.path.exists(even):
         shutil.move(odd, f"../{name}_half1.avg")
         shutil.move(even, f"../{name}_half2.avg")
@@ -5374,6 +5450,11 @@ def align_tilt_movies_motioncor3(parameters, names, suffix):
     A tilt whose results do not turn up is aligned on its own with align_movie_frames(). MotionCor3
     1.1.1 skips a movie it cannot load or save and still ends as if all went well, and in this mode
     it does not load MRC movies at all, so those are all aligned one at a time.
+
+    In this mode MotionCor3 reads movies ahead of the ones it is aligning and keeps them all in
+    memory, so the tilts are split over as many runs as it takes for the movies of one run to fit in
+    half the job's memory. If a run is killed anyway, the tilts it finished are kept and the rest are
+    aligned one at a time.
     """
     require_cuda_program("MotionCor3")
 
@@ -5389,15 +5470,30 @@ def align_tilt_movies_motioncor3(parameters, names, suffix):
             if len(name + suffix) <= MOTIONCOR3_LONGEST_NAME:
                 groups.setdefault(tuple(get_image_dimensions(name + suffix)), []).append(name)
 
+    # A run keeps in memory every movie it has read and not yet aligned, and it reads them faster
+    # than it aligns them, so a run is given no more movies than fit in a share of the job's memory.
+    runs = []
+    memory = _job_memory()
+    for dimensions, group in groups.items():
+        movie_bytes = _motioncor3_loaded_movie_bytes(parameters, dimensions, group[0] + suffix, suffix)
+        per_run = _motioncor3_movies_per_run(movie_bytes, memory) or len(group)
+        if per_run < len(group):
+            logger.info(
+                f"Each movie takes {movie_bytes / 1024**3:.1f} GB once loaded and the job has "
+                f"{memory / 1024**3:.0f} GB, so MotionCor3 is given {per_run} tilt(s) per run"
+            )
+        for start in range(0, len(group), per_run):
+            runs.append((dimensions, group[start:start + per_run]))
+
     aligned = set()
-    if len(groups) > 0:
+    if len(runs) > 0:
         # one level below the movies, which is where the options expect to find the gain reference
         work_directory = "motioncor3_batch"
         shutil.rmtree(work_directory, ignore_errors=True)
         os.mkdir(work_directory)
         os.chdir(work_directory)
         try:
-            for index, (dimensions, group) in enumerate(groups.items()):
+            for index, (dimensions, group) in enumerate(runs):
                 total_frames = dimensions[2]
                 _adjust_eer_frames(parameters, total_frames)
 
@@ -5423,15 +5519,24 @@ def align_tilt_movies_motioncor3(parameters, names, suffix):
                     command, drop_line=lambda line: line.startswith("...... Frame (")
                 )
 
-                if "Segmentation fault" in error or "Killed" in error:
-                    raise Exception(error)
+                if "Segmentation fault" in error:
+                    raise Exception(_motioncor3_error(error))
 
                 if "no CUDA-capable device is detected" in output or "All GPUs are in use" in output:
                     logger.error('A GPU must be available for MotionCor3 to run')
                     raise Exception(output)
 
+                # killed, most likely for running out of memory: keep the tilts it finished, and
+                # leave the rest to be aligned one at a time
+                killed = "Killed" in error
+                if killed:
+                    logger.warning(
+                        f"MotionCor3 was killed while aligning {len(group)} tilt(s) in one run, "
+                        "probably for running out of memory"
+                    )
+
                 for name in group:
-                    if _collect_motioncor3_tilt(parameters, name, suffix, results):
+                    if _collect_motioncor3_tilt(parameters, name, suffix, results, check_complete=killed):
                         aligned.add(name)
         finally:
             os.chdir("..")
@@ -5442,7 +5547,7 @@ def align_tilt_movies_motioncor3(parameters, names, suffix):
                 _shifts_to_xf(name, pixel)
                 os.remove(name + suffix)
 
-        logger.info(f"MotionCor3 aligned {len(aligned)} of {len(names)} tilts in {len(groups)} run(s)")
+        logger.info(f"MotionCor3 aligned {len(aligned)} of {len(names)} tilts in {len(runs)} run(s)")
 
     leftover = [name for name in names if name not in aligned]
     if len(leftover) > 0:

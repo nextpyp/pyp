@@ -99,6 +99,7 @@ def scratch(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "require_cuda_program", lambda program: None)
     monkeypatch.setattr(core, "get_motioncor3_path", lambda: "MotionCor3")
     monkeypatch.setattr(core, "get_gpu_ids", lambda *args, **kwargs: "0")
+    monkeypatch.setattr(core, "get_image_mode", lambda movie: 0)
     return tmp_path
 
 
@@ -309,3 +310,85 @@ def test_pre_processing_can_reach_the_single_run_function():
     assert pyp.align.align_tilt_movies_motioncor3 is core.align_tilt_movies_motioncor3
     source = (Path(core.__file__).parents[1] / "preprocess" / "core.py").read_text()
     assert "align.align_tilt_movies_motioncor3(" in source
+
+
+def _write_mrc(path, nx=8, ny=8, truncate=False):
+    """A float MRC image, or one cut short as if the program writing it had been killed."""
+    header = np.zeros(256, dtype=np.int32)
+    header[:4] = [nx, ny, 1, 2]
+    data = np.zeros(nx * ny, dtype=np.float32).tobytes()
+    with open(path, "wb") as f:
+        f.write(header.tobytes())
+        f.write(data[: len(data) // 2] if truncate else data)
+
+
+def test_tilts_are_split_over_runs_that_fit_in_memory(scratch, monkeypatch):
+    names = [f"TS_01_{i:03d}_0.0" for i in range(7)]
+    _stage(monkeypatch, suffix=".eer", names=names)
+    # IMOD gives EER movies at 4x super-resolution; 4096 x 4096 x 343 frames take 5.75 GB once
+    # loaded by MotionCor3, so half of 24 GB fits 2 of them
+    monkeypatch.setattr(core, "get_image_dimensions", lambda movie: [16384, 16384, 343])
+    monkeypatch.setenv("SLURM_MEM_PER_NODE", str(24 * 1024))
+    motioncor = FakeMotionCor3()
+    monkeypatch.setattr(core, "run_shell_command", motioncor)
+    one_at_a_time = _one_at_a_time(monkeypatch)
+
+    core.align_tilt_movies_motioncor3(_parameters(movie_eer_frames=1), names, ".eer")
+
+    assert len(motioncor.commands) == 4
+    assert one_at_a_time == []
+    assert all(os.path.exists(name + ".avg") and not os.path.exists(name + ".eer") for name in names)
+
+
+@pytest.mark.parametrize("sampling, gigabytes", [(1, 5.36), (2, 21.44), (3, 85.75)])
+def test_loaded_eer_movie_follows_the_sampling(sampling, gigabytes):
+    movie_bytes = core._motioncor3_loaded_movie_bytes(
+        {"movie_eer_reduce": sampling}, [16384, 16384, 343], "movie.eer", ".eer"
+    )
+    assert movie_bytes / 1024**3 == pytest.approx(gigabytes, abs=0.01)
+
+
+def test_movies_per_run():
+    gigabyte = 1024**3
+    assert core._motioncor3_movies_per_run(6 * gigabyte, 48 * gigabyte) == 4
+    assert core._motioncor3_movies_per_run(60 * gigabyte, 48 * gigabyte) == 1
+    assert core._motioncor3_movies_per_run(6 * gigabyte, None) is None
+
+
+def test_job_memory_comes_from_slurm(monkeypatch):
+    monkeypatch.setenv("SLURM_MEM_PER_NODE", "49152")
+    assert core._job_memory() == 48 * 1024**3
+    monkeypatch.delenv("SLURM_MEM_PER_NODE")
+    monkeypatch.setenv("SLURM_MEM_PER_CPU", "4096")
+    monkeypatch.setenv("SLURM_CPUS_ON_NODE", "12")
+    assert core._job_memory() == 48 * 1024**3
+
+
+def test_a_killed_run_keeps_the_finished_tilts(scratch, monkeypatch):
+    _stage(monkeypatch)
+    one_at_a_time = _one_at_a_time(monkeypatch)
+
+    def killed(command, **kwargs):
+        words = command.split()
+        results = words[words.index("-OutMrc") + 1]
+        # the first tilt was saved, the second was being saved when the run was killed
+        _write_mrc(os.path.join(results, SERIES[0] + "_DWS.mrc"))
+        _write_log(os.path.join(results, SERIES[0] + "-Full.log"), "-Full")
+        _write_mrc(os.path.join(results, SERIES[1] + "_DWS.mrc"), truncate=True)
+        _write_log(os.path.join(results, SERIES[1] + "-Full.log"), "-Full")
+        return "", "TIFFReadDirectory: Warning, Unknown field with tag 65001 (0xfde9) encountered.\nKilled\n"
+
+    monkeypatch.setattr(core, "run_shell_command", killed)
+
+    core.align_tilt_movies_motioncor3(_parameters(), SERIES, ".tif")
+
+    assert one_at_a_time == SERIES[1:]
+    assert os.path.exists(SERIES[0] + ".avg") and os.path.exists(SERIES[0] + ".xf")
+    assert not os.path.exists(SERIES[0] + ".tif")
+    assert all(os.path.exists(name + ".tif") for name in SERIES[1:])
+    assert not os.path.exists("motioncor3_batch")
+
+
+def test_libtiff_warnings_are_left_out_of_the_error():
+    error = "TIFFReadDirectory: Warning, Unknown field with tag 65002 (0xfdea) encountered.\n" * 3 + "Segmentation fault\n"
+    assert core._motioncor3_error(error) == "Segmentation fault"
