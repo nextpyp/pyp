@@ -887,11 +887,16 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
     # seeded_startup = True
 
     particles_over_current_threshold = 0
-    
+
+    # name of the most recent set of 2D classes; None until the first classification starts
+    new_name = existing_unique_name
+
     while not os.path.exists(stop_flag):
 
         if global_start:
-            boxes_lists = dict() if existing_boxes_lists is None else existing_boxes_lists
+            # a copy: counting particles fills boxes_lists, and if a restart interrupts the count,
+            # the caller's dict must still be empty so that the next pass runs the first classification
+            boxes_lists = dict() if existing_boxes_lists is None else dict(existing_boxes_lists)
 
             new_particles = 0
             if len(existing_boxes_lists.keys()) == 0:
@@ -1085,6 +1090,11 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                             break
 
                         new_status["seeded_startup"] = 0
+
+                elif new_name is None:
+                    # no classes yet to use as references: the first classification uses the new parameters
+                    logger.info("No 2D classes yet, the new parameters will be used for the first classification")
+                    continue
 
                 else:
                     logger.warning("Simple restart, will use most recent set of classes as references for alignment")
