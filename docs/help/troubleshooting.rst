@@ -28,7 +28,11 @@ Messages from the installer
     Data folders are extra microscopy directories opened inside the container. A system directory, and anything under ``/opt``, ``/usr``, ``/var`` or ``/etc``, is refused before ``config.toml`` is written. Leave the question blank, or name the folder that holds the data. ``nextpyp config add pyp.binds`` applies the same rule later and words it ``<path> is not allowed as a data folder.``
 
 ``The account nextpyp cannot reach <path>: it may not pass through /home/you.``
-    The folder is inside a directory the service account cannot search. A home directory is often mode ``750`` or ``700``, so only you can enter it. The installer finds this when you answer the question, or in its first pass over the settings, before it has created anything. Choose a folder the account can enter, or give the account search permission on the directory the message names (``chmod o+x``).
+    The folder is inside a directory the service account cannot enter. A home directory is often mode ``750`` or ``700``, so only you can enter it. The installer finds this when you answer the question, or in its first pass over the settings, before it has created anything.
+
+    The installer does not read permission bits to decide this. It asks the system, as the service account, whether each directory on the way lets that account through. A lab folder that is closed to other accounts (mode ``770``) is therefore fine when the service account is in its group, and so is a folder that grants access through an access-control list or through the file server's own rules. Earlier versions required ``chmod o+x`` on the shared folder and every parent, and refused such folders.
+
+    Choose a folder the account can enter, or let the account through the directory the message names. Any of these does it: add the account to the directory's group, add an entry for it to the directory's access-control list (``setfacl -m u:nextpyp:x <dir>``), or open the directory to every account (``chmod o+x <dir>``).
 
 ``Using the answers saved by an earlier run.``
     A previous run saved its answers in ``.np/answers`` in the install directory. ``./install --interactive`` asks again with those answers as the defaults, and a ``PYP_*`` setting on the command line wins over a saved answer. Delete ``.np/answers`` to start from scratch.
@@ -198,9 +202,11 @@ These are the lines the installer and ``nextpyp doctor`` print. Search for the f
 .. admonition:: ERROR: alice cannot open /data/shared.
   :collapsible:
 
-  ``nextpyp user-add`` prints this when the person being linked cannot reach the shared data folder. The next lines name the directory that stops them (``That account may not pass through <dir>.``) and the fix (``chmod o+x <dir>``).
+  ``nextpyp user-add`` prints this when the person being linked cannot reach the shared data folder. The next lines name the directory that stops them (``That account may not pass through <dir>.``) and the ways to let them through: the directory's group, an entry in its access-control list (``setfacl -m u:alice:x <dir>``), or ``chmod o+x <dir>``.
 
-  The check walks every parent directory. A mode bit on the folder itself can look fine while a parent of ``700`` still blocks the account. For the website's own account, ``nextpyp doctor`` reports the same thing as ``PROBLEM: <account> cannot reach the shared folder <path>: it may not pass through <dir>.``, and ``./install`` refuses such a folder when it is named, before anything is created.
+  The check walks every parent directory and asks the system, as that account, whether each one lets it through. Group membership and access-control lists count, so a lab folder of mode ``770`` passes for the members of its group. A parent of ``700`` still blocks everyone but its owner, even when the folder itself looks open. For the website's own account, ``nextpyp doctor`` reports the same thing as ``PROBLEM: <account> cannot reach the shared folder <path>: it may not pass through <dir>.``, and ``./install`` refuses such a folder when it is named, before anything is created.
+
+  ``nextpyp doctor`` run without root cannot ask as another account. Where the permission bits say no but an access-control list or a file server may say yes, it prints ``NOT CHECKED: whether <account> can reach ...`` instead of a problem. ``sudo nextpyp doctor`` gives the answer.
 
 .. admonition:: ERROR: This host already has nextPYP at /opt/nextpyp.
   :collapsible:
@@ -208,6 +214,48 @@ These are the lines the installer and ``nextpyp doctor`` print. Search for the f
   The installer found ``/opt/nextpyp`` pointing at a different directory from the one where ``./install`` is running. A second run would rewrite the systemd unit for the install that is already there.
 
   Change to that directory and run ``nextpyp upgrade``. To keep a second copy on the same machine, set ``PYP_NEW_INSTALL=true``.
+
+.. admonition:: ERROR: Port 8080 is already in use on this machine.
+  :collapsible:
+
+  ``nextpyp start`` found another program answering on the website's port (``web.port``, 8080 unless you changed it) or on MongoDB's port (27017) before it started anything. It is not this account's nextPYP: that case prints ``nextPYP is already running``. Usually it is a nextPYP that another account started on the same machine, or an unrelated web or database server.
+
+  ``ss -ltnp | grep :8080`` (as root, to see the program's name) shows what it is. Stop it, or give this website another port with ``nextpyp config set web.port <port>``. MongoDB's port cannot be changed, so one machine runs one nextPYP at a time: when two people need their own, run one shared website and give each person a login in it (:doc:`/start/enable-remote-access`), or use two machines.
+
+  Earlier versions started anyway. The website then stopped inside the container with ``java.net.BindException: Address already in use`` in ``local/logs/micromon``, and the start command reported success.
+
+.. admonition:: WARN: /path/local/db/mongod.lock belongs to daniel, and the website runs as yang.
+  :collapsible:
+
+  ``nextpyp start`` prints this, and ``nextpyp doctor`` reports it as a problem, when a file of the database belongs to another account than the one that runs the website. It happens when two people start the same install in turn, or when the database was copied or restored by another account.
+
+  MongoDB opens its files in a way that only their owner may. It stops with ``Operation not permitted`` in ``local/logs/mongod.log`` (for example ``WiredTiger.wt: handle-open: open: Operation not permitted``), even when the permission bits or an access-control list let the account write there. Opening up the permissions does not help. Give the whole database folder to the account that runs the website, with the command the message ends with: ``sudo chown -R <account> <local>/db``.
+
+  One install is run by one account. ``nextpyp start`` as any other account is refused with ``This install is owned by <account>.``; to let several people use the website, give each a login in it (:doc:`/start/enable-remote-access`).
+
+.. admonition:: /path/local is on a network filesystem (gpfs).
+  :collapsible:
+
+  The local folder holds the database and the sockets of the website. ``./install`` warns when it is on a network filesystem (NFS, GPFS, Lustre, BeeGFS, CephFS), ``nextpyp doctor --verbose`` notes it, and ``nextpyp start`` says it when the website did not come up. Some of these filesystems refuse the file locks and owner-only file flags MongoDB uses, and all of them are slower for a database than a disk of the machine.
+
+  If ``local/logs/mongod.log`` shows ``Operation not permitted`` or lock errors, put the local folder on a disk that is attached to the machine that runs the website: stop the website, copy the folder there as its owner, set ``web.localDir`` in ``config.toml`` to the new place, and run ``./install --replace`` with ``PYP_LOCAL`` set to it. The shared folders stay where they are.
+
+.. admonition:: ERROR: Apptainer could not run the website container.
+  :collapsible:
+
+  ``nextpyp start`` runs the website container once to read ``config.toml``. Here Apptainer itself failed before anything read the file, so the configuration is not the cause. The second line quotes Apptainer, and the third says what to do for the failures seen so far:
+
+  - ``Failed to create user namespace: user namespace disabled``: unprivileged user namespaces are off (the default on EL7) and Apptainer has no setuid starter. As root, install the ``apptainer-suid`` package, or turn them on with ``sysctl -w user.max_user_namespaces=15000`` and keep the setting in ``/etc/sysctl.d``.
+  - ``Could not write info to setgroups: Permission denied``: AppArmor on Ubuntu 23.10 and later restricts user namespaces. See the question about that message above.
+
+  For anything else, ``nextpyp doctor --smoke`` runs each container once, as the account that runs it, and reports what stops it.
+
+.. admonition:: ERROR: Version 0.8.0 cannot read this install's config.toml.
+  :collapsible:
+
+  Before ``nextpyp upgrade`` stops the website, it has the new version read the ``config.toml`` this install uses. The new version refused it, and the second line says why: usually a setting that the new version requires and the file does not have yet, or one it no longer accepts. Nothing was changed, and the website is still running the version it had.
+
+  Read the release notes of the new version for the settings that changed, correct the file (``nextpyp config edit``), and run the upgrade again.
 
 .. admonition:: Removed stale socket /path/local/sock/host-processor-999999
   :collapsible:

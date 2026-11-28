@@ -149,6 +149,8 @@ Otherwise the container (tens of GiB) is downloaded with a progress line, and a 
 
 An existing regular ``pyp.sif`` from an older installer is kept as ``pyp-before-<version>.sif``. A second run leaves an existing ``config.toml`` in place.
 
+**The first ``config.toml``.** ``PYP_BINDS=/data:/scratch/lab ./install-cli`` writes those folders as ``pyp.binds``, and ``PYP_SLURM_HOST=login01`` writes ``slurm.host``. Without them the file carries both as comments. They are the two settings people most often miss: the commands see only your home directory and the folders in ``pyp.binds``, so a command started in any other folder stops at ``Can't write to .../.pyp_history`` or ``Read-only file system``; and without ``slurm.host`` the commands run on the machine you typed them on and submit nothing to SLURM.
+
 Alternative to Step 3: install with ``pip``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

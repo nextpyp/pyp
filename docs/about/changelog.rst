@@ -136,6 +136,14 @@ v0.7.4
 
    - When the install owner is not the website's account, or the installer runs under ``sudo`` or a strict ``umask``, each change is now made as the account that owns it, so files such as ``config.toml`` stay readable by the website. ``nextpyp logs``, ``nextpyp doctor``, and the support bundle say when access was denied instead of reporting a missing file or a passed check. A failed SLURM key setup stops the install. The hourly prune timer is on by default for system installs (``PYP_PRUNE_TIMER=false`` turns it off).
 
+   - The check that the website's account can reach its folders now asks the system as that account, instead of requiring ``chmod o+x`` on the shared folder and every parent. Lab folders closed to other accounts (mode ``770``), access-control lists, and file servers with their own rules pass when the account does get through, and the message names the directory that stops it and the ways to let it in.
+
+   - ``nextpyp start`` refuses to start when another program has the website's port or MongoDB's port, and says which. It warns when a database file belongs to another account, the cause of MongoDB's ``Operation not permitted``. When systemd fails a start, the installer and ``nextpyp start`` show the service's last log lines. Apptainer's user-namespace failures are explained with the fix.
+
+   - ``nextpyp upgrade`` has the new version read the existing ``config.toml`` before it stops the website, and stops there when it cannot. ``./install`` adds ``web.localDir``, ``web.sharedDir`` or ``web.sharedExecDir`` to an existing ``config.toml`` that lacks one, and creates the home directory of a service account it has just created.
+
+   - ``./install-cli`` writes ``PYP_BINDS`` and ``PYP_SLURM_HOST`` into the first ``config.toml``, and the file says what each one is for when it is not set.
+
    :fa:`plus-square` **Improvements**
 
    - Group entries in the block menu by processing stage.
