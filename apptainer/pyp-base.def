@@ -29,6 +29,9 @@ IncludeCmd: no
 
 %setup
 
+    # %files copies the folder of build.sh to /opt/pyp. It lands at /opt/pyp/apptainer
+    # only if /opt/pyp exists already; otherwise its contents become /opt/pyp.
+    mkdir -p "$APPTAINER_ROOTFS/opt/pyp"
     # mount points for binds
     mkdir -p "$APPTAINER_ROOTFS/src/warp"
     mkdir -p "$APPTAINER_ROOTFS/var/cache/pyp-build"
