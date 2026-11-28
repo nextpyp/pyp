@@ -51,21 +51,21 @@ ln -s /usr/local/cuda-12.8/targets/x86_64-linux/lib/stubs/libcuda.so /usr/local/
 # build AreTomo2
 cd /opt/pyp/external/AreTomo2
 rm -rf .git/
-make exe -f makefile11 CUDAHOME=${CUDA_HOME} CUDALIB=/usr/local/cuda-12.8/targets/x86_64-linux/lib/stubs -j 4
+make exe -f makefile11 CUDAHOME=${CUDA_HOME} CUDALIB=/usr/local/cuda-12.8/targets/x86_64-linux/lib/stubs -j "$(nproc)"
 find . ! -name "AreTomo2" -type f -exec rm -f {} \;
 cd -
 
 # build AreTomo3
 cd /opt/pyp/external/AreTomo3
 rm -rf .git/
-make exe -f makefile11 CUDAHOME=${CUDA_HOME} CUDALIB=/usr/local/cuda-12.8/targets/x86_64-linux/lib/stubs -j 4
+make exe -f makefile11 CUDAHOME=${CUDA_HOME} CUDALIB=/usr/local/cuda-12.8/targets/x86_64-linux/lib/stubs -j "$(nproc)"
 find . ! -name "AreTomo3" -type f -exec rm -f {} \;
 cd -
 
 # build MotionCor3
 cd /opt/pyp/external/MotionCor3
 rm -rf .git/
-make exe -f makefile11 CUDAHOME=${CUDA_HOME} CUDALIB=/usr/local/cuda-12.8/targets/x86_64-linux/lib/stubs -j 4
+make exe -f makefile11 CUDAHOME=${CUDA_HOME} CUDALIB=/usr/local/cuda-12.8/targets/x86_64-linux/lib/stubs -j "$(nproc)"
 find . ! -name "MotionCor3" -type f -exec rm -f {} \;
 cd -
 
@@ -78,7 +78,7 @@ tar -xzf mpich-3.2.1.tar.gz
 # Choose an installation directory, e.g., /opt/mpich-3.2.1
 cd mpich-3.2.1
 ./configure --prefix=/opt/mpich-3.2.1 --disable-fortran --without-slurm
-make
+make -j "$(nproc)"
 make install
 
 # Clean up installation files to reduce image size
@@ -303,7 +303,7 @@ build_relion_gpu() {
 			exit 1
 			;;
 	esac
-	make -j 4
+	make -j "$(nproc)"
 	make install
 	if ! ldd_text /opt/relion-gpu/bin/relion_refine | grep -q libcudart; then
 		echo "ERROR: /opt/relion-gpu/bin/relion_refine is not linked to CUDA"
@@ -472,7 +472,7 @@ EOF
 		echo "ERROR: Relion CPU build picked up CUDA; ALTCPU and CUDA are mutually exclusive"
 		exit 1
 	fi
-	make -j 4
+	make -j "$(nproc)"
 	make install
 	if ldd_text /opt/relion-cpu/bin/relion_refine | grep -q libcudart; then
 		echo "ERROR: CPU Relion is linked to CUDA"
