@@ -259,6 +259,27 @@ def test_tomo_sidecar_names_members_without_project_path(tmp_path, monkeypatch):
     assert members["_rlnTomoTomogramsFile"] == (parent / "relion/tomograms.star").resolve()
 
 
+def test_tomo_sidecar_replaces_inherited_link_with_relative_members(tmp_path, monkeypatch):
+    # A new block links its parent's files, including the parent's own input
+    # set; the link must not make the child's set use absolute names.
+    project = tmp_path / "users/someone@duke.edu/projects/p"
+    parent = project / "tomo-initial-refine-relion-a"
+    opt, particles = _producer(parent, "InitialModel", 100)
+    inherited = parent / "relion" / relion5._CLASS3D_IOS_NAME
+    inherited.write_text("parent set\n")
+    child = project / "tomo-relion-refinement-b/relion"
+    child.mkdir(parents=True)
+    (child / relion5._CLASS3D_IOS_NAME).symlink_to(inherited)
+    monkeypatch.chdir(child)
+    ios = relion5._materialize_tomo_ios(opt)
+    text = Path(ios).read_text()
+    assert "@" not in text
+    assert not Path(ios).is_symlink()
+    assert inherited.read_text() == "parent set\n"
+    members = relion5._resolved_tomo_ios_members(ios)
+    assert members["_rlnTomoParticlesFile"] == particles.resolve()
+
+
 def test_tomo_ios_outside_working_directory_keeps_absolute_members(tmp_path, monkeypatch):
     # A set whose relion directory is not Relion's working directory keeps
     # absolute names, which both readers resolve the same way.

@@ -6248,15 +6248,18 @@ def _relion_member_name(path, destination):
 
 
 def _write_tomo_ios(source, destination, members):
+    source_lines = Path(source).read_text().splitlines(keepends=True)
+    # A new block inherits links to its parent's files, this set among them.
+    # Remove the link before naming members, which resolves the destination.
+    destination = Path(destination)
+    if destination.exists() or destination.is_symlink():
+        destination.unlink()
     lines = []
-    for line in Path(source).read_text().splitlines(keepends=True):
+    for line in source_lines:
         fields = shlex.split(line, comments=True)
         if fields and fields[0] in members:
             line = f"{fields[0]}   {shlex.quote(_relion_member_name(members[fields[0]], destination))}\n"
         lines.append(line)
-    destination = Path(destination)
-    if destination.exists() or destination.is_symlink():
-        destination.unlink()
     destination.write_text("".join(lines), encoding="utf-8")
 
 
