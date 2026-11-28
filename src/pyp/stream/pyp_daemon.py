@@ -532,16 +532,25 @@ def pyp_daemon(args, web_keys=None):
                         for tilt in fileset:
                             # check if file finished transferring; the movie may be stored
                             # without the brackets SerialEM writes in SubFramePath
+                            frame_names = mdoc_frame_name_variants(str(tilt[0]))
                             signal_files = [
-                                "%s/.%s" % (raw_dir, name)
-                                for name in mdoc_frame_name_variants(str(tilt[0]))
+                                "%s/.%s" % (raw_dir, name) for name in frame_names
                             ]
-                            signal_file = signal_files[0]
                             if not any(os.path.exists(s) for s in signal_files):
+                                # name the movie as it is spelled on disk when its copy has started,
+                                # otherwise every spelling the daemon accepts
+                                on_disk = [
+                                    name for name in frame_names
+                                    if os.path.exists(os.path.join(raw_dir, name))
+                                ]
+                                waiting_for = " or ".join(on_disk or frame_names)
                                 # the daemon re-checks every pass: only log when the missing file changes
-                                if last_missing_report.get(f) != signal_file:
-                                    logger.warning(f"{signal_file} doesn't exist")
-                                    last_missing_report[f] = signal_file
+                                if last_missing_report.get(f) != frame_names[0]:
+                                    # a movie that is still being copied is expected, not a problem
+                                    logger.info(
+                                        f"{Path(f).stem}: waiting for {waiting_for} to finish transferring into {raw_dir}"
+                                    )
+                                    last_missing_report[f] = frame_names[0]
                                 condition = False
                                 break
                         else:
