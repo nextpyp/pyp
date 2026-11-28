@@ -871,7 +871,8 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
 
     incremental_threshold_2D = mparameters["class2d_inc"]
 
-    global_start = True
+    # True until the first classification completes; a daemon resumed with existing particles already has classes
+    global_start = not existing_boxes_lists
 
     # main loop to perform refinement mode if new_particles reach the threshold (class2d_inc)
     # new_particles is reset to 0 after running a refinement
@@ -991,6 +992,11 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                 assert new_parameters.get("class2d_box") % 2 == 0, f"Box size {new_parameters.get('class2d_box')} must be even!"
 
                 # detect differences at class2d parameters
+                # parameters added to the configuration after the daemon started (e.g., detect_rad, once a
+                # detection method is selected) are taken as they are, without counting as a change
+                for key in new_parameters.keys() - previous_parameters.keys():
+                    mparameters[key] = new_parameters[key]
+
                 different_values = {k for k in previous_parameters.keys() & new_parameters.keys() if previous_parameters[k] != new_parameters[k]}
                 
                 #  path type re-evaluation
@@ -1081,10 +1087,12 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                         if "stop" in flag.values():
                             break
 
+                        global_start = False
                         new_status["seeded_startup"] = 0
 
-                elif new_name is None:
-                    # no classes yet to use as references: the first classification uses the new parameters
+                elif global_start:
+                    # no classes yet to use as references (the first classification has not run, or failed):
+                    # the first classification uses the new parameters
                     logger.info("No 2D classes yet, the new parameters will be used for the first classification")
                     continue
 
@@ -1182,6 +1190,11 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                         new_parameters["data_set"] = previous_parameters["data_set"]
 
                 # detect differences at class2d parameters
+                # parameters added to the configuration after the daemon started (e.g., detect_rad, once a
+                # detection method is selected) are taken as they are, without counting as a change
+                for key in new_parameters.keys() - previous_parameters.keys():
+                    mparameters[key] = new_parameters[key]
+
                 different_values = {k for k in previous_parameters.keys() & new_parameters.keys() if previous_parameters[k] != new_parameters[k]}
                 #  path type re-evaluation
                 if "gain_reference" in different_values:
@@ -1259,7 +1272,13 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                     if "stop" in flag.values():
                         break
 
+                    global_start = False
                     new_status["seeded_startup"] = 0
+
+            if global_start:
+                # the first classification has not completed yet: go back and run it, instead of
+                # refining classes that do not exist
+                continue
 
             os.chdir(frealign_dir)
             # count number of new particles (there's an while loop inside until getting enough particles)
