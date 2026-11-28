@@ -1,0 +1,303 @@
+Bootstrap: docker
+From: debian:12-slim
+IncludeCmd: no
+
+# The base of the pyp container: system packages, compilers and libraries, the programs
+# pyp runs and their conda and pixi environments. pyp.def adds pyp's own code on top.
+# build.sh builds it (build.sh base) and passes the build arguments:
+#   build_dir     folder of build.sh, whose apptainer/ scripts are copied in
+#   build_cache   folder for downloads kept between builds, or "none"
+#   intel_prefix  where the Intel classic compiler is mounted
+#   warp_src, warp_ref  where WarpTools comes from (see build.sh)
+
+%files
+
+	{{ build_dir }}/ /opt/pyp
+	requirements.txt /opt/pyp
+	external/ /opt/pyp
+	/nfs/bartesaghilab/ab690/nextpyp/models /opt/pyp/external
+	/nfs/bartesaghilab/ab690/nextpyp/cet_pick /opt/pyp/external
+	/nfs/bartesaghilab/ab690/nextpyp/prismpyp /opt/pyp/external
+	/nfs/bartesaghilab/ab690/nextpyp/pyp/external/summovie_1.0.2 /opt/pyp/external
+	/nfs/bartesaghilab/ab690/nextpyp/pyp/external/tomodrgn /opt/pyp/external
+	../ResMap/ /opt/pyp/external
+	../AreTomo2/ /opt/pyp/external
+	../MotionCor3/ /opt/pyp/external
+	../AreTomo3/ /opt/pyp/external
+	../MMM /opt/pyp/external/fulltilt
+	../relion /opt
+
+%setup
+
+    # mount points for binds
+    mkdir -p "$APPTAINER_ROOTFS/src/warp"
+    mkdir -p "$APPTAINER_ROOTFS/var/cache/pyp-build"
+    # Destination for the host Intel classic compiler. build.sh bind-mounts
+    # INTEL_ROOT here for the CPU Relion compile. The mount is not copied
+    # into the finished image. oneAPI MKL is installed inside the image.
+    mkdir -p "$APPTAINER_ROOTFS{{ intel_prefix }}"
+
+
+%post
+
+    # Login shells source this via profile.d. apptainer shell does not.
+    cat > /etc/pyp.bashrc << 'EOF'
+export IMOD_DIR=/opt/IMOD
+export PATH="$PATH:$IMOD_DIR/bin"
+export LS_COLORS='di=01;36:ln=01;35:ex=01;32'
+alias ls='ls -latrh --color=auto'
+unset -f which 2>/dev/null
+PROMPT_COMMAND='unset -f which 2>/dev/null; alias ls="ls -latrh --color=auto"; PS1="\[\033[1;36m\]PYP\[\033[0m\] \[\033[1;32m\]\u@\h\[\033[0m\]:\[\033[1;34m\]\w\[\033[0m\]\$ "; #'
+EOF
+    echo '[ -f /etc/pyp.bashrc ] && . /etc/pyp.bashrc' >> /etc/bash.bashrc
+    echo '[ -f /etc/pyp.bashrc ] && . /etc/pyp.bashrc' > /etc/profile.d/pyp-shell.sh
+
+	# remove pyp's .git directory to save space
+	rm -rf /opt/pyp/.git
+
+	# install packages required by ETTK
+	apt-get -y update
+	apt-get install -y make g++ libghc-bzlib-dev libfftw3-dev vim nano imagemagick libtiff-dev file wget git xvfb pbzip2 locales
+
+	# Host sessions export LC_ALL=en_US.UTF-8; debian:12-slim has no locales
+	# generated, so bash warns "cannot change locale" on every apptainer shell.
+	sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen
+	locale-gen
+	update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+
+	# relion specific requirements. libtbb-dev is the ALTCPU build's TBB;
+	# the Intel compiler tree is bind-mounted only while the image is built.
+	apt-get install -y cmake build-essential libpng-dev ghostscript libxft-dev python3-tk libtbb-dev g++-11
+
+	# build dependencies for Open MPI, which is compiled from source below instead
+	# of installed from mpi-default-bin/mpi-default-dev
+	apt-get install -y libpmi2-0-dev libpmix-dev libevent-dev libhwloc-dev zlib1g-dev
+
+    # remove anything we don't need
+    apt clean
+    apt autoremove --yes
+
+	# trick IMOD into believing we have version 5 of libtiff
+	ln -s /usr/lib/x86_64-linux-gnu/libtiff.so.6 /usr/lib/x86_64-linux-gnu/libtiff.so.5
+
+	# increase ImageMagick resource limits
+	sed -i -E 's/name="disk" value=".+"/name="disk" value="32GiB"/g' /etc/ImageMagick-6/policy.xml
+	sed -i -E 's/name="memory" value=".+"/name="memory" value="32GiB"/g' /etc/ImageMagick-6/policy.xml
+	sed -i -E 's/name="width" value=".+"/name="width" value="256KP"/g' /etc/ImageMagick-6/policy.xml
+	sed -i -E 's/name="height" value=".+"/name="heigth" value="256KP"/g' /etc/ImageMagick-6/policy.xml
+	sed -i -E 's/name="map" value=".+"/name="map" value="16GiB"/g' /etc/ImageMagick-6/policy.xml
+	sed -i -E 's/name="area" value=".+"/name="area" value="16GiB"/g' /etc/ImageMagick-6/policy.xml
+
+	dpkg --configure -a
+
+	# Build Open MPI with clients for both of the interfaces SLURM can offer:
+	# PMI2 (--with-pmi) and PMIx (--with-pmix). Debian's openmpi packages omit
+	# the former, so on a cluster whose SLURM has no PMIx plugin, srun-launched
+	# ranks fail in MPI_Init with "OMPI was not built with SLURM's PMI support".
+	# Relion is compiled further down and cmake picks up whichever mpicc is on
+	# PATH, so this has to happen first. Stay on the 4.1 series: Open MPI 5
+	# dropped PMI2 entirely.
+	ompi_version=4.1.8
+	mkdir -p /build
+	wget -q "https://download.open-mpi.org/release/open-mpi/v4.1/openmpi-${ompi_version}.tar.bz2" -O /build/openmpi.tar.bz2
+	tar -xf /build/openmpi.tar.bz2 -C /build
+	cd "/build/openmpi-${ompi_version}"
+	./configure --prefix=/opt/openmpi \
+		--with-slurm \
+		--with-pmi=/usr \
+		--with-pmi-libdir=/usr/lib/x86_64-linux-gnu \
+		--with-pmix=/usr/lib/x86_64-linux-gnu/pmix2 \
+		--with-libevent=external \
+		--with-hwloc=external \
+		--enable-mpi-cxx \
+		--disable-mpi-fortran \
+		--enable-shared --disable-static
+	make -j "$(nproc)"
+	make install
+	cd /
+	rm -rf /build/openmpi*
+
+	echo /opt/openmpi/lib > /etc/ld.so.conf.d/openmpi.conf
+	ldconfig
+
+	PATH=/opt/openmpi/bin:$PATH
+	export PATH
+	echo "export PATH=$PATH" >> "$APPTAINER_ENVIRONMENT"
+
+	# externals.sh builds relion from a login shell, and Debian's /etc/profile
+	# resets PATH before profile.d runs
+	echo 'export PATH=/opt/openmpi/bin:$PATH' > /etc/profile.d/openmpi.sh
+
+	# losing PMI2 here would only show up much later, as a failed multi-node job
+	ompi_info | grep -q "MCA pmix: s2" || { echo "ERROR: Open MPI built without PMI2 support"; exit 1; }
+
+	# install all external dependencies from script
+	chmod +x /opt/pyp/apptainer/externals.sh
+	/bin/bash -lc "export INTEL_VARS='{{ intel_prefix }}/compilers_and_libraries/linux/bin/compilervars.sh'; source /opt/pyp/apptainer/externals.sh"
+
+    # make a place to build things
+    mkdir -p /build
+
+    # install pixi
+    pixi_version=0.63.2
+    wget "https://github.com/prefix-dev/pixi/releases/download/v$pixi_version/pixi-x86_64-unknown-linux-musl.tar.gz" -O "/build/pixi.tar.gz"
+    mkdir -p "/build/pixi_tar"
+    tar -xvf "/build/pixi.tar.gz" -C "/build/pixi_tar"
+    chmod +x "/build/pixi_tar/pixi"
+    mv "/build/pixi_tar/pixi" "/usr/bin/pixi"
+
+    # configure pixi to save the global environment somewhere persistent
+    # (ie, not the home folder)
+    PIXI_HOME=/opt/pixi/env
+    export PIXI_HOME
+    echo "export PIXI_HOME=$PIXI_HOME" >> "$APPTAINER_ENVIRONMENT"
+    mkdir -p "$PIXI_HOME"
+
+    # configure the pixi cache
+    PIXI_CACHE_DIR="$PIXI_HOME/cache"
+    export PIXI_CACHE_DIR
+    mkdir -p "$PIXI_CACHE_DIR"
+
+    RATTLER_CACHE_DIR="$PIXI_HOME/rattler"
+    export RATTLER_CACHE_DIR
+    mkdir -p "$RATTLER_CACHE_DIR"
+
+    # create the global environment
+    PIXI_ENV_NEXTPYP=nextpyp
+    export PIXI_ENV_NEXTPYP
+    echo "export PIXI_ENV_NEXTPYP=$PIXI_ENV_NEXTPYP" >> "$APPTAINER_ENVIRONMENT"
+    pixi global install \
+        --environment "$PIXI_ENV_NEXTPYP" \
+        --channel "https://conda.modular.com/max-nightly" \
+        --channel "conda-forge" \
+        "python=3.13.*" \
+        "mojo-compiler==0.25.7.0" \
+		--with htop \
+		--with conda-pack \
+		--with "libstdcxx-ng==15.2.0" \
+		"pip" \
+		&& ${PIXI_HOME}/envs/${PIXI_ENV_NEXTPYP}/bin/python -m pip install -r /opt/pyp/requirements.txt
+
+    # add pixi global environment bin to the path
+    PATH="$PIXI_HOME/bin":$PATH
+    export PATH
+    echo "export PATH=$PATH" >> "$APPTAINER_ENVIRONMENT"
+
+    # %environment PATH is overwritten by the snapshot above; re-append pyp
+    # and IMOD at runtime (single quotes) so `pyp` / `imod` are on PATH in
+    # apptainer shell/exec (needed by nextpyp upgrade smoke: pyp --version).
+    echo 'export PATH=/opt/pyp/bin:$PATH' >> "$APPTAINER_ENVIRONMENT"
+    echo 'export IMOD_DIR=/opt/IMOD' >> "$APPTAINER_ENVIRONMENT"
+    echo 'export PATH=$PATH:$IMOD_DIR/bin' >> "$APPTAINER_ENVIRONMENT"
+    # Default `relion_*` on PATH is the CUDA build. CPU jobs pass
+    # /opt/relion-cpu/bin explicitly, so this must not come first.
+    echo 'export PATH=$PATH:/opt/relion-gpu/bin' >> "$APPTAINER_ENVIRONMENT"
+
+    # Debian /etc/profile resets PATH on login shells before profile.d runs
+    echo 'export IMOD_DIR=/opt/IMOD
+export PATH=/opt/pyp/bin:$PATH:$IMOD_DIR/bin:/opt/relion-gpu/bin' > /etc/profile.d/imod.sh
+
+	# make fontconfig cache persistent to prevent the infamous warning: "Fontconfig error: No writable cache directories"
+	fc-cache -fv
+
+	# install all pixi-managed environments from script
+	chmod +x /opt/pyp/apptainer/pixi-envs.sh
+	# WARP_SRC is "prebuilt", a git URL, or /src/warp (see build.sh)
+	/bin/bash -lc "export WARP_SRC='{{ warp_src }}' WARP_REF='{{ warp_ref }}'; source /opt/pyp/apptainer/pixi-envs.sh"
+
+    # pixi is no longer needed
+    rm -rf "$PIXI_CACHE_DIR"
+    rm -rf "$RATTLER_CACHE_DIR"
+    rm -rf "/usr/bin/pixi"
+
+    # the pixi download and anything else built here
+    rm -rf /build
+
+	# remove nvidia artifacts to save space
+	rm -rf /opt/nvidia
+
+	# Build-only CUDA artifacts. Shared libraries, nvcc, ptxas, nvlink, and
+	# nvvm stay in the running image.
+	find /usr/local/cuda-12.8 -type f -name '*.a' -delete
+	find /usr/lib/x86_64-linux-gnu -type f -name 'libcudnn_*_static*.a' -delete
+	rm -rf \
+		/usr/local/cuda-12.8/nsightee_plugins \
+		/usr/local/cuda-12.8/libnvvp \
+		/usr/local/cuda-12.8/compute-sanitizer \
+		/usr/local/cuda-12.8/gds \
+		/usr/local/cuda-12.8/extras
+	rm -f /usr/local/cuda-12.8/bin/cuda-gdb* /usr/local/cuda-12.8/bin/nvprof
+
+	# Weights copied in by %files that no loader in this image asks for.
+	# cet_pick and prism load the four ResNet files kept below. Tardis loads
+	# fnet_attn_32 and dist_triang.
+	rm -f \
+		/opt/pyp/external/models/resnet18-5c106cde.pth \
+		/opt/pyp/external/models/resnet34-333f7ec4.pth \
+		/opt/pyp/external/models/resnet50-19c8e357.pth \
+		/opt/pyp/external/models/resnet101-5d3b4d8f.pth \
+		/opt/pyp/external/models/resnet152-b121ed2d.pth \
+		/opt/pyp/external/models/resnext50_32x4d-7cdf4587.pth \
+		/opt/pyp/external/models/resnext101_32x8d-8ba56ff5.pth \
+		/opt/pyp/external/models/wide_resnet50_2-95faca4d.pth \
+		/opt/pyp/external/models/wide_resnet101_2-32ee1156.pth \
+		/opt/pyp/external/models/checkpoint_0099.pth.tar
+	rm -rf \
+		/opt/pyp/external/cet_pick/.git \
+		/opt/pyp/external/fulltilt/.git \
+		/opt/pyp/external/prismpyp/.git
+
+	models=/opt/pyp/external/models
+	for f in \
+		"$models/resnet18-f37072fd.pth" \
+		"$models/resnet34-b627a593.pth" \
+		"$models/resnet50-0676ba61.pth" \
+		"$models/resnet50-11ad3fa6.pth" \
+		"$models/fnet_attn_32" \
+		"$models/dist_triang" \
+		"$models/easymode/registry.json" \
+		"$models/easymode/n2n_direct.h5" \
+		"$models/easymode/models/ribosome_sv3-3d.h5" \
+		"$models/easymode/models/membrane_sv2-3d.scnm" \
+		/usr/local/cuda-12.8/bin/nvcc \
+		/usr/local/cuda-12.8/bin/ptxas \
+		/usr/local/cuda-12.8/bin/nvlink \
+		/usr/local/cuda-12.8/nvvm
+	do
+		if [ ! -e "$f" ]; then
+			echo "ERROR: required file missing after cleanup: $f"
+			exit 1
+		fi
+	done
+	if ! find /opt/intel/oneapi/compiler -name 'libiomp5.so' -print -quit | grep -q .; then
+		echo "ERROR: libiomp5.so missing after cleanup"
+		exit 1
+	fi
+	ckpt=/opt/miniforge3/envs/relion-5.1/lib/python3.10/site-packages/torch/hub/checkpoints
+	for name in relion_blush relion_class_ranker relion_trace_amyloids; do
+		if ! find "$ckpt/$name" -name '*.ckpt' -print -quit | grep -q .; then
+			echo "ERROR: Relion checkpoint missing after cleanup: $name"
+			exit 1
+		fi
+	done
+	# Volta GPUs run Relion's torch tools from the cu126 env (see externals.sh).
+	for f in /opt/miniforge3/envs/relion-5.1-cu126/bin/python /usr/local/bin/relion_torch_python; do
+		if [ ! -x "$f" ]; then
+			echo "ERROR: required file missing after cleanup: $f"
+			exit 1
+		fi
+	done
+	ldd /opt/relion-cpu/bin/relion_refine > /tmp/relion-cpu-ldd.txt 2>&1 || true
+	for lib in libmkl_core libimf libiomp5; do
+		if ! grep -q "$lib" /tmp/relion-cpu-ldd.txt; then
+			echo "ERROR: relion_refine no longer resolves $lib"
+			cat /tmp/relion-cpu-ldd.txt
+			exit 1
+		fi
+		if grep "$lib" /tmp/relion-cpu-ldd.txt | grep -q 'not found'; then
+			echo "ERROR: relion_refine lost $lib"
+			cat /tmp/relion-cpu-ldd.txt
+			exit 1
+		fi
+	done
+	rm -f /tmp/relion-cpu-ldd.txt
