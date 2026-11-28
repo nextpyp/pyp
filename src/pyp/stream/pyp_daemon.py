@@ -268,6 +268,8 @@ def pyp_daemon(args, web_keys=None):
     while not os.path.exists(stop_flag):
 
         restart_or_clean = False
+        # the jobs submitted below read their parameters from the session's configuration file
+        save_config = False
 
         if os.path.exists(restart_flag):
             logger.info("Restart flag detected")
@@ -324,8 +326,13 @@ def pyp_daemon(args, web_keys=None):
             project_params.check_half_tomograms_for_denoising(parameters)
 
             # update args
-            for key in { k for k in args.keys() & parameters.keys() if args[k] != parameters[k] and not k.endswith("_force") }:
+            changed = sorted(k for k in args.keys() & parameters.keys() if args[k] != parameters[k] and not k.endswith("_force"))
+            for key in changed:
                 args[key] = parameters[key]
+
+            # save every change, including the ones that need no reprocessing (e.g., the resources
+            # of the jobs), so the jobs submitted from now on use them
+            save_config = True
 
             if (
                 parameters["movie_force"] or
@@ -347,6 +354,8 @@ def pyp_daemon(args, web_keys=None):
                 clean_pkl_items(parameters, namelist, session_dir)
 
                 restart_or_clean = True
+            elif changed:
+                logger.info("Parameters changed: %s. They apply to the jobs submitted from now on; nothing needs to be reprocessed" % ", ".join(changed))
             else:
                 logger.info("No parameter changes detected, no need for updates")
 
@@ -433,7 +442,7 @@ def pyp_daemon(args, web_keys=None):
             Path(os.path.join(session_dir, "fypd.clear")).touch()
 
         # turn off "_force" parameters after cleaning/restart so next time won't trigger unnecessary procedure
-        if restart_or_clean:
+        if restart_or_clean or save_config:
 
             if "extract_bnd" in args.keys() and isinstance(args["extract_bnd"], dict) and "ref" in args["extract_bnd"].keys():
                 args["extract_bnd"] = args["extract_box"]
