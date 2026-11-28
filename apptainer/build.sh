@@ -24,6 +24,11 @@
 #   PYP_BUILD_CACHE  folder that keeps the pip, conda and pixi downloads of the base
 #                    between builds (default /scratch/pyp-build-cache-<account>; set it
 #                    empty to download everything again). Deleting it is always safe.
+#   PYP_SIF_COMP     compression of the pyp image: gzip (default) or zstd. zstd builds and
+#                    starts faster, but needs a kernel or squashfuse that reads it on every
+#                    machine that runs the image.
+#   PYP_BASE_COMP    compression of the base image: zstd (default) or gzip. Only this
+#                    machine reads it.
 set -o pipefail
 
 usage() {
@@ -96,6 +101,15 @@ findproject() { # source, mount point; binds is the array to add the mount to
                 exit 1
             fi
             ;;
+    esac
+}
+
+# mksquashfs options for a compression. gzip is apptainer's default, at level 9.
+compression() { # gzip|zstd
+    case "$1" in
+        gzip) ;;
+        zstd) printf '%s\n' --mksquashfs-args "-comp zstd -Xcompression-level 3" ;;
+        *) echo "ERROR: unknown compression: $1 (gzip or zstd)" >&2; return 1 ;;
     esac
 }
 
@@ -218,7 +232,11 @@ build_base() {
         echo "Keeping downloads in ${cache}"
     fi
 
+    local comp
+    compression "${PYP_BASE_COMP:-zstd}" > /dev/null || exit 1
+    mapfile -t comp < <(compression "${PYP_BASE_COMP:-zstd}")
     build_image "${here}/pyp-base.def" "$base_sif" \
+        "${comp[@]}" \
         "${binds[@]}" \
         --build-arg build_cache="$build_cache" \
         --build-arg build_dir="$here" \
@@ -246,7 +264,11 @@ build_pyp() {
     findproject "${CURRENT_DIR}/../mojit" "/src/mojit"
     git_mojit="$foundat"
 
+    local comp
+    compression "${PYP_SIF_COMP:-gzip}" > /dev/null || exit 1
+    mapfile -t comp < <(compression "${PYP_SIF_COMP:-gzip}")
     build_image "${here}/pyp.def" "$pyp_sif" \
+        "${comp[@]}" \
         "${binds[@]}" \
         --build-arg base_sif="$base_sif" \
         --build-arg build_dir="$here" \
