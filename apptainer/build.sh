@@ -21,6 +21,9 @@
 #   INTEL_ROOT  Intel classic compiler install (base only, required)
 #   WARP_SRC, WARP_REF  where WarpTools comes from (base only, see build_base below)
 #   PYP_BUILD_MIN_FREE_GB  free space a stage needs to start (default 100)
+#   PYP_BUILD_CACHE  folder that keeps the pip, conda and pixi downloads of the base
+#                    between builds (default /scratch/pyp-build-cache-<account>; set it
+#                    empty to download everything again). Deleting it is always safe.
 set -o pipefail
 
 usage() {
@@ -205,8 +208,19 @@ build_base() {
     echo "Mounting it in the container at ${container_intel}"
     binds+=(--bind "${intel_root}:${container_intel}:ro")
 
+    # One cache per account: files root writes there could not be replaced by a
+    # build without root, and the other way around.
+    local cache=${PYP_BUILD_CACHE-/scratch/pyp-build-cache-$(id -un)} build_cache=none
+    if [ -n "$cache" ]; then
+        mkdir -p "$cache" || exit 1
+        binds+=(--bind "${cache}:/var/cache/pyp-build")
+        build_cache=/var/cache/pyp-build
+        echo "Keeping downloads in ${cache}"
+    fi
+
     build_image "${here}/pyp-base.def" "$base_sif" \
         "${binds[@]}" \
+        --build-arg build_cache="$build_cache" \
         --build-arg build_dir="$here" \
         --build-arg intel_prefix="$container_intel" \
         --build-arg warp_src="$warp_src" \

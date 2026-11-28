@@ -40,6 +40,22 @@ IncludeCmd: no
 
 %post
 
+    # Downloads kept between builds. build.sh mounts a host folder at
+    # /var/cache/pyp-build, or passes "none" when the cache is switched off.
+    # pip, conda, pixi (rattler) and uv keep their packages there instead of
+    # in the image. The cache is on another file system than the image, so
+    # files are copied out of it, not linked.
+    build_cache="{{ build_cache }}"
+    if [ "$build_cache" != none ]; then
+        export PIP_CACHE_DIR="$build_cache/pip"
+        export CONDA_PKGS_DIRS="$build_cache/conda"
+        export PIXI_CACHE_DIR="$build_cache/pixi"
+        export RATTLER_CACHE_DIR="$build_cache/rattler"
+        export UV_CACHE_DIR="$build_cache/uv"
+        export UV_LINK_MODE=copy
+        mkdir -p "$PIP_CACHE_DIR" "$CONDA_PKGS_DIRS" "$PIXI_CACHE_DIR" "$RATTLER_CACHE_DIR" "$UV_CACHE_DIR"
+    fi
+
     # Login shells source this via profile.d. apptainer shell does not.
     cat > /etc/pyp.bashrc << 'EOF'
 export IMOD_DIR=/opt/IMOD
@@ -153,14 +169,16 @@ EOF
     echo "export PIXI_HOME=$PIXI_HOME" >> "$APPTAINER_ENVIRONMENT"
     mkdir -p "$PIXI_HOME"
 
-    # configure the pixi cache
-    PIXI_CACHE_DIR="$PIXI_HOME/cache"
-    export PIXI_CACHE_DIR
-    mkdir -p "$PIXI_CACHE_DIR"
+    # configure the pixi cache, inside the image when there is no build cache
+    if [ "$build_cache" = none ]; then
+        PIXI_CACHE_DIR="$PIXI_HOME/cache"
+        export PIXI_CACHE_DIR
+        mkdir -p "$PIXI_CACHE_DIR"
 
-    RATTLER_CACHE_DIR="$PIXI_HOME/rattler"
-    export RATTLER_CACHE_DIR
-    mkdir -p "$RATTLER_CACHE_DIR"
+        RATTLER_CACHE_DIR="$PIXI_HOME/rattler"
+        export RATTLER_CACHE_DIR
+        mkdir -p "$RATTLER_CACHE_DIR"
+    fi
 
     # create the global environment
     PIXI_ENV_NEXTPYP=nextpyp
@@ -205,9 +223,11 @@ export PATH=/opt/pyp/bin:$PATH:$IMOD_DIR/bin:/opt/relion-gpu/bin' > /etc/profile
 	# WARP_SRC is "prebuilt", a git URL, or /src/warp (see build.sh)
 	/bin/bash -lc "export WARP_SRC='{{ warp_src }}' WARP_REF='{{ warp_ref }}'; source /opt/pyp/apptainer/pixi-envs.sh"
 
-    # pixi is no longer needed
-    rm -rf "$PIXI_CACHE_DIR"
-    rm -rf "$RATTLER_CACHE_DIR"
+    # pixi is no longer needed. A build cache stays on the host for the next build.
+    if [ "$build_cache" = none ]; then
+        rm -rf "$PIXI_CACHE_DIR"
+        rm -rf "$RATTLER_CACHE_DIR"
+    fi
     rm -rf "/usr/bin/pixi"
 
     # the pixi download and anything else built here
