@@ -74,9 +74,7 @@ def get_allboxes_and_allparxs_from_box(
             num_particles = get_image_dimensions(os.path.join(project_folder,'sva',pkl_file.stem+"_stack.mrc"))[-1]
             [allboxes, allparxs] = tomo_extract_coordinates_2d(num_particles)
     except:
-        type, value, traceback = sys.exc_info()
-        sys.__excepthook__(type, value, traceback)
-        logger.warning("Particle coordinates extraction failed, maybe a restart or cleaning is happening?")
+        logger.exception("Particle coordinates extraction failed, maybe a restart or cleaning is happening?")
         os.chdir(current_directory)
         return [], []
 
@@ -383,9 +381,7 @@ def write_frame_averages_to_file(
         t.stop()
 
     except:
-        type, value, traceback = sys.exc_info()
-        sys.__excepthook__(type, value, traceback)
-        logger.warning("Something happened during frame averaging, could be a restart or clear is happening")
+        logger.exception("Something happened during frame averaging, could be a restart or clear is happening")
         
     os.chdir(current_directory)
 
@@ -460,9 +456,7 @@ def write_stacks_to_file(
             mrc.merge_fast([previous_stack] + new_stacks, new_stack, remove=parameters.get("data_mode") == "spr")
 
     except:
-        type, value, traceback = sys.exc_info()
-        sys.__excepthook__(type, value, traceback)
-        logger.warning("Something happened during extraction, could be a restart or clear is happening")
+        logger.exception("Something happened during extraction, could be a restart or clear is happening")
 
 
 def run_refinement(  # rename to daemon2D after testing
@@ -935,9 +929,7 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                         global_start = False
                         new_status["seeded_startup"] = 0
                     except:
-                        type, value, traceback = sys.exc_info()
-                        sys.__excepthook__(type, value, traceback)
-                        logger.warning("Inconsistencies detected during processing or all classes are empty. Clear the 2D classification daemon to continue")
+                        logger.exception("Inconsistencies detected during processing or all classes are empty. Clear the 2D classification daemon to continue")
                         time.sleep(10)
                         pass
         try:
@@ -1313,9 +1305,7 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                     break
 
         except:
-            type, value, traceback = sys.exc_info()
-            sys.__excepthook__(type, value, traceback)
-            logger.warning("Inconsistencies detected during processing or all classes are empty. Clear the 2D classification daemon to continue")
+            logger.exception("Inconsistencies detected during processing or all classes are empty. Clear the 2D classification daemon to continue")
             time.sleep(10)
             pass
 
