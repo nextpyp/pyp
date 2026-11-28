@@ -1035,7 +1035,7 @@ hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]
 name = "Align all tilts in one run"
 description = "Run MotionCor3 once per tilt-series instead of once per tilt (TIFF and EER movies only)"
 type = "bool"
-default = false
+default = true
 condition = { arg="ali", value="motioncor" }
 advanced = true
 hidden = ["spr_import_star","tomo_import_star","tomo_import_raw"]

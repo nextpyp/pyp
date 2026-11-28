@@ -295,13 +295,13 @@ def test_one_movie_run_still_reads_the_aln_file(scratch, monkeypatch):
     assert not os.path.exists(name + ".tif") and not os.path.exists(name)
 
 
-def test_option_is_off_unless_asked_for():
+def test_option_is_on_by_default():
     import toml
 
     config = toml.load(Path(__file__).parent.parent / "config" / "pyp_config.toml")
     option = config["tabs"]["movie"]["motioncor_batch"]
     assert option["type"] == "bool"
-    assert option["default"] is False
+    assert option["default"] is True
 
 
 def test_pre_processing_can_reach_the_single_run_function():
