@@ -9,20 +9,27 @@ IncludeCmd: no
 
 	bin/* /opt/pyp/bin/
 	config/ /opt/pyp
+	/nfs/bartesaghilab/ab690/nextpyp/pyp/apptainer/ /opt/pyp
 	src/ /opt/pyp
 	requirements.txt /opt/pyp
 	LICENSE  /opt/pyp
 	nextpyp.toml /opt/pyp
  	pyproject.toml /opt/pyp
+	setup.py /opt/pyp
 	README.rst /opt/pyp
 	tests/ /opt/pyp
 	external/ /opt/pyp
 	/nfs/bartesaghilab/ab690/nextpyp/models /opt/pyp/external
+	/nfs/bartesaghilab/ab690/nextpyp/cet_pick /opt/pyp/external
+	/nfs/bartesaghilab/ab690/nextpyp/prismpyp /opt/pyp/external
+	/nfs/bartesaghilab/ab690/nextpyp/pyp/external/summovie_1.0.2 /opt/pyp/external
 	/nfs/bartesaghilab/ab690/nextpyp/pyp/external/tomodrgn /opt/pyp/external
 	../ResMap/ /opt/pyp/external
 	../AreTomo2/ /opt/pyp/external
 	../MotionCor3/ /opt/pyp/external
 	../AreTomo3/ /opt/pyp/external
+	../MMM /opt/pyp/external/fulltilt
+	../relion /opt
 
 %environment
 
@@ -57,6 +64,7 @@ IncludeCmd: no
     mkdir -p "$APPTAINER_ROOTFS/src/cryoluge"
     mkdir -p "$APPTAINER_ROOTFS/src/csp2"
     mkdir -p "$APPTAINER_ROOTFS/src/mojit"
+    mkdir -p "$APPTAINER_ROOTFS/src/warp"
     # Destination for the host Intel classic compiler. build.sh bind-mounts
     # INTEL_ROOT here for the CPU Relion compile. The mount is not copied
     # into the finished image. oneAPI MKL is installed inside the image.
@@ -75,7 +83,7 @@ PROMPT_COMMAND='unset -f which 2>/dev/null; alias ls="ls -latrh --color=auto"; P
 EOF
     echo '[ -f /etc/pyp.bashrc ] && . /etc/pyp.bashrc' >> /etc/bash.bashrc
     echo '[ -f /etc/pyp.bashrc ] && . /etc/pyp.bashrc' > /etc/profile.d/pyp-shell.sh
-	
+
 	# remove pyp's .git directory to save space
 	rm -rf /opt/pyp/.git
 
@@ -154,7 +162,7 @@ EOF
 
 	# losing PMI2 here would only show up much later, as a failed multi-node job
 	ompi_info | grep -q "MCA pmix: s2" || { echo "ERROR: Open MPI built without PMI2 support"; exit 1; }
- 
+
 	# install all external dependencies from script
 	chmod +x /opt/pyp/apptainer/externals.sh
 	/bin/bash -lc "export INTEL_VARS='{{ intel_prefix }}/compilers_and_libraries/linux/bin/compilervars.sh'; source /opt/pyp/apptainer/externals.sh"
@@ -226,7 +234,8 @@ export PATH=/opt/pyp/bin:$PATH:$IMOD_DIR/bin:/opt/relion-gpu/bin' > /etc/profile
 
 	# install all pixi-managed environments from script
 	chmod +x /opt/pyp/apptainer/pixi-envs.sh
-	/bin/bash -lc "source /opt/pyp/apptainer/pixi-envs.sh"
+	# WARP_SRC is "prebuilt", a git URL, or /src/warp (see build.sh)
+	/bin/bash -lc "export WARP_SRC='{{ warp_src }}' WARP_REF='{{ warp_ref }}'; source /opt/pyp/apptainer/pixi-envs.sh"
 
     # pixi is no longer needed
     rm -rf "$PIXI_CACHE_DIR"
