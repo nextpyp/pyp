@@ -775,6 +775,7 @@ if __name__ == "__main__":
                 for i in indices:
                     f.write(files[i] + "\n")
 
+        batch_start = time.time()
         pool = multiprocessing.Pool(processes=3)
         manager = multiprocessing.Manager()
         results = manager.Queue()
@@ -806,6 +807,10 @@ if __name__ == "__main__":
 
         pool.close()
         pool.join()
+        batch_elapsed = time.time() - batch_start
+
+        # bytes of the files in this batch that moved data (symlinks have no speed)
+        batch_bytes = 0
 
         # bookkeeping
         while results.empty() == False:
@@ -816,14 +821,15 @@ if __name__ == "__main__":
                 with open(transferred_filename, "a") as transferred:
                     transferred.write(current["name"] + "\n")
 
-                # only use files larger than .05 GB for measuring speed
-                if current["speed"] is not None and float(current["filesize"]) > 1024 * 1024 * 1024 * 0.01:
-                    elapsed_time = np.append(
-                        elapsed_time,
-                        current["speed"] * len(current_files.split("\n")),
-                    )
+                if current["speed"] is not None:
+                    batch_bytes += current["filesize"]
 
             continue
+
+        # files transfer in parallel, so the throughput is the batch's bytes over its wall time
+        # (only batches with more than ~10 MB of data, as small transfers give noisy speeds)
+        if batch_bytes > 1024 * 1024 * 1024 * 0.01 and batch_elapsed > 0:
+            elapsed_time = np.append(elapsed_time, batch_bytes * 8.0 / 1e9 / batch_elapsed)
 
         if elapsed_time.size > 0:
             np.savetxt(elapsed_time_file, elapsed_time)
