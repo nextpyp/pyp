@@ -84,9 +84,13 @@ def transfer_multiprocessing(
 
             copy_to_destination(file=f, path=destination, server=server)
 
-        elapsed_time = time.time() - start
-        secs_to_gbits = filesize * 8.0 / 1e9
-        speed = secs_to_gbits / elapsed_time
+        # a symlink moves no data, so it has no transfer speed
+        if symlinks:
+            speed = None
+        else:
+            elapsed_time = time.time() - start
+            secs_to_gbits = filesize * 8.0 / 1e9
+            speed = secs_to_gbits / elapsed_time if elapsed_time > 0 else None
 
         create_in_destination(
             file="." + os.path.split(f)[-1], server=server, path=destination
@@ -813,7 +817,7 @@ if __name__ == "__main__":
                     transferred.write(current["name"] + "\n")
 
                 # only use files larger than .05 GB for measuring speed
-                if float(current["filesize"]) > 1024 * 1024 * 1024 * 0.01:
+                if current["speed"] is not None and float(current["filesize"]) > 1024 * 1024 * 1024 * 0.01:
                     elapsed_time = np.append(
                         elapsed_time,
                         current["speed"] * len(current_files.split("\n")),
