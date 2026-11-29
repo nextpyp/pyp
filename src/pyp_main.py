@@ -4717,6 +4717,9 @@ def sva_merge(parameters):
     merged_file = f"{dataset}_iteration_{iteration:03}_alignments_to_reference_0.txt"
     
     failed = []
+    # Detach an inherited alias so the merged output belongs to this block.
+    if os.path.lexists(merged_file):
+        os.remove(merged_file)
     with open(merged_file,'w') as output:
         particle_counter = 1
         for m in files:
