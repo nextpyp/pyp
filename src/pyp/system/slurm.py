@@ -953,14 +953,24 @@ def launch_sva_run(parameters: dict):
         Path to the swarm folder
     """
 
+    requested_ranks = int(parameters.get("slurm_tasks", 1))
+    requested_nodes = int(parameters.get("slurm_nodes", 1))
+    if requested_ranks < 1 or requested_nodes < 1:
+        raise ValueError("STA Threads and Nodes must both be at least 1.")
+    allocation = slurm_node_allocation(parameters)
+    if requested_ranks > allocation["total_cpus"]:
+        raise ValueError(
+            f"STA request needs {requested_ranks} MPI ranks, but Nodes="
+            f"{requested_nodes} reserves only {allocation['total_cpus']} CPUs. "
+            "Choose a Threads value divisible by Nodes."
+        )
+
     swarm_file = create_sva_run_swarm_file(
         parameters, "svarun.swarm"
     )
 
     jobtype = "svarun"
     jobname = "Iteration %d (mode %s)" % ( parameters["sva_refine_iter"], parameters["sva_mode"] ) if Web.exists else "svarun"
-
-    allocation = slurm_node_allocation(parameters)
 
     # submit jobs to batch system
     id = submit_jobs(

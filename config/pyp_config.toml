@@ -15128,7 +15128,7 @@ hidden = [
   "tomo_particles_eval", "tomo_particles_train", "tomo_picking", "tomo_pre_process",
   "tomo_pure_preprocess", "tomo_reference_refine", "tomo_segment_close", "tomo_segment_open",
   "tomo_session", "tomo_warp_preprocess", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion",
-  "tomo_sva_classify", "tomo_sva_align", "tomo_sva_mra", "tomo_missalign_train", "tomo_missalign_infer" ]
+  "tomo_sva_mra", "tomo_missalign_train", "tomo_missalign_infer" ]
 
 [tabs.slurm.memory_per_task]
 name = "Split, Memory per thread (GB)"
