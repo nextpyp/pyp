@@ -116,7 +116,7 @@ impl Launcher {
 		let scratch = config_pyp.get_optional_existing_folder("scratch")?;
 		let container_exec = config_pyp.get_container_exec("containerExec", "module", "exec")?;
 		let pyp_sources = config_pyp.get_optional_folder("sources")?;
-		let pyp_code = config_pyp.get_optional_folder("code")?;
+		let pyp_code = config_pyp.get_optional_existing_folder("code")?;
 
 		if verbose {
 			println!("Config: container: {:?}", container_path);

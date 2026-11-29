@@ -210,6 +210,27 @@ fn launch_pyp_code() {
 }
 
 #[test]
+fn launch_pyp_code_missing_is_skipped() {
+
+	let setup = TempSetup::new();
+	setup.temp_folder.write_config(&format!(
+		r#"
+			[pyp]
+			container = '{}'
+			code = '/no/such/pyp-code'
+		"#,
+		setup.container_path()
+	));
+
+	assert_eq!(setup.launcher(&["pyp"]), Ok(Launcher::new(
+		None,
+		LaunchCommand::new("singularity").test_args(&setup, vec![], vec![
+			&format!("{}/{}/pyp", PYP_PATH_INTERNAL, PYP_BIN_RELPATH)
+		])
+	)));
+}
+
+#[test]
 fn launch_pyp_sources_wins_over_code() {
 
 	let setup = TempSetup::new();

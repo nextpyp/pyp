@@ -14,19 +14,28 @@ def test_sources_binds_the_whole_checkout():
     assert code_binds({"sources": "/dev/pyp"}) == " -B /dev/pyp:/opt/pyp"
 
 
-def test_code_binds_each_part_read_only():
-    binds = code_binds({"code": "/x/pyp-code"})
-    assert binds.split() == [
+def _code(tmp_path):
+    (tmp_path / "pyp-code" / "src").mkdir(parents=True)
+    return str(tmp_path / "pyp-code")
+
+
+def test_code_binds_each_part_read_only(tmp_path):
+    code = _code(tmp_path)
+    assert code_binds({"code": code}).split() == [
         word
         for part in CODE_PARTS
-        for word in ("-B", f"/x/pyp-code/{part}:/opt/pyp/{part}:ro")
+        for word in ("-B", f"{code}/{part}:/opt/pyp/{part}:ro")
     ]
 
 
-def test_code_never_hides_external():
-    assert "/opt/pyp/external" not in code_binds({"code": "/x/pyp-code"})
+def test_a_missing_code_folder_is_skipped(tmp_path):
+    assert code_binds({"code": str(tmp_path / "absent")}) == ""
+
+
+def test_code_never_hides_external(tmp_path):
+    assert "/opt/pyp/external" not in code_binds({"code": _code(tmp_path)})
     assert "external" not in CODE_PARTS
 
 
-def test_sources_wins_over_code():
-    assert code_binds({"sources": "/dev/pyp", "code": "/x/pyp-code"}) == " -B /dev/pyp:/opt/pyp"
+def test_sources_wins_over_code(tmp_path):
+    assert code_binds({"sources": "/dev/pyp", "code": _code(tmp_path)}) == " -B /dev/pyp:/opt/pyp"
