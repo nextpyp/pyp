@@ -23,8 +23,7 @@ from pyp.system.utils import get_gpu_ids
 from pyp.utils import cuda_info
 
 EASYMODE_ENV = "/opt/pixi/easymode/.pixi/envs/default"
-# Weights live with the other pre-trained models (copied into the image by %files in pyp.def; in
-# development deployments external/models in the bind-mounted sources links to the same folder).
+# Weights live with the other pre-trained models (copied into the image by %files in pyp.def).
 # /opt/pyp/cache/easymode is where images built before this change stored them.
 EASYMODE_MODEL_DIRS = ("/opt/pyp/external/models/easymode", "/opt/pyp/cache/easymode")
 

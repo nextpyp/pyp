@@ -156,7 +156,46 @@ fn launch_scratch_not_envvar() {
 fn launch_pyp_sources() {
 
 	let setup = TempSetup::new();
+	let code_path = setup.temp_folder.make_subfolder("pyp");
+	setup.temp_folder.write_config(&format!(
+		r#"
+			[pyp]
+			container = '{}'
+			sources = '{}'
+		"#,
+		setup.container_path(),
+		code_path.to_string_lossy().to_string()
+	));
+
+	let binds = PYP_CODE_PARTS.iter()
+		.map(|part| format!("{}/{}:{}/{}:ro", &code_path.to_string_lossy(), part, PYP_PATH_INTERNAL, part))
+		.collect::<Vec<_>>();
+	let own_path = code_path.to_string_lossy().to_string();
+	let mut args = Vec::<&str>::new();
+	for bind in &binds {
+		args.push("--bind");
+		args.push(bind);
+	}
+	args.push("--bind");
+	args.push(&own_path);
+
+	assert_eq!(setup.launcher(&["pyp"]), Ok(Launcher::new(
+		None,
+		LaunchCommand::new("singularity").test_args(&setup, args, vec![
+			&format!("{}/{}/pyp", PYP_PATH_INTERNAL, PYP_BIN_RELPATH)
+		])
+	)));
+}
+
+#[test]
+fn launch_pyp_sources_with_extras() {
+
+	// a checkout has some of the packages developed alongside pyp, and other programs too
+	let setup = TempSetup::new();
 	let pyp_path = setup.temp_folder.make_subfolder("pyp");
+	for name in ["cet_pick", "prismpyp", "models", "cistem2"] {
+		std::fs::create_dir_all(pyp_path.join("external").join(name)).unwrap();
+	}
 	setup.temp_folder.write_config(&format!(
 		r#"
 			[pyp]
@@ -167,39 +206,18 @@ fn launch_pyp_sources() {
 		pyp_path.to_string_lossy().to_string()
 	));
 
-	assert_eq!(setup.launcher(&["pyp"]), Ok(Launcher::new(
-		None,
-		LaunchCommand::new("singularity").test_args(&setup, vec![
-			"--bind", &format!("{}:{}", &pyp_path.to_string_lossy(), PYP_PATH_INTERNAL)
-		], vec![
-			&format!("{}/{}/pyp", PYP_PATH_INTERNAL, PYP_BIN_RELPATH)
-		])
-	)));
-}
-
-#[test]
-fn launch_pyp_code() {
-
-	let setup = TempSetup::new();
-	let code_path = setup.temp_folder.make_subfolder("pyp-code");
-	setup.temp_folder.write_config(&format!(
-		r#"
-			[pyp]
-			container = '{}'
-			code = '{}'
-		"#,
-		setup.container_path(),
-		code_path.to_string_lossy().to_string()
-	));
-
 	let binds = PYP_CODE_PARTS.iter()
-		.map(|part| format!("{}/{}:{}/{}:ro", &code_path.to_string_lossy(), part, PYP_PATH_INTERNAL, part))
+		.chain(["external/cet_pick", "external/prismpyp"].iter())
+		.map(|part| format!("{}/{}:{}/{}:ro", &pyp_path.to_string_lossy(), part, PYP_PATH_INTERNAL, part))
 		.collect::<Vec<_>>();
+	let own_path = pyp_path.to_string_lossy().to_string();
 	let mut args = Vec::<&str>::new();
 	for bind in &binds {
 		args.push("--bind");
 		args.push(bind);
 	}
+	args.push("--bind");
+	args.push(&own_path);
 
 	assert_eq!(setup.launcher(&["pyp"]), Ok(Launcher::new(
 		None,
@@ -210,7 +228,7 @@ fn launch_pyp_code() {
 }
 
 #[test]
-fn launch_pyp_code_beside_the_container() {
+fn launch_pyp_sources_beside_the_container() {
 
 	let setup = TempSetup::new();
 	let code_path = setup.temp_folder.make_subfolder("pyp-code");
@@ -225,64 +243,18 @@ fn launch_pyp_code_beside_the_container() {
 	let binds = PYP_CODE_PARTS.iter()
 		.map(|part| format!("{}/{}:{}/{}:ro", &code_path.to_string_lossy(), part, PYP_PATH_INTERNAL, part))
 		.collect::<Vec<_>>();
+	let own_path = code_path.to_string_lossy().to_string();
 	let mut args = Vec::<&str>::new();
 	for bind in &binds {
 		args.push("--bind");
 		args.push(bind);
 	}
+	args.push("--bind");
+	args.push(&own_path);
 
 	assert_eq!(setup.launcher(&["pyp"]), Ok(Launcher::new(
 		None,
 		LaunchCommand::new("singularity").test_args(&setup, args, vec![
-			&format!("{}/{}/pyp", PYP_PATH_INTERNAL, PYP_BIN_RELPATH)
-		])
-	)));
-}
-
-#[test]
-fn launch_pyp_code_missing_is_skipped() {
-
-	let setup = TempSetup::new();
-	setup.temp_folder.write_config(&format!(
-		r#"
-			[pyp]
-			container = '{}'
-			code = '/no/such/pyp-code'
-		"#,
-		setup.container_path()
-	));
-
-	assert_eq!(setup.launcher(&["pyp"]), Ok(Launcher::new(
-		None,
-		LaunchCommand::new("singularity").test_args(&setup, vec![], vec![
-			&format!("{}/{}/pyp", PYP_PATH_INTERNAL, PYP_BIN_RELPATH)
-		])
-	)));
-}
-
-#[test]
-fn launch_pyp_sources_wins_over_code() {
-
-	let setup = TempSetup::new();
-	let pyp_path = setup.temp_folder.make_subfolder("pyp");
-	let code_path = setup.temp_folder.make_subfolder("pyp-code");
-	setup.temp_folder.write_config(&format!(
-		r#"
-			[pyp]
-			container = '{}'
-			sources = '{}'
-			code = '{}'
-		"#,
-		setup.container_path(),
-		pyp_path.to_string_lossy().to_string(),
-		code_path.to_string_lossy().to_string()
-	));
-
-	assert_eq!(setup.launcher(&["pyp"]), Ok(Launcher::new(
-		None,
-		LaunchCommand::new("singularity").test_args(&setup, vec![
-			"--bind", &format!("{}:{}", &pyp_path.to_string_lossy(), PYP_PATH_INTERNAL)
-		], vec![
 			&format!("{}/{}/pyp", PYP_PATH_INTERNAL, PYP_BIN_RELPATH)
 		])
 	)));

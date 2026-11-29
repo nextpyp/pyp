@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
-use crate::{DEFAULT_CONFIG_PATH, DEFAULT_CONTAINER_CMD, ENVNAME_CONFIG, ENVNAME_CONTAINERS, ENVNAME_HOME, ENVNAME_VERBOSE, LauncherError, PYP_BIN_RELPATH, PYP_CODE_DEFAULT, PYP_CODE_PARTS, PYP_PATH_INTERNAL};
+use crate::{DEFAULT_CONFIG_PATH, DEFAULT_CONTAINER_CMD, ENVNAME_CONFIG, ENVNAME_CONTAINERS, ENVNAME_HOME, ENVNAME_VERBOSE, LauncherError, PYP_BIN_RELPATH, PYP_CODE_DEFAULT, PYP_CODE_EXTRAS, PYP_CODE_PARTS, PYP_PATH_INTERNAL};
 use crate::config::{ConfigReader, ContainerExec};
 
 
@@ -115,11 +115,13 @@ impl Launcher {
 		let binds = config_pyp.get_optional_folders("binds")?;
 		let scratch = config_pyp.get_optional_existing_folder("scratch")?;
 		let container_exec = config_pyp.get_container_exec("containerExec", "module", "exec")?;
-		let pyp_sources = config_pyp.get_optional_folder("sources")?;
-		// pyp's code of the installed release: the folder named, or else the pyp-code folder
-		// beside the container. Skipped when it is not there: the container's own code runs.
-		let pyp_code = match config_pyp.get_optional_str("code")? {
-			Some(_) => config_pyp.get_optional_existing_folder("code")?,
+		// pyp's code: the folder named, a checkout for development, or else the pyp-code
+		// folder beside the container, where the installer puts a release's. A folder that is
+		// named has to be there: code other than the one asked for must not run in its place.
+		// The default folder is skipped when it is not there (a release from before code
+		// shipped beside the container), and the container's own code runs.
+		let pyp_sources = match config_pyp.get_optional_str("sources")? {
+			Some(_) => config_pyp.get_optional_folder("sources")?,
 			None => container_path.parent()
 				.map(|dir| dir.join(PYP_CODE_DEFAULT))
 				.filter(|path| path.is_dir())
@@ -137,7 +139,6 @@ impl Launcher {
 			println!("Config: scratch: {:?}", scratch);
 			println!("Config: containerExec: {:?}", container_exec);
 			println!("Config: sources: {:?}", pyp_sources);
-			println!("Config: code: {:?}", pyp_code);
 		}
 
 		// build the container commands
@@ -149,7 +150,6 @@ impl Launcher {
 			&scratch,
 			&container_exec,
 			&pyp_sources,
-			&pyp_code,
 			verbose
 		);
 
@@ -182,7 +182,6 @@ pub fn build_container_commands(
 	scratch: &Option<PathBuf>,
 	container_exec: &Option<ContainerExec>,
 	pyp_sources: &Option<PathBuf>,
-	pyp_code: &Option<PathBuf>,
 	verbose: bool
 ) -> (Option<LaunchCommand>,LaunchCommand) {
 
@@ -241,21 +240,23 @@ pub fn build_container_commands(
 			});
 		}
 	}
-	// pyp's code: a whole checkout over /opt/pyp for development (sources), or else the
-	// parts of a release's code bundle (code), each over its own path so the image's
-	// /opt/pyp/external stays visible
+	// pyp's code: the parts of a checkout or of a release's code bundle, each over its own
+	// path so the image's /opt/pyp/external stays visible, but for the packages developed
+	// alongside pyp that the folder has
 	if let Some(pyp_sources) = pyp_sources {
-		all_binds.push(ContainerBind::Map {
-			path_external: pyp_sources.to_path_buf(),
-			path_internal: PathBuf::from(PYP_PATH_INTERNAL)
-		});
-	} else if let Some(pyp_code) = pyp_code {
-		for part in PYP_CODE_PARTS {
+		let extras = PYP_CODE_EXTRAS.iter()
+			.filter(|part| pyp_sources.join(part).is_dir());
+		for part in PYP_CODE_PARTS.iter().chain(extras) {
 			all_binds.push(ContainerBind::MapReadOnly {
-				path_external: pyp_code.join(part),
+				path_external: pyp_sources.join(part),
 				path_internal: PathBuf::from(PYP_PATH_INTERNAL).join(part)
 			});
 		}
+		// and the folder at its own path, where pyp looks for it to bind the same code into
+		// the containers of the jobs it submits
+		all_binds.push(ContainerBind::Identity {
+			path: pyp_sources.to_path_buf()
+		});
 	}
 
 	// bind the config file itself, in case it's not in any other bind,
@@ -345,13 +346,8 @@ enum ContainerBind {
 		path: PathBuf
 	},
 
-	/// map a path outside the container to a (possibly) different path inside the container
-	Map {
-		path_external: PathBuf,
-		path_internal: PathBuf
-	},
-
-	/// like Map, but the container cannot write there
+	/// map a path outside the container to a (possibly) different path inside the container,
+	/// where the container cannot write
 	MapReadOnly {
 		path_external: PathBuf,
 		path_internal: PathBuf
@@ -363,11 +359,6 @@ impl ToString for ContainerBind {
 		match self {
 
 			ContainerBind::Identity { path } => format!("{}", path.to_string_lossy()),
-
-			ContainerBind::Map { path_external, path_internal } => format!("{}:{}",
-				path_external.to_string_lossy(),
-				path_internal.to_string_lossy()
-			),
 
 			ContainerBind::MapReadOnly { path_external, path_internal } => format!("{}:{}:ro",
 				path_external.to_string_lossy(),

@@ -112,35 +112,33 @@ is dedicated to configuring the container environment.
 
 :Type: string
 :Required: no
-:Default: none
-:Description:
-	Path to a local installation of PYP sources that will be bound over the
-	PYP sources inside the Singularity container.
-
-	This is mostly only useful for developers of PYP looking for an easy way
-	to edit and run PYP code.  Most users will not need this option.
-	When it is set, ``code`` is ignored.
-:Examples:
-	``sources = '/home/myuser/code/pyp'``
-
-``code``
-~~~~~~~~
-
-:Type: string
-:Required: no
 :Default: ``pyp-code`` beside ``container``: ``<web.sharedExecDir>/containers/pyp-code`` in web mode
 :Description:
-	Folder with PYP's code of the installed release. A release ships PYP's code beside
-	the container, so an update to PYP's code does not need a new container. Its
-	``src``, ``bin``, ``config`` and ``nextpyp.toml`` are bound read-only over the same
-	paths in the container; the programs and models in the container's
-	``/opt/pyp/external`` stay as they are. When the folder does not exist, the code
-	built into the container runs.
+	Folder with PYP's code. Its ``src``, ``bin``, ``config`` and ``nextpyp.toml`` are bound
+	read-only over the same paths in the container. The programs and models in the
+	container's ``/opt/pyp/external`` stay as they are.
 
-	The installers manage this folder and put it beside the container, so you do not need
-	to set this option. Set it only to use code from another folder.
+	When this option is not set and the default folder does not exist, the code built into
+	the container runs. A folder that is set here must exist: commands and jobs stop with an
+	error when it does not, and no other code runs in its place.
+
+	A release ships PYP's code beside the container, so an update to PYP's code does not
+	need a new container. The installers manage that folder and put it where this option
+	looks by default, so most users do not need to set it.
+
+	Developers of PYP can set it to a checkout of PYP, to run the code they are editing.
+	Jobs then run whatever the checkout holds when they start. Four packages that are
+	developed alongside PYP are bound from the checkout too, read-only, when it has them:
+	``external/cet_pick``, ``external/postprocessing``, ``external/prismpyp`` and
+	``external/spr_pick``.
+
+	.. note::
+
+		Earlier versions bound the whole folder over ``/opt/pyp``, including its
+		``external`` folder. Now only the four packages above come from a checkout's
+		``external`` folder; every other program and model comes from the container.
 :Examples:
-	``code = '/opt/nextpyp/containers/pyp-code'``
+	``sources = '/home/myuser/code/pyp'``
 
 ``scratch``
 ~~~~~~~~~~~

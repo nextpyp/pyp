@@ -33,29 +33,49 @@ def standalone_mode():
     else:
         return False
 
-# The parts of pyp a release's code bundle (apptainer/bundle.sh) holds. Each is bound over
-# the same path under /opt/pyp, so the image's /opt/pyp/external stays visible.
+# The parts of pyp's code: what a release's code bundle (apptainer/bundle.sh) holds, and the
+# same folders of a checkout. Each is bound over the same path under /opt/pyp, so the image's
+# /opt/pyp/external stays visible.
 CODE_PARTS = ("src", "bin", "config", "nextpyp.toml")
+
+# The packages developed alongside pyp, bound the same way when the folder has them. A
+# checkout does; a release's code bundle does not, and the image's copies run.
+CODE_EXTRAS = (
+    "external/cet_pick",
+    "external/postprocessing",
+    "external/prismpyp",
+    "external/spr_pick",
+)
 
 
 def code_binds(pyp_config):
     """Binds that put pyp's code into the container, as one string of " -B" options.
 
-    sources: a whole checkout over /opt/pyp, for development. It wins when both are set.
-    code: the folder of a release's code bundle; its parts go over the image's. When it is
-    not set, the pyp-code folder beside the container. Skipped when the folder is not there
-    (a release from before bundles): the image's own code runs.
+    sources: the folder with pyp's code, a checkout for development or a release's code
+    bundle. Its parts go read-only over the image's, and so do the packages of CODE_EXTRAS
+    it has.
+
+    A folder that is named is always bound: whatever started this pyp has checked that it
+    is there, and a job on a machine without it must stop (the container refuses to start)
+    and not run other code in its place. Nothing is checked here, since this pyp may not
+    see the folder at its own path.
+
+    When no folder is named, it is the pyp-code folder beside the container, where the
+    installer puts a release's. That one is skipped when it is not there (a release from
+    before bundles), and the image's own code runs.
     """
-    if "sources" in pyp_config:
-        return " -B {0}:/opt/pyp".format(pyp_config["sources"])
-    code = pyp_config.get("code")
-    if code is None and pyp_config.get("container"):
+    code = pyp_config.get("sources")
+    if code is None:
+        if not pyp_config.get("container"):
+            return ""
         code = os.path.join(os.path.dirname(pyp_config["container"]), "pyp-code")
-    if code and os.path.isdir(os.path.join(code, "src")):
-        return "".join(
-            " -B {0}/{1}:/opt/pyp/{1}:ro".format(code, part) for part in CODE_PARTS
-        )
-    return ""
+        if not os.path.isdir(os.path.join(code, "src")):
+            return ""
+    extras = [part for part in CODE_EXTRAS if os.path.isdir(os.path.join(code, part))]
+    return "".join(
+        " -B {0}/{1}:/opt/pyp/{1}:ro".format(code, part)
+        for part in list(CODE_PARTS) + extras
+    )
 
 
 def get_singularity_command(command, parameters, gpu=False):

@@ -266,6 +266,56 @@ fn config_binds_not_folders() {
 }
 
 #[test]
+fn config_sources_not_folder() {
+
+	let temp_folder = TempFolder::new();
+	let container_path = temp_folder.write_file("container", vec![1, 2, 3]);
+	let config_path = temp_folder.write_config(&format!(
+		r#"
+			[pyp]
+			container = "{}"
+			sources = "/no/such/pyp"
+		"#,
+		container_path.to_str().unwrap()
+	));
+
+	let args = ["pyp"];
+	let envvars = [
+		(ENVNAME_HOME, "/home/user"),
+		(ENVNAME_CONFIG, config_path.to_str().unwrap())
+	];
+
+	assert_eq!(launcher(&args, &envvars), Err(LauncherError::ConfigFolderNotFound {
+		section: "pyp".to_string(),
+		key: "sources".to_string(),
+		path: "/no/such/pyp".to_string()
+	}));
+}
+
+#[test]
+fn config_sources_default_missing_is_skipped() {
+
+	// no pyp-code folder beside the container, and none named: the container's own code runs
+	let temp_folder = TempFolder::new();
+	let container_path = temp_folder.write_file("container", vec![1, 2, 3]);
+	let config_path = temp_folder.write_config(&format!(
+		r#"
+			[pyp]
+			container = "{}"
+		"#,
+		container_path.to_str().unwrap()
+	));
+
+	let args = ["pyp"];
+	let envvars = [
+		(ENVNAME_HOME, "/home/user"),
+		(ENVNAME_CONFIG, config_path.to_str().unwrap())
+	];
+
+	assert!(matches!(launcher(&args, &envvars), Ok(..)));
+}
+
+#[test]
 fn config_scratch_not_string() {
 
 	let temp_folder = TempFolder::new();

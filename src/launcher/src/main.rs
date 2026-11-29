@@ -38,8 +38,17 @@ pub const ALL_ENVNAMES: [&str; 5] = [
 const DEFAULT_CONFIG_PATH: &str = ".pyp/config.toml";
 const DEFAULT_CONTAINER_CMD: &str = "singularity";
 const PYP_PATH_INTERNAL: &str = "/opt/pyp";
-/// the parts of pyp a release's code bundle holds, bound over the same path under PYP_PATH_INTERNAL
+/// the parts of pyp's code (a checkout's, or a release's code bundle's), each bound over the
+/// same path under PYP_PATH_INTERNAL
 const PYP_CODE_PARTS: [&str; 4] = ["src", "bin", "config", "nextpyp.toml"];
+/// the packages developed alongside pyp, bound the same way when the folder has them: a
+/// checkout does, a release's code bundle does not, and the container's copies run
+const PYP_CODE_EXTRAS: [&str; 4] = [
+	"external/cet_pick",
+	"external/postprocessing",
+	"external/prismpyp",
+	"external/spr_pick"
+];
 /// the code folder used when the config names none: this name, beside the container
 const PYP_CODE_DEFAULT: &str = "pyp-code";
 const PYP_BIN_RELPATH: &str = "bin/run";
