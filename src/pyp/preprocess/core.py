@@ -225,6 +225,17 @@ def read_tilt_series(
             if len(mdocs) > 0:
                 break
 
+    if len(mdocs) == 0:
+        # SerialEM names the mdoc after the stack (<series>.mrc.mdoc); the list of
+        # tilt-series is built from that double stem, so accept it here as well
+        for part in mdoc_path_parts:
+            mdocs = [
+                p for p in glob_data_path_mdoc(part)
+                if mdoc_series_name_from_path(p) == name
+            ]
+            if len(mdocs) > 0:
+                break
+
     if os.path.isfile(filename + ".tbz"):
         if int(parameters["slurm_tasks"]) > 0:
             command = "pbzip2 -dc -p{0} {1}.tbz | tar xv".format(
@@ -628,8 +639,13 @@ def read_tilt_series(
 
             tilts = [[f, 0, 0] for f in [r.group(0) for r in detected_movies]]
             if not len(tilts) > 0:
+                hint = (
+                    f"\nNo mdoc file matching tilt-series {name} was found in {parameters.get('data_path_mdoc')}"
+                    if metadata_from_mdoc and len(mdocs) == 0
+                    else ""
+                )
                 raise Exception(
-                    f"Cannot find tilted movies using movie_pattern {pattern}\nAvailable files: {sorted(os.listdir('.'))}"
+                    f"Cannot find tilted movies using movie_pattern {parameters['movie_pattern']}{hint}\nAvailable files: {sorted(os.listdir('.'))}"
                 )
 
             index = 0
