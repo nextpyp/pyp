@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::{ENVNAME_APPTAINER, ENVNAME_CONFIG, ENVNAME_HOME, ENVNAME_SINGULARITY, ENVNAME_VERBOSE, Launcher, LauncherError, PYP_BIN_RELPATH, PYP_PATH_INTERNAL};
+use crate::{PYP_CODE_PARTS, ENVNAME_APPTAINER, ENVNAME_CONFIG, ENVNAME_HOME, ENVNAME_SINGULARITY, ENVNAME_VERBOSE, Launcher, LauncherError, PYP_BIN_RELPATH, PYP_PATH_INTERNAL};
 use crate::launcher::LaunchCommand;
 use crate::test::TempFolder;
 
@@ -165,6 +165,66 @@ fn launch_pyp_sources() {
 		"#,
 		setup.container_path(),
 		pyp_path.to_string_lossy().to_string()
+	));
+
+	assert_eq!(setup.launcher(&["pyp"]), Ok(Launcher::new(
+		None,
+		LaunchCommand::new("singularity").test_args(&setup, vec![
+			"--bind", &format!("{}:{}", &pyp_path.to_string_lossy(), PYP_PATH_INTERNAL)
+		], vec![
+			&format!("{}/{}/pyp", PYP_PATH_INTERNAL, PYP_BIN_RELPATH)
+		])
+	)));
+}
+
+#[test]
+fn launch_pyp_code() {
+
+	let setup = TempSetup::new();
+	let code_path = setup.temp_folder.make_subfolder("pyp-code");
+	setup.temp_folder.write_config(&format!(
+		r#"
+			[pyp]
+			container = '{}'
+			code = '{}'
+		"#,
+		setup.container_path(),
+		code_path.to_string_lossy().to_string()
+	));
+
+	let binds = PYP_CODE_PARTS.iter()
+		.map(|part| format!("{}/{}:{}/{}:ro", &code_path.to_string_lossy(), part, PYP_PATH_INTERNAL, part))
+		.collect::<Vec<_>>();
+	let mut args = Vec::<&str>::new();
+	for bind in &binds {
+		args.push("--bind");
+		args.push(bind);
+	}
+
+	assert_eq!(setup.launcher(&["pyp"]), Ok(Launcher::new(
+		None,
+		LaunchCommand::new("singularity").test_args(&setup, args, vec![
+			&format!("{}/{}/pyp", PYP_PATH_INTERNAL, PYP_BIN_RELPATH)
+		])
+	)));
+}
+
+#[test]
+fn launch_pyp_sources_wins_over_code() {
+
+	let setup = TempSetup::new();
+	let pyp_path = setup.temp_folder.make_subfolder("pyp");
+	let code_path = setup.temp_folder.make_subfolder("pyp-code");
+	setup.temp_folder.write_config(&format!(
+		r#"
+			[pyp]
+			container = '{}'
+			sources = '{}'
+			code = '{}'
+		"#,
+		setup.container_path(),
+		pyp_path.to_string_lossy().to_string(),
+		code_path.to_string_lossy().to_string()
 	));
 
 	assert_eq!(setup.launcher(&["pyp"]), Ok(Launcher::new(

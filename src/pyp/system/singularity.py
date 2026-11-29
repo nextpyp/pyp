@@ -33,6 +33,27 @@ def standalone_mode():
     else:
         return False
 
+# The parts of pyp a release's code bundle (apptainer/bundle.sh) holds. Each is bound over
+# the same path under /opt/pyp, so the image's /opt/pyp/external stays visible.
+CODE_PARTS = ("src", "bin", "config", "nextpyp.toml")
+
+
+def code_binds(pyp_config):
+    """Binds that put pyp's code into the container, as one string of " -B" options.
+
+    sources: a whole checkout over /opt/pyp, for development. It wins when both are set.
+    code: the folder of a release's code bundle; its parts go over the image's.
+    """
+    if "sources" in pyp_config:
+        return " -B {0}:/opt/pyp".format(pyp_config["sources"])
+    if "code" in pyp_config:
+        code = pyp_config["code"]
+        return "".join(
+            " -B {0}/{1}:/opt/pyp/{1}:ro".format(code, part) for part in CODE_PARTS
+        )
+    return ""
+
+
 def get_singularity_command(command, parameters, gpu=False):
 
     config = get_pyp_configuration()
@@ -52,8 +73,7 @@ def get_singularity_command(command, parameters, gpu=False):
         if "SINGULARITY_CONTAINER" in os.environ:
             binds += " --no-home -B {0}/.ssh".format(os.environ["HOME"])
 
-        if "sources" in config["pyp"].keys():
-            binds += " -B {0}:/opt/pyp".format(config["pyp"]["sources"])
+        binds += code_binds(config["pyp"])
 
         container = config["pyp"]["container"]
 

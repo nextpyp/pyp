@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
-use crate::{DEFAULT_CONFIG_PATH, DEFAULT_CONTAINER_CMD, ENVNAME_CONFIG, ENVNAME_CONTAINERS, ENVNAME_HOME, ENVNAME_VERBOSE, LauncherError, PYP_BIN_RELPATH, PYP_PATH_INTERNAL};
+use crate::{DEFAULT_CONFIG_PATH, DEFAULT_CONTAINER_CMD, ENVNAME_CONFIG, ENVNAME_CONTAINERS, ENVNAME_HOME, ENVNAME_VERBOSE, LauncherError, PYP_BIN_RELPATH, PYP_CODE_PARTS, PYP_PATH_INTERNAL};
 use crate::config::{ConfigReader, ContainerExec};
 
 
@@ -116,6 +116,7 @@ impl Launcher {
 		let scratch = config_pyp.get_optional_existing_folder("scratch")?;
 		let container_exec = config_pyp.get_container_exec("containerExec", "module", "exec")?;
 		let pyp_sources = config_pyp.get_optional_folder("sources")?;
+		let pyp_code = config_pyp.get_optional_folder("code")?;
 
 		if verbose {
 			println!("Config: container: {:?}", container_path);
@@ -129,6 +130,7 @@ impl Launcher {
 			println!("Config: scratch: {:?}", scratch);
 			println!("Config: containerExec: {:?}", container_exec);
 			println!("Config: sources: {:?}", pyp_sources);
+			println!("Config: code: {:?}", pyp_code);
 		}
 
 		// build the container commands
@@ -140,6 +142,7 @@ impl Launcher {
 			&scratch,
 			&container_exec,
 			&pyp_sources,
+			&pyp_code,
 			verbose
 		);
 
@@ -172,6 +175,7 @@ pub fn build_container_commands(
 	scratch: &Option<PathBuf>,
 	container_exec: &Option<ContainerExec>,
 	pyp_sources: &Option<PathBuf>,
+	pyp_code: &Option<PathBuf>,
 	verbose: bool
 ) -> (Option<LaunchCommand>,LaunchCommand) {
 
@@ -230,11 +234,21 @@ pub fn build_container_commands(
 			});
 		}
 	}
+	// pyp's code: a whole checkout over /opt/pyp for development (sources), or else the
+	// parts of a release's code bundle (code), each over its own path so the image's
+	// /opt/pyp/external stays visible
 	if let Some(pyp_sources) = pyp_sources {
 		all_binds.push(ContainerBind::Map {
 			path_external: pyp_sources.to_path_buf(),
 			path_internal: PathBuf::from(PYP_PATH_INTERNAL)
 		});
+	} else if let Some(pyp_code) = pyp_code {
+		for part in PYP_CODE_PARTS {
+			all_binds.push(ContainerBind::MapReadOnly {
+				path_external: pyp_code.join(part),
+				path_internal: PathBuf::from(PYP_PATH_INTERNAL).join(part)
+			});
+		}
 	}
 
 	// bind the config file itself, in case it's not in any other bind,
@@ -328,6 +342,12 @@ enum ContainerBind {
 	Map {
 		path_external: PathBuf,
 		path_internal: PathBuf
+	},
+
+	/// like Map, but the container cannot write there
+	MapReadOnly {
+		path_external: PathBuf,
+		path_internal: PathBuf
 	}
 }
 
@@ -338,6 +358,11 @@ impl ToString for ContainerBind {
 			ContainerBind::Identity { path } => format!("{}", path.to_string_lossy()),
 
 			ContainerBind::Map { path_external, path_internal } => format!("{}:{}",
+				path_external.to_string_lossy(),
+				path_internal.to_string_lossy()
+			),
+
+			ContainerBind::MapReadOnly { path_external, path_internal } => format!("{}:{}:ro",
 				path_external.to_string_lossy(),
 				path_internal.to_string_lossy()
 			)

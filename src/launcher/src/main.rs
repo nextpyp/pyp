@@ -38,6 +38,8 @@ pub const ALL_ENVNAMES: [&str; 5] = [
 const DEFAULT_CONFIG_PATH: &str = ".pyp/config.toml";
 const DEFAULT_CONTAINER_CMD: &str = "singularity";
 const PYP_PATH_INTERNAL: &str = "/opt/pyp";
+/// the parts of pyp a release's code bundle holds, bound over the same path under PYP_PATH_INTERNAL
+const PYP_CODE_PARTS: [&str; 4] = ["src", "bin", "config", "nextpyp.toml"];
 const PYP_BIN_RELPATH: &str = "bin/run";
 
 
