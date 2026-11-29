@@ -130,6 +130,8 @@ from pyp.refine.tomo_avg import sub_tomo_avg as sub_tomo_avg
 from pyp.refine.tomo_avg.sva_chain import (
     apply_sva_mra_class_selection,
     apply_sva_refine_class_selection,
+    centering_output_signature,
+    centering_volumes_path,
     force_sva_mode,
     link_mode0_parfile,
     resolve_sva_iteration,
@@ -4445,6 +4447,13 @@ def sva_run(parameters,threed_avg_dir):
         threading.Thread(target=_publish, name="sva-class-counts", daemon=True).start()
         return True
 
+    if sva_mode == "0":
+        centering_source = centering_volumes_path(".", dataset, parameters)
+        centering_before = centering_output_signature(centering_source)
+        # TODO: Evaluate a second centering pass against the trimmed reference
+        # before changing the default.
+        # TODO: In later passes, skip rejected rows when downstream filtering is enabled.
+
     sva_initialize_and_run(
         parameters=parameters,
         dataset=dataset,
@@ -4477,15 +4486,15 @@ def sva_run(parameters,threed_avg_dir):
             arguments.append((file, 0, file.replace(Path(file).suffix,'.webp'),pixel_size))
 
         target_volumes_file = f"{dataset}_volumes_pre_centered_clean.txt"
-        if parameters.get("sva_centering_iterations") == 0:
-            source_volumes_file = f"{dataset}_original_volumes.txt"
-        else:
-            source_volumes_file = f"{dataset}_volumes_pre_centered_clean_{parameters.get('sva_centering_iterations')}.txt"
-        try:
-            os.remove(target_volumes_file)
-        except:
-            pass
-        symlink_relative( source_volumes_file, target_volumes_file)
+        if not centering_source.is_file():
+            raise FileNotFoundError(f"Missing centering output: {centering_source}")
+        if int(parameters.get("sva_centering_iterations", 0)) > 0 and (
+            centering_output_signature(centering_source) == centering_before
+        ):
+            raise RuntimeError(f"Centering output was not updated: {centering_source}")
+        if os.path.lexists(target_volumes_file):
+            os.unlink(target_volumes_file)
+        symlink_relative(str(centering_source), target_volumes_file)
     
     elif sva_mode == '1':
         

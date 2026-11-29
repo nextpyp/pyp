@@ -679,9 +679,44 @@ def parent_sva_info(parameters):
     }
 
 
-def resolve_volumes_source(avg_dir: Path, dataset: str, iteration, mode):
+def centering_volumes_path(avg_dir: Path, dataset: str, parameters):
+    """Select the exact native table for the requested passes and output membership."""
+    iterations = int(parameters.get("sva_centering_iterations", 0))
+    fraction = float(parameters.get("sva_pre_selection_fraction_centering", 0.9))
+    filter_particles = parameters.get("sva_filter_particles", False)
+    if iterations < 0:
+        raise ValueError("Centering iterations must be nonnegative")
+    if iterations == 0:
+        if filter_particles and fraction < 1.0:
+            raise ValueError("Filtering centered particles requires a scoring/alignment pass")
+        name = f"{dataset}_original_volumes.txt"
+    else:
+        clean = "clean_" if filter_particles and fraction < 1.0 else ""
+        name = f"{dataset}_volumes_pre_centered_{clean}{iterations}.txt"
+    return Path(avg_dir) / name
+
+
+def centering_output_signature(path):
+    """Detect a missing or unchanged native output without reading particle tables."""
+    try:
+        stat = Path(path).stat()
+    except FileNotFoundError:
+        return None
+    return (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+def resolve_volumes_source(avg_dir: Path, dataset: str, iteration, mode, parent=None):
     """Locate the volumes txt produced by the parent mode, including numbered fallbacks."""
     avg_dir = Path(avg_dir)
+    if (
+        int(mode) == 1 and int(iteration) == 1
+        and parent and parent["mode"] == "0"
+        and parent["params"].get("sva_centering_iterations") is not None
+    ):
+        source = centering_volumes_path(avg_dir, dataset, parent["params"])
+        if not source.is_file():
+            raise FileNotFoundError(f"Missing centering output: {source}")
+        return source
     name = volumes_filename(dataset, iteration, int(mode))
     direct = avg_dir / name
     if direct.exists():
@@ -919,7 +954,7 @@ def stage_sva_parent_3davg(parameters, dest_root="."):
         iteration = 1
     class_num = parameters.get("sva_class_num")
 
-    vol_src = resolve_volumes_source(parent_avg, parent_dataset, iteration, mode)
+    vol_src = resolve_volumes_source(parent_avg, parent_dataset, iteration, mode, parent)
     child_vol = volumes_filename(dataset, iteration, int(mode))
     if vol_src is not None:
         _symlink_into(vol_src, child_avg / child_vol)
