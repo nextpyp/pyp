@@ -18,6 +18,7 @@ On a machine that can reach the release server, ``scripts/release-bundle.sh`` wr
 * the installer
 * ``nextPYP.sif``
 * the programs
+* PYP's code (``pyp-code.tar.gz``)
 * the workflows
 * ``default.peb``
 * ``SHA256SUMS``

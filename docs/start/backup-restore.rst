@@ -52,7 +52,7 @@ A database copy is enough to return to the previous version on the same machine.
 
 - ``config.toml`` in the shared exec directory
 - ``installed.toml`` in the install directory
-- ``releases/`` with ``current``, and ``containers/pyp-<version>-<hash>.sif``
+- ``releases/`` with ``current``, and ``containers/pyp-<version>-<hash>.sif`` (``containers/pyp-code-*`` is unpacked again from ``releases/``)
 - the shared data directory, which holds project files
 
 .. note::
