@@ -86,13 +86,23 @@ def _mcore_angpix_resample(parameters):
     return _mtools_cli_number(value)
 
 
-def get_warptools_path():
-    """Expose Warp/M binaries without shadowing Apptainer/NVIDIA CUDA libraries."""
+def get_warptools_path(libs_first=False):
+    """Expose Warp/M binaries without shadowing Apptainer/NVIDIA CUDA libraries.
+
+    libs_first puts Warp's lib folder ahead of the container's. Noise2Map needs it: its libtorch
+    wants GLIBCXX_3.4.31, and the container's LD_LIBRARY_PATH already lists /lib/x86_64-linux-gnu,
+    whose older libstdc++ the .NET host loads first. Warp's lib folder holds no CUDA driver
+    libraries, so nothing from Apptainer's --nv binds is shadowed.
+    """
     warptools_path = '/opt/pixi/warp/.pixi/envs/default'
+    if libs_first:
+        library_path = f"export LD_LIBRARY_PATH={warptools_path}/lib:$LD_LIBRARY_PATH; "
+    else:
+        library_path = f"export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:{warptools_path}/lib; "
     return (
         f"{CUDA_CACHE_DISABLE_EXPORT}"
         f"export PATH={warptools_path}/bin:$PATH; "
-        f"export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:{warptools_path}/lib; "
+        f"{library_path}"
     )
 
 
@@ -417,11 +427,14 @@ def warptools_noise2map(half1, parameters, tomogram=False):
     if parameters.get(f"{prefix}_batchsize",False):
         options += f" --batchsize {parameters[f'{prefix}_batchsize']}"
 
-    command = f"{get_warptools_path()}Noise2Map --half1 {half1} --half2 {half1.replace('half1','half2')} {options}"
-    local_run.stream_shell_command(command)
+    command = f"{get_warptools_path(libs_first=True)}Noise2Map --half1 {half1} --half2 {half1.replace('half1','half2')} {options}"
+    # raises when Noise2Map crashes, so the job stops here instead of failing later on a missing map
+    _run_warptools_command(command)
 
     result = f"./denoised/{Path(half1).stem}.mrc"
-    
+    if not os.path.exists(result):
+        raise RuntimeError(f"Noise2Map finished but did not write {result}")
+
     # convert to 32 bits for compatibility
     command = f"{get_imod_path()}/bin/newstack -quiet -mode 2 {result} {result}~ && mv {result}~ {result}"
     local_run.run_shell_command(command)
