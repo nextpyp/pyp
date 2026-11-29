@@ -2297,6 +2297,26 @@ def sva_alignment_keys(series, virion, spike, particle_index):
     )
 
 
+def _load_sva_alignment_rows(refinement, *, required=False):
+    """Normalize promoted origins before the existing reconstruction scales."""
+    from pyp.refine.tomo_avg.sva_origins import export_sva_rows
+
+    rows = export_sva_rows(refinement, required=required)
+    if rows is not None:
+        return {os.path.basename(row[32]): row for row in rows}
+
+    # Preserve the established loader for unpromoted/legacy tables.
+    alignment = {}
+    with open(refinement) as handle:
+        for line in handle.readlines():
+            values = line.split()
+            if values:
+                alignment[os.path.basename(values[-1])] = values
+            else:
+                logger.warning(f"Skipping empty line in {refinement}")
+    return alignment
+
+
 def tomo_extract_coordinates(
     filename, parameters, use_frames=True, extract_projections=False, show_progress=True
 ):
@@ -2495,14 +2515,9 @@ EOF
 
     if refinement.endswith("txt"):
         # preload 3D refinement file
-        alignmentSVA = {}
-        with open(refinement) as myfile:
-            for line in myfile.readlines():
-                if len(line.split()) > 0:
-                    particle_name = os.path.basename(line.split()[-1])
-                    alignmentSVA[particle_name] = line.split()
-                else:
-                    logger.warning(f"Skipping empty line in {refinement}")
+        alignmentSVA = _load_sva_alignment_rows(
+            refinement, required=parameters.get("sva_permanent_recenter", False)
+        )
 
         fiducials = np.empty([0])
         if parameters.get("extract_gold"):
