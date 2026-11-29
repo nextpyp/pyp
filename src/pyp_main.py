@@ -4540,6 +4540,22 @@ def sva_swarm(filename, parameters, iteration):
     project_dir = Path.cwd().parents[0]
     
     dataset = parameters.get('data_set')
+    continue_alignment = parameters.get("sva_reset_alignments", True) is False
+    native_parameters = parameters
+    pose_seed = None
+    alignment_destination = (
+        Path(project_dir) / "3DAVG"
+        / f"{filename}_iteration_{iteration:03d}_alignments_to_reference_0.txt"
+    )
+    if continue_alignment:
+        from pyp.refine.tomo_avg.sva_pose import (
+            clear_alignment_result,
+            publish_alignment_result,
+            restore_total_pose,
+            stage_continuation_pose,
+        )
+        # A failed continuation must not leave an inherited result for merge.
+        clear_alignment_result(alignment_destination)
     
     # generate tilt-series specific parameter file in local scratch (make sure to use the correct alignments)
     if parameters.get("sva_reset_alignments"):
@@ -4599,6 +4615,19 @@ def sva_swarm(filename, parameters, iteration):
             shutil.copy2(xml_src, os.path.join(avg_directory, "protocol", xml_file))
         logger.info(f"### Aligning all volumes to new reference ###")
 
+        native_alignment = Path(
+            f"{dataset}_iteration_{iteration:03d}_alignments_to_reference_0.txt"
+        )
+        if continue_alignment:
+            clear_alignment_result(native_alignment)
+            pose_seed = Path(f"{filename}_iteration_{iteration:03d}_pose_seed.txt")
+            shutil.copy2(output_file_name, pose_seed)
+            stage_continuation_pose(pose_seed, output_file_name)
+            native_parameters = dict(parameters)
+            # Working coordinates and angles carry the complete parent pose.
+            # Native identity matrices give an unambiguous incremental output.
+            native_parameters["sva_reset_alignments"] = True
+
         # MPI_Classification writes the reference, then logs
         # "Aligning N volumes to M references:" before the search. Publish on
         # that line so the block view updates while alignment is still running.
@@ -4641,12 +4670,30 @@ def sva_swarm(filename, parameters, iteration):
             return True
 
         sva_initialize_and_run(
-            parameters=parameters,
+            parameters=native_parameters,
             dataset=dataset,
             iter=iteration,
             mode="3",
             observer=_observe_mpi_classification,
             )
+
+        if continue_alignment:
+            alignment_to_save = Path(
+                f"{filename}_iteration_{iteration:03d}_canonical_alignment.txt"
+            )
+            restore_total_pose(pose_seed, native_alignment, alignment_to_save)
+            audit_dir = (
+                Path(project_dir) / "3DAVG" / "pose_audit"
+                / f"iteration_{iteration:03d}" / filename
+            )
+            audit_dir.mkdir(parents=True, exist_ok=True)
+            for source_path, name in (
+                (pose_seed, "parent_seed.txt"),
+                (Path(output_file_name), "native_input.txt"),
+                (native_alignment, "native_alignment.txt"),
+                (alignment_to_save, "canonical_alignment.txt"),
+            ):
+                shutil.copy2(source_path, audit_dir / name)
 
         # convert current averages to webp
         maps_to_webp = [ f"{dataset}_iteration_{iteration:03d}_refined_selected_average_0.mrc", f"{dataset}_iteration_{iteration:03d}_refined_selected_average_0_filtered.mrc" ]
@@ -4677,7 +4724,10 @@ def sva_swarm(filename, parameters, iteration):
             if len(arguments) > 0:
                 mpi.submit_function_to_workers(shutil.copy2, arguments)
         
-        shutil.copy2( f"{dataset}_iteration_{iteration:03d}_alignments_to_reference_0.txt", Path(project_dir) / '3DAVG' / f"{filename}_iteration_{iteration:03d}_alignments_to_reference_0.txt" )
+        if continue_alignment:
+            publish_alignment_result(alignment_to_save, alignment_destination)
+        else:
+            shutil.copy2( f"{dataset}_iteration_{iteration:03d}_alignments_to_reference_0.txt", Path(project_dir) / '3DAVG' / f"{filename}_iteration_{iteration:03d}_alignments_to_reference_0.txt" )
 
     else:
         logger.warning(f"No particles to process for {filename}")
