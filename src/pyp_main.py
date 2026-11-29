@@ -8769,8 +8769,13 @@ if __name__ == "__main__":
                         null = [os.makedirs(f) for f in folders if not os.path.exists(f)]
 
                         if "tomodrgn_vae_train_input_star" in parameters and parameters.get("tomodrgn_vae_train_input_star") == "auto":
-                            assert len(project_params.glob_in_data_parents(parameters.get("data_parent"), "relion/stacks/*_particles.star")) > 0, "Cannot find particle stacks. Set option to save particle stacks in parent block."
-                            input_star = project_params.glob_in_data_parents(parameters.get("data_parent"), "relion/stacks/*_particles.star")[-1]
+                            # Particle Stack Extraction writes a RELION 5 optimisation set; older
+                            # projects saved per-tilt STAR files from a refinement block.
+                            found = project_params.glob_in_data_parents(parameters.get("data_parent"), "relion/matching_optimisation_set.star")
+                            if not found:
+                                found = project_params.glob_in_data_parents(parameters.get("data_parent"), "relion/stacks/*_particles.star")
+                            assert len(found) > 0, "Cannot find particle stacks. Connect this block to a Particle Stack Extraction block."
+                            input_star = found[-1]
                             parameters["tomodrgn_vae_train_input_star"] = input_star
                             project_params.save_parameters(parameters)
                         if "data_parent" in parameters and parameters["data_parent"] is not None: 
@@ -9123,10 +9128,14 @@ if __name__ == "__main__":
                             else:
                                 input_star = parameters["tomodrgn_vae_train_input_star"]
                         
-                        filtered_star_file = os.path.join(project_dir, "train", "filtered_star_file.star")
                         pre_processed_star_file = project_params.glob_in_data_parents(
                             parent_parameters["data_parent"], "train/*_preprocessed.star"
                         )[0]
+                        if tomoDRGN.is_optimisation_set(pre_processed_star_file):
+                            # tomoDRGN names filtered optimisation sets *_optimisation_set.star
+                            filtered_star_file = os.path.join(project_dir, "train", "filtered_optimisation_set.star")
+                        else:
+                            filtered_star_file = os.path.join(project_dir, "train", "filtered_star_file.star")
                         tomoDRGN.filtering_with_labels(args=parameters, input_star=pre_processed_star_file, filtered_star_file=filtered_star_file, parent_project_dir=parent_project_dir)
                     else:
                         assert (Path(parameters.get("clean_parfile")).exists()), f"{parameters.get('clean_parfile')} does not exist"

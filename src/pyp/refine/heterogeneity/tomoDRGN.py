@@ -22,6 +22,162 @@ def get_tomodrgn_path():
     return command_base
 
 
+# tomoDRGN copy of a Particle Stack Extraction optimisation set, in input_data/
+OPTIMISATION_SET = "tomodrgn_optimisation_set.star"
+
+
+def is_optimisation_set(star):
+    """True when `star` is a RELION 5 / WarpTools optimisation set."""
+    from pyp.refine.relion import relion5
+
+    return (
+        relion5._star_scalar(star, ("_rlnTomoParticlesFile",)) is not None
+        and relion5._star_scalar(star, ("_rlnTomoTomogramsFile",)) is not None
+    )
+
+
+def _add_optics_column(src, dest, column, value):
+    """Copy a particles STAR, adding `column` with `value` to data_optics if it is missing."""
+    out = []
+    block = None
+    cols = []
+    collecting = False
+    adding = False
+    for line in Path(src).read_text().splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith("data_"):
+            block = stripped
+            cols = []
+            collecting = False
+            adding = False
+        elif block == "data_optics" and stripped == "loop_":
+            collecting = True
+        elif block == "data_optics" and collecting and stripped.startswith("_"):
+            cols.append(stripped.split()[0])
+        elif block == "data_optics":
+            if collecting:
+                # first line after the column names
+                collecting = False
+                adding = column not in cols
+                if adding:
+                    out.append(f"{column} #{len(cols) + 1}\n")
+            if adding and stripped and not stripped.startswith("#"):
+                line = stripped + f"\t{value}\n"
+        out.append(line)
+    Path(dest).write_text("".join(out))
+
+
+def stage_optimisation_set(opt_set, input_dir):
+    """Write a tomoDRGN copy of a Particle Stack Extraction optimisation set.
+
+    tomoDRGN reads one 2D stack file per particle, named without `N@`. Native
+    extraction names each particle `start@stacks/{series}_stack.mrcs` and also
+    splits those ranges into `particle_stacks/`; Warp export already writes one
+    file per particle. The particle files are copied to local scratch and the
+    STAR ImageNames point at those copies.
+    """
+    from pyp.refine.relion import relion5
+
+    opt_set = Path(opt_set).resolve()
+    relion_dir = opt_set.parent
+    input_dir = Path(input_dir)
+    particles_dir = input_dir / "particles"
+    particles_dir.mkdir(parents=True, exist_ok=True)
+
+    particles_star = relion5._resolve_optimisation_set_member(
+        relion_dir, relion5._star_scalar(opt_set, ("_rlnTomoParticlesFile",))
+    )
+    tomograms_star = relion5._resolve_optimisation_set_member(
+        relion_dir, relion5._star_scalar(opt_set, ("_rlnTomoTomogramsFile",))
+    )
+    for star in (particles_star, tomograms_star):
+        assert star is not None and Path(star).is_file(), f"{opt_set} names a STAR file that does not exist"
+
+    image_map = {}
+    sources = {}
+    for row in relion5._iter_star_loop_rows(particles_star, "data_particles"):
+        image = row.get("_rlnImageName") or ""
+        if not image or image in image_map:
+            continue
+        match = relion5._SECTION_RANGE_IMAGE.match(image)
+        name = relion5._section_range_stack_name(match.group(2), match.group(1)) if match else image
+        candidates = [Path(name)] if Path(name).is_absolute() else [relion_dir / name, relion_dir.parent / name]
+        source = next((path for path in candidates if path.is_file()), None)
+        assert source is not None, f"Cannot find particle stack {name} for {image}. Re-run Particle Stack Extraction."
+        staged = sources.setdefault(source.name, source)
+        assert staged == source, f"Two particle stacks are named {source.name}"
+        image_map[image] = f"particles/{source.name}"
+    assert image_map, f"No particles in {particles_star}"
+
+    # copy the particle files to local scratch, a few hundred per task
+    tasks = []
+    files = sorted(str(path) for path in sources.values())
+    for start in range(0, len(files), 200):
+        chunk = " ".join(f"'{path}'" for path in files[start:start + 200])
+        tasks.append(f"cp {chunk} '{particles_dir}/'")
+    logger.info(f"Copying {len(files):,} particle stack(s) to local scratch")
+    mpi.submit_jobs_to_workers(tasks)
+
+    # native extraction writes no _rlnCtfDataAreCtfPremultiplied; its images are not premultiplied
+    renamed = input_dir / "particles.renamed.star"
+    relion5._rewrite_star_image_names(particles_star, renamed, image_map)
+    _add_optics_column(renamed, input_dir / "particles.star", "_rlnCtfDataAreCtfPremultiplied", 0)
+    renamed.unlink()
+    shutil.copy2(tomograms_star, input_dir / "tomograms.star")
+
+    staged_set = input_dir / OPTIMISATION_SET
+    staged_set.write_text(
+        "\ndata_\n\n"
+        "_rlnTomoParticlesFile   particles.star\n"
+        "_rlnTomoTomogramsFile   tomograms.star\n"
+    )
+    return staged_set
+
+
+def stage_input(parameters, input_star, input_dir, name, link_stacks=False):
+    """Put tomoDRGN's particles in input_dir: an optimisation set, or the older per-tilt STAR and stacks."""
+    input_dir = Path(input_dir)
+    input_dir.mkdir(parents=True, exist_ok=True)
+    if is_optimisation_set(input_star):
+        return stage_optimisation_set(input_star, input_dir)
+
+    shutil.copy2(input_star, input_dir / f"{name}_particles.star")
+    input_path = os.path.join(
+        project_params.primary_data_parent(parameters["data_parent"]), "relion", "stacks",
+    )
+    particles_stacks = glob.glob(os.path.join(input_path, "*_stack.mrcs"))
+    tasks = []
+    for stack in particles_stacks:
+        command = f"cp {stack} {input_dir}/"
+        if link_stacks:
+            command += f"; ln -s {input_dir}/{Path(stack).name} {os.getcwd()}"
+        tasks.append(command)
+    logger.info(f"Copying {len(particles_stacks):,} particle stack(s) to local scratch:")
+    mpi.submit_jobs_to_workers(tasks)
+    return input_dir / f"{name}_particles.star"
+
+
+def particles_input(input_dir, name):
+    """The STAR file tomoDRGN reads from input_dir, and its --source-software."""
+    staged_set = Path(input_dir) / OPTIMISATION_SET
+    if staged_set.is_file():
+        return str(staged_set), "relion"
+    return os.path.join(input_dir, name + "_particles.star"), "nextpyp"
+
+
+def uninvert_option(parameters, key, input_dir):
+    """--uninvert-data, or nothing.
+
+    The option means the stacks have dark protein and tomoDRGN must invert them.
+    Optimisation-set stacks already have white protein (RELION's convention), so
+    the flag flips for them.
+    """
+    invert = bool(parameters[key])
+    if (Path(input_dir) / OPTIMISATION_SET).is_file():
+        invert = not invert
+    return "" if invert else " --uninvert-data"
+
+
 def tomodrgn_preprocess(alignment_star, particle_stack_list, output, boxsize, downsample_size):
     """prepare tomodrgn metadata and downsample particles for traning"""
 
@@ -60,10 +216,7 @@ def tomodrgn_preprocess(alignment_star, particle_stack_list, output, boxsize, do
 def tomodrgn_train(parameters, input_dir, name, output):
     """Train a VAE for heterogeneous reconstruction with known pose"""
 
-    if False:
-        particles_input = os.path.join(input_dir, name + "_particles_downsampled.star")
-    else:
-        particles_input = os.path.join(input_dir, name + "_particles.star")
+    particles, source_software = particles_input(input_dir, name)
     
     # pose_input = name + "_pose.pkl"
 
@@ -82,8 +235,7 @@ def tomodrgn_train(parameters, input_dir, name, output):
     if parameters.get("tomodrgn_vae_train_data_ind") and os.path.exists(parameters["tomodrgn_vae_train_data_ind"]):
         options += f" --ind {parameters['tomodrgn_vae_train_data_ind']}"
 
-    if not parameters["tomodrgn_vae_train_data_invert"]:
-        options += " --uninvert-data"
+    options += uninvert_option(parameters, "tomodrgn_vae_train_data_invert", input_dir)
 
     if not parameters["tomodrgn_vae_train_data_windowing"]:
         options += " --no-window"
@@ -171,7 +323,7 @@ def tomodrgn_train(parameters, input_dir, name, output):
 
     # --ctf {ctf_input} --pose {pose_input}
 
-    command = f"{get_tomodrgn_path()} train_vae {particles_input} --datadir {input_dir} --source-software nextpyp --zdim {parameters['tomodrgn_vae_train_zdim']} -o {output} {options} {training_parameters} {tomo} {workers} --plot-format svgz"
+    command = f"{get_tomodrgn_path()} train_vae {particles} --datadir {input_dir} --source-software {source_software} --zdim {parameters['tomodrgn_vae_train_zdim']} -o {output} {options} {training_parameters} {tomo} {workers} --plot-format svgz"
 
     stream_output = []
     def obs(line):
@@ -279,31 +431,13 @@ def run_tomodrgn_train(project_dir, parameters):
     working_path.mkdir(parents=True, exist_ok=True)
     os.chdir(working_path)
 
-    input_path =os.path.join(
-        project_params.primary_data_parent(parameters["data_parent"]), "relion", "stacks",
-    )
     name = parameters['data_set']
-    starfile = name + "_particles.star"
 
     input_star = Path(project_params.resolve_path(parameters["tomodrgn_vae_train_input_star"]))
-    assert input_star.exists(), "Can not find input star file, run the extract stacks first."
+    assert input_star.exists(), "Can not find input star file, run Particle Stack Extraction first."
 
     # this is the input star and particles stacks folder
-    
-    (working_path / "input_data").mkdir(parents=True, exist_ok=True)
-
-    shutil.copy2(input_star, working_path / "input_data" / starfile)
-
-    particles_stacks = glob.glob(os.path.join(input_path, "*_stack.mrcs"))
-
-    tasks = []
-    for stack in particles_stacks:
-        
-        command = f"cp {stack} {os.getcwd()}/input_data/"
-        tasks.append(command)
-
-    logger.info(f"Copying {len(particles_stacks):,} particle stack(s) to local scratch:")
-    mpi.submit_jobs_to_workers(tasks)
+    stage_input(parameters, input_star, working_path / "input_data", name)
 
     train_folder = Path(project_dir) / "train"
     train_folder.mkdir(parents=True, exist_ok=True)
@@ -395,31 +529,13 @@ def run_tomodrgn_eval(project_dir, parameters,analyze_volumes=False):
     os.chdir(working_path)
 
     parent_parameters = project_params.load_pyp_parameters(project_params.primary_data_parent(parameters["data_parent"]))
-    input_path = os.path.join(
-        project_params.primary_data_parent(parent_parameters["data_parent"]), "relion", "stacks",
-    )
     name = parameters['data_set']
-    starfile = name + "_particles.star"
 
     input_star = Path(project_params.resolve_path(parameters["tomodrgn_vae_train_input_star"]))
     assert input_star.exists(), f"Can not find input star file {input_star}"
 
-    # this is the input star and particles stacks folder
-    
-    (working_path / "input_data").mkdir(parents=True, exist_ok=True)
-
-    shutil.copy2(input_star, working_path / "input_data" / starfile)
-
-    particles_stacks = glob.glob(os.path.join(input_path, "*_stack.mrcs"))
-
-    tasks = []
-    for stack in particles_stacks:
-        
-        command = f"cp {stack} {os.getcwd()}/input_data/; ln -s {os.getcwd()}/input_data/{Path(stack).name} {os.getcwd()}"
-        tasks.append(command)
-
-    logger.info(f"Copying {len(particles_stacks):,} particle stack(s) to local scratch:")
-    mpi.submit_jobs_to_workers(tasks)
+    # the same input_data layout the training job read; its stacks come from the training job's parent
+    stage_input(parent_parameters, input_star, working_path / "input_data", name, link_stacks=True)
 
     (working_path / "train_output").mkdir(parents=True, exist_ok=True)
     
@@ -504,7 +620,7 @@ def backproject_voxel(parameters, input_dir, name, output):
                          [--lowpass LOWPASS] [--flip]
                          particles
     """
-    particles_input = os.path.join(input_dir, name + "_particles.star")
+    particles, source_software = particles_input(input_dir, name)
 
     options = f"--use-first-nptcls {parameters['tomodrgn_rec_use_first_nptcls']} --sort-ptcl-imgs {parameters['tomodrgn_rec_sort_ptcl_imgs']}"
 
@@ -528,7 +644,7 @@ def backproject_voxel(parameters, input_dir, name, output):
     if parameters["tomodrgn_rec_use_firstn"] > 0:
         tomo += f" --use-first-ntilts {parameters['tomodrgn_rec_use_firstn']}"
 
-    command = f"{get_tomodrgn_path()} backproject_voxel {particles_input} --datadir {input_dir} --source-software nextpyp --output {output} {options} {tomo}"
+    command = f"{get_tomodrgn_path()} backproject_voxel {particles} --datadir {input_dir} --source-software {source_software} --output {output} {options} {tomo}"
 
     local_run.stream_shell_command(command)
 
@@ -536,7 +652,7 @@ def train_nn(parameters, input_dir, name, output):
 
     """Train a decoder-only network to learn a homogeneous structure"""
 
-    particles_input = os.path.join(input_dir, name + "_particles.star")
+    particles, source_software = particles_input(input_dir, name)
 
     options = f"--checkpoint {parameters['tomodrgn_vae_train_checkpoint']} --log-interval {parameters['tomodrgn_vae_train_log_interval']} --num-workers 0"
 
@@ -549,8 +665,7 @@ def train_nn(parameters, input_dir, name, output):
     if parameters.get("tomodrgn_vae_train_data_ind") and os.path.exists(parameters["tomodrgn_vae_train_data_ind"]):
         options += f" --ind {parameters['tomodrgn_vae_train_data_ind']}"
 
-    if not parameters["tomodrgn_vae_train_data_invert"]:
-        options += " --uninvert-data"
+    options += uninvert_option(parameters, "tomodrgn_vae_train_data_invert", input_dir)
 
     if not parameters["tomodrgn_vae_train_data_windowing"]:
         options += " --no-window"
@@ -659,7 +774,7 @@ def train_nn(parameters, input_dir, name, output):
                     particles
     """
     
-    command = f"{get_tomodrgn_path()} train_nn {particles_input} --datadir {input_dir} --source-software nextpyp --outdir {output} {options} {training_parameters} {tomo} {workers}"
+    command = f"{get_tomodrgn_path()} train_nn {particles} --datadir {input_dir} --source-software {source_software} --outdir {output} {options} {training_parameters} {tomo} {workers}"
     local_run.stream_shell_command(command)
 
 
@@ -868,6 +983,9 @@ def filtering_with_labels(args,input_star,filtered_star_file,parent_project_dir)
         logger.warning("No filtering method selected!")
         return
     
+    if is_optimisation_set(input_star):
+        filtering_parameters += " --starfile-type optimisation_set"
+
     command = f"{get_tomodrgn_path()} filter_star {input_star} -o {filtered_star_file} {filtering_parameters}"
 
     local_run.stream_shell_command(command)
