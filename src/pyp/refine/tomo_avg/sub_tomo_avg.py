@@ -520,10 +520,11 @@ def sva_iterate(mp, sp, iter, submit = True, observer=None):
     else:
         launcher = mpi_classification_launcher(mp, int(sp["slurm_tasks"]), executable)
         # observer sees MPI_Classification stdout/stderr. Return True so alignment continues.
+        command = f"{launcher} {xmlexe}"
         proc = local_run.stream_shell_command(
-            f"{launcher} {xmlexe}",
+            command,
             observer=observer or (lambda line: True),
         )
-        assert proc.returncode == 0, f"{proc.stdout.read()}Try increasing the Split, Memory per thread (GB)"
+        local_run.require_shell_success(proc, command)
         # Mode 0 produces the global average during this run; apply the filter now.
         apply_test_metric_filter(sp, iter, submit=False)
