@@ -11,6 +11,96 @@ from pyp.system.logging import get_verbose_level
 
 from pyp.system.logging import logger
 
+
+def find_extract_star(parameters):
+    """particles.star of the upstream Particle Extraction, or None."""
+    found = project_params.glob_in_data_parents(
+        parameters.get("data_parent"), "relion/Extract/particles.star"
+    )
+    return found[-1] if found else None
+
+
+def is_extract_star(star):
+    """True for the particles.star that Particle Extraction writes (relion/Extract/)."""
+    star = Path(star)
+    return star.name == "particles.star" and star.parent.name == "Extract"
+
+
+def _star_image_size(star):
+    """_rlnImageSize of the first optics group, or None."""
+    from pyp.refine.relion import relion5
+
+    labels, _rows, values = relion5._read_star_loop(star, ("optics",))
+    if "_rlnImageSize" not in labels or not values:
+        return None
+    return int(float(values[0][labels.index("_rlnImageSize")]))
+
+
+def stage_input(parameters, input_star, input_dir, starfile):
+    """Copy the particle STAR and its stacks into input_dir.
+
+    Returns (stack file names, box size, white protein). Particle Extraction names each
+    particle `N@Extract/Micrographs/{micrograph}.mrcs` relative to its relion/ folder; the
+    copy names them `N@{micrograph}.mrcs` next to the STAR. Its stacks have white protein
+    (relion_preprocess --invert_contrast). Older inputs are the STAR of a refinement block
+    and the *_stack.mrcs of the parent's relion/stacks/.
+    """
+    from pyp.refine.relion import relion5
+
+    input_dir = Path(input_dir)
+    input_dir.mkdir(parents=True, exist_ok=True)
+
+    if is_extract_star(input_star):
+        relion_dir = Path(input_star).parent.parent
+        image_map = {}
+        sources = {}
+        for row in relion5._iter_star_loop_rows(input_star, "data_particles"):
+            image = row.get("_rlnImageName") or ""
+            if not image or image in image_map:
+                continue
+            index, at, stack = image.partition("@")
+            assert at, f"{input_star} names particle {image} without a stack"
+            source = Path(stack) if Path(stack).is_absolute() else relion_dir / stack
+            staged = sources.setdefault(source.name, source)
+            assert staged == source, f"Two particle stacks are named {source.name}"
+            image_map[image] = f"{index}@{source.name}"
+        assert image_map, f"No particles in {input_star}"
+        for source in sources.values():
+            assert source.is_file(), f"Cannot find particle stack {source}. Re-run Particle Extraction."
+        files = sorted(str(path) for path in sources.values())
+        tasks = []
+        for start in range(0, len(files), 200):
+            chunk = " ".join(f"'{path}'" for path in files[start:start + 200])
+            tasks.append(f"cp {chunk} '{input_dir}/'")
+        logger.info(f"Copying {len(files):,} particle stack(s) with {len(image_map):,} particles to local scratch")
+        mpi.submit_jobs_to_workers(tasks)
+        relion5._rewrite_star_image_names(input_star, input_dir / starfile, image_map)
+        boxsize = _star_image_size(input_star) or parameters["extract_box"]
+        return sorted(sources), boxsize, True
+
+    shutil.copy2(input_star, input_dir / starfile)
+    input_path = os.path.join(
+        project_params.primary_data_parent(parameters["data_parent"]), "relion", "stacks",
+    )
+    particles_stacks = glob.glob(os.path.join(input_path, "*_stack.mrcs"))
+    tasks = [f"cp {stack} {input_dir}/" for stack in particles_stacks]
+    mpi.submit_jobs_to_workers(tasks)
+    return [os.path.basename(p) for p in particles_stacks], parameters["extract_box"], False
+
+
+def uninvert_option(parameters, white_protein):
+    """--uninvert-data, or nothing.
+
+    The option means the stacks have dark protein and cryoDRGN must invert them.
+    Particle Extraction stacks already have white protein (RELION's convention), so the
+    "Invert data sign" setting flips for them.
+    """
+    invert = bool(parameters["cryodrgn_data_invert"])
+    if white_protein:
+        invert = not invert
+    return "" if invert else " --uninvert-data"
+
+
 def get_cryodrgn_path():
     cryodrgn_path = '/opt/pixi/cryodrgn/.pixi/envs/default'
     command_base = f"export LD_LIBRARY_PATH={cryodrgn_path}/lib:$LD_LIBRARY_PATH; export PYTHONPATH={cryodrgn_path}/lib/python3.9/site-packages:$PYTHONPATH; export PATH={cryodrgn_path}/bin:$PATH; cryodrgn"
@@ -49,7 +139,7 @@ def cryodrgn_preprocess(alignment_star, particle_stack_list, output, boxsize, do
 
     return downsampled
 
-def cryodrgn_train(parameters, input_dir, name, output, downsampled=True):
+def cryodrgn_train(parameters, input_dir, name, output, downsampled=True, white_protein=False):
     """Train a VAE for heterogeneous reconstruction with known pose"""
 
     """
@@ -155,8 +245,7 @@ def cryodrgn_train(parameters, input_dir, name, output, downsampled=True):
     if parameters.get("cryodrgn_data_ind") and os.path.exists(parameters["cryodrgn_data_ind"]):
         options += f" --ind {parameters['cryodrgn_data_ind']}"
 
-    if not parameters["cryodrgn_data_invert"]:
-        options += " --uninvert-data"
+    options += uninvert_option(parameters, white_protein)
 
     if not parameters["cryodrgn_data_windowing"]:
         options += " --no-window"
@@ -307,37 +396,20 @@ def run_cryodrgn_train(project_dir, parameters):
     working_path.mkdir(parents=True, exist_ok=True)
     os.chdir(working_path)
 
-    input_path =os.path.join(
-        project_params.primary_data_parent(parameters["data_parent"]), "relion", "stacks",
-    )
     name = parameters['data_set']
     starfile = name + "_particles.star"
 
-    input_star = Path(project_params.resolve_path(parameters["cryodrgn_input_star"]))
-    assert input_star.exists(), "Can not find input star file, run the extract stacks first."
+    input_star = Path(project_params.resolve_path(parameters.get("cryodrgn_input_star")))
+    assert input_star.is_file(), "Cannot find the input STAR file. Connect this block to a Particle Extraction block."
 
-    # this is the input star and partilces stacks folder
-    
-    (working_path / "input_data").mkdir(parents=True, exist_ok=True)
-
-    shutil.copy2(input_star, working_path / "input_data" / starfile)
-
-    particles_stacks = glob.glob(os.path.join(input_path, "*_stack.mrcs"))
-
-    tasks = []
-    for stack in particles_stacks:
-        
-        command = f"cp {stack} {os.getcwd()}/input_data/"
-        tasks.append(command)
-
-    mpi.submit_jobs_to_workers(tasks)
-    
-    particle_stack_list = [os.path.basename(p) for p in particles_stacks]
+    # the input star and particle stacks
+    particle_stack_list, boxsize, white_protein = stage_input(
+        parameters, input_star, working_path / "input_data", starfile
+    )
 
     # do preprocessing in input_data folder
     os.chdir("input_data")
-    
-    boxsize = parameters['extract_box']
+
     downsample_size = parameters['cryodrgn_downsample_size']
 
     downsampled = cryodrgn_preprocess(starfile, particle_stack_list, name, boxsize, downsample_size, threads=parameters['slurm_tasks'])
@@ -347,7 +419,7 @@ def run_cryodrgn_train(project_dir, parameters):
     (working_path / "train_output").mkdir(parents=True, exist_ok=True)
 
     # train
-    cryodrgn_train(parameters, "input_data", name, "train_output", downsampled=downsampled)
+    cryodrgn_train(parameters, "input_data", name, "train_output", downsampled=downsampled, white_protein=white_protein)
 
     if (working_path / "train_output" / "weights.pkl").exists() and (working_path / "train_output" / "z.pkl").exists():
         saved_folder = os.path.join(project_dir, "train")
@@ -380,37 +452,20 @@ def run_cryodrgn_eval(project_dir, parameters):
     working_path.mkdir(parents=True, exist_ok=True)
     os.chdir(working_path)
 
-    input_path =os.path.join(
-        project_params.primary_data_parent(parameters["data_parent"]), "relion", "stacks",
-    )
     name = parameters['data_set']
     starfile = name + "_particles.star"
 
-    input_star = Path(project_params.resolve_path(parameters["cryodrgn_input_star"]))
-    assert input_star.exists(), "Can not find input star file, run the extract stacks first."
+    input_star = Path(project_params.resolve_path(parameters.get("cryodrgn_input_star")))
+    assert input_star.is_file(), "Cannot find the input STAR file. Connect this block to a Particle Extraction block."
 
-    # this is the input star and partilces stacks folder
-    
-    (working_path / "input_data").mkdir(parents=True, exist_ok=True)
-
-    shutil.copy2(input_star, working_path / "input_data" / starfile)
-
-    particles_stacks = glob.glob(os.path.join(input_path, "*_stack.mrcs"))
-
-    tasks = []
-    for stack in particles_stacks:
-        
-        command = f"cp {stack} {os.getcwd()}/input_data/"
-        tasks.append(command)
-
-    mpi.submit_jobs_to_workers(tasks)
-    
-    particle_stack_list = [os.path.basename(p) for p in particles_stacks]
+    # the input star and particle stacks
+    particle_stack_list, boxsize, white_protein = stage_input(
+        parameters, input_star, working_path / "input_data", starfile
+    )
 
     # do preprocessing in input_data folder
     os.chdir("input_data")
-    
-    boxsize = parameters['extract_box']
+
     downsample_size = parameters['cryodrgn_downsample_size']
 
     downsampled = cryodrgn_preprocess(starfile, particle_stack_list, name, boxsize, downsample_size, threads=parameters['slurm_tasks'])
@@ -420,7 +475,7 @@ def run_cryodrgn_eval(project_dir, parameters):
     (working_path / "train_output").mkdir(parents=True, exist_ok=True)
 
     # train
-    cryodrgn_train(parameters, "input_data", name, "train_output", downsampled=downsampled)
+    cryodrgn_train(parameters, "input_data", name, "train_output", downsampled=downsampled, white_protein=white_protein)
 
     if (working_path / "train_output" / "weights.pkl").exists() and (working_path / "train_output" / "z.pkl").exists():
         saved_folder = os.path.join(project_dir, "train")

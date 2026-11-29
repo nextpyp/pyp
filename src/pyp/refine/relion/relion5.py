@@ -1456,9 +1456,152 @@ def _extract_reextract_source(parameters):
     if _extract_has_class_selection(parameters):
         return _find_select_particles_star(parameters)
     block, parent = _immediate_parent_block(parameters)
+    if parent and block in SPA_NATIVE_REFINE_BLOCKS:
+        # written by prepare_extract_workspace; a missing file must fail, not fall back to picking
+        return _native_poses_star()
     if not parent or block not in SPA_REEXTRACT_BLOCKS:
         return None
     return _particle_star_in_relion_parent(parent, block)
+
+
+# Native nextPYP refinements. Particle Extraction re-extracts their particles with their poses.
+SPA_NATIVE_REFINE_BLOCKS = (
+    "sp-coarse-refinement",
+    "sp-fine-refinement",
+    "sp-flexible-refinement",
+)
+
+
+def _native_poses_star():
+    """Poses of the native parent, in Relion form. Job root or job/relion as cwd."""
+    # job/relion can hold an empty relion/ folder, so look for the file before the folder
+    for star in (Path("relion") / "Native" / "particles.star", Path("Native") / "particles.star"):
+        if star.is_file():
+            return star
+    if Path("relion/Extract").is_dir():
+        return Path("relion") / "Native" / "particles.star"
+    return Path("Native") / "particles.star"
+
+
+def _native_parfile_rows(path):
+    """One row per particle of a native .cistem parfile: x, y, rot, tilt, psi, origin x/y (Å), CTF.
+
+    Frame refinement has a row per frame; those are averaged per particle (positions and
+    shifts) so the pose matches the frame average Particle Extraction cuts from.
+    """
+    par = Parameters.from_file(str(path))
+    data = par.get_data()
+    if data is None or len(data) == 0:
+        return []
+    col = par.get_index_of_column
+    data = data[data[:, col(OCCUPANCY)] > 0]
+    if len(data) == 0:
+        return []
+    pind = data[:, col(PIND)]
+    order = np.argsort(pind, kind="stable")
+    data = data[order]
+    _, first, counts = np.unique(data[:, col(PIND)], return_index=True, return_counts=True)
+    averaged = [ORIGINAL_X_POSITION, ORIGINAL_Y_POSITION, X_SHIFT, Y_SHIFT]
+    means = np.add.reduceat(data[:, [col(c) for c in averaged]], first, axis=0) / counts[:, None]
+    rows = []
+    for index, start in enumerate(first):
+        row = data[start]
+        x, y, shift_x, shift_y = means[index]
+        rows.append((
+            x, y,
+            row[col(PHI)], row[col(THETA)], row[col(PSI)],
+            # cisTEM shifts move the particle to the center; Relion origins are the opposite
+            -shift_x, -shift_y,
+            row[col(DEFOCUS_1)], row[col(DEFOCUS_2)], row[col(DEFOCUS_ANGLE)],
+            math.degrees(row[col(PHASE_SHIFT)]),
+        ))
+    return rows
+
+
+def write_native_poses_star(parameters, parent):
+    """Write the poses of a native refinement as a Relion particle STAR. Job-root cwd.
+
+    Particle Extraction re-extracts from it (--reextract_data_star), so its stacks carry the
+    refined angles, shifts and defocus, which cryoDRGN needs. Coordinates are unbinned
+    micrograph pixels, and the optics describe unbinned particles, so Relion converts the
+    origins (Å) with the micrograph pixel size. Returns the micrograph names.
+    """
+    import tarfile
+
+    parfile, _ = project_params.get_latest_refinement_reference(parent, parfile_compress=True)
+    if parfile is None:
+        raise Exception(
+            f"Cannot find the alignments of {Path(parent).name} (frealign/maps/*_r01_??.bz2). "
+            "Run that refinement before Particle Extraction."
+        )
+    pixel, voltage, cs, amplitude = _required_scope_optics(
+        parameters, context="Particle Extraction from a native refinement"
+    )
+    extract_size, _scale = _extract_box_scale(parameters)
+
+    names = []
+    lines = []
+    scratch = os.environ.get("PYP_SCRATCH") or None
+    if scratch:
+        os.makedirs(scratch, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+        with tarfile.open(parfile, "r:bz2") as tar:
+            tar.extractall(tmp, filter="data")
+        for path in sorted(glob.glob(os.path.join(tmp, "**", "*_r01.cistem"), recursive=True)):
+            name = os.path.basename(path)[: -len("_r01.cistem")]
+            rows = _native_parfile_rows(path)
+            if not rows:
+                continue
+            names.append(name)
+            for x, y, rot, tilt, psi, ox, oy, df1, df2, angle, phase in rows:
+                lines.append(
+                    f"Micrographs/{name}.mrc {x:.2f} {y:.2f} {rot:.4f} {tilt:.4f} {psi:.4f} "
+                    f"{ox:.4f} {oy:.4f} {df1:.2f} {df2:.2f} {angle:.4f} {phase:.4f} 1"
+                )
+    if not lines:
+        raise Exception(f"{parfile} has no particles to extract")
+
+    dest = _native_poses_star()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(
+        "# version 50001\n\n"
+        "data_optics\n\n"
+        "loop_\n"
+        "_rlnOpticsGroupName #1\n"
+        "_rlnOpticsGroup #2\n"
+        "_rlnMicrographOriginalPixelSize #3\n"
+        "_rlnVoltage #4\n"
+        "_rlnSphericalAberration #5\n"
+        "_rlnAmplitudeContrast #6\n"
+        "_rlnImagePixelSize #7\n"
+        "_rlnImageSize #8\n"
+        "_rlnImageDimensionality #9\n"
+        f"opticsGroup1 1 {pixel:.6f} {voltage:.6f} {cs:.6f} {amplitude:.6f} {pixel:.6f} {extract_size} 2\n\n"
+        "# version 50001\n\n"
+        "data_particles\n\n"
+        "loop_\n"
+        "_rlnMicrographName #1\n"
+        "_rlnCoordinateX #2\n"
+        "_rlnCoordinateY #3\n"
+        "_rlnAngleRot #4\n"
+        "_rlnAngleTilt #5\n"
+        "_rlnAnglePsi #6\n"
+        "_rlnOriginXAngst #7\n"
+        "_rlnOriginYAngst #8\n"
+        "_rlnDefocusU #9\n"
+        "_rlnDefocusV #10\n"
+        "_rlnDefocusAngle #11\n"
+        "_rlnPhaseShift #12\n"
+        "_rlnOpticsGroup #13\n"
+        + "\n".join(lines)
+        + "\n",
+        encoding="utf-8",
+    )
+    logger.info(
+        f"Wrote the poses of {len(lines):,} particle(s) on {len(names):,} micrograph(s) "
+        f"from {Path(parfile).name} to {dest}"
+    )
+    return names
 
 
 def _extract_bg_radius(parameters):
@@ -1950,6 +2093,9 @@ def prepare_extract_workspace(parameters):
     os.makedirs("relion/Extract/tmp", exist_ok=True)
     _link_relion_subfolder_files_from_ancestors(parameters, "AutoPick")
     _link_relion_subfolder_files_from_ancestors(parameters, "Micrographs")
+    block, parent = _immediate_parent_block(parameters)
+    if parent and block in SPA_NATIVE_REFINE_BLOCKS:
+        return _prepare_native_extract_workspace(parameters, parent)
     if _extract_reextract_source(parameters) is not None:
         for folder in ("Select", "Select3D", "Refine3D", "Class3D", "CtfRefine"):
             _link_relion_subfolder(parameters, folder)
@@ -1971,6 +2117,28 @@ def prepare_extract_workspace(parameters):
     data_set = parameters.get("data_set") or "extract"
     if not Path(f"{data_set}.micrographs_missing").is_file():
         _write_name_list(f"{data_set}.micrographs", names)
+    return names
+
+
+def _prepare_native_extract_workspace(parameters, parent):
+    """Particle Extraction after a native refinement: its poses, and the micrographs with CTF."""
+    posed = write_native_poses_star(parameters, parent)
+    # Relion picking upstream already wrote the micrograph table; never write through its links
+    if not Path("relion/AutoPick/micrographs_autopick.star").exists():
+        write_autopick_from_metadata(parameters, posed)
+    listed = set(_micrograph_names_from_star(Path("relion/AutoPick/micrographs_autopick.star")))
+    names = [name for name in posed if name in listed]
+    skipped = len(posed) - len(names)
+    if skipped:
+        logger.warning(f"Skipping {skipped:,} micrograph(s) with poses but no frame average or CTF")
+    if not names:
+        raise Exception(f"Cannot find the micrographs of {Path(parent).name} to extract from")
+    _heal_extract_autopick_optics(parameters)
+    data_set = parameters.get("data_set") or "extract"
+    missing = Path(f"{data_set}.micrographs_missing")
+    if missing.is_file():
+        return [name for name in _read_name_list(missing) if name in listed] or names
+    _write_name_list(f"{data_set}.micrographs", names)
     return names
 
 

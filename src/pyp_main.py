@@ -8829,13 +8829,15 @@ if __name__ == "__main__":
                             "frealign"
                         ]
                         null = [os.makedirs(f) for f in folders if not os.path.exists(f)]
-                        if parameters["data_mode"] == "spr" and parameters.get("cryodrgn_input_star") == "auto" or parameters["data_mode"] == "spr" and parameters.get("tomodrgn_vae_train_input_star") == "auto":
-                            parent_parameters = project_params.load_pyp_parameters(os.path.join(project_params.primary_data_parent(parameters.get("data_parent"))))
-                            input_star = sorted(glob.glob( os.path.join( parameters.get("data_parent"), "relion", "stacks", "*_particles.star" )))[-1]
-                            if parameters["data_mode"] == "spr":
-                                parameters["cryodrgn_input_star"] = input_star
-                            else:
-                                parameters["tomodrgn_vae_train_input_star"] = input_star
+                        if parameters["data_mode"] == "spr" and project_params.resolve_path(parameters.get("cryodrgn_input_star")) in ("", "None", "auto"):
+                            # Particle Extraction writes the particles with their poses; older
+                            # projects exported a STAR and relion/stacks/ from a refinement block.
+                            input_star = cryoDRGN.find_extract_star(parameters)
+                            if input_star is None:
+                                found = sorted(glob.glob(os.path.join(project_params.primary_data_parent(parameters.get("data_parent")), "relion", "stacks", "*_particles.star")))
+                                input_star = found[-1] if found else None
+                            assert input_star is not None, "Cannot find particles. Connect this block to a Particle Extraction block."
+                            parameters["cryodrgn_input_star"] = str(input_star)
                             project_params.save_parameters(parameters)
                         if "data_parent" in parameters and parameters["data_parent"] is not None: 
                             input_source = Path(project_params.primary_data_parent(parameters['data_parent'])) / "frealign" / "stacks"
