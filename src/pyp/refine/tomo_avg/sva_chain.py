@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import re
 import shutil
@@ -975,6 +976,8 @@ def stage_sva_parent_3davg(parameters, dest_root="."):
     for item in parent_avg.iterdir():
         if item.name in ("protocol", "swarm") or item.name == parent_vol_name:
             continue
+        if item.name.endswith(".publishing.lock"):
+            continue
         dest = child_avg / item.name
         rewrite_averages = mode == "2" and item.is_file() and item.name == parent_averages
         copy_refined = mode == "3" and item.is_file() and item.name in mode3_copies
@@ -1057,7 +1060,8 @@ def publish_mra_reference(src_dir, dest_dir, dataset, iteration, make_thumbnail=
 
     Call this when MPI_Classification logs that alignment has started. Those maps
     are already closed, and the alignments do not change them.
-    Returns ``published`` or ``already``.
+    Returns ``published``, ``already`` for complete output, or ``busy`` when
+    another process is publishing. The shared filesystem must support flock.
     """
     if make_thumbnail is None:
         make_thumbnail = _mra_reference_thumbnail
@@ -1074,32 +1078,47 @@ def publish_mra_reference(src_dir, dest_dir, dataset, iteration, make_thumbnail=
     dest_dir.mkdir(parents=True, exist_ok=True)
     dests = [dest_dir / name for name in names]
     webps = [path.with_suffix(".webp") for path in dests]
-    if all(_same_finished_file(src, dest) for src, dest in zip(srcs, dests)) and all(
-        path.is_file() for path in webps
-    ):
-        return "already"
-
-    lock = dest_dir / f".{names[0]}.publishing"
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        return "already"
-    os.close(fd)
-    try:
-        for src in srcs:
-            webp = src.with_suffix(".webp")
-            if not webp.is_file() or webp.stat().st_mtime < src.stat().st_mtime:
-                make_thumbnail(str(src), str(webp))
-            if not _copy_into(src, dest_dir / src.name):
-                raise OSError(f"Could not copy {src.name}")
-            if not _copy_into(webp, dest_dir / webp.name):
-                raise OSError(f"Could not copy {webp.name}")
-        return "published"
-    finally:
+    # Keep this inode: unlinking a flock file can allow two different owners.
+    lock = dest_dir / f".{names[0]}.publishing.lock"
+    legacy_lock = dest_dir / f".{names[0]}.publishing"
+    fd = os.open(lock, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o666)
+    with os.fdopen(fd, "w") as handle:
         try:
-            lock.unlink()
-        except OSError:
-            pass
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return "busy"
+        legacy_pending = legacy_lock.exists() or legacy_lock.is_symlink()
+        if not legacy_pending and all(
+            _same_finished_file(src, dest) for src, dest in zip(srcs, dests)
+        ) and all(
+            path.is_file() and not path.is_symlink() and path.stat().st_size > 0
+            for path in webps
+        ):
+            return "already"
+
+        # Invalidate both previews before changing maps. A kill between output
+        # replacements must leave an absent preview, not a complete-looking set.
+        for webp in webps:
+            _replace_path(webp)
+        for src, dest, webp in zip(srcs, dests, webps):
+            partial_map = dest.with_name(dest.name + ".partial")
+            partial_webp = webp.with_name(webp.stem + ".partial.webp")
+            try:
+                if not _copy_into(src, partial_map):
+                    raise OSError(f"Could not copy {src.name}")
+                os.replace(partial_map, dest)
+                _replace_path(partial_webp)
+                make_thumbnail(str(dest), str(partial_webp))
+                if not partial_webp.is_file() or partial_webp.stat().st_size == 0:
+                    raise OSError(f"Could not generate {webp.name}")
+                os.replace(partial_webp, webp)
+            finally:
+                _replace_path(partial_map)
+                _replace_path(partial_webp)
+        # Old in-place writes may have left full-sized partial files. Repair
+        # once before retiring only this entry, including an inherited link.
+        legacy_lock.unlink(missing_ok=True)
+        return "published"
 
 
 def _mra_reference_thumbnail(mrc_path, webp_path):
