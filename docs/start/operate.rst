@@ -99,7 +99,7 @@ Jobs, maintenance, and the database
 
 Before planned downtime, use ``maintenance on`` to pause new jobs. It records who set it, when, and why, and the website shows that text until you run ``maintenance off``.
 
-``prune --when-idle`` deletes the previous container, but only when no job is still using it, so it's safe to run any time. ``backup-db`` copies ``local/db`` without stopping the website; see :doc:`backup-restore` for when to stop it first.
+``prune --when-idle`` deletes every container in ``containers/`` except the one ``pyp.sif`` points at, an unfinished download in ``containers/.staging``, and releases older than the one a rollback returns to, but only when no job is running, so it's safe to run any time. ``prune`` alone lists what it would delete. ``backup-db`` copies ``local/db`` without stopping the website; see :doc:`backup-restore` for when to stop it first.
 
 
 Configuration
