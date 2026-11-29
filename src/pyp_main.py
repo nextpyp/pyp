@@ -4681,19 +4681,21 @@ def sva_swarm(filename, parameters, iteration):
             alignment_to_save = Path(
                 f"{filename}_iteration_{iteration:03d}_canonical_alignment.txt"
             )
-            restore_total_pose(pose_seed, native_alignment, alignment_to_save)
             audit_dir = (
                 Path(project_dir) / "3DAVG" / "pose_audit"
                 / f"iteration_{iteration:03d}" / filename
             )
             audit_dir.mkdir(parents=True, exist_ok=True)
+            # Preserve native evidence before validation can fail and scratch is removed.
+            clear_alignment_result(audit_dir / "canonical_alignment.txt")
             for source_path, name in (
                 (pose_seed, "parent_seed.txt"),
                 (Path(output_file_name), "native_input.txt"),
                 (native_alignment, "native_alignment.txt"),
-                (alignment_to_save, "canonical_alignment.txt"),
             ):
                 shutil.copy2(source_path, audit_dir / name)
+            restore_total_pose(pose_seed, native_alignment, alignment_to_save)
+            shutil.copy2(alignment_to_save, audit_dir / "canonical_alignment.txt")
 
         # convert current averages to webp
         maps_to_webp = [ f"{dataset}_iteration_{iteration:03d}_refined_selected_average_0.mrc", f"{dataset}_iteration_{iteration:03d}_refined_selected_average_0_filtered.mrc" ]
