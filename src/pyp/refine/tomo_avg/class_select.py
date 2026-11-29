@@ -337,6 +337,67 @@ def find_class_assigned_list(parent_root, expected_classes=None):
     return best[1:]
 
 
+def filter_class_export(source, kind, preamble, rows, class_index, one_indexed, selected):
+    """Filter an explicit export, resolving ambiguous native class-0 labels.
+
+    Mode 1 writes both genuine class-0 members and unassigned particles with
+    cutOffset=0. Its sibling serialized averages retain their distinct weights.
+    Explicit class columns and other particle-list formats keep their existing
+    class interpretation; ordinary refine/MRA never calls this export helper.
+    """
+    source = Path(source)
+    native_source = source.resolve()
+    headers = next(
+        (_split_row(line.strip()) for line in preamble
+         if line.strip() and not line.lstrip().startswith("#")),
+        [],
+    )
+    native_cutoffset = (
+        kind == "table" and _ITERATION_CLASSES.search(native_source.name)
+        and 0 <= class_index < len(headers)
+        and headers[class_index].lower() == "cutoffset"
+    )
+    if not native_cutoffset:
+        return filter_rows(rows, class_index, one_indexed, selected)
+
+    from pyp.refine.tomo_avg.ettk_helper import read_classification_memberships
+
+    state = native_source.with_name(native_source.name[:-len("classes.txt")] + "averages.bin")
+    if not state.is_file():
+        raise ValueError(
+            f"Cannot distinguish class-0 members from unassigned particles in {source}: "
+            f"the matching native membership state {state.name} is missing"
+        )
+    try:
+        memberships = read_classification_memberships(state)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot validate native class memberships in {state}: {exc}") from exc
+    if headers.count("filename") != 1:
+        raise ValueError(f"Native classification table needs one filename column: {source}")
+    filename_index = headers.index("filename")
+    selected_set = set(selected)
+    seen = set()
+    kept = []
+    for row in rows:
+        if len(row) != len(headers):
+            raise ValueError(f"Malformed native classification row in {source}")
+        filename = row[filename_index]
+        if filename in seen or filename not in memberships:
+            raise ValueError(f"Duplicate or unknown particle in native classification table: {filename}")
+        seen.add(filename)
+        native_class = memberships[filename]
+        label = _parse_int(row[class_index])
+        if native_class is None:
+            if label not in (0, -1):
+                raise ValueError(f"Native class label and membership state disagree for {filename}")
+            continue
+        if label != native_class:
+            raise ValueError(f"Native class label and membership state disagree for {filename}")
+        if native_class + 1 in selected_set:
+            kept.append(row)
+    return kept
+
+
 def ensure_sva_layout():
     """Match Sub-tomogram averaging: real 3DAVG/ folder, frealign -> 3DAVG."""
     os.makedirs("3DAVG", exist_ok=True)
@@ -386,7 +447,9 @@ def run_tomo_class_select(parameters):
             "No class-assigned particle list found in the upstream Sub-tomogram averaging block"
         )
     source, kind, preamble, rows, class_index, one_indexed = found
-    kept = filter_rows(rows, class_index, one_indexed, selected)
+    kept = filter_class_export(
+        source, kind, preamble, rows, class_index, one_indexed, selected,
+    )
     if not kept:
         raise Exception(
             f"No particles belong to selected classes {selected} in {source}"
