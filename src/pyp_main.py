@@ -4448,6 +4448,8 @@ def sva_run(parameters,threed_avg_dir):
         return True
 
     if sva_mode == "0":
+        if parameters.get("sva_permanent_recenter", False) and int(parameters.get("sva_centering_iterations", 0)) == 0:
+            raise ValueError("Keeping mode-0 centers requires a centering iteration")
         centering_source = centering_volumes_path(".", dataset, parameters)
         centering_before = centering_output_signature(centering_source)
         # TODO: Evaluate a second centering pass against the trimmed reference
@@ -4492,6 +4494,13 @@ def sva_run(parameters,threed_avg_dir):
             centering_output_signature(centering_source) == centering_before
         ):
             raise RuntimeError(f"Centering output was not updated: {centering_source}")
+        if parameters.get("sva_permanent_recenter", False):
+            from pyp.refine.tomo_avg.sva_origins import promote_sva_origins
+            centering_source = promote_sva_origins(
+                centering_source,
+                f"{dataset}_volumes_pre_centered_promoted.txt",
+                original_path=f"{dataset}_original_volumes.txt",
+            )
         if os.path.lexists(target_volumes_file):
             os.unlink(target_volumes_file)
         symlink_relative(str(centering_source), target_volumes_file)

@@ -713,7 +713,10 @@ def resolve_volumes_source(avg_dir: Path, dataset: str, iteration, mode, parent=
         and parent and parent["mode"] == "0"
         and parent["params"].get("sva_centering_iterations") is not None
     ):
-        source = centering_volumes_path(avg_dir, dataset, parent["params"])
+        if parent["params"].get("sva_permanent_recenter", False):
+            source = avg_dir / f"{dataset}_volumes_pre_centered_promoted.txt"
+        else:
+            source = centering_volumes_path(avg_dir, dataset, parent["params"])
         if not source.is_file():
             raise FileNotFoundError(f"Missing centering output: {source}")
         return source
@@ -998,6 +1001,21 @@ def stage_sva_parent_3davg(parameters, dest_root="."):
             _symlink_into(src, child_avg / src.name)
 
     _alias_dataset_prefix(child_avg, parent_dataset, dataset)
+
+    origin_source, origin_target = vol_src, child_avg / child_vol
+    origins_required = parent["params"].get("sva_permanent_recenter", False)
+    if mode == "3":
+        # MRA reads a refined table, not the generic centering alias.
+        kind = "volumes" if parameters.get("sva_reset_alignments") else "classes"
+        origin_source = parent_avg / f"{parent_dataset}_iteration_{iteration:03d}_refined_{kind}.txt"
+        origin_target = child_avg / f"{dataset}_iteration_{iteration:03d}_refined_{kind}.txt"
+    if origin_source is not None and origin_source.is_file():
+        from pyp.refine.tomo_avg.sva_origins import carry_sva_origins
+        carry_sva_origins(
+            origin_source, origin_target, required=origins_required,
+        )
+    elif origins_required:
+        raise FileNotFoundError("Missing STA input table required to carry centered origins")
 
     logger.info(
         "Staged parent 3DAVG from %s into %s (mode %s, iteration %s)",

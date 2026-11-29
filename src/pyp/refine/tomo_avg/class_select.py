@@ -398,6 +398,10 @@ def run_tomo_class_select(parameters):
     if dest.exists() or dest.is_symlink():
         dest.unlink()
     dest.write_text(render_table(preamble, kept, kind), encoding="utf-8")
+    from pyp.refine.tomo_avg.sva_origins import carry_sva_origins
+    carry_sva_origins(
+        source, dest, required=parameters.get("sva_permanent_recenter", False),
+    )
     logger.info(
         "Class Selection kept %s / %s particles from classes %s (%s -> %s)",
         f"{len(kept):,}",
