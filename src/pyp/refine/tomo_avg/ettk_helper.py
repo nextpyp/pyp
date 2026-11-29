@@ -469,6 +469,69 @@ def _read_volume_line(scan: _Scan) -> str:
     return line
 
 
+def read_classification_memberships(src_path: str | Path) -> dict[str, int | None]:
+    """Read hard class memberships by full particle filename from native state.
+
+    The supported mode-1 serialization has one binary weight per particle in
+    every reference, with identical embedded particle populations. A particle
+    with no nonzero weight is unassigned; it is not a member of native class 0.
+    Other weight layouts or overlapping classes are ambiguous for particle
+    export and are rejected. This leaves the native alignment population intact.
+    """
+    scan = _Scan(Path(src_path).read_text(encoding="utf-8"))
+    n_refs = scan.read_int()
+    if n_refs <= 0:
+        raise ValueError("classification state has no references")
+    population = None
+    memberships = {}
+    for class_index in range(n_refs):
+        scan.read_float()
+        scan.read_float()
+        for _ in range(5):
+            scan.read_int()
+        for rank in (3, 3, 3, 3, 2, 2):
+            _skip_blitz_array(scan, rank)
+        n_volumes = scan.read_int()
+        if n_volumes <= 0:
+            raise ValueError("classification state has no embedded particles")
+        filenames = []
+        for _ in range(n_volumes):
+            fields = _read_volume_line(scan).split()
+            # Native embedded volumes omit only the table's leading number.
+            if len(fields) != 32:
+                raise ValueError("unsupported embedded classification volume format")
+            filenames.append(fields[-1])
+        if len(set(filenames)) != n_volumes:
+            raise ValueError("classification state contains duplicate particle filenames")
+        if population is None:
+            population = filenames
+            memberships = dict.fromkeys(filenames)
+        elif filenames != population:
+            raise ValueError("classification references contain different particle populations")
+        bounds, weights = _read_blitz_tokens(scan, 2)
+        if bounds != ((0, n_volumes - 1), (0, 0)):
+            raise ValueError("unsupported classification weight layout; expected one weight per particle")
+        for filename, token in zip(filenames, weights):
+            weight = float(token)
+            if weight not in (0.0, 1.0):
+                raise ValueError("unsupported classification weights; expected binary membership")
+            if weight == 1:
+                if memberships[filename] is not None:
+                    raise ValueError("particle belongs to multiple classification references")
+                memberships[filename] = class_index
+        align_bounds = _read_blitz_extents(scan, 3)
+        if align_bounds != ((0, n_volumes - 1), (0, 15), (0, 0)):
+            raise ValueError("unsupported classification alignment layout")
+        scan.expect_char("[")
+        for _ in range(_count_from_bounds(align_bounds)):
+            scan.read_float()
+        scan.expect_char("]")
+    scan._ws()
+    if not scan.eof():
+        raise ValueError("unexpected data after serialized classification references")
+    return memberships
+
+
 def subset_averages_bin_particles(
     src_path: str | Path,
     keep_rows: list[int],
