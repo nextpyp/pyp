@@ -67,7 +67,43 @@ def _add_optics_column(src, dest, column, value):
     Path(dest).write_text("".join(out))
 
 
-def stage_optimisation_set(opt_set, input_dir):
+def _optimisation_set_files(opt_set):
+    """The particles and tomograms STAR files an optimisation set names."""
+    from pyp.refine.relion import relion5
+
+    opt_set = Path(opt_set).resolve()
+    files = [
+        relion5._resolve_optimisation_set_member(opt_set.parent, relion5._star_scalar(opt_set, (label,)))
+        for label in ("_rlnTomoParticlesFile", "_rlnTomoTomogramsFile")
+    ]
+    for star in files:
+        assert star is not None and Path(star).is_file(), f"{opt_set} names a STAR file that does not exist"
+    return [Path(star) for star in files]
+
+
+def relion5_particles_files(star):
+    """The particles and tomograms STAR files of a RELION 5 input, or None for a per-tilt STAR.
+
+    The input is an optimisation set, or the particles STAR of one: Particle Stack
+    Extraction writes both into relion/, and users may pick either. A particles
+    STAR takes its tomograms STAR from the optimisation set beside it.
+    """
+    from pyp.refine.relion import relion5
+
+    star = Path(star).resolve()
+    if is_optimisation_set(star):
+        return _optimisation_set_files(star)
+    if relion5._star_scalar(star, ("_rlnTomoSubTomosAre2DStacks",)) is None:
+        return None
+    for opt_set in sorted(star.parent.glob("*optimisation_set.star")):
+        if is_optimisation_set(opt_set):
+            return [star, _optimisation_set_files(opt_set)[1]]
+    tomograms = sorted(star.parent.glob("*_tomograms.star"))
+    assert tomograms, f"Cannot find the tomograms STAR file of {star}. Re-run Particle Stack Extraction."
+    return [star, tomograms[-1]]
+
+
+def stage_optimisation_set(particles_star, tomograms_star, input_dir):
     """Write a tomoDRGN copy of a Particle Stack Extraction optimisation set.
 
     tomoDRGN reads one 2D stack file per particle, named without `N@`. Native
@@ -78,20 +114,10 @@ def stage_optimisation_set(opt_set, input_dir):
     """
     from pyp.refine.relion import relion5
 
-    opt_set = Path(opt_set).resolve()
-    relion_dir = opt_set.parent
+    relion_dir = Path(particles_star).parent
     input_dir = Path(input_dir)
     particles_dir = input_dir / "particles"
     particles_dir.mkdir(parents=True, exist_ok=True)
-
-    particles_star = relion5._resolve_optimisation_set_member(
-        relion_dir, relion5._star_scalar(opt_set, ("_rlnTomoParticlesFile",))
-    )
-    tomograms_star = relion5._resolve_optimisation_set_member(
-        relion_dir, relion5._star_scalar(opt_set, ("_rlnTomoTomogramsFile",))
-    )
-    for star in (particles_star, tomograms_star):
-        assert star is not None and Path(star).is_file(), f"{opt_set} names a STAR file that does not exist"
 
     image_map = {}
     sources = {}
@@ -135,11 +161,12 @@ def stage_optimisation_set(opt_set, input_dir):
 
 
 def stage_input(parameters, input_star, input_dir, name, link_stacks=False):
-    """Put tomoDRGN's particles in input_dir: an optimisation set, or the older per-tilt STAR and stacks."""
+    """Put tomoDRGN's particles in input_dir: an optimisation set (from one or from its particles STAR), or the older per-tilt STAR and stacks."""
     input_dir = Path(input_dir)
     input_dir.mkdir(parents=True, exist_ok=True)
-    if is_optimisation_set(input_star):
-        return stage_optimisation_set(input_star, input_dir)
+    relion5_files = relion5_particles_files(input_star)
+    if relion5_files is not None:
+        return stage_optimisation_set(*relion5_files, input_dir)
 
     shutil.copy2(input_star, input_dir / f"{name}_particles.star")
     input_path = os.path.join(

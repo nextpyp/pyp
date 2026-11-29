@@ -158,6 +158,26 @@ def test_stage_optimisation_set_points_at_particle_stacks(extraction, tmp_path):
     assert (input_dir / "tomograms.star").is_file()
 
 
+def test_particles_star_is_staged_as_an_optimisation_set(extraction, tmp_path):
+    """Picking the particles STAR of Particle Stack Extraction reads it with RELION 5's layout."""
+    input_dir = tmp_path / "scratch" / "input_data"
+    staged = tomoDRGN.stage_input({}, extraction / "extract_particles.star", input_dir, "x")
+
+    assert staged == input_dir / tomoDRGN.OPTIMISATION_SET
+    assert tomoDRGN.particles_input(input_dir, "x") == (str(staged), "relion")
+    assert f"particles/{SERIES}_s000004.mrcs" in (input_dir / "particles.star").read_text()
+    assert (input_dir / "tomograms.star").read_text() == (extraction / "extract_tomograms.star").read_text()
+
+
+def test_particles_star_without_optimisation_set_uses_tomograms_star(extraction, tmp_path):
+    (extraction / "matching_optimisation_set.star").unlink()
+    input_dir = tmp_path / "in"
+    staged = tomoDRGN.stage_input({}, extraction / "extract_particles.star", input_dir, "x")
+
+    assert staged == input_dir / tomoDRGN.OPTIMISATION_SET
+    assert (input_dir / "tomograms.star").is_file()
+
+
 def test_invert_flips_for_relion_convention_stacks(extraction, tmp_path):
     input_dir = tmp_path / "input_data"
     input_dir.mkdir()
