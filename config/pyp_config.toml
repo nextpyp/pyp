@@ -282,7 +282,7 @@ tabs = [ "particle", "extract", "metric", "csp_tomo_reference", "reconstruct", "
 
 [blocks.tomo_initial_reconstruct]
 name = "TOMO Initial Refinement"
-description = "Reconstruct using exisiting/no alignments"
+description = "Reconstruct using existing/no alignments"
 tabs = [ "particle", "extract", "csp_tomo_free", "reconstruct", "slurm" ]
 
 [blocks.tomo_new_coarse_refine]
@@ -1657,7 +1657,7 @@ condition = { arg="method", value="amyloid" }
 
 [tabs.detect.relion_helical_nr_asu]
 name = "Number of asu"
-description = "Number of unique assymetrical units"
+description = "Number of unique asymmetrical units"
 type = "int"
 default = 3
 condition = { arg="method", value="amyloid" }
@@ -1910,7 +1910,7 @@ condition = { arg="method", value="amyloid" }
 
 [tabs.detect2d.relion_helical_nr_asu]
 name = "Number of asu"
-description = "Number of unique assymetrical units"
+description = "Number of unique asymmetrical units"
 type = "int"
 default = 3
 condition = { arg="method", value="amyloid" }
@@ -1962,7 +1962,7 @@ default = 8
 
 [tabs.detect_nn2d.num_particles]
 name = "Expected number of particles per micrograph"
-description = "Expected number of particles per micrograph (>0). Either this parameter or pi must be set"
+description = "Expected number of particles per micrograph (>0)"
 type = "int"
 default = 300
 
@@ -2072,7 +2072,7 @@ type = "bool"
 default = false
 
 [tabs.detect_topaz2d.pretrained_model]
-name = "Pre-train model (Topaz extract)"
+name = "Pre-trained model (Topaz extract)"
 description = "Pre-trained model to use for particle picking"
 type = "enum"
 enum = { none="none", resnet8_u32="resnet8_u32", resnet8_u64="resnet8_u64", resnet16_u32="resnet16_u32", resnet16_u64="resnet16_u64" }
@@ -2080,7 +2080,7 @@ default = "resnet16_u64"
 
 [tabs.detect_topaz2d.num_particles]
 name = "Expected number of particles per micrograph"
-description = "Expected number of particles per micrograph (>0). Either this parameter or pi must be set"
+description = "Expected number of particles per micrograph (>0)"
 type = "int"
 default = 300
 
@@ -2282,7 +2282,7 @@ default = 8
 
 [tabs.detect2d_nn.num_particles]
 name = "Expected number of particles per micrograph"
-description = "Expected number of particles per micrograph (>0). Either this parameter or pi must be set"
+description = "Expected number of particles per micrograph (>0)"
 type = "int"
 default = 300
 
@@ -2404,7 +2404,7 @@ default = false
 condition = { arg="method", value="topaz" }
 
 [tabs.detect2d_nn.pretrained_model]
-name = "Pre-train model (Topaz extract)"
+name = "Pre-trained model (Topaz extract)"
 description = "Pre-trained model to use for particle picking"
 type = "enum"
 enum = { none="none", resnet8_u32="resnet8_u32", resnet8_u64="resnet8_u64", resnet16_u32="resnet16_u32", resnet16_u64="resnet16_u64" }
@@ -2609,7 +2609,7 @@ hidden = [ "tomo_import", "tomo_particles_train" ]
 
 [tabs.detect_nn3d.milo_import]
 name = "Coordinates for training"
-description = "Select source for particle coorinates for training"
+description = "Select source for particle coordinates for training"
 type = "enum"
 enum = { none="particles from upstream block", phoenix="parquet file from MiLoPYP", classes="class labels from MiLoPYP" }
 default = "none"
@@ -2757,7 +2757,7 @@ default = 10
 hidden = ["stream_spr", "stream_tomo", "tomo_particles_eval"]
 
 [tabs.detect_nn3d.temp]
-name = "inforNCE temperature"
+name = "InfoNCE temperature"
 description = "Tune the concentration of samples in feature space. Lower values create more uniform distributions"
 type = "float"
 default = 0.07
@@ -2947,7 +2947,7 @@ hidden = ["tomo_particles_train", "stream_tomo"]
 
 [tabs.detect_nn3d.rand]
 name = "Randomize in-plane rotations"
-description = "Randomize in-plane particle orientations to reduce mising wedge effects"
+description = "Randomize in-plane particle orientations to reduce missing wedge effects"
 type = "bool"
 default = true
 hidden = ["tomo_particles_train", "stream_tomo"]
@@ -3031,13 +3031,13 @@ condition = { arg="normals", value="surface" }
 
 [tabs.detect_fulltilt.rand]
 name = "Randomize in-plane rotations"
-description = "Randomize in-plane particle orientations to reduce mising wedge effects"
+description = "Randomize in-plane particle orientations to reduce missing wedge effects"
 type = "bool"
 default = true
 
 [tabs.detect_fulltilt.milo_import]
 name = "Coordinates for training"
-description = "Select source for particle coorinates for training"
+description = "Select source for particle coordinates for training"
 type = "enum"
 enum = { none="particles from upstream block", phoenix="parquet file from MiLoPYP", classes="class labels from MiLoPYP" }
 default = "none"
@@ -3199,7 +3199,7 @@ condition = { arg="normals", value="surface" }
 
 [tabs.detect_easymode.rand]
 name = "Randomize in-plane rotations"
-description = "Randomize in-plane particle orientations to reduce mising wedge effects"
+description = "Randomize in-plane particle orientations to reduce missing wedge effects"
 type = "bool"
 default = true
 
@@ -3230,7 +3230,7 @@ type = "bool"
 default = true
 
 [tabs.detect_milo.lightweight]
-name = "Use lighweight model"
+name = "Use lightweight model"
 description = "Requires less GPU memory"
 type = "bool"
 default = false
@@ -3561,7 +3561,7 @@ hidden = ["tomo_milo_train", "stream_tomo"]
 
 [tabs.detect_milo.rand]
 name = "Randomize in-plane rotations"
-description = "Randomize in-plane particle orientations to reduce mising wedge effects"
+description = "Randomize in-plane particle orientations to reduce missing wedge effects"
 type = "bool"
 default = true
 hidden = ["tomo_milo_train", "stream_tomo"]
@@ -4417,14 +4417,14 @@ default = 1500
 condition = { arg="method", value="noise2map" }
 
 [tabs.tomo_denoise.batchsize]
-name = "batchsize"
+name = "Batch size"
 description = "Batch size for model training. Decrease if you run out of memory. The number of iterations will be adjusted automatically. Should be a multiple of the number of GPUs used in training"
 type = "int"
 default = 4
 condition = { arg="method", value="noise2map" }
 
 [tabs.tomo_denoise.topaz_model]
-name = "Pre-train model"
+name = "Pre-trained model"
 description = "Pre-trained model to use for denoising"
 type = "enum"
 enum = { unet-3d-10a="unet-3d-10a", unet-3d="unet-3d", unet-3d-20a="unet-3d-20a" }
@@ -4653,7 +4653,7 @@ hidden = [ "tomo_denoise_eval", "stream_tomo", "tomo_pre_process" ]
 
 [tabs.tomo_denoise.isonet_hp]
 name = "High-pass filter"
-description = "High-pass filter for at very low frequency"
+description = "High-pass filter at very low frequency"
 type = "float"
 default = 0.02
 condition = { arg="isonet_CTFdeconvol", value="true" }
@@ -4760,7 +4760,7 @@ hidden = [ "tomo_denoise_eval", "stream_tomo", "tomo_pre_process" ]
 
 [tabs.tomo_denoise.isonet_epochs]
 name = "Training epochs"
-description = "Number of epochs for each iteraction"
+description = "Number of epochs for each iteration"
 type = "int"
 default = 10
 condition = { arg="method_train", value="isonet" }
@@ -5083,7 +5083,7 @@ hidden = [ "tomo_denoise_eval", "stream_tomo", "tomo_pre_process" ]
 
 [tabs.tomo_denoise.isonet2_deconv_phaseflipped]
 name = "Phase flipped input"
-description = "Input is assumed to be already phase-flipped, if not, defocus and CTF info ise used to apply phase handling"
+description = "Input is assumed to be already phase-flipped, if not, defocus and CTF info is used to apply phase handling"
 type = "bool"
 default = false
 condition = { arg="isonet2_mask_preprocessing", value="deconv" }
@@ -5656,7 +5656,7 @@ condition = { arg="method", value=["tardis_mem","tardis_mt","tardis_actin"] }
 
 [tabs.tomo_mem.preprocessing]
 name = "Pre-process tomograms"
-description = "Execute reprocessing module"
+description = "Execute preprocessing module"
 type = "bool"
 default = false
 condition = { arg="method", value="membrain" }
@@ -6205,7 +6205,7 @@ default = false
 
 [tabs.tomo_spk.rand]
 name = "Randomize particle rotations"
-description = "Randomize particle orientations during extraction to reduce mising wedge effects"
+description = "Randomize particle orientations during extraction to reduce missing wedge effects"
 type = "bool"
 default = true
 condition = { arg="method", value=["auto","import","manual","pyp-eval"] }
@@ -6356,7 +6356,7 @@ condition = { arg="normals", value="surface" }
 
 [tabs.tomo_pick.rand]
 name = "Randomize in-plane rotations"
-description = "Randomize in-plane particle orientations to reduce mising wedge effects"
+description = "Randomize in-plane particle orientations to reduce missing wedge effects"
 type = "bool"
 default = true
 condition = { arg="method", value=["auto","import","manual"] }
@@ -6448,7 +6448,7 @@ condition = { arg="method", value="pytom" }
 
 [tabs.tomo_pick.pytom_tomogram_ctf_model]
 name = "Tomogram CTF correction"
-description = "Method used to correct CTF during tomogran reconstruction"
+description = "Method used to correct CTF during tomogram reconstruction"
 type = "enum"
 enum = { none="none", phase-flip="phase-flip" }
 default = "none"
@@ -7484,7 +7484,7 @@ hidden = true
 
 [tabs.refine.target]
 name = "TARGET"
-description = "Target phase residual (for resolution between RMAX1 and RMAX2) during parameter saerch and refinement, below which the search and/or refinement is terminated.  This is normally set low (e.g. THRESH=10.0). This will give excellent determination of particle orientations"
+description = "Target phase residual (for resolution between RMAX1 and RMAX2) during parameter search and refinement, below which the search and/or refinement is terminated.  This is normally set low (e.g. THRESH=10.0). This will give excellent determination of particle orientations"
 type = "str"
 default = "90.0"
 hidden = true
@@ -7688,7 +7688,7 @@ condition = { arg="dose_weighting_enable", value="true" }
 
 [tabs.reconstruct.dose_weighting_fraction]
 name = "Frame weight fraction"
-description = "Using larger values contributes fewer frames to high-resolution, and viceversa"
+description = "Using larger values contributes fewer frames to high-resolution, and vice versa"
 type = "int"
 default = 4
 condition = { arg="dose_weighting_enable", value="true" }
@@ -7715,9 +7715,9 @@ default = false
 
 [tabs.reconstruct.denoise_method]
 name = "Method"
-description = "Method to use for denosing"
+description = "Method to use for denoising"
 type = "enum"
-enum = { bm4d="bm4d (block matching 4d)", nad="imod-nad (anisotropic difussion)", noise2map="noise2map (warptools)" }
+enum = { bm4d="bm4d (block matching 4d)", nad="imod-nad (anisotropic diffusion)", noise2map="noise2map (warptools)" }
 default = "bm4d"
 condition = { arg="denoise_enable", value="true" }
 
@@ -7746,7 +7746,7 @@ condition = { arg="denoise_method", value="nad" }
 
 [tabs.reconstruct.denoise_sigma]
 name = "Noise sigma"
-description = "Noise sigma estimation, use higher values for more aggresive denoising"
+description = "Noise sigma estimation, use higher values for more aggressive denoising"
 type = "float"
 default = 0.25
 condition = { arg="denoise_method", value="bm4d" }
@@ -7822,7 +7822,7 @@ default = 1500
 condition = { arg="denoise_method", value="noise2map" }
 
 [tabs.reconstruct.denoise_batchsize]
-name = "batchsize"
+name = "Batch size"
 description = "Batch size for model training. Decrease if you run out of memory. The number of iterations will be adjusted automatically. Should be a multiple of the number of GPUs used in training"
 type = "int"
 default = 4
@@ -7887,15 +7887,15 @@ default = false
 hidden = true
 
 [tabs.reconstruct.minazh]
-name = "Min azhimut (degrees)"
-description = "Minimum azhimut-angle used for reconstruction"
+name = "Min azimuth (degrees)"
+description = "Minimum azimuth-angle used for reconstruction"
 type = "float"
 default = 0.0
 advanced = true
 
 [tabs.reconstruct.maxazh]
-name = "Max azhimut (degrees)"
-description = "Maximum azhimut-angle used for reconstruction"
+name = "Max azimuth (degrees)"
+description = "Maximum azimuth-angle used for reconstruction"
 type = "float"
 default = 180.0
 advanced = true
@@ -8051,7 +8051,7 @@ hidden = true
 name = "Shape scores"
 description = "Advanced options for shaping scores before reconstruction"
 type = "enum"
-enum = { none="none", -reverse="reverse (lowest score become highest and viceversa)", -consistency="consistency (select particles with similar angles/shifts)" }
+enum = { none="none", -reverse="reverse (lowest score become highest and vice versa)", -consistency="consistency (select particles with similar angles/shifts)" }
 default = "none"
 advanced = true
 
@@ -8090,9 +8090,9 @@ default = false
 
 [tabs.denoise.method]
 name = "Method"
-description = "Method to use for denosing"
+description = "Method to use for denoising"
 type = "enum"
-enum = { bm4d="bm4d (block matching 4d)", nad="imod-nad (anisotropic difussion)" }
+enum = { bm4d="bm4d (block matching 4d)", nad="imod-nad (anisotropic diffusion)" }
 default = "bm4d"
 condition = { arg="enable", value="true" }
 
@@ -8121,7 +8121,7 @@ condition = { arg="method", value="nad" }
 
 [tabs.denoise.sigma]
 name = "Noise sigma"
-description = "Noise sigma estimation, use higher values for more aggresive denoising"
+description = "Noise sigma estimation, use higher values for more aggressive denoising"
 type = "float"
 default = 0.25
 condition = { arg="method", value="bm4d" }
@@ -8155,7 +8155,7 @@ condition = { arg="enable", value="true" }
 
 [tabs.dose_weighting.fraction]
 name = "Frame weight fraction"
-description = "Using larger values contributes fewer frames to high-resolution, and viceversa"
+description = "Using larger values contributes fewer frames to high-resolution, and vice versa"
 type = "int"
 default = 4
 condition = { arg="enable", value="true" }
@@ -8178,7 +8178,7 @@ condition = { arg="enable", value="true" }
 
 [tabs.model]
 _name = "Model fitting"
-_description = "Fit a set of pdb coordinates after each reinement iteration"
+_description = "Fit a set of pdb coordinates after each refinement iteration"
 
 [tabs.model.fit]
 name = "Model"
@@ -8834,7 +8834,7 @@ advanced = true
 
 [tabs.csp_tomo_movie_after.NumberOfRandomIterations]
 name = "Optimizer exhaustive search points"
-description = "Number of radnom points to evaluate during search"
+description = "Number of random points to evaluate during search"
 type = "int"
 default = 0
 copyToNewBlock = false
@@ -9731,7 +9731,7 @@ advanced = true
 
 [tabs.cryodrgn.pe_type]
 name = "Position encoding type"
-description = "Type of positional encoding type"
+description = "Type of positional encoding"
 type = "enum"
 enum = {geom_ft="geom_ft", geom_full="geom_full", geom_lowf="geom_lowf", geom_nohighf="geom_nohighf", linear_lowf="linear_lowf", gaussian="gaussian", none="none"}
 default = "gaussian"
@@ -9793,7 +9793,7 @@ advanced = true
 
 [tabs.cryodrgn.analysis_invert]
 name = "Invert contrast"
-description = "Invert constast of output volumes"
+description = "Invert contrast of output volumes"
 type = "bool"
 default = false
 advanced = true
@@ -10010,7 +10010,7 @@ advanced = true
 
 [tabs.tomodrgn_vae_train.pe_type]
 name = "Position encoding type"
-description = "Type of positional encoding type"
+description = "Type of positional encoding"
 type = "enum"
 enum = {geom_ft="geom_ft", geom_full="geom_full", geom_lowf="geom_lowf", geom_nohighf="geom_nohighf", linear_lowf="linear_lowf", gaussian="gaussian", none="none"}
 default = "gaussian"
@@ -10917,7 +10917,7 @@ type = "str"
 default = ""
 
 [tabs.mcore_resources.perdevice_preprocess]
-name = "Processes per PGU for processing"
+name = "Processes per GPU for processing"
 description = "Number of processes per GPU used for map pre-processing; leave blank = default to --perdevice_refine value"
 type = "str"
 default = ""
@@ -11015,7 +11015,7 @@ type = "float"
 default = 1
 
 [tabs.mcore_refine.min_particles]
-name = "Min particles per FOW"
+name = "Min particles per FOV"
 description = "Only use series with at least N particles in the field of view"
 type = "int"
 default = 1
@@ -11962,7 +11962,7 @@ default = 2.0
 
 [tabs.relion_classify_optimize.optimizer]
 name = "Algorithm"
-description = "Perform CTF correction?"
+description = "Optimisation algorithm: EM (expectation maximisation) or VDAM (gradient-based)"
 type = "enum"
 enum = { em='em', vdam='vdam' }
 default = 'em'
@@ -14576,7 +14576,7 @@ hidden = ["stream_spr"]
 
 [tabs.stream.tilt_order]
 name = "Tilt-order"
-description="Comma separated list of acquistion order (base-0)"
+description="Comma separated list of acquisition order (base-0)"
 type = "str"
 default = ""
 hidden = ["stream_spr"]
