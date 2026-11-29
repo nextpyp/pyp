@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
-use crate::{DEFAULT_CONFIG_PATH, DEFAULT_CONTAINER_CMD, ENVNAME_CONFIG, ENVNAME_CONTAINERS, ENVNAME_HOME, ENVNAME_VERBOSE, LauncherError, PYP_BIN_RELPATH, PYP_CODE_PARTS, PYP_PATH_INTERNAL};
+use crate::{DEFAULT_CONFIG_PATH, DEFAULT_CONTAINER_CMD, ENVNAME_CONFIG, ENVNAME_CONTAINERS, ENVNAME_HOME, ENVNAME_VERBOSE, LauncherError, PYP_BIN_RELPATH, PYP_CODE_DEFAULT, PYP_CODE_PARTS, PYP_PATH_INTERNAL};
 use crate::config::{ConfigReader, ContainerExec};
 
 
@@ -116,7 +116,14 @@ impl Launcher {
 		let scratch = config_pyp.get_optional_existing_folder("scratch")?;
 		let container_exec = config_pyp.get_container_exec("containerExec", "module", "exec")?;
 		let pyp_sources = config_pyp.get_optional_folder("sources")?;
-		let pyp_code = config_pyp.get_optional_existing_folder("code")?;
+		// pyp's code of the installed release: the folder named, or else the pyp-code folder
+		// beside the container. Skipped when it is not there: the container's own code runs.
+		let pyp_code = match config_pyp.get_optional_str("code")? {
+			Some(_) => config_pyp.get_optional_existing_folder("code")?,
+			None => container_path.parent()
+				.map(|dir| dir.join(PYP_CODE_DEFAULT))
+				.filter(|path| path.is_dir())
+		};
 
 		if verbose {
 			println!("Config: container: {:?}", container_path);

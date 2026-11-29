@@ -42,13 +42,16 @@ def code_binds(pyp_config):
     """Binds that put pyp's code into the container, as one string of " -B" options.
 
     sources: a whole checkout over /opt/pyp, for development. It wins when both are set.
-    code: the folder of a release's code bundle; its parts go over the image's. Skipped when
-    the folder is not there (a release from before bundles): the image's own code runs.
+    code: the folder of a release's code bundle; its parts go over the image's. When it is
+    not set, the pyp-code folder beside the container. Skipped when the folder is not there
+    (a release from before bundles): the image's own code runs.
     """
     if "sources" in pyp_config:
         return " -B {0}:/opt/pyp".format(pyp_config["sources"])
-    if "code" in pyp_config and os.path.isdir(os.path.join(pyp_config["code"], "src")):
-        code = pyp_config["code"]
+    code = pyp_config.get("code")
+    if code is None and pyp_config.get("container"):
+        code = os.path.join(os.path.dirname(pyp_config["container"]), "pyp-code")
+    if code and os.path.isdir(os.path.join(code, "src")):
         return "".join(
             " -B {0}/{1}:/opt/pyp/{1}:ro".format(code, part) for part in CODE_PARTS
         )

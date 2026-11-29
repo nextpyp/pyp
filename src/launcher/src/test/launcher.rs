@@ -210,6 +210,36 @@ fn launch_pyp_code() {
 }
 
 #[test]
+fn launch_pyp_code_beside_the_container() {
+
+	let setup = TempSetup::new();
+	let code_path = setup.temp_folder.make_subfolder("pyp-code");
+	setup.temp_folder.write_config(&format!(
+		r#"
+			[pyp]
+			container = '{}'
+		"#,
+		setup.container_path()
+	));
+
+	let binds = PYP_CODE_PARTS.iter()
+		.map(|part| format!("{}/{}:{}/{}:ro", &code_path.to_string_lossy(), part, PYP_PATH_INTERNAL, part))
+		.collect::<Vec<_>>();
+	let mut args = Vec::<&str>::new();
+	for bind in &binds {
+		args.push("--bind");
+		args.push(bind);
+	}
+
+	assert_eq!(setup.launcher(&["pyp"]), Ok(Launcher::new(
+		None,
+		LaunchCommand::new("singularity").test_args(&setup, args, vec![
+			&format!("{}/{}/pyp", PYP_PATH_INTERNAL, PYP_BIN_RELPATH)
+		])
+	)));
+}
+
+#[test]
 fn launch_pyp_code_missing_is_skipped() {
 
 	let setup = TempSetup::new();

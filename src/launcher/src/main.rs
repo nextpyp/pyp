@@ -40,6 +40,8 @@ const DEFAULT_CONTAINER_CMD: &str = "singularity";
 const PYP_PATH_INTERNAL: &str = "/opt/pyp";
 /// the parts of pyp a release's code bundle holds, bound over the same path under PYP_PATH_INTERNAL
 const PYP_CODE_PARTS: [&str; 4] = ["src", "bin", "config", "nextpyp.toml"];
+/// the code folder used when the config names none: this name, beside the container
+const PYP_CODE_DEFAULT: &str = "pyp-code";
 const PYP_BIN_RELPATH: &str = "bin/run";
 
 

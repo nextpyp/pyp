@@ -128,7 +128,7 @@ is dedicated to configuring the container environment.
 
 :Type: string
 :Required: no
-:Default: ``<web.sharedExecDir>/containers/pyp-code`` in web mode, none in CLI mode
+:Default: ``pyp-code`` beside ``container``: ``<web.sharedExecDir>/containers/pyp-code`` in web mode
 :Description:
 	Folder with PYP's code of the installed release. A release ships PYP's code beside
 	the container, so an update to PYP's code does not need a new container. Its
@@ -137,8 +137,8 @@ is dedicated to configuring the container environment.
 	``/opt/pyp/external`` stay as they are. When the folder does not exist, the code
 	built into the container runs.
 
-	The installers manage this folder: you do not need to set this option.
-	``install-cli`` writes it into the ``config.toml`` it creates.
+	The installers manage this folder and put it beside the container, so you do not need
+	to set this option. Set it only to use code from another folder.
 :Examples:
 	``code = '/opt/nextpyp/containers/pyp-code'``
 

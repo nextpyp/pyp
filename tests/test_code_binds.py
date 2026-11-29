@@ -28,6 +28,20 @@ def test_code_binds_each_part_read_only(tmp_path):
     ]
 
 
+def test_code_beside_the_container_is_the_default(tmp_path):
+    code = _code(tmp_path)
+    binds = code_binds({"container": str(tmp_path / "pyp.sif")})
+    assert binds.split()[1] == f"{code}/src:/opt/pyp/src:ro"
+
+
+def test_a_code_folder_named_wins_over_the_default(tmp_path):
+    _code(tmp_path)
+    named = tmp_path / "elsewhere"
+    (named / "src").mkdir(parents=True)
+    binds = code_binds({"container": str(tmp_path / "pyp.sif"), "code": str(named)})
+    assert binds.split()[1] == f"{named}/src:/opt/pyp/src:ro"
+
+
 def test_a_missing_code_folder_is_skipped(tmp_path):
     assert code_binds({"code": str(tmp_path / "absent")}) == ""
 
