@@ -329,6 +329,11 @@ def zero_based_milo_labels(labels):
             converted.append(str(value - 1))
     return ",".join(converted)
 
+def milo_classes_to_labels(classes, num_clusters):
+    """Convert 1-based MiLoPYP eval cluster ids to sorted, unique 0-based labels below ``num_clusters``."""
+    labels = {int(f) for f in zero_based_milo_labels(classes).split(",") if f}
+    return ",".join(str(f) for f in sorted(labels) if f < int(num_clusters))
+
 def tomotrain(args):
     """Train NN for 3D particle picking.
 
@@ -354,13 +359,13 @@ def tomotrain(args):
         if_double = "--if_double" if args.get("detect_milo_compress") else ""
         # select classes manually
         if args.get("detect_nn3d_milo_import") == "classes":
-            if len(args.get("detect_nn3d_milo_classes").split(",")) == 0:
-                raise Exception("Please specify a list of classes to select")
+            # Class IDs are 1-based MiLoPYP (eval) cluster ids; the parquet labels are 0-based
+            class_list_sanitized = milo_classes_to_labels(args.get("detect_nn3d_milo_classes"), args.get("detect_milo_num_clusters"))
+            if not class_list_sanitized:
+                raise Exception("Please select at least one MiLoPYP cluster")
             else:
 
                 # extract specific classes
-                import re
-                class_list_sanitized = ','.join(sorted(dict.fromkeys([f for f in re.findall(r'\d+', args.get("detect_nn3d_milo_classes")) if int(f) >= 0 and int(f) < args.get("detect_milo_num_clusters")])))
                 command = f"{NN_INIT_COMMANDS_3D} python -u {os.environ['PYP_DIR']}/external/cet_pick/cet_pick/select_sublabels.py --input {project_params.primary_data_parent(args.get('data_parent'))}/train/interactive_info_parquet.gzip --out_path {scratch_folder} {if_double} --use_classes {class_list_sanitized}"
                 [ output, error ] = local_run.run_shell_command(command)
                 
@@ -386,8 +391,8 @@ def tomotrain(args):
 
                 number_of_coordinates = np.loadtxt(train_coords, comments='image_name', ndmin=2, dtype='str').shape[0]
                 if number_of_coordinates == 0:
-                    raise Exception(f"Class selection {args.get('detect_nn3d_milo_classes')} contains no particles")
-                logger.info(f"Selecting class IDs: {args.get('detect_nn3d_milo_classes').replace(' ','')} containing {number_of_coordinates:,} particles")
+                    raise Exception(f"MiLoPYP clusters {class_list_sanitized} contain no particles")
+                logger.info(f"Selecting MiLoPYP clusters {class_list_sanitized} containing {number_of_coordinates:,} particles")
         
         # load classes from Phoenix
         elif args.get("detect_nn3d_milo_import") == "phoenix":
