@@ -2961,6 +2961,7 @@ name = "Particle radius (A)"
 description = "Radius assigned to output particles"
 type = "float"
 default = 0
+required = [ "tomo_fulltilt_eval" ]
 
 [tabs.detect_fulltilt.num_queries]
 name = "Number of queries"
@@ -3214,6 +3215,7 @@ description = "Path to trained model"
 type = "path"
 path = { type="files" }
 input = { type="trainedModel3D" }
+required = [ "tomo_milo_eval" ]
 hidden = [ "tomo_milo_train" ]
 
 [tabs.detect_milo.mode]
@@ -4609,6 +4611,7 @@ type = "path"
 path = { type="files" }
 input = { type="cryocareTrainedModel" }
 condition = { arg="method", value="cryocare" }
+required = [ "tomo_denoise_eval" ]
 hidden = [ "tomo_denoise_train" ]
 
 [tabs.tomo_denoise.cryocare_tiles]
@@ -4706,6 +4709,7 @@ type = "path"
 path = { type="files" }
 input = { type="isonetTrainedModel" }
 condition = { arg="method", value=["isonet"] }
+required = [ "tomo_denoise_eval" ]
 hidden = [ "tomo_denoise_train" ]
 
 [tabs.tomo_denoise.isonet_pretrained_model]
@@ -4908,6 +4912,7 @@ type = "path"
 path = { type="files" }
 input = { type="isonet2TrainedModel" }
 condition = { arg="method", value=["isonet2"] }
+required = [ "tomo_denoise_eval" ]
 hidden = [ "tomo_denoise_train" ]
 
 [tabs.tomo_denoise.isonet2_predict_input_column]
@@ -7635,6 +7640,7 @@ type = "path"
 path = { type="files" }
 input = { type="initialModel" }
 condition = { arg="masking_method", value="file" }
+required = [ "tomo_initial_refine", "tomo_reference_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after" ]
 
 # 3D reconstruction parameters
 
@@ -8895,6 +8901,7 @@ name = "Last iteration"
 description = "Number of last refinement iteration"
 type = "int"
 default = 20
+min = 3
 copyToNewBlock = false
 
 [tabs.csp_tomo_init.InitialResolution]
@@ -9834,6 +9841,7 @@ description = "Star file with particle alignments and metadata"
 type = "path"
 path = { type="files" }
 input = { type="starfile" }
+required = [ "tomo_drgn_vae" ]
 
 [tabs.tomodrgn_vae_train.sort_ptcl_imgs]
 name = "Sort star file images"
@@ -10546,6 +10554,7 @@ description = "Comma separated list of selected classes"
 type = "str"
 default = ""
 condition = {arg="method", value="classids"}
+required = [ "tomo_drgn_filter" ]
 
 [tabs.tomodrgn_filter_star.pklfile]
 name = "File name (*.pkl)"
@@ -10553,6 +10562,7 @@ description = "Pickle file with indices to keep"
 type = "path"
 path = { type="files" }
 condition = {arg="method", value="indices" }
+required = [ "tomo_drgn_filter" ]
 
 [tabs.tomodrgn_filter_star.check_reconstruction]
 name = "Generate reconstruction after filtering"
