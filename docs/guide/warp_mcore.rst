@@ -52,7 +52,9 @@ Because SPA movies are pre-processed natively, nextPYP builds the Warp frame-ser
 * ``warp/warp_frameseries.settings`` holds the gain, pixel size and exposure
 
 As in tomography, the first M-core block imports the Relion half-maps, mask and particles, and runs the M setup check (``MCore --iter 0``).
-Refinement runs when that block is re-run or when another M-core block is chained after it.
+If refinement options are selected, the first block refines right after the setup check, in the same run.
+Otherwise refinement runs when that block is re-run or when another M-core block is chained after it.
+Estimate weights needs a previous M refinement, so it is refused on a first M-core block.
 Frame-series refinement accepts image warp, particle poses, magnification, doming and the CTF options.
 Stage angles, volume warp and tilt-movie options are tilt-series only and are hidden.
 

@@ -14,7 +14,8 @@ pyp metadata, then follows the same MTools/MCore sequence as tomography
   origin-free micrograph pixel coordinates.
 
 The first M block imports the population and runs the ``MCore --iter 0`` setup
-check. Re-running it, or chaining another M block, refines.
+check, then refines in the same job if refinement options are selected.
+Otherwise re-running it, or chaining another M block, refines.
 """
 
 import json
@@ -658,6 +659,7 @@ def refinement(parameters):
     pending = wt.MCORE_IMPORT_PENDING.is_file()
     inputs = None
     if not reuse_species or pending:
+        wt._refuse_first_block_weights(parameters)
         staged = wt._validate_mcore_staged_relion(parameters)
         inputs = {"inputs": staged, "counts": import_counts(parameters["mcore_relion_particles"])}
         if pending and json.loads(wt.MCORE_IMPORT_PENDING.read_text()) != inputs:
@@ -698,13 +700,20 @@ def refinement(parameters):
         # A registered species is a completed setup only after M's setup check.
         wt.check_setup(parameters)
         wt.MCORE_IMPORT_PENDING.unlink()
+        if not wt._mcore_refinement_requested(parameters):
+            wt._log_setup_only()
+            return
+        logger.info("First M-core block: refining with the selected options after the setup check")
+        wt._update_mcore_species_settings(parameters)
+        # create_species installed the mask on the species grid; the selected
+        # mask is on the half-map grid and would fail the M grid check.
     else:
         logger.info("Using existing M population/species (skipping MTools setup)")
         wt._update_mcore_species_settings(parameters)
         wt._apply_mcore_mask_to_species(parameters, replacement_mask)
-        wt._sync_population_guids(population)
-        if (wt.as_bool(parameters.get("mcore_estimate_weights_reset"))
-                or wt.as_bool(parameters.get("mcore_estimate_weights_enable"))):
-            estimate_weights(parameters)
-        logger.info("Refining...")
-        wt.mcore_iterate(parameters)
+    wt._sync_population_guids(population)
+    if (wt.as_bool(parameters.get("mcore_estimate_weights_reset"))
+            or wt.as_bool(parameters.get("mcore_estimate_weights_enable"))):
+        estimate_weights(parameters)
+    logger.info("Refining...")
+    wt.mcore_iterate(parameters)

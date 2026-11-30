@@ -8439,6 +8439,37 @@ def _update_mcore_species_settings(parameters):
             resample_trajectories({**parameters, "mcore_refine_resample_trajectories_samples": samples})
 
 
+def _mcore_refinement_requested(parameters):
+    """True when the form asks MCore to refine something, not only to reconstruct."""
+    if int(parameters.get("mcore_refine_iter", 3)) <= 0:
+        return False
+    flags = ["mcore_refine_particles", "mcore_refine_mag", "mcore_refine_resample_trajectories",
+             "mcore_ctf_defocus", "mcore_ctf_phase", "mcore_ctf_cs",
+             "mcore_ctf_zernike2", "mcore_ctf_zernike3", "mcore_ctf_zernike4", "mcore_ctf_zernike5"]
+    grids = ["mcore_refine_imagewarp"]
+    if mcore_frame_series(parameters):
+        flags.append("mcore_refine_doming")
+    else:
+        flags += ["mcore_refine_stageangles", "mcore_refine_tiltmovies"]
+        grids.append("mcore_refine_volumewarp")
+    return (any(as_bool(parameters.get(name)) for name in flags)
+            or any(str(parameters.get(name) or "").strip() for name in grids))
+
+
+def _refuse_first_block_weights(parameters):
+    """EstimateWeights needs correlations recorded by an earlier nonzero M refinement."""
+    if as_bool(parameters.get("mcore_estimate_weights_enable")):
+        raise ValueError(
+            "Estimate weights needs a previous M refinement. Turn it off in this first M-core block "
+            "and enable it in an M-core block chained after this one"
+        )
+
+
+def _log_setup_only():
+    logger.info("First M-core block: ran the setup check only, no refinement option is selected. "
+                "Select refinement options, or chain another M-core block, to refine")
+
+
 def refinement(parameters):
 
     _enable_cuda_cache_disable()
@@ -8459,6 +8490,7 @@ def refinement(parameters):
         raise ValueError("Unrecorded incomplete first M setup; use a fresh M block")
     inputs = None
     if not reuse_species or pending:
+        _refuse_first_block_weights(parameters)
         staged = _validate_mcore_staged_relion(parameters)
         inputs = _mcore_relion_import_inputs(parameters, staged)
         if pending and json.loads(MCORE_IMPORT_PENDING.read_text()) != inputs:
@@ -8510,16 +8542,23 @@ def refinement(parameters):
         # native setup check succeeds. Retry that check after interruption.
         check_setup(parameters)
         MCORE_IMPORT_PENDING.unlink()
-    elif reuse_species:
+        if not _mcore_refinement_requested(parameters):
+            _log_setup_only()
+            return
+        logger.info("First M-core block: refining with the selected options after the setup check")
+        _update_mcore_species_settings(parameters)
+        # create_species installed the mask on the species grid; the selected
+        # mask is on the half-map grid and would fail the M grid check.
+    else:
         logger.info("Using existing M population/species (skipping MTools setup)")
         _update_mcore_species_settings(parameters)
         _apply_mcore_mask_to_species(parameters, replacement_mask)
-        _sync_population_guids(population)
-        if (as_bool(parameters.get("mcore_estimate_weights_reset"))
-                or as_bool(parameters.get("mcore_estimate_weights_enable"))):
-            estimate_weights(parameters)
-        logger.info("Refining...")
-        mcore_iterate(parameters)
+    _sync_population_guids(population)
+    if (as_bool(parameters.get("mcore_estimate_weights_reset"))
+            or as_bool(parameters.get("mcore_estimate_weights_enable"))):
+        estimate_weights(parameters)
+    logger.info("Refining...")
+    mcore_iterate(parameters)
 
 def refine(parameters):
     prepare_mcore_refine(parameters)
