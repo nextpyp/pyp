@@ -38,6 +38,33 @@ def test_non_finite_values_are_flagged(tmp_path, value):
     assert problem and "NaN or infinite" in problem
 
 
+def test_int16_map_has_no_problem(tmp_path):
+    data = np.arange(-32768, 32768, 64, dtype=np.int16).reshape(8, 8, 16)
+    path = tmp_path / "int16.mrc"
+    mrc.write(data, str(path))
+    with open(path, "rb") as handle:
+        assert mrc.parseHeader(handle.read(1024))["dtype"] == "int16"
+    assert relion5._relion_map_value_problem(path) is None
+
+
+def test_large_but_valid_values_pass(tmp_path):
+    rng = np.random.default_rng(1)
+    data = (rng.standard_normal((8, 8, 8)) * 1e4).astype(np.float32)
+    data[0, 0, 0] = -3e4
+    path = tmp_path / "scaled.mrc"
+    mrc.write(data, str(path))
+    assert relion5._relion_map_value_problem(path) is None
+
+
+def test_memory_error_is_not_swallowed(tmp_path, monkeypatch):
+    def fail(path):
+        raise MemoryError()
+
+    monkeypatch.setattr(relion5.mrc, "read", fail)
+    with pytest.raises(MemoryError):
+        relion5._relion_map_value_problem(tmp_path / "big.mrc")
+
+
 def test_unreadable_file_is_left_alone(tmp_path):
     path = tmp_path / "not-a-map.mrc"
     path.write_bytes(b"mrc")

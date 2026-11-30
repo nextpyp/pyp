@@ -7938,13 +7938,18 @@ def _relion_map_value_problem(path):
     A file that cannot be read as an MRC map is left to the program that uses it.
     """
     try:
-        data = np.asarray(mrc.read(str(path)), dtype=np.float64)
+        data = mrc.read(str(path))
+    except MemoryError:
+        raise
     except Exception as exc:
         logger.warning("Could not read %s to check its values: %s", path, exc)
         return None
-    if not np.all(np.isfinite(data)):
+    if not data.size:
+        return None
+    # Keep the stored dtype: no full-size copies. NaN propagates through max/min.
+    peak = max(abs(float(data.max())), abs(float(data.min())))
+    if not np.isfinite(peak):
         return "it contains NaN or infinite values"
-    peak = float(np.max(np.abs(data))) if data.size else 0.0
     if peak > _RELION_MAP_ABS_LIMIT:
         return f"its values reach {peak:.3g} (a valid map stays far below {_RELION_MAP_ABS_LIMIT:g})"
     return None
