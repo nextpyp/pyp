@@ -680,7 +680,7 @@ name = "Location of mdoc files"
 description = "Location of mdoc files containing the metadata. Comma-separated glob patterns are supported (e.g. /data/session1/*.mdoc,/data/session2/*.mdoc)."
 type = "path"
 path = { type="files", glob=true }
-hidden = ["spr_import", "tomo_import", "tomo_import_pure", "spr_import_raw", "spr_import_star", "tomo_import_star" ]
+hidden = ["spr_import", "tomo_import", "tomo_import_pure", "spr_import_star", "tomo_import_star" ]
 
 [tabs.data.parent]
 name = "Path to existing CLI project"
