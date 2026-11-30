@@ -5730,6 +5730,8 @@ type = "path"
 default = "None"
 path = { type="files" }
 condition = { arg="method", value="membrain" }
+# membrain-seg cannot run without it; a list, so the pyp command line does not demand it
+required = [ "stream_tomo", "tomo_pre_process", "tomo_segment_open" ]
 
 [tabs.tomo_mem.rescale_patches]
 name = "Rescale patches"
