@@ -10705,7 +10705,8 @@ def _spa_film_names(parameters, particles_star=None):
     seen = set()
 
     def add(name):
-        name = Path(str(name)).stem
+        # names arrive without their extension; .stem would also cut ".frames"
+        name = Path(str(name)).name
         if name and name not in seen:
             seen.add(name)
             names.append(name)
