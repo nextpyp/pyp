@@ -499,9 +499,45 @@ def _warp_import_options(parameters):
     return extra_options
 
 
+def _frameseries_exposure_option(parameters, frames=None):
+    """WarpTools --exposure value for a frame series.
+
+    pyp ``scope_dose_rate`` is the total dose per movie (e/A^2); pyp's own frame
+    alignment divides it by the number of frames. WarpTools takes a positive value as
+    the overall exposure and stores it as a negative DosePerAngstromFrame, which M's
+    refinement then uses as is (Movie.MPARefinement.cs, GridDoseBfacs =
+    -(i + 0.5) * DosePerAngstromFrame * 4), giving growing positive B-factors. With the
+    frame count known, pass the dose per frame as a negative value instead, so Warp
+    stores the positive per-frame dose.
+    """
+    dose = parameters.get("scope_dose_rate")
+    try:
+        total = float(dose)
+    except (TypeError, ValueError):
+        total = 0.0
+    if total <= 0:
+        logger.warning(
+            "scope_dose_rate is not set (%s): Warp/M get --exposure %s and no real dose weighting",
+            dose, dose,
+        )
+        return f"{dose}"
+    if not frames or int(frames) <= 0:
+        return f"{dose}"
+    per_frame = total / int(frames)
+    logger.info(
+        "Warp frame-series exposure: %g e/A^2 over %d frames = %g e/A^2 per frame",
+        total, int(frames), per_frame,
+    )
+    return f"{-per_frame:.6g}"
+
+
 def frameseries_settings_command(parameters, folder_data, output, extension,
-                                 folder_processing="warp_frameseries"):
-    """WarpTools create_settings for frame series (overall exposure per movie)."""
+                                 folder_processing="warp_frameseries", frames=None):
+    """WarpTools create_settings for frame series.
+
+    Without ``frames`` the overall exposure per movie is passed (Warp's own motion and
+    CTF jobs handle that); with ``frames`` the per-frame dose is passed (needed by M).
+    """
     return (
         f"{get_warptools_path()}WarpTools create_settings "
         f"--folder_data {shlex.quote(str(folder_data))} "
@@ -510,7 +546,7 @@ def frameseries_settings_command(parameters, folder_data, output, extension,
         f"--extension '{extension}' "
         f"--angpix {parameters.get('scope_pixel')} "
         f"{_warp_import_options(parameters)} "
-        f"--exposure {parameters.get('scope_dose_rate')}"
+        f"--exposure {_frameseries_exposure_option(parameters, frames)}"
     )
 
 

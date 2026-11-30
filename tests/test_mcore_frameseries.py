@@ -167,3 +167,30 @@ def test_frame_series_mode_detection():
     assert wt._chained_mcore_source_rel("ds", wt._mcore_series_dir({"micromon_block": "sp-mcore-refine"})) \
         == "../warp/warp_frameseries/ds.source"
     assert wt._chained_mcore_source_rel("ds") == "../warp/warp_tiltseries/ds.source"
+
+
+def _exposure(command):
+    return command.split("--exposure ", 1)[1].split()[0]
+
+
+def test_frameseries_settings_pass_dose_per_frame_when_frames_known(monkeypatch):
+    monkeypatch.setattr(wt, "_warp_import_options", lambda parameters: "")
+    params = {"scope_pixel": 0.66, "scope_dose_rate": 38.0}
+    command = wt.frameseries_settings_command(params, "warp/frames", "out.settings", "*.tif", frames=38)
+    # Negative --exposure is the dose per frame; Warp then stores DosePerAngstromFrame = +1.
+    assert float(_exposure(command)) == pytest.approx(-1.0)
+
+
+def test_frameseries_settings_keep_overall_exposure_without_frames(monkeypatch):
+    monkeypatch.setattr(wt, "_warp_import_options", lambda parameters: "")
+    params = {"scope_pixel": 0.66, "scope_dose_rate": 50.0}
+    command = wt.frameseries_settings_command(params, "warp/frames", "out.settings", "*.tif")
+    assert float(_exposure(command)) == pytest.approx(50.0)
+
+
+@pytest.mark.parametrize("dose", [None, 0, 0.0])
+def test_frameseries_settings_keep_unset_dose(monkeypatch, dose):
+    monkeypatch.setattr(wt, "_warp_import_options", lambda parameters: "")
+    params = {"scope_pixel": 0.66, "scope_dose_rate": dose}
+    command = wt.frameseries_settings_command(params, "warp/frames", "out.settings", "*.tif", frames=38)
+    assert _exposure(command) == str(dose)

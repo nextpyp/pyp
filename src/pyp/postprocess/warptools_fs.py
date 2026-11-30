@@ -25,6 +25,7 @@ import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from collections import Counter
 import numpy as np
 
 from pyp.postprocess import warptools as wt
@@ -336,6 +337,7 @@ def generate_frameseries_assets(parameters, particles):
     data_directory = WARP_FRAMES_DIR.resolve()
     suffixes = set()
     written = 0
+    frames = []
     for name in names:
         raw = find_raw_movie(parameters, name)
         if raw.stem != name:
@@ -347,6 +349,7 @@ def generate_frameseries_assets(parameters, particles):
             continue
         data = _load_spa_metadata(parameters, name)
         shifts = native_frame_shifts(data.get("drift"), parameters["scope_pixel"])
+        frames.append(len(shifts))
         write_movie_xml(xml, data_directory, shifts, native_ctf(data), parameters)
         written += 1
     if len(suffixes) != 1:
@@ -354,12 +357,21 @@ def generate_frameseries_assets(parameters, particles):
     logger.info("Synthesized %d Warp frame-series XMLs (%d micrographs with particles)", written, len(names))
 
     if not FS_SETTINGS.is_file():
+        if not frames:
+            # Every XML already existed: read the frame count from one movie's metadata.
+            drift = _load_spa_metadata(parameters, names[0]).get("drift")
+            frames.append(len(native_frame_shifts(drift, parameters["scope_pixel"])))
+        counts = Counter(frames)
+        if len(counts) > 1:
+            logger.warning("Movies have different frame counts %s; Warp takes one dose per frame, "
+                           "computed from the most common count", dict(counts))
         command = wt.frameseries_settings_command(
             parameters,
             folder_data=WARP_FRAMES_DIR,
             output=FS_SETTINGS,
             extension=f"*{suffixes.pop()}",
             folder_processing=str(wt.WARP_FRAMESERIES_DIR),
+            frames=counts.most_common(1)[0][0],
         )
         wt._run_warptools_command(command)
     if not FS_SETTINGS.is_file():
