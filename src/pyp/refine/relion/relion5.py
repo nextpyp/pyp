@@ -5863,6 +5863,20 @@ def _publish_ready_helix_inimodel2d_maps(
             )
         return
 
+    # rec3d is written once, at the end; never publish or pass on a diverged map.
+    for map_path in maps:
+        if str(map_path.resolve()) in published_maps:
+            continue
+        problem = _relion_map_value_problem(map_path)
+        if problem:
+            if not final:
+                return
+            raise Exception(
+                f"relion_helix_inimodel2d wrote an unusable map {map_path}: {problem}. "
+                "Its 2D reconstruction diverged for this geometry. Change Search size "
+                "(advanced, for example 7) or Max resolution and run again."
+            )
+
     iteration = _helix_last_iteration(job_dir, parameters)
     radius = _helix_map_radius(parameters)
     dataset_name = Path.cwd().parent.stem
@@ -6993,6 +7007,10 @@ def prepare_spa_relion_refine_upstream(parameters):
     else:
         _ensure_local_relion_job_dir("relion/Refine3D/job001")
     init_model = _default_auto_refine_initial_model(parameters)
+    if init_model and Path(init_model).is_file():
+        problem = _relion_map_value_problem(init_model)
+        if problem:
+            raise Exception(f"Reference map {init_model} cannot be used: {problem}")
     if init_model:
         parameters["relion_refine_init_ref"] = init_model
         if _is_unresolved_relion_reference(parameters.get("relion_gui_io_ref")):
@@ -7908,6 +7926,28 @@ def _publish_initial_model_map(
             name, iteration, class_num, map_file, Path(job_dir), metadata, fsc
         )
     save_reconstruction_to_website(name=name, fsc=fsc, plots=plots, metadata=metadata)
+
+
+# A real Relion map stays far below this; relion_helix_inimodel2d can diverge to 1e14..1e23.
+_RELION_MAP_ABS_LIMIT = 1e10
+
+
+def _relion_map_value_problem(path):
+    """Return a short reason when a map holds NaN/inf or absurd values, else None.
+
+    A file that cannot be read as an MRC map is left to the program that uses it.
+    """
+    try:
+        data = np.asarray(mrc.read(str(path)), dtype=np.float64)
+    except Exception as exc:
+        logger.warning("Could not read %s to check its values: %s", path, exc)
+        return None
+    if not np.all(np.isfinite(data)):
+        return "it contains NaN or infinite values"
+    peak = float(np.max(np.abs(data))) if data.size else 0.0
+    if peak > _RELION_MAP_ABS_LIMIT:
+        return f"its values reach {peak:.3g} (a valid map stays far below {_RELION_MAP_ABS_LIMIT:g})"
+    return None
 
 
 def _mrc_volume_is_complete(path):
