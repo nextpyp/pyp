@@ -3781,6 +3781,9 @@ def _prepare_relion_warp_particles(parameters, opt_set):
     if not rows:
         raise ValueError(f"No selected tomography particles in {source}")
     by_series, identities = {}, set()
+    # Refine3D output carries half labels and they must stay valid; 3D classification,
+    # class selection and initial models have none, and a later refinement splits them
+    has_halves = "rlnRandomSubset" in columns
     for row in rows:
         values = dict(zip(columns, row))
         series = _series_from_tomo_name(values["rlnTomoName"])
@@ -3789,7 +3792,7 @@ def _prepare_relion_warp_particles(parameters, opt_set):
         if identity in identities or particle_id < 1:
             raise ValueError(f"Invalid or duplicate source particle ID: {identity}")
         identities.add(identity)
-        if float(values.get("rlnRandomSubset", "0")) not in (1, 2):
+        if has_halves and float(values["rlnRandomSubset"]) not in (1, 2):
             raise ValueError(f"Source particle {identity} requires a valid RELION half label")
         center, _basis = relion_particle_pose(columns, row)
         values.update({"rlnCenteredCoordinate" + axis + "Angst": f"{value:.12g}"
