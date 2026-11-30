@@ -1700,6 +1700,7 @@ _description = "Settings for particle detection"
 name = "Particle radius (A)"
 description = "Radius to use for picking"
 type = "float"
+required = [ "spr_picking" ]
 
 [tabs.detect2d.force]
 name = "Force particle detection"

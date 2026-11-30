@@ -2422,6 +2422,24 @@ def transfer_detect2d_to_detect(parameters):
     return new_parameters
 
 
+def check_picking_radius(parameters):
+    """Stop a Particle Picking run that has no particle radius.
+
+    Every picking method reads the radius (pick_particles starts with it), so
+    without one each micrograph fails, and a retry then skips picking.
+    """
+    if (parameters.get("detect_method") or "none") == "none":
+        return
+    try:
+        radius = float(parameters.get("detect_rad") or 0)
+    except (TypeError, ValueError):
+        radius = 0
+    if not radius > 0:
+        raise Exception(
+            "Particle picking needs a particle radius: set Particle radius (A) to a value greater than 0"
+        )
+
+
 SPR_NN_PICKING_BLOCKS = ("sp-particles-train", "sp-particles-eval")
 
 
@@ -2560,6 +2578,12 @@ def parameter_force_check(previous_parameters, new_parameters, project_dir="."):
         dict: parameters with updated force keys
     """
     newly_introduced_parameters = {k for k in new_parameters.keys() if k not in previous_parameters.keys()}
+    # A Particle Picking block saved without a radius has no radius key, so setting
+    # one later is a change that must re-pick, not a newly introduced parameter.
+    if new_parameters.get("micromon_block") == "sp-picking":
+        newly_introduced_parameters -= {
+            k for k in ("detect_rad", "detect2d_rad") if new_parameters.get(k)
+        }
 
     all_differences = {k for k in previous_parameters.keys() | new_parameters.keys() if previous_parameters.get(k) != new_parameters.get(k) and not k.endswith("_force") and not k in newly_introduced_parameters}
         

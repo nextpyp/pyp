@@ -1502,6 +1502,12 @@ def spr_merge(parameters, check_for_missing_files=True):
     ----------
     parameters : dict
         Main configurations taken from .pyp_config
+
+    Returns
+    -------
+    bool
+        True when failed items were re-submitted. Those items still need the force
+        flags, so the caller must not clear them yet.
     """
 
     try:
@@ -1565,7 +1571,7 @@ def spr_merge(parameters, check_for_missing_files=True):
 
                 # re-submit only jobs that failed
                 split(parameters)
-                return
+                return True
         else:
             if micrographs.endswith("_missing"):
                 # remove the missing file list 
@@ -6473,6 +6479,7 @@ def sync_parameters(parameters):
     # like a user change relative to a previous detect2d_method value.
     if parameters.get("micromon_block") == "sp-picking":
         parameters = project_params.transfer_detect2d_to_detect(parameters)
+        project_params.check_picking_radius(parameters)
     # Particle picking (train/eval) UI uses detect2d_nn_*; the trainers and
     # detect.pick_particles read detect_method, detect_nn2d_* and detect_topaz2d_*.
     elif parameters.get("micromon_block") in project_params.SPR_NN_PICKING_BLOCKS:
@@ -6752,9 +6759,11 @@ if __name__ == "__main__":
                     logger.info(f"Running merge from {os.getcwd()}")
 
                     parameters = project_params.load_parameters()
-                    spr_merge(parameters)
-                    parameters["movie_force"] = parameters["ctf_force"] = parameters["detect_force"] = False
-                    project_params.save_pyp_parameters(parameters)
+                    # the re-submitted items read the saved force flags, so clear them
+                    # only once no item is waiting to be re-run
+                    if not spr_merge(parameters):
+                        parameters["movie_force"] = parameters["ctf_force"] = parameters["detect_force"] = False
+                        project_params.save_pyp_parameters(parameters)
 
                     logger.info("nextPYP (sprmerge) finished successfully")
                 except:
