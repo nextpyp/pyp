@@ -154,6 +154,8 @@ def test_stage_optimisation_set_points_at_particle_stacks(extraction, tmp_path):
     assert f"particles/{SERIES}_s000001.mrcs" in particles
     assert f"particles/{SERIES}_s000004.mrcs" in particles
     assert "_rlnCtfDataAreCtfPremultiplied #11" in particles
+    # tomoDRGN reads pixel coordinates; they are added next to the centered Angstroms
+    assert "_rlnCoordinateX #16" in particles and "_rlnCoordinateZ #18" in particles
     assert (input_dir / "particles" / f"{SERIES}_s000004.mrcs").read_bytes() == b"particle"
     assert (input_dir / "tomograms.star").is_file()
 

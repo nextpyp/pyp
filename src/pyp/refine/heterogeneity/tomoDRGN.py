@@ -67,6 +67,73 @@ def _add_optics_column(src, dest, column, value):
     Path(dest).write_text("".join(out))
 
 
+def _star_table(path, block):
+    """Rows (dicts) of the loop in `block` of a STAR file."""
+    from pyp.refine.relion import relion5
+
+    rows = list(relion5._iter_star_loop_rows(path, block))
+    return rows
+
+
+def _add_pixel_coordinates(src, dest, tomograms_star):
+    """Copy a particles STAR, adding _rlnCoordinateX/Y/Z when only centered Angstroms exist.
+
+    tomoDRGN reads particle positions as _rlnCoordinate* in pixels of the particle images
+    (_rlnImagePixelSize), measured from the tomogram corner (_rlnTomoSize* times
+    _rlnTomoTiltSeriesPixelSize); RELION 5 and pyp write _rlnCenteredCoordinate*Angst.
+    """
+    centered = [f"_rlnCenteredCoordinate{axis}Angst" for axis in "XYZ"]
+    pixels = [f"_rlnCoordinate{axis}" for axis in "XYZ"]
+
+    image_pixel = {
+        row["_rlnOpticsGroup"]: float(row["_rlnImagePixelSize"])
+        for row in _star_table(src, "data_optics")
+        if "_rlnImagePixelSize" in row
+    }
+    half_size = {}
+    for row in _star_table(tomograms_star, "data_global"):
+        angpix = float(row["_rlnTomoTiltSeriesPixelSize"])
+        half_size[row["_rlnTomoName"]] = [
+            float(row[f"_rlnTomoSize{axis}"]) * angpix / 2.0 for axis in "XYZ"
+        ]
+
+    out = []
+    block = None
+    cols = []
+    collecting = False
+    adding = False
+    for line in Path(src).read_text().splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith("data_"):
+            block = stripped
+            cols = []
+            collecting = False
+            adding = False
+        elif block == "data_particles" and stripped == "loop_":
+            collecting = True
+        elif block == "data_particles" and collecting and stripped.startswith("_"):
+            cols.append(stripped.split()[0])
+        elif block == "data_particles":
+            if collecting:
+                # first line after the column names
+                collecting = False
+                adding = not any(col in cols for col in pixels) and all(col in cols for col in centered)
+                if adding:
+                    out.extend(f"{col} #{len(cols) + 1 + i}\n" for i, col in enumerate(pixels))
+            if adding and stripped and not stripped.startswith("#"):
+                values = dict(zip(cols, stripped.split()))
+                tomo = values["_rlnTomoName"]
+                assert tomo in half_size, f"Tomogram {tomo} is not in {tomograms_star}"
+                angpix = image_pixel[values["_rlnOpticsGroup"]]
+                coords = [
+                    (float(values[col]) + half) / angpix
+                    for col, half in zip(centered, half_size[tomo])
+                ]
+                line = stripped + "".join(f"\t{coord:.6f}" for coord in coords) + "\n"
+        out.append(line)
+    Path(dest).write_text("".join(out))
+
+
 def _optimisation_set_files(opt_set):
     """The particles and tomograms STAR files an optimisation set names."""
     from pyp.refine.relion import relion5
@@ -186,8 +253,11 @@ def stage_optimisation_set(particles_star, tomograms_star, input_dir):
     # native extraction writes no _rlnCtfDataAreCtfPremultiplied; its images are not premultiplied
     renamed = input_dir / "particles.renamed.star"
     relion5._rewrite_star_image_names(particles_star, renamed, image_map)
-    _add_optics_column(renamed, input_dir / "particles.star", "_rlnCtfDataAreCtfPremultiplied", 0)
+    with_optics = input_dir / "particles.optics.star"
+    _add_optics_column(renamed, with_optics, "_rlnCtfDataAreCtfPremultiplied", 0)
     renamed.unlink()
+    _add_pixel_coordinates(with_optics, input_dir / "particles.star", tomograms_star)
+    with_optics.unlink()
     shutil.copy2(tomograms_star, input_dir / "tomograms.star")
 
     staged_set = input_dir / OPTIMISATION_SET
