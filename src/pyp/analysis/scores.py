@@ -1182,9 +1182,25 @@ def particle_cleaning(parameters: dict):
 
         # cleanup, if needed
         if not parameters["clean_check_reconstruction"]:
+            if not parameters["clean_discard"] and Path(parameter_folder).resolve() == parameter_folder_current.resolve():
+                # nothing else writes a parfile: keep the filtered one (occ 0 = rejected) for child blocks
+                compress_filtered_parameters(parameter_folder, parameters["slurm_merge_tasks"])
             shutil.rmtree(parameter_folder, ignore_errors=True)
 
-    return parameters 
+    return parameters
+
+
+def compress_filtered_parameters(parameter_folder, threads=1):
+    """ Write <parameter_folder>.bz2 next to the parameter folder """
+    current_dir = Path().cwd()
+    os.chdir(Path(parameter_folder).parent)
+    try:
+        logger.info("Compressing filtered parameter file")
+        frealign_parfile.Parameters.compress_parameter_file(
+            Path(parameter_folder).name, Path(parameter_folder).name + ".bz2", threads
+        )
+    finally:
+        os.chdir(current_dir)
 
 
 def deep_clean_particles(parameter_file: str, clean_parameter_folder: Path):
