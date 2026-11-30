@@ -79,6 +79,9 @@ def _shorten_command(text, limit=200):
 
 def _describe_exit(returncode):
     """How a subprocess ended, in words, for the one error logged when it fails."""
+    if returncode in (137, -9):
+        # SIGKILL, under a shell or not: on the cluster almost always the memory limit
+        return "killed (signal 9, usually because it ran out of memory)"
     if returncode < 0:
         try:
             return "killed by " + signal.Signals(-returncode).name

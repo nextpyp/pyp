@@ -11497,6 +11497,7 @@ def polish_relion(parameters):
         threads = 2
     if threads <= 0:
         threads = 2
+    mpi_n = 1
     if do_train:
         launcher = f"{get_relion_path(parameters)}/relion_motion_refine"
     else:
@@ -11574,6 +11575,17 @@ def polish_relion(parameters):
     command += _relion_additional_args(parameters)
     logger.info("Bayesian polishing: %s", command)
     proc = local_run.stream_shell_command(command)
+    if proc is not None and getattr(proc, "returncode", 0) in (137, -9):
+        advice = "raise \"Relion, Memory per thread (GB)\""
+        if mpi_n > 1:
+            advice += (
+                ", or run a single process: Nodes 1 and \"Relion, Threads per rank (J)\" "
+                "equal to \"Relion, Threads\""
+            )
+        raise RuntimeError(
+            f"Bayesian polishing ran out of memory: each of its {mpi_n} Relion process(es) "
+            f"holds one whole movie in memory. Under Resources (with Advanced options on), {advice}."
+        )
     _require_relion_success(proc, command)
     if do_train:
         out = Path("Polish/job001/opt_params_all_groups.txt")
