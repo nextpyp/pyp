@@ -10,8 +10,11 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import http.client
+
 import pytest
 import requests
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
 
 from pyp.streampyp import web
 
@@ -104,7 +107,10 @@ def test_connection_error_is_retried(client, monkeypatch):
         def flaky_post(*args, **kwargs):
             calls["n"] += 1
             if calls["n"] <= 2:
-                raise requests.exceptions.ConnectionError("refused")
+                # what requests raises for a refused connection
+                raise requests.exceptions.ConnectionError(
+                    MaxRetryError(None, "/pyp", NewConnectionError(None, "refused"))
+                )
             return timed_post(*args, **kwargs)
 
         monkeypatch.setattr(web.requests, "post", flaky_post)
@@ -128,3 +134,61 @@ def test_refused_connection_gives_up_after_deadline(client, monkeypatch):
     assert w._request("slurm_sbatch", webid="webid") is None
     # deadline is 300 s after the start; each attempt advances the clock 100 s
     assert clock["t"] > 300.0
+
+
+def test_dropped_connection_is_not_retried(client, monkeypatch):
+    # the website may have received the request before the connection dropped
+    w = client("http://127.0.0.1:9")
+    calls = {"n": 0}
+
+    def dropped_post(*args, **kwargs):
+        calls["n"] += 1
+        raise requests.exceptions.ConnectionError(
+            ProtocolError("Connection aborted.", http.client.RemoteDisconnected("closed"))
+        )
+
+    monkeypatch.setattr(web.requests, "post", dropped_post)
+    assert w._request("slurm_sbatch", webid="webid") is None
+    assert calls["n"] == 1
+
+
+def test_slurm_sbatch_uses_the_long_timeout(monkeypatch):
+    monkeypatch.setenv("NEXTPYP_WEBHOST", "http://127.0.0.1:9")
+    monkeypatch.setenv("NEXTPYP_TOKEN", "token")
+    monkeypatch.setenv("NEXTPYP_WEBID", "webid")
+    seen = []
+
+    class Response:
+        def __init__(self, id):
+            self.id = id
+
+        def json(self):
+            return {"jsonrpc": "2.0", "result": "job-id", "id": self.id}
+
+    def fake_post(url, data, headers, timeout):
+        seen.append(timeout)
+        return Response(json.loads(data)["id"])
+
+    monkeypatch.setattr(web.requests, "post", fake_post)
+    w = web.Web()
+    commands = web.Web.CommandsScript(["echo hi"])
+    assert w.slurm_sbatch("name", "cluster", commands, dir=".") == "job-id"
+    assert w.ping() == "job-id"
+    assert seen == [web.Web.SBATCH_TIMEOUT, web.Web.TIMEOUT]
+    assert web.Web.SBATCH_TIMEOUT[1] >= 900
+
+
+def test_slow_slurm_sbatch_waits_for_the_job_id(monkeypatch):
+    # a stall longer than an ordinary call's timeout still returns the id, sent once
+    server = _Server(delay=2.0)
+    try:
+        monkeypatch.setattr(web.Web, "TIMEOUT", 1)
+        monkeypatch.setattr(web.Web, "SBATCH_TIMEOUT", (1, 5))
+        monkeypatch.setenv("NEXTPYP_WEBHOST", server.url)
+        monkeypatch.setenv("NEXTPYP_TOKEN", "token")
+        monkeypatch.setenv("NEXTPYP_WEBID", "webid")
+        commands = web.Web.CommandsScript(["echo hi"])
+        assert web.Web().slurm_sbatch("name", "cluster", commands, dir=".") == "job-id"
+        assert server.count == 1
+    finally:
+        server.close()

@@ -12,7 +12,22 @@ import pathlib
 import json
 import requests
 from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import ConnectTimeout
+from urllib3.exceptions import NewConnectionError
 from jsonrpcclient import parse, request, Error, Ok
+
+
+def _request_not_sent(ex):
+    """
+    True when a requests ConnectionError happened before the request reached the website:
+    the connection was refused, the name did not resolve, or connecting timed out.
+    A connection dropped after the request was sent (RemoteDisconnected, a reset) is False,
+    since the website may have received the request and carried it out (issue 174).
+    """
+    if isinstance(ex, ConnectTimeout):
+        return True
+    cause = ex.args[0] if ex.args else None
+    return isinstance(getattr(cause, "reason", cause), NewConnectionError)
 
 
 def array_id():
@@ -29,6 +44,12 @@ class Web:
 
     endpoint = "pyp"
 
+    # seconds to connect and to wait for the answer, for an ordinary call
+    TIMEOUT = 60
+    # slurm_sbatch waits for sbatch, which is slow when the cluster or the website is busy.
+    # Its answer is the job id the launch needs, and it must not be sent twice (issue 174)
+    SBATCH_TIMEOUT = (10, 900)
+
     exists = "NEXTPYP_WEBHOST" in os.environ
 
     @classmethod
@@ -44,7 +65,7 @@ class Web:
         self.webid = os.environ["NEXTPYP_WEBID"]
         self.url = f"{self.host}/{Web.endpoint}"
         
-    def _post(self, method: str, params: dict):
+    def _post(self, method: str, params: dict, timeout=None):
         """
         POST one JSON-RPC call, retrying when the website is down.
 
@@ -53,10 +74,13 @@ class Web:
         Connection failures are retried for five minutes. A response from the
         website, including an error response, is returned immediately.
 
-        A read timeout is not retried: the website got the request and may still
-        carry it out, and calls like slurm_sbatch are not idempotent. Sending it
-        again during a stall submitted the same job three times (issue 174).
+        Only a request that never reached the website is retried. After a read
+        timeout or a dropped connection the website may still carry it out, and
+        calls like slurm_sbatch are not idempotent: sending it again during a stall
+        submitted the same job three times (issue 174).
         """
+        if timeout is None:
+            timeout = Web.TIMEOUT
         payload = request(method, params)
         payload["token"] = self.token
         headers = {'content-type': 'application/json'}
@@ -65,10 +89,11 @@ class Web:
         deadline = time.monotonic() + 300
         while True:
             try:
-                return requests.post(self.url, data=body, headers=headers, timeout=60)
+                return requests.post(self.url, data=body, headers=headers, timeout=timeout)
             except RequestsConnectionError as ex:
-                # refused or connect timeout: the request never reached the website.
                 # ReadTimeout is not a ConnectionError, so it goes to the caller
+                if not _request_not_sent(ex):
+                    raise
                 if time.monotonic() >= deadline:
                     print(
                         f"\tfailed to send message to web server: {type(ex).__name__}: {ex}"
@@ -80,9 +105,9 @@ class Web:
                 time.sleep(delay)
                 delay = min(delay * 2, 30)
 
-    def _request(self, method: str, **params):
+    def _request(self, method: str, rpc_timeout=None, **params):
         try:
-            response = self._post(method, params)
+            response = self._post(method, params, timeout=rpc_timeout)
             if response is None:
                 return None
             parsed = parse(response.json())
@@ -193,6 +218,7 @@ class Web:
 
         return self._request(
                 "slurm_sbatch",
+                rpc_timeout=Web.SBATCH_TIMEOUT,
                 webid=self.webid,
                 web_name=web_name,
                 cluster_name=cluster_name,
