@@ -332,6 +332,23 @@ def _population_has_sources(population_path):
 
     return bool(re.search(r"\bGUID=", block_match.group(1)))
 
+def _noise2map_map_pixel(half1, parameters):
+    """Pixel size of the half map, from its header; from the parameters if the header has none."""
+    try:
+        header = mrc.readHeaderFromFile(half1)
+        pixel = float(header["xlen"]) / float(header["mx"])
+        if pixel > 0:
+            return pixel
+    except Exception:
+        pass
+    # the same pixel frealign reconstructs at
+    return (
+        float(parameters.get("scope_pixel"))
+        * float(parameters.get("data_bin") or 1)
+        * float(parameters.get("extract_bin") or 1)
+    )
+
+
 def warptools_noise2map(half1, parameters, tomogram=False):
     """
     Noise2Map training
@@ -386,7 +403,7 @@ def warptools_noise2map(half1, parameters, tomogram=False):
         options += " --dont_flatten_spectrum"
     else:
         prefix = "reconstruct_denoise"
-        map_pixel = float(parameters.get("scope_pixel")) * float(parameters.get("extract_bin") or 1)
+        map_pixel = _noise2map_map_pixel(half1, parameters)
         # Noise2Map also uses the pixel size for --lowpass, so it is given even without flattening
         options += f" --angpix {map_pixel}"
         if not parameters.get(f"reconstruct_denoise_flatten_spectrum"):
