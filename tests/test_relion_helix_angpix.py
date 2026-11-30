@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from pyp.refine.relion import relion5
 
 
-def _write_mrcs(path, nx, angpix, nimg=1):
+def _write_mrcs(path, nx, angpix, nimg=1, amin=0.0, amax=0.0, amean=0.0, rms=0.0):
     """Minimal MRC stack with cell length = angpix * nx."""
     path = os.fspath(path)
     header = bytearray(1024)
@@ -17,6 +17,8 @@ def _write_mrcs(path, nx, angpix, nimg=1):
     struct.pack_into("<i", header, 12, 2)  # mode float32
     struct.pack_into("<iii", header, 28, nx, nx, nimg)  # mx,my,mz
     struct.pack_into("<fff", header, 40, angpix * nx, angpix * nx, angpix * nimg)
+    struct.pack_into("<fff", header, 76, amin, amax, amean)
+    struct.pack_into("<f", header, 216, rms)
     data = b"\x00" * (nx * nx * nimg * 4)
     with open(path, "wb") as handle:
         handle.write(header)
@@ -102,6 +104,114 @@ def test_helix_angpix_falls_back_to_scope_times_bins(tmp_path, monkeypatch):
         }
     )
     assert angpix == pytest.approx(4.32)
+
+
+def test_helix_output_problem_rejects_exploded_map(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    select = tmp_path / "relion" / "Select"
+    select.mkdir(parents=True)
+    stack = select / "classes.mrcs"
+    _write_mrcs(
+        stack,
+        240,
+        4.32,
+        nimg=4,
+        amin=-38.6,
+        amax=89.7,
+        rms=1.56,
+    )
+    averages = select / "class_averages.star"
+    averages.write_text(
+        "\n".join(
+            [
+                "data_",
+                "loop_",
+                "_rlnImageName #1",
+                "00000001@Select/classes.mrcs",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    healthy = tmp_path / "healthy.mrc"
+    _write_mrcs(healthy, 240, 4.32, nimg=240, amin=-0.02, amax=0.1, rms=0.005)
+    assert relion5._helix_inimodel2d_output_problem(averages, [healthy]) is None
+
+    exploded = tmp_path / "exploded.mrc"
+    _write_mrcs(exploded, 240, 4.32, nimg=240, amin=-1343, amax=1328, rms=77)
+    problem = relion5._helix_inimodel2d_output_problem(averages, [exploded])
+    assert "implausible density range" in problem
+    assert "RMS 77" in problem
+
+
+def test_clear_helix_outputs_keeps_generated_input_star(tmp_path):
+    job = tmp_path / "HelixInimodel2d"
+    job.mkdir()
+    keep = job / "class_averages.star"
+    keep.write_text("data_\n", encoding="utf-8")
+    for name in (
+        "run_it001.star",
+        "run_it001_reconstructed.mrcs",
+        "run_class001_rec3d.mrc",
+        "RELION_JOB_EXIT_SUCCESS",
+    ):
+        (job / name).write_bytes(b"old")
+
+    relion5._clear_helix_inimodel2d_run_outputs(job)
+
+    assert keep.is_file()
+    assert sorted(path.name for path in job.iterdir()) == ["class_averages.star"]
+
+
+def test_helix_retries_exploded_clock_seed_before_publishing(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    select = tmp_path / "relion" / "Select"
+    select.mkdir(parents=True)
+    _write_mrcs(select / "classes.mrcs", 8, 4.32, nimg=2, amax=2, rms=1)
+    (select / "class_averages.star").write_text(
+        "\n".join(
+            [
+                "data_",
+                "loop_",
+                "_rlnImageName #1",
+                "00000001@Select/classes.mrcs",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    commands = []
+
+    def fake_stream(command, *_args, **_kwargs):
+        commands.append(command)
+        output = tmp_path / "relion" / "HelixInimodel2d" / "run_class001_rec3d.mrc"
+        if len(commands) == 1:
+            _write_mrcs(output, 2, 4.32, nimg=2, amin=-1200, amax=1300, rms=80)
+        else:
+            _write_mrcs(output, 2, 4.32, nimg=2, amin=-0.1, amax=0.2, rms=0.01)
+
+    published = []
+    monkeypatch.setattr(relion5, "_stream_relion_shell_command", fake_stream)
+    monkeypatch.setattr(
+        relion5,
+        "_publish_ready_helix_inimodel2d_maps",
+        lambda *_args, **_kwargs: published.append(True),
+    )
+
+    relion5.helix_inimodel2d(
+        {
+            "helix_inimodel2d_crossover_distance": 1200,
+            "helix_inimodel2d_angpix": 4.32,
+            "helix_inimodel2d_random_seed": -1,
+            "slurm_relion_tasks": 1,
+        }
+    )
+
+    assert len(commands) == 2
+    assert "--random_seed -1" in commands[0]
+    assert "--random_seed 0" in commands[1]
+    assert published == [True]
 
 
 def test_helix_class_average_count_uses_selected_classes(tmp_path, monkeypatch):

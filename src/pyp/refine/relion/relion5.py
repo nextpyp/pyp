@@ -5919,6 +5919,70 @@ def _publish_ready_helix_inimodel2d_maps(
         logger.info("Published helix inimodel2d map %s (class %s, iteration %s)", map_path, class_num, iteration)
 
 
+def _helix_inimodel2d_output_problem(averages, maps):
+    """Describe a numerically exploded helix map, or return ``None``.
+
+    ``relion_helix_inimodel2d`` randomly positions the input classes when it
+    initialises a run.  With a small cropped class stack, some random starts
+    finish successfully but write volumes whose density is many orders of
+    magnitude larger than a usable reconstruction.  Relion still writes its
+    success marker in that case, so file completeness alone is not enough.
+
+    Compare the MRC header statistics with the input class stack.  The generous
+    relative and absolute limits avoid imposing a particular normalisation on
+    valid data while catching the observed runaway back-projections.
+    """
+    stack = _helix_first_stack_path(averages)
+    try:
+        source = mrc.readHeaderFromFile(stack) if stack is not None else {}
+    except Exception:
+        source = {}
+
+    def finite_header_value(header, key, default=0.0):
+        try:
+            value = abs(float(header.get(key, default)))
+        except (TypeError, ValueError):
+            return default
+        return value if np.isfinite(value) else default
+
+    source_rms = finite_header_value(source, "rms")
+    source_peak = max(
+        finite_header_value(source, "amin"),
+        finite_header_value(source, "amax"),
+    )
+    rms_limit = max(1.0, 10.0 * source_rms)
+    peak_limit = max(100.0, 10.0 * source_peak)
+
+    for path in maps:
+        try:
+            header = mrc.readHeaderFromFile(path)
+        except Exception as exc:
+            return f"cannot read {path}: {exc}"
+        rms = finite_header_value(header, "rms", float("inf"))
+        peak = max(
+            finite_header_value(header, "amin", float("inf")),
+            finite_header_value(header, "amax", float("inf")),
+        )
+        if not np.isfinite(rms) or not np.isfinite(peak):
+            return f"{path} has non-finite density statistics"
+        if rms > rms_limit or peak > peak_limit:
+            return (
+                f"{path} has an implausible density range "
+                f"(RMS {rms:.6g}, peak {peak:.6g}; limits "
+                f"{rms_limit:.6g} and {peak_limit:.6g})"
+            )
+    return None
+
+
+def _clear_helix_inimodel2d_run_outputs(job_dir):
+    """Remove only Relion's retryable run products, preserving the input STAR."""
+    job_dir = Path(job_dir)
+    for pattern in ("run_*", "RELION_JOB_EXIT_SUCCESS", "RELION_JOB_EXIT_FAILURE"):
+        for path in job_dir.glob(pattern):
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+
+
 def helix_inimodel2d(parameters):
     """Run relion_helix_inimodel2d on selected 2D class averages (no split/merge)."""
     _enable_cuda_cache_disable()
@@ -5962,45 +6026,88 @@ def helix_inimodel2d(parameters):
     ]
     strings = ["iniref"]
     booleans = ["only_make_3d"]
-    opts = build_command_options(parameters, "helix_inimodel2d", values, booleans, strings, style="_")
-    opts += f" --angpix {_helix_angpix(parameters)}"
-
     input_star = _helix_input_star_relative_to_relion(averages)
     cwd = os.getcwd()
     os.chdir("relion")
     try:
-        _clear_relion_pipeline_control("HelixInimodel2d")
-        command = (
-            f"{get_relion_path(parameters)}/relion_helix_inimodel2d"
-            f"{opts}"
-            f" --i {input_star}"
-            f" --o HelixInimodel2d/run"
-            f" --j {int(threads)}"
-            f" --pipeline_control HelixInimodel2d/"
-        )
-        logger.info("Helix inimodel2d: %s", command)
-
         published_maps = set()
-        resolution_tracker = _new_relion_resolution_tracker()
-        log_state = _new_relion_command_log_state()
-
-        def obs(line):
-            _publish_ready_helix_inimodel2d_maps(
-                parameters,
-                published_maps,
-                final=False,
-                resolution_tracker=resolution_tracker,
-                log_state=log_state,
+        configured_seed = _helix_param(parameters, "random_seed", -1)
+        try:
+            configured_seed = int(configured_seed)
+        except (TypeError, ValueError):
+            configured_seed = -1
+        # Respect an explicit seed.  Clock-seeded runs get deterministic retry
+        # seeds because retrying -1 within the same second can repeat the same
+        # unstable random initialisation.
+        seeds = [configured_seed] if configured_seed >= 0 else [-1, 0, 1, 2]
+        last_problem = None
+        for attempt, seed in enumerate(seeds, start=1):
+            attempt_parameters = dict(parameters)
+            attempt_parameters["helix_inimodel2d_random_seed"] = seed
+            opts = build_command_options(
+                attempt_parameters,
+                "helix_inimodel2d",
+                values,
+                booleans,
+                strings,
+                style="_",
+            )
+            opts += f" --angpix {_helix_angpix(parameters)}"
+            command = (
+                f"{get_relion_path(parameters)}/relion_helix_inimodel2d"
+                f"{opts}"
+                f" --i {input_star}"
+                f" --o HelixInimodel2d/run"
+                f" --j {int(threads)}"
+                f" --pipeline_control HelixInimodel2d/"
+            )
+            if attempt > 1:
+                _clear_helix_inimodel2d_run_outputs("HelixInimodel2d")
+            _clear_relion_pipeline_control("HelixInimodel2d")
+            logger.info(
+                "Helix inimodel2d attempt %s/%s (random seed %s): %s",
+                attempt,
+                len(seeds),
+                seed,
+                command,
             )
 
-        _stream_relion_shell_command(command, obs, resolution_tracker, log_state)
-        _publish_ready_helix_inimodel2d_maps(
-            parameters,
-            published_maps,
-            final=True,
-            resolution_tracker=resolution_tracker,
-            log_state=log_state,
-        )
+            resolution_tracker = _new_relion_resolution_tracker()
+            log_state = _new_relion_command_log_state()
+            _stream_relion_shell_command(
+                command,
+                lambda line: None,
+                resolution_tracker,
+                log_state,
+            )
+            maps = [
+                path
+                for path in sorted(Path("HelixInimodel2d").glob("run_class*_rec3d.mrc"))
+                if _mrc_volume_is_complete(path)
+            ]
+            last_problem = _helix_inimodel2d_output_problem(input_star, maps) if maps else (
+                "Relion did not write a complete run_class*_rec3d.mrc"
+            )
+            if last_problem is None:
+                _publish_ready_helix_inimodel2d_maps(
+                    parameters,
+                    published_maps,
+                    final=True,
+                    resolution_tracker=resolution_tracker,
+                    log_state=log_state,
+                )
+                break
+            if attempt < len(seeds):
+                logger.warning(
+                    "Helix inimodel2d attempt %s was unusable: %s; retrying",
+                    attempt,
+                    last_problem,
+                )
+        else:
+            raise RuntimeError(
+                "relion_helix_inimodel2d repeatedly produced an unusable map: "
+                f"{last_problem}"
+            )
     finally:
         os.chdir(cwd)
     return 0
