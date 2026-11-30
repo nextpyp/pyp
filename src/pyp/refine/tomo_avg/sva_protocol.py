@@ -232,9 +232,13 @@ def build_sva_protocol(mp, sp, volumes=None):
     symmetry = _as_int(_lookup(mp, sp, "symmetry", 1), 1)
 
     config = _default_config(dataset, iteration, mode, volumes_path)
-    config["general"]["image_geometry"]["volume_size"] = _as_int(
-        mp.get("tomo_ext_size"), 100
-    )
+    volume_size = _as_int(mp.get("tomo_ext_size"), 0)
+    if volume_size <= 0:
+        raise ValueError(
+            "Sub-volume size is not set: average sub-volumes written by a Sub-volume "
+            "Extraction block, with the STA blocks (STA centering first)."
+        )
+    config["general"]["image_geometry"]["volume_size"] = volume_size
     config["general"]["image_geometry"]["volume_cut_offset"] = _as_int(
         _lookup(mp, sp, "zcorr", 0), 0
     )
