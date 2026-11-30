@@ -523,6 +523,16 @@ def _frameseries_exposure_option(parameters, frames=None):
         return f"{dose}"
     if not frames or int(frames) <= 0:
         return f"{dose}"
+    # Warp counts the movie's raw frames; the drift rows match them only without grouping
+    # or cropping, so the per-frame dose is approximate otherwise
+    grouped = {k: parameters.get(k) for k in ("movie_group", "movie_first", "movie_last")}
+    if (grouped["movie_group"] not in (None, 1, "1")
+            or grouped["movie_first"] not in (None, 0, "0")
+            or grouped["movie_last"] not in (None, -1, "-1")):
+        logger.warning(
+            "Frames are grouped or cropped (%s): the per-frame dose given to Warp/M assumes %d frames",
+            grouped, int(frames),
+        )
     per_frame = total / int(frames)
     logger.info(
         "Warp frame-series exposure: %g e/A^2 over %d frames = %g e/A^2 per frame",
