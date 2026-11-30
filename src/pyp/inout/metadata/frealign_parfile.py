@@ -570,7 +570,7 @@ class Parameters:
 
     # compress
     @staticmethod
-    def decompress_file(input, threads=1):
+    def decompress_file(input, threads=1, top=None):
         """Compress file(s)
 
         Parameters
@@ -584,6 +584,10 @@ class Parameters:
         threads = 7 if threads > 7 else threads
 
         command = f"pbzip2 -v -d -c -p{threads} '{input}' | tar x"
+        if top is not None:
+            # Rename the archive's top-level entry (S: leave symlink targets alone).
+            assert "/" not in top and "|" not in top and "'" not in top, f"Bad archive name {top}"
+            command += f" --transform 's|^[^/]*|{top}|S'"
         run_shell_command(command, log_level=logging.NOTSET)
 
     # decompress paramater file in scratch directory
@@ -615,8 +619,11 @@ class Parameters:
                 # if we don't have permission or it does not exist,
                 # try to go to the folder where the input is
                 os.chdir(folder)
-            Parameters.decompress_file(str(input_path), threads)
-            output = os.path.join(os.getcwd(), input_path.name[:-4])
+            # A copied block renames the archive but not the folder inside it,
+            # so unpack the folder under the archive's own name.
+            stem = input_path.name[:-4]
+            Parameters.decompress_file(str(input_path), threads, top=stem)
+            output = os.path.join(os.getcwd(), stem)
             os.chdir(current_dir)
         else:
             output = input

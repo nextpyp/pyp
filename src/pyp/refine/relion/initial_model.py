@@ -287,6 +287,32 @@ def begin(job_dir, settings):
                             "particle_policy": "reference_only", "settings": settings})
 
 
+def _moved_record(record, job_dir):
+    """Rebase a ready record that a project import or block copy brought from another folder.
+
+    The raw iterations live in the job folder, so raw_ios names the folder the
+    record was written in. Its sources are other blocks of the source project and
+    its fingerprints bind to the source files (the copy rewrites STAR paths), so
+    they cannot be checked here. Its products must exist in this folder. Returns
+    None for a record written here, raises when a product is missing.
+    """
+    job_dir = Path(job_dir).resolve()
+    old = Path(record.get("raw_ios") or "").parent
+    if old == job_dir:
+        return None
+    rebased = dict(record)
+    for key in ("map", "ios", "raw_ios", "input_ios"):
+        try:
+            relative = Path(record[key]).relative_to(old)
+        except (KeyError, ValueError):
+            raise ValueError(f"Copied initial-model record names a file outside its block: {record.get(key)}")
+        path = job_dir / relative
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Copied initial-model product is missing: {path}")
+        rebased[key] = str(path)
+    return rebased
+
+
 def _ready(job_dir, settings=None):
     path = Path(job_dir) / STATE
     if not path.is_file():
@@ -295,6 +321,12 @@ def _ready(job_dir, settings=None):
     record = json.loads(payload)
     if record.get("status") != "ready" or record.get("version") != VERSION:
         raise ValueError(f"Initial-model finalization is pending or incompatible: {path}")
+    if record.get("particle_policy") == "reference_only" and record.get("raw_ios"):
+        moved = _moved_record(record, job_dir)
+        if moved is not None:
+            if settings is not None and settings != record["settings"]:
+                raise ValueError(f"Initial-model settings changed; rerun finalization: {path}")
+            return moved
     if record.get("particle_policy") != "reference_only":
         raise ValueError(f"Initial-model particle handoff policy is missing: {path}")
     if settings is not None and settings != record["settings"]:

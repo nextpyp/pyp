@@ -168,6 +168,12 @@ def output_lock(job_dir):
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def _written_elsewhere(record, job_dir):
+    """A project import or block copy moves the folder; the record still names the source's files."""
+    attempt = record.get("attempt")
+    return bool(attempt) and Path(attempt).parent.parent != Path(job_dir).resolve()
+
+
 def load(job_dir):
     path = Path(job_dir) / STATE
     if not path.exists():
@@ -175,6 +181,10 @@ def load(job_dir):
     record = json.loads(path.read_text())
     if record.get("version") != VERSION or not isinstance(record.get("request"), dict):
         raise ValueError(f"Unrecognized Refine3D attempt record: {path}")
+    if _written_elsewhere(record, job_dir):
+        # Its paths and inodes belong to the source block. A copy supplies its
+        # finished products like a pre-record block, and never a rerun or Continue.
+        return None
     return record
 
 
