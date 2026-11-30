@@ -89,10 +89,11 @@ def _mcore_angpix_resample(parameters):
 def get_warptools_path(libs_first=False):
     """Expose Warp/M binaries without shadowing Apptainer/NVIDIA CUDA libraries.
 
-    libs_first puts Warp's lib folder ahead of the container's. Noise2Map needs it: its libtorch
-    wants GLIBCXX_3.4.31, and the container's LD_LIBRARY_PATH already lists /lib/x86_64-linux-gnu,
-    whose older libstdc++ the .NET host loads first. Warp's lib folder holds no CUDA driver
-    libraries, so nothing from Apptainer's --nv binds is shadowed.
+    libs_first puts Warp's lib folder ahead of the container's. Noise2Map, MTools, MCore and
+    EstimateWeights need it: they load libtorch, which wants GLIBCXX_3.4.31, and the
+    container's LD_LIBRARY_PATH already lists /lib/x86_64-linux-gnu, whose older libstdc++
+    the .NET host loads first. Warp's lib folder holds no CUDA driver libraries, so nothing
+    from Apptainer's --nv binds is shadowed.
     """
     warptools_path = '/opt/pixi/warp/.pixi/envs/default'
     if libs_first:
@@ -4111,7 +4112,7 @@ def create_population(parameters):
     --version          Display version information.
     """
         
-    command = f"{get_warptools_path()}MTools create_population --directory m --name {parameters.get('data_set')}"
+    command = f"{get_warptools_path(libs_first=True)}MTools create_population --directory m --name {parameters.get('data_set')}"
     _run_warptools_command(command)
 
 def create_source(parameters):
@@ -5937,7 +5938,7 @@ def _mtools_create_source_command(parameters):
     if not settings.is_file():
         settings = Path(WARP_EXPORT_SETTINGS)
 
-    warp_prefix = get_warptools_path()
+    warp_prefix = get_warptools_path(libs_first=True)
     nested_name = _nested_warp_asset_dir() or "."
     if settings.is_file():
         # MTools resolves DataFolder from the block cwd. Do not cd into warp/
@@ -7059,7 +7060,7 @@ def create_species(parameters):
     lowpass = _mtools_cli_number(parameters.get('mcore_species_lowpass', 12))
 
     command = (
-        f"{get_warptools_path()}MTools create_species"
+        f"{get_warptools_path(libs_first=True)}MTools create_species"
         f" --population {_population_path(parameters)}"
         f" --name {shlex.quote(species_name)}"
         f" --diameter {diameter}"
@@ -7980,7 +7981,7 @@ def mcore_iterate(parameters):
     population = _population_path(parameters)
     resource_options = _mcore_resource_options(parameters)
     command = (
-        f"{get_warptools_path()}MCore --population {population}{resource_options}"
+        f"{get_warptools_path(libs_first=True)}MCore --population {population}{resource_options}"
         f" --iter {parameters.get('mcore_refine_iter', 3)}"
         f" --first_iteration_fraction {parameters.get('mcore_refine_first_iteration_fraction', 1)}"
         f" --min_particles {parameters.get('mcore_refine_min_particles', 1)}"
@@ -8001,7 +8002,7 @@ def mcore_iterate(parameters):
 def check_setup(parameters):
 
     command = (
-        f"{get_warptools_path()}MCore --population {_population_path(parameters)}"
+        f"{get_warptools_path(libs_first=True)}MCore --population {_population_path(parameters)}"
         f" --devicelist {_warp_devicelist_arg(parameters)}"
         f" --perdevice {_mcore_perdevice_value(parameters)}"
         f"{_mcore_external_provisioner_arg(parameters)}"
@@ -8030,25 +8031,25 @@ def _ensure_mcore_refinement_workspace(parameters):
 
 def first_refinement(parameters):
     
-    command = f"{get_warptools_path()}MCore --population m/10491.population --refine_imagewarp 6x4 --refine_particles --ctf_defocus --ctf_defocusexhaustive --perdevice 4"
+    command = f"{get_warptools_path(libs_first=True)}MCore --population m/10491.population --refine_imagewarp 6x4 --refine_particles --ctf_defocus --ctf_defocusexhaustive --perdevice 4"
     local_run.stream_shell_command(command)
 
 # Benefits from a Higher Resolution Reference
 def second_refinement(parameters):
     
-    command = f"{get_warptools_path()}MCore --population m/10491.population --refine_imagewarp 6x4 --refine_particles --ctf_defocus"
+    command = f"{get_warptools_path(libs_first=True)}MCore --population m/10491.population --refine_imagewarp 6x4 --refine_particles --ctf_defocus"
     local_run.stream_shell_command(command)
 
 #  Stage Angle Refinement
 def third_refinement(parameters):
     
-    command = f"{get_warptools_path()}MCore --population m/10491.population --refine_imagewarp 6x4 --refine_particles --refine_stageangles"
+    command = f"{get_warptools_path(libs_first=True)}MCore --population m/10491.population --refine_imagewarp 6x4 --refine_particles --refine_stageangles"
     local_run.stream_shell_command(command)
 
 # Magnification/Cs/Zernike3
 def fourth_refinement(parameters):
     
-    command = f"{get_warptools_path()}MCore --population m/10491.population --refine_imagewarp 6x4 --refine_particles --refine_mag --ctf_cs --ctf_defocus --ctf_zernike3"
+    command = f"{get_warptools_path(libs_first=True)}MCore --population m/10491.population --refine_imagewarp 6x4 --refine_particles --refine_mag --ctf_cs --ctf_defocus --ctf_zernike3"
     local_run.stream_shell_command(command)
 
 # Weights (Per-Tilt Series)
@@ -8079,7 +8080,7 @@ def estimate_weights(parameters):
         _ensure_mcore_refinement_workspace(parameters)
     population = _population_path(parameters)
     source_name = _read_source_name_from_population(population)
-    command = (f"{get_warptools_path()}EstimateWeights"
+    command = (f"{get_warptools_path(libs_first=True)}EstimateWeights"
                f" --population {shlex.quote(str(population))}"
                f" --source {shlex.quote(source_name)}{options}")
     _run_warptools_command(command)
@@ -8087,10 +8088,10 @@ def estimate_weights(parameters):
 # Weights (Per-Tilt, Averaged over all Tilt Series)
 def sixth_refinement(parameters):
     
-    command = f"{get_warptools_path()}EstimateWeights --population m/10491.population --source 10491 --resolve_frames"
+    command = f"{get_warptools_path(libs_first=True)}EstimateWeights --population m/10491.population --source 10491 --resolve_frames"
     local_run.stream_shell_command(command)
 
-    command = f"{get_warptools_path()}MCore --population m/10491.population --perdevice 4 --refine_particles"
+    command = f"{get_warptools_path(libs_first=True)}MCore --population m/10491.population --perdevice 4 --refine_particles"
     local_run.stream_shell_command(command)
 
 # temporal pose resolution
@@ -8109,7 +8110,7 @@ def resample_trajectories(parameters):
     species_dir, species_name = _mcore_species_dir(parameters)
     species_path = Path(species_dir) / f"{species_name}.species"
     command = (
-        f"{get_warptools_path()}MTools resample_trajectories"
+        f"{get_warptools_path(libs_first=True)}MTools resample_trajectories"
         f" --population {_population_path(parameters)}"
         f" --species {shlex.quote(str(species_path))}"
         f" --samples {parameters.get('mcore_refine_resample_trajectories_samples', 2)}"

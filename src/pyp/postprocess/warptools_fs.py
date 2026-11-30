@@ -439,7 +439,7 @@ def create_source(parameters):
     """MTools create_source over the synthesized frame series."""
     data_set = parameters.get("data_set")
     command = (
-        f"{wt.get_warptools_path()}MTools create_source --name {data_set} "
+        f"{wt.get_warptools_path(libs_first=True)}MTools create_source --name {data_set} "
         f"--population {wt._population_path(parameters)} "
         f"--processing_settings {FS_SETTINGS} "
         f"--output {wt.WARP_FRAMESERIES_DIR}/{data_set}.source"
@@ -608,7 +608,7 @@ def estimate_weights(parameters):
             local.mkdir(parents=True, exist_ok=True)
             for path in products.glob("*_fsc.mrc"):
                 shutil.copy2(path, local / path.name)
-    command = (f"{wt.get_warptools_path()}EstimateWeights"
+    command = (f"{wt.get_warptools_path(libs_first=True)}EstimateWeights"
                f" --population {shlex.quote(str(population))}"
                f" --source {shlex.quote(source_name)}{options}")
     wt._run_warptools_command(command)
