@@ -1,3 +1,6 @@
+# GitLab does not use this file for the pyp project. The CI configuration file is
+# scripts/ci/pyp.gitlab-ci.yml@nextpyp/next, and that pipeline runs this docs build.
+
 image: python:3.11
 
 flake8:
