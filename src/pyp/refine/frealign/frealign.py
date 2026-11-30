@@ -3813,7 +3813,7 @@ def mrefine_version(
         thetab = "no"
     else:
         thetab = "yes"
-    if my_mask[1] == "0":
+    if my_mask[2] == "0":
         phib = "no"
     else:
         phib = "yes"
@@ -4376,7 +4376,7 @@ def refine_ctf(mp, fp, i, ref):
         thetab = "no"
     else:
         thetab = "yes"
-    if my_mask[1] == "0":
+    if my_mask[2] == "0":
         phib = "no"
     else:
         phib = "yes"

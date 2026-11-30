@@ -1879,7 +1879,7 @@ def postprocess_after_refinement(
             mp_local["refine_mask"] = "0,0,0,0,0"
     else: # updating refine mask by user
         refine_mask = []
-        if mp_local["refine_refine_angle_phi"]:
+        if mp_local["refine_refine_angle_psi"]:
             refine_mask.append("1")
         else:
             refine_mask.append("0")
@@ -1887,7 +1887,7 @@ def postprocess_after_refinement(
             refine_mask.append("1")
         else:
             refine_mask.append("0")
-        if mp_local["refine_refine_angle_psi"]:
+        if mp_local["refine_refine_angle_phi"]:
             refine_mask.append("1")
         else:
             refine_mask.append("0")

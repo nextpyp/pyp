@@ -7535,7 +7535,7 @@ hidden = true
 
 [tabs.refine.mask]
 name = "MASK"
-description = "Binary mask to include/exclude parameters from refinement (phi,theta,psi,sx,sy)"
+description = "Binary mask to include/exclude parameters from refinement (psi,theta,phi,sx,sy)"
 type = "str"
 default = "1,1,1,1,1"
 hidden = true
