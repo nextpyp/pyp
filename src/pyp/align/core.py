@@ -5287,7 +5287,11 @@ EOF
             [output, error] = run_shell_command(command)
 
         if "Segmentation fault" in error or "Killed" in error:
-            logger.error("Try increasing the value of 'Split, Memory per thread (GB)' in the Resources tab (or the --slurm_memory parameter in the CLI)")
+            logger.error(
+                "Frame alignment was stopped, most likely because it ran out of memory. "
+                "Try increasing the value of 'Split, Memory per thread (GB)' in the Resources tab "
+                "(turn on 'Advanced options' to see it), or the -slurm_memory_per_task parameter in the CLI"
+            )
             raise Exception(error)
         
         if os.path.exists(f"{name}_aligned_frames.mrc"):
