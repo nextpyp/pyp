@@ -123,11 +123,13 @@ def _write_atomic(path, header, rows):
 
 
 def _six_sig_abs_tolerance(expected):
-    """Allow only native ostream's approximately six significant digits."""
-    value = abs(float(expected))
+    """Allow native float32 input followed by six significant digits."""
+    rounded_input = float(np.float32(expected))
+    input_error = abs(rounded_input - float(expected))
+    value = abs(rounded_input)
     if value == 0:
-        return 5e-7
-    return 0.51 * 10 ** (np.floor(np.log10(value)) - 5)
+        return input_error + 5e-7
+    return input_error + 0.51 * 10 ** (np.floor(np.log10(value)) - 5)
 
 
 def _prepare_row(values, columns):
@@ -200,7 +202,11 @@ def restore_total_pose(source_path: str | Path, aligned_path: str | Path, output
         normal_delta = (actual_normals - np.asarray(staged_normals) + 180) % 360 - 180
         normal_tolerance = np.asarray([_six_sig_abs_tolerance(x) for x in staged_normals]) + 1e-7
         if not np.isfinite(actual_normals).all() or np.any(np.abs(normal_delta) > normal_tolerance):
-            raise ValueError(f"native output normals differ from staged input: {source[columns['filename']]}")
+            raise ValueError(
+                f"native output normals differ from staged input: {source[columns['filename']]}; "
+                f"expected={list(staged_normals)}, actual={actual_normals.tolist()}, "
+                f"delta_degrees={normal_delta.tolist()}, tolerance_degrees={normal_tolerance.tolist()}"
+            )
 
         candidate = _matrix(aligned, aligned_columns)
         result = list(aligned)
