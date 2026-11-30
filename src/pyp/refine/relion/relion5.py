@@ -6951,6 +6951,9 @@ def prepare_tomo_relion_refine_upstream(parameters):
     _symlink_upstream_relion_subtree(parameters, "relion/stacks")
     _symlink_upstream_relion_subtree(parameters, f"relion/{_PARTICLE_STACKS_DIR}")
     _symlink_upstream_relion_subtree(parameters, "relion/InitialModel")
+    # Warp's tomograms STAR names this placeholder and Relion 5 opens it; a
+    # 3D Class Selection parent does not carry it in its own relion/ folder.
+    _symlink_upstream_relion_subtree(parameters, "relion/dummy_tiltseries.mrc")
     if is_relion_class3d_block(parameters):
         # Keep parent Refine3D poses readable. The shared Refine3D prepare path
         # used to create an empty local Refine3D/job001 that hid them.
@@ -7240,7 +7243,8 @@ def link_relion_tomo_movies(parameters, relion_dir="relion"):
         dest_path = dest if dest.is_absolute() else relion_dir / dest
         if dest_path.exists():
             continue
-        # Warp ts_export_particles uses a placeholder Relion does not open.
+        # Warp ts_export_particles writes this placeholder; it is linked from an
+        # ancestor in prepare_tomo_relion_refine_upstream, not built from a tilt-series.
         if dest.name == "dummy_tiltseries.mrc":
             continue
         if dest.is_absolute():
