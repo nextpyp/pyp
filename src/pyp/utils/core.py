@@ -95,7 +95,10 @@ def symlink_relative(target: Union[Path, str], destination: Union[Path, str]):
         target = Path.cwd() / target
     target_dir = destination.parent
     target_dir.mkdir(exist_ok=True, parents=True)
-    relative_source = os.path.relpath(target, target_dir)
+    # relpath must start from the real directory. The destination often sits under a
+    # directory symlink (/nfs/bartesaghilab/micromon -> /fastrs/bartesaghi/micromon);
+    # a link computed from the logical path does not resolve once the kernel walks it.
+    relative_source = os.path.relpath(target, target_dir.resolve())
     dir_fd = os.open(str(target_dir.absolute()), os.O_RDONLY)
     try:
         os.symlink(relative_source, destination.name, dir_fd=dir_fd)
