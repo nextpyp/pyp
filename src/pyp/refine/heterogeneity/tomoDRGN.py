@@ -103,6 +103,44 @@ def relion5_particles_files(star):
     return [star, tomograms[-1]]
 
 
+def _visible_frames_mask(value):
+    """[0,1,1,...] from _rlnTomoVisibleFrames as a list of bools (empty if absent)."""
+    fields = (value or "").strip().strip("[]").split(",")
+    return [field.strip() not in ("", "0") for field in fields if field.strip() != ""]
+
+
+def _stage_full_tilt_stack(source, dest, mask):
+    """Copy a particle stack, padded with zero sections at the hidden tilts.
+
+    A stack that already has one section per tilt, or a particle without a
+    visibility mask, is copied unchanged.
+    """
+    if not mask or all(mask):
+        shutil.copyfile(source, dest)
+        return
+
+    import mrcfile
+    import numpy as np
+
+    with mrcfile.mmap(str(source), mode="r", permissive=True) as src:
+        data = src.data if src.data.ndim == 3 else src.data[np.newaxis, ...]
+        visible = int(sum(mask))
+        if data.shape[0] == len(mask):
+            shutil.copyfile(source, dest)
+            return
+        assert data.shape[0] == visible, (
+            f"{source} has {data.shape[0]} sections but {visible} visible tilts "
+            f"of {len(mask)}. Re-run Particle Stack Extraction."
+        )
+        padded = np.zeros((len(mask),) + tuple(data.shape[1:]), dtype=np.float32)
+        padded[np.flatnonzero(mask)] = data
+        voxel_size = src.voxel_size.copy()
+    with mrcfile.new(str(dest), overwrite=True) as out:
+        out.set_data(padded)
+        out.set_image_stack()
+        out.voxel_size = voxel_size
+
+
 def stage_optimisation_set(particles_star, tomograms_star, input_dir):
     """Write a tomoDRGN copy of a Particle Stack Extraction optimisation set.
 
@@ -121,6 +159,7 @@ def stage_optimisation_set(particles_star, tomograms_star, input_dir):
 
     image_map = {}
     sources = {}
+    masks = {}
     for row in relion5._iter_star_loop_rows(particles_star, "data_particles"):
         image = row.get("_rlnImageName") or ""
         if not image or image in image_map:
@@ -133,16 +172,14 @@ def stage_optimisation_set(particles_star, tomograms_star, input_dir):
         staged = sources.setdefault(source.name, source)
         assert staged == source, f"Two particle stacks are named {source.name}"
         image_map[image] = f"particles/{source.name}"
+        masks[source.name] = _visible_frames_mask(row.get("_rlnTomoVisibleFrames"))
     assert image_map, f"No particles in {particles_star}"
 
-    # copy the particle files to local scratch, a few hundred per task
-    tasks = []
-    files = sorted(str(path) for path in sources.values())
-    for start in range(0, len(files), 200):
-        chunk = " ".join(f"'{path}'" for path in files[start:start + 200])
-        tasks.append(f"cp {chunk} '{particles_dir}/'")
-    logger.info(f"Copying {len(files):,} particle stack(s) to local scratch")
-    mpi.submit_jobs_to_workers(tasks)
+    # pyp's particle stacks hold only the visible tilts (RELION 5), but tomoDRGN reads
+    # section i for tilt i: stage each stack with one section per tilt
+    logger.info(f"Staging {len(sources):,} particle stack(s) to local scratch")
+    for name, source in sorted(sources.items()):
+        _stage_full_tilt_stack(source, particles_dir / name, masks[name])
 
     # native extraction writes no _rlnCtfDataAreCtfPremultiplied; its images are not premultiplied
     renamed = input_dir / "particles.renamed.star"
