@@ -214,6 +214,96 @@ def test_helix_retries_exploded_clock_seed_before_publishing(tmp_path, monkeypat
     assert published == [True]
 
 
+def _helix_retry_setup(tmp_path, monkeypatch, outcomes):
+    """Fake Relion: each outcome is "crash", "exploded" or "good"."""
+    monkeypatch.chdir(tmp_path)
+    select = tmp_path / "relion" / "Select"
+    select.mkdir(parents=True)
+    _write_mrcs(select / "classes.mrcs", 8, 4.32, nimg=2, amax=2, rms=1)
+    (select / "class_averages.star").write_text(
+        "data_\nloop_\n_rlnImageName #1\n00000001@Select/classes.mrcs\n",
+        encoding="utf-8",
+    )
+    commands = []
+
+    def fake_stream(command, *_args, **_kwargs):
+        commands.append(command)
+        outcome = outcomes[len(commands) - 1]
+        output = tmp_path / "relion" / "HelixInimodel2d" / "run_class001_rec3d.mrc"
+        if outcome == "crash":
+            raise RuntimeError("Command failed (exit code 139): relion_helix_inimodel2d")
+        if outcome == "exploded":
+            _write_mrcs(output, 2, 4.32, nimg=2, amin=-1200, amax=1300, rms=80)
+        else:
+            _write_mrcs(output, 2, 4.32, nimg=2, amin=-0.1, amax=0.2, rms=0.01)
+
+    published = []
+    monkeypatch.setattr(relion5, "_stream_relion_shell_command", fake_stream)
+    monkeypatch.setattr(
+        relion5,
+        "_publish_ready_helix_inimodel2d_maps",
+        lambda *_args, **_kwargs: published.append(True),
+    )
+    return commands, published
+
+
+def _helix_retry_parameters(seed=-1):
+    return {
+        "helix_inimodel2d_crossover_distance": 200,
+        "helix_inimodel2d_angpix": 4.32,
+        "helix_inimodel2d_random_seed": seed,
+        "slurm_relion_tasks": 1,
+    }
+
+
+def test_helix_retries_crashed_attempt(tmp_path, monkeypatch):
+    commands, published = _helix_retry_setup(tmp_path, monkeypatch, ["crash", "good"])
+    relion5.helix_inimodel2d(_helix_retry_parameters())
+    assert len(commands) == 2
+    assert "--random_seed 0" in commands[1]
+    assert published == [True]
+
+
+def test_helix_fails_after_all_attempts_with_hint(tmp_path, monkeypatch):
+    commands, published = _helix_retry_setup(
+        tmp_path, monkeypatch, ["exploded", "crash", "exploded", "crash"]
+    )
+    with pytest.raises(RuntimeError) as info:
+        relion5.helix_inimodel2d(_helix_retry_parameters())
+    message = str(info.value)
+    assert len(commands) == 4
+    assert "4 attempts" in message
+    assert "random seed -1, 0, 1, 2" in message
+    assert "exit code 139" in message
+    assert "Search size" in message and "Max resolution" in message
+    assert published == []
+
+
+def test_helix_explicit_seed_runs_once_with_hint(tmp_path, monkeypatch):
+    commands, published = _helix_retry_setup(tmp_path, monkeypatch, ["exploded"])
+    with pytest.raises(RuntimeError) as info:
+        relion5.helix_inimodel2d(_helix_retry_parameters(seed=7))
+    message = str(info.value)
+    assert len(commands) == 1
+    assert "--random_seed 7" in commands[0]
+    assert "1 attempt " in message
+    assert "random seed 7" in message
+    assert "repeatedly" not in message
+    assert "Search size" in message
+    assert published == []
+
+
+def test_helix_output_problem_checks_data_behind_a_small_header(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "stale_header.mrc"
+    _write_mrcs(path, 2, 4.32, nimg=2, amin=-0.1, amax=0.2, rms=0.01)
+    with open(path, "r+b") as handle:
+        handle.seek(1024)
+        handle.write(struct.pack("<f", 5e22))
+    problem = relion5._helix_inimodel2d_output_problem(tmp_path / "missing.star", [path])
+    assert problem is not None and "5e+22" in problem
+
+
 def test_helix_class_average_count_uses_selected_classes(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     select = tmp_path / "relion" / "Select"

@@ -5971,6 +5971,10 @@ def _helix_inimodel2d_output_problem(averages, maps):
                 f"(RMS {rms:.6g}, peak {peak:.6g}; limits "
                 f"{rms_limit:.6g} and {peak_limit:.6g})"
             )
+        # The header can be stale; also check the data itself (NaN, inf, > 1e10).
+        problem = _relion_map_value_problem(path)
+        if problem:
+            return f"{path}: {problem}"
     return None
 
 
@@ -6074,20 +6078,29 @@ def helix_inimodel2d(parameters):
 
             resolution_tracker = _new_relion_resolution_tracker()
             log_state = _new_relion_command_log_state()
-            _stream_relion_shell_command(
-                command,
-                lambda line: None,
-                resolution_tracker,
-                log_state,
-            )
-            maps = [
-                path
-                for path in sorted(Path("HelixInimodel2d").glob("run_class*_rec3d.mrc"))
-                if _mrc_volume_is_complete(path)
-            ]
-            last_problem = _helix_inimodel2d_output_problem(input_star, maps) if maps else (
-                "Relion did not write a complete run_class*_rec3d.mrc"
-            )
+            try:
+                # No live publishing: rec3d is written only at the end, and a map
+                # published here could be rejected below and then, sharing its
+                # path, keep the retry's good map from being published.
+                _stream_relion_shell_command(
+                    command,
+                    lambda line: None,
+                    resolution_tracker,
+                    log_state,
+                )
+            except RuntimeError as exc:
+                # A crash (segfault, double free) comes from the same unstable
+                # random start as an exploded map: try the next seed.
+                last_problem = str(exc)
+            else:
+                maps = [
+                    path
+                    for path in sorted(Path("HelixInimodel2d").glob("run_class*_rec3d.mrc"))
+                    if _mrc_volume_is_complete(path)
+                ]
+                last_problem = _helix_inimodel2d_output_problem(input_star, maps) if maps else (
+                    "Relion did not write a complete run_class*_rec3d.mrc"
+                )
             if last_problem is None:
                 _publish_ready_helix_inimodel2d_maps(
                     parameters,
@@ -6104,9 +6117,13 @@ def helix_inimodel2d(parameters):
                     last_problem,
                 )
         else:
+            tried = "1 attempt" if len(seeds) == 1 else f"{len(seeds)} attempts"
             raise RuntimeError(
-                "relion_helix_inimodel2d repeatedly produced an unusable map: "
-                f"{last_problem}"
+                f"relion_helix_inimodel2d gave no usable map in {tried} "
+                f"(random seed {', '.join(str(s) for s in seeds)}). "
+                f"Last problem: {last_problem}. "
+                "Its 2D reconstruction is unstable for this geometry. Change Search size "
+                "(advanced, for example 7) or Max resolution and run again."
             )
     finally:
         os.chdir(cwd)
