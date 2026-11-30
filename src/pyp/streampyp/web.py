@@ -11,7 +11,7 @@ import pathlib
 
 import json
 import requests
-from requests.exceptions import RequestException
+from requests.exceptions import ConnectionError as RequestsConnectionError
 from jsonrpcclient import parse, request, Error, Ok
 
 
@@ -52,6 +52,10 @@ class Web:
         submit the next step during that window used to get None and stall.
         Connection failures are retried for five minutes. A response from the
         website, including an error response, is returned immediately.
+
+        A read timeout is not retried: the website got the request and may still
+        carry it out, and calls like slurm_sbatch are not idempotent. Sending it
+        again during a stall submitted the same job three times (issue 174).
         """
         payload = request(method, params)
         payload["token"] = self.token
@@ -62,7 +66,9 @@ class Web:
         while True:
             try:
                 return requests.post(self.url, data=body, headers=headers, timeout=60)
-            except RequestException as ex:
+            except RequestsConnectionError as ex:
+                # refused or connect timeout: the request never reached the website.
+                # ReadTimeout is not a ConnectionError, so it goes to the caller
                 if time.monotonic() >= deadline:
                     print(
                         f"\tfailed to send message to web server: {type(ex).__name__}: {ex}"
