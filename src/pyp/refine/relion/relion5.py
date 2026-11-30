@@ -6088,9 +6088,13 @@ def helix_inimodel2d(parameters):
                     resolution_tracker,
                     log_state,
                 )
-            except RuntimeError as exc:
+            except local_run.ShellCommandError as exc:
                 # A crash (segfault, double free) comes from the same unstable
-                # random start as an exploded map: try the next seed.
+                # random start as an exploded map: try the next seed. Any other
+                # failure (bad option, missing input, out of memory, Relion's
+                # failure marker) is not helped by another seed.
+                if not exc.crashed:
+                    raise
                 last_problem = str(exc)
             else:
                 maps = [

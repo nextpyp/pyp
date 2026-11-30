@@ -388,12 +388,31 @@ def require_shell_success(proc, command):
         return proc
     returncode = getattr(proc, "returncode", 0)
     if returncode != 0:
-        raise RuntimeError(
+        raise ShellCommandError(
             "Command failed ({0}): {1}".format(
                 _describe_exit(returncode), _shorten_command(command)
-            )
+            ),
+            returncode,
         )
     return proc
+
+
+# SIGABRT, SIGBUS, SIGFPE, SIGSEGV: under a shell 128+N, when exec'd -N.
+_CRASH_SIGNALS = (6, 7, 8, 11)
+
+
+class ShellCommandError(RuntimeError):
+    """A command ended with a non-zero exit; ``returncode`` says how."""
+
+    def __init__(self, message, returncode):
+        super().__init__(message)
+        self.returncode = returncode
+
+    @property
+    def crashed(self):
+        """True for a program crash (abort, bus error, FPE, segfault), not a refusal or a kill."""
+        code = self.returncode
+        return (code < 0 and -code in _CRASH_SIGNALS) or (code - 128 in _CRASH_SIGNALS)
 
 
 def bash_pipefail(script):

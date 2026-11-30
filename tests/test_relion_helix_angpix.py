@@ -7,6 +7,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from pyp.refine.relion import relion5
+from pyp.system import local_run
 
 
 def _write_mrcs(path, nx, angpix, nimg=1, amin=0.0, amax=0.0, amean=0.0, rms=0.0):
@@ -230,8 +231,18 @@ def _helix_retry_setup(tmp_path, monkeypatch, outcomes):
         commands.append(command)
         outcome = outcomes[len(commands) - 1]
         output = tmp_path / "relion" / "HelixInimodel2d" / "run_class001_rec3d.mrc"
-        if outcome == "crash":
-            raise RuntimeError("Command failed (exit code 139): relion_helix_inimodel2d")
+        if outcome in ("crash", "abort"):
+            # A complete, good-looking map from a crashed run must never be accepted.
+            _write_mrcs(output, 2, 4.32, nimg=2, amin=-0.1, amax=0.2, rms=0.01)
+            code = 139 if outcome == "crash" else -6
+            raise local_run.ShellCommandError(
+                f"Command failed ({local_run._describe_exit(code)}): relion_helix_inimodel2d",
+                code,
+            )
+        if outcome == "exit1":
+            raise local_run.ShellCommandError(
+                "Command failed (exit code 1): relion_helix_inimodel2d", 1
+            )
         if outcome == "exploded":
             _write_mrcs(output, 2, 4.32, nimg=2, amin=-1200, amax=1300, rms=80)
         else:
@@ -262,6 +273,48 @@ def test_helix_retries_crashed_attempt(tmp_path, monkeypatch):
     assert len(commands) == 2
     assert "--random_seed 0" in commands[1]
     assert published == [True]
+
+
+def test_helix_never_accepts_a_crashed_attempt_output(tmp_path, monkeypatch):
+    commands, published = _helix_retry_setup(
+        tmp_path, monkeypatch, ["crash", "abort", "crash", "abort"]
+    )
+    with pytest.raises(RuntimeError, match="4 attempts"):
+        relion5.helix_inimodel2d(_helix_retry_parameters())
+    assert len(commands) == 4
+    assert published == []
+
+
+def test_helix_does_not_retry_a_plain_failure(tmp_path, monkeypatch):
+    commands, published = _helix_retry_setup(tmp_path, monkeypatch, ["exit1", "good"])
+    with pytest.raises(local_run.ShellCommandError) as info:
+        relion5.helix_inimodel2d(_helix_retry_parameters())
+    assert len(commands) == 1
+    assert str(info.value) == "Command failed (exit code 1): relion_helix_inimodel2d"
+    assert "Search size" not in str(info.value)
+    assert published == []
+
+
+@pytest.mark.parametrize(
+    "code, crashed",
+    [
+        (134, True), (135, True), (136, True), (139, True),
+        (-6, True), (-7, True), (-8, True), (-11, True),
+        (1, False), (2, False), (137, False), (-9, False), (143, False), (-15, False),
+    ],
+)
+def test_shell_command_error_crashed(code, crashed):
+    assert local_run.ShellCommandError("x", code).crashed is crashed
+
+
+def test_require_shell_success_raises_shell_command_error():
+    class Proc:
+        returncode = 139
+
+    with pytest.raises(local_run.ShellCommandError) as info:
+        local_run.require_shell_success(Proc(), "relion_helix_inimodel2d")
+    assert info.value.returncode == 139
+    assert isinstance(info.value, RuntimeError)
 
 
 def test_helix_fails_after_all_attempts_with_hint(tmp_path, monkeypatch):
