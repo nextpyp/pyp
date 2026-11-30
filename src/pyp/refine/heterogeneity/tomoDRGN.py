@@ -176,13 +176,28 @@ def _visible_frames_mask(value):
     return [field.strip() not in ("", "0") for field in fields if field.strip() != ""]
 
 
-def _stage_full_tilt_stack(source, dest, mask):
-    """Copy a particle stack, padded with zero sections at the hidden tilts.
+def _mrc_needs_float32(path):
+    """True for an MRC file whose data is not float32 (mode 2), e.g. Warp's float16 (mode 12)."""
+    with open(path, "rb") as handle:
+        header = handle.read(1024)
+    if len(header) < 1024:
+        return False
+    import struct
 
-    A stack that already has one section per tilt, or a particle without a
-    visibility mask, is copied unchanged.
+    modes = {struct.unpack(order, header[12:16])[0] for order in ("<i", ">i")}
+    known = modes & {0, 1, 2, 3, 4, 6, 12}
+    return bool(known) and 2 not in known
+
+
+def _stage_full_tilt_stack(source, dest, mask):
+    """Copy a particle stack as float32, padded with zero sections at the hidden tilts.
+
+    tomoDRGN's model is float32 and reads every stack of a set with one type, so other
+    modes (Warp's float16) are converted. A float32 stack that already has one section
+    per tilt, or a particle without a visibility mask, is copied unchanged.
     """
-    if not mask or all(mask):
+    full = not mask or all(mask)
+    if full and not _mrc_needs_float32(source):
         shutil.copyfile(source, dest)
         return
 
@@ -191,19 +206,17 @@ def _stage_full_tilt_stack(source, dest, mask):
 
     with mrcfile.mmap(str(source), mode="r", permissive=True) as src:
         data = src.data if src.data.ndim == 3 else src.data[np.newaxis, ...]
-        visible = int(sum(mask))
-        if data.shape[0] == len(mask):
-            shutil.copyfile(source, dest)
-            return
-        assert data.shape[0] == visible, (
-            f"{source} has {data.shape[0]} sections but {visible} visible tilts "
-            f"of {len(mask)}. Re-run Particle Stack Extraction."
-        )
-        # keep the file's own type: Warp writes float16, and tomoDRGN reads every
-        # stack of a set with one type
-        padded = np.zeros((len(mask),) + tuple(data.shape[1:]), dtype=data.dtype)
-        padded[np.flatnonzero(mask)] = data
         voxel_size = src.voxel_size.copy()
+        if full or data.shape[0] == len(mask):
+            padded = np.asarray(data, dtype=np.float32)
+        else:
+            visible = int(sum(mask))
+            assert data.shape[0] == visible, (
+                f"{source} has {data.shape[0]} sections but {visible} visible tilts "
+                f"of {len(mask)}. Re-run Particle Stack Extraction."
+            )
+            padded = np.zeros((len(mask),) + tuple(data.shape[1:]), dtype=np.float32)
+            padded[np.flatnonzero(mask)] = data
     with mrcfile.new(str(dest), overwrite=True) as out:
         out.set_data(padded)
         out.set_image_stack()
@@ -540,12 +553,7 @@ def tomodrgn_analyze(parameters,input_dir, output):
     # generate webp thumbnails
     arguments = []
 
-    radius = (
-                float(parameters["particle_rad"])
-                / float(parameters["extract_bin"])
-                / float(parameters["data_bin"])
-                / float(parameters["scope_pixel"])
-            )
+    radius = _map_thumbnail_radius(parameters)
 
     for pc in range(parameters['tomodrgn_analyze_pc']):
       for file in glob.glob(os.path.join(output,f"pc{pc+1}", "*.mrc")):
@@ -626,12 +634,7 @@ def run_tomodrgn_train(project_dir, parameters):
         # produce graphical outputs
         arguments = []
         
-        radius = (
-            float(parameters["particle_rad"])
-            / float(parameters["extract_bin"])
-            / float(parameters["data_bin"])
-            / float(parameters["scope_pixel"])
-        )
+        radius = _map_thumbnail_radius(parameters)
 
         for folder in glob.glob(str(convergence_folder / "vols.*")):
             for file in glob.glob(str(Path(folder) / "*.mrc")):
@@ -642,6 +645,25 @@ def run_tomodrgn_train(project_dir, parameters):
             epoch = int(folder.split(".")[-1])
             save_drgnmap_to_website(epoch)
         logger.info(f"convergence_vae finished successfully, results saved to {convergence_folder}")
+
+def _map_thumbnail_radius(parameters):
+    """Particle radius in map pixels for the thumbnails; 0 (the whole box) when unknown.
+
+    Tomography blocks set the radius under picking, not as particle_rad.
+    """
+    try:
+        radius = float(parameters.get("particle_rad") or 0)
+        if radius <= 0:
+            return 0
+        return (
+            radius
+            / float(parameters.get("extract_bin") or 1)
+            / float(parameters.get("data_bin") or 1)
+            / float(parameters["scope_pixel"])
+        )
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return 0
+
 
 def generate_map_thumbnail( map, radius, output, pixel_size=0):
     output_png = os.path.join( os.environ['PYP_SCRATCH'], f"{Path(map).parents[0]}_{Path(map).stem}_map.png" )
@@ -728,12 +750,7 @@ def run_tomodrgn_eval(project_dir, parameters,analyze_volumes=False):
         # generate webp thumbnails
         arguments = []
 
-        radius = (
-                    float(parameters["particle_rad"])
-                    / float(parameters["extract_bin"])
-                    / float(parameters["data_bin"])
-                    / float(parameters["scope_pixel"])
-                )
+        radius = _map_thumbnail_radius(parameters)
 
         for pc in range(parameters['tomodrgn_analyze_volumes_num_pcs']):
             for file in glob.glob(os.path.join(final_output_analysis,f"pc{pc+1}", "*.mrc")):
