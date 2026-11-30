@@ -451,10 +451,10 @@ def test_decompress_parameter_file_uses_absolute_path_when_scratch_differs(tmp_p
     bz2.write_bytes(b"archive")
     seen = {}
 
-    def fake_decompress(input, threads=1):
+    def fake_decompress(input, threads=1, top=None):
         seen["cwd"] = os.getcwd()
         seen["input"] = input
-        dest = Path(os.getcwd()) / Path(input).name[:-4]
+        dest = Path(os.getcwd()) / (top or Path(input).name[:-4])
         dest.mkdir()
         (dest / "tilt1_r01.cistem").write_text("cistem")
 
@@ -485,9 +485,9 @@ def test_stage_refinement_parfile_decompresses_copied_bz2_in_scratch(tmp_path, m
     src = parent / "parent_r01_02.bz2"
     src.write_bytes(b"archive")
 
-    def fake_decompress(input, threads=1):
+    def fake_decompress(input, threads=1, top=None):
         assert Path(input).is_absolute()
-        dest = Path(os.getcwd()) / Path(input).name[:-4]
+        dest = Path(os.getcwd()) / (top or Path(input).name[:-4])
         dest.mkdir()
         (dest / "tilt1_r01.cistem").write_text("cistem")
 

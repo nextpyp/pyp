@@ -291,25 +291,51 @@ def _moved_record(record, job_dir):
     """Rebase a ready record that a project import or block copy brought from another folder.
 
     The raw iterations live in the job folder, so raw_ios names the folder the
-    record was written in. Its sources are other blocks of the source project and
-    its fingerprints bind to the source files (the copy rewrites STAR paths), so
-    they cannot be checked here. Its products must exist in this folder. Returns
-    None for a record written here, raises when a product is missing.
+    record was written in. The copy keeps every file byte for byte except the
+    STAR files, whose block names it renames. So the block's own non-STAR files
+    (maps, transforms.json) must still match their hashes. Files in other blocks
+    are checked where they are when the copy stayed in the same project (a
+    re-run parent makes the copy stale). After an import from another project
+    they belong to that project and are not checked. Returns None for a record
+    written here, raises when a product is missing or changed.
     """
     job_dir = Path(job_dir).resolve()
     old = Path(record.get("raw_ios") or "").parent
     if old == job_dir:
         return None
+    if len(old.parents) < 4 or len(job_dir.parents) < 4:
+        raise ValueError(f"Copied initial-model record is not in a block folder: {old}")
+    # <project>/<block>/relion/InitialModel/job001
+    old_block, new_block = old.parents[2], job_dir.parents[2]
+    same_project = old_block.parent == new_block.parent
+
+    def rebase(value):
+        try:
+            return new_block / Path(value).relative_to(old_block)
+        except ValueError:
+            return None
+
     rebased = dict(record)
     for key in ("map", "ios", "raw_ios", "input_ios"):
-        try:
-            relative = Path(record[key]).relative_to(old)
-        except (KeyError, ValueError):
+        path = rebase(record.get(key) or "")
+        if path is None:
             raise ValueError(f"Copied initial-model record names a file outside its block: {record.get(key)}")
-        path = job_dir / relative
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Copied initial-model product is missing: {path}")
         rebased[key] = str(path)
+    def matches(path, entry):
+        try:
+            return _fingerprint(path)["sha256"] == entry["sha256"]
+        except OSError:
+            return False
+
+    for entry in record.get("sources", []) + record.get("outputs", []):
+        path = rebase(entry["path"])
+        if path is None:
+            if same_project and not matches(entry["path"], entry):
+                raise ValueError(f"Initial-model source changed; rerun finalization: {entry['path']}")
+        elif path.suffix != ".star" and not matches(path, entry):
+            raise ValueError(f"Copied initial-model product changed; rerun finalization: {path}")
     return rebased
 
 

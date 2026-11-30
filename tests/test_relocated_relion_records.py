@@ -33,8 +33,9 @@ def test_refine3d_record_from_another_folder_is_absent(tmp_path):
         refinement_state.check_request(copy, {"a": 1}, continuing=False)
 
 
-def _initial_model_block(root):
-    job = (root / "relion" / "InitialModel" / "job001").resolve()
+def _initial_model_block(block):
+    """block is <project>/<block>; the job is <block>/relion/InitialModel/job001."""
+    job = (block / "relion" / "InitialModel" / "job001").resolve()
     for name in ("run_it020_optimisation_set.star", "derived/run_it020_class001.mrc",
                  "derived/run_it020_optimisation_set.star", "particle_input/optimisation_set.star"):
         (job / name).parent.mkdir(parents=True, exist_ok=True)
@@ -42,7 +43,12 @@ def _initial_model_block(root):
     return job
 
 
-def _initial_model_record(job, source_block):
+def _sha(path):
+    return initial_model._fingerprint(path)["sha256"]
+
+
+def _initial_model_record(job, parent_file):
+    """The record a finalization in job writes; parent_file is in another block."""
     return {
         "version": initial_model.VERSION, "status": "ready", "settings": {"iteration": 20},
         "raw_ios": str(job / "run_it020_optimisation_set.star"),
@@ -50,16 +56,30 @@ def _initial_model_record(job, source_block):
         "ios": str(job / "derived/run_it020_optimisation_set.star"),
         "input_ios": str(job / "particle_input/optimisation_set.star"),
         "particle_policy": "reference_only",
-        # fingerprints of the source project's files, which a copy cannot match
-        "sources": [{"path": str(source_block / "tomograms.star"), "sha256": "0" * 64}],
-        "outputs": [{"path": str(job / "derived/run_it020_class001.mrc"), "sha256": "0" * 64}],
+        "sources": [{"path": str(parent_file), "sha256": _sha(parent_file)},
+                    {"path": str(job / "run_it020_optimisation_set.star"),
+                     "sha256": _sha(job / "run_it020_optimisation_set.star")}],
+        "outputs": [{"path": str(job / "derived/run_it020_class001.mrc"),
+                     "sha256": _sha(job / "derived/run_it020_class001.mrc")},
+                    # a STAR file the copy renames: its hash is not checked
+                    {"path": str(job / "derived/run_it020_optimisation_set.star"), "sha256": "0" * 64}],
     }
 
 
-def test_copied_initial_model_uses_its_own_products(tmp_path):
-    source = _initial_model_block(tmp_path / "old")
-    copy = _initial_model_block(tmp_path / "new")
-    (copy / initial_model.STATE).write_text(json.dumps(_initial_model_record(source, tmp_path / "x")))
+def _parent(project):
+    path = (project / "tomo-stack-extract-P" / "relion" / "P_tomograms.star").resolve()
+    path.parent.mkdir(parents=True)
+    path.write_text("data_global\n")
+    return path
+
+
+def test_imported_initial_model_uses_its_own_products(tmp_path):
+    parent = _parent(tmp_path / "projA")
+    source = _initial_model_block(tmp_path / "projA" / "blk-old")
+    copy = _initial_model_block(tmp_path / "projB" / "blk-new")
+    (copy / initial_model.STATE).write_text(json.dumps(_initial_model_record(source, parent)))
+    # The source project may change or go away after the import.
+    shutil.rmtree(tmp_path / "projA")
 
     raw = copy / "run_it020_optimisation_set.star"
     assert initial_model.particle_input(copy, raw) == copy / "particle_input/optimisation_set.star"
@@ -68,19 +88,39 @@ def test_copied_initial_model_uses_its_own_products(tmp_path):
     with pytest.raises(ValueError, match="settings changed"):
         initial_model.particle_input(copy, raw, {"iteration": 10})
 
-    # The source copy itself still checks its fingerprints.
-    (source / initial_model.STATE).write_text(json.dumps(_initial_model_record(source, tmp_path / "x")))
-    with pytest.raises((ValueError, OSError)):
-        initial_model.particle_input(source, source / "run_it020_optimisation_set.star")
 
-
-def test_copied_initial_model_needs_its_products(tmp_path):
-    source = _initial_model_block(tmp_path / "old")
-    copy = _initial_model_block(tmp_path / "new")
+def test_copied_initial_model_checks_its_maps(tmp_path):
+    parent = _parent(tmp_path / "projA")
+    source = _initial_model_block(tmp_path / "projA" / "blk-old")
+    copy = _initial_model_block(tmp_path / "projB" / "blk-new")
+    (copy / initial_model.STATE).write_text(json.dumps(_initial_model_record(source, parent)))
+    (copy / "derived/run_it020_class001.mrc").write_text("another map")
+    with pytest.raises(ValueError, match="product changed"):
+        initial_model.particle_input(copy, copy / "run_it020_optimisation_set.star")
     (copy / "derived/run_it020_class001.mrc").unlink()
-    (copy / initial_model.STATE).write_text(json.dumps(_initial_model_record(source, tmp_path / "x")))
     with pytest.raises(ValueError, match="product is missing"):
         initial_model.particle_input(copy, copy / "run_it020_optimisation_set.star")
+
+
+def test_copy_in_the_same_project_checks_its_parent(tmp_path):
+    parent = _parent(tmp_path / "proj")
+    source = _initial_model_block(tmp_path / "proj" / "blk-old")
+    copy = _initial_model_block(tmp_path / "proj" / "blk-new")
+    (copy / initial_model.STATE).write_text(json.dumps(_initial_model_record(source, parent)))
+    raw = copy / "run_it020_optimisation_set.star"
+    assert initial_model.particle_input(copy, raw) == copy / "particle_input/optimisation_set.star"
+    # The parent stack extraction ran again: the copy's map is stale.
+    parent.write_text("data_global\nrerun\n")
+    with pytest.raises(ValueError, match="source changed"):
+        initial_model.particle_input(copy, raw)
+
+
+def test_initial_model_record_written_here_still_checks_fingerprints(tmp_path):
+    parent = _parent(tmp_path / "proj")
+    job = _initial_model_block(tmp_path / "proj" / "blk")
+    (job / initial_model.STATE).write_text(json.dumps(_initial_model_record(job, parent)))
+    with pytest.raises(ValueError, match="product changed"):  # the fake STAR hash
+        initial_model.particle_input(job, job / "run_it020_optimisation_set.star")
 
 
 @pytest.mark.skipif(shutil.which("pbzip2") is None, reason="needs pbzip2 (run in the pyp container)")
