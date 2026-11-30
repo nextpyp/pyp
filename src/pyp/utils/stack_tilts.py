@@ -37,17 +37,23 @@ def read_mdoc_sections(mdoc_file):
     sections = []
     current = None
     with open(mdoc_file, "r", errors="replace") as f:
-        for line in f:
+        for number, line in enumerate(f, start=1):
             line = line.strip()
-            if line.startswith("[ZValue"):
-                current = {"zvalue": int(line.split("=")[-1].strip(" ]")), "angle": None, "time": None}
-                sections.append(current)
-            elif current is None:
-                continue
-            elif line.startswith("TiltAngle"):
-                current["angle"] = float(line.split("=")[-1].strip())
-            elif line.startswith("DateTime"):
-                current["time"] = _parse_datetime(line.split("=", 1)[-1])
+            try:
+                if line.startswith("[ZValue"):
+                    current = {"zvalue": int(line.split("=")[-1].strip(" ]")), "angle": None, "time": None}
+                    sections.append(current)
+                elif current is None:
+                    continue
+                elif line.startswith("TiltAngle"):
+                    current["angle"] = float(line.split("=")[-1].strip())
+                elif line.startswith("DateTime"):
+                    current["time"] = _parse_datetime(line.split("=", 1)[-1])
+            except ValueError:
+                raise ValueError(
+                    f"Cannot read line {number} of {mdoc_file} (\"{line}\"), so the tilt angles "
+                    "cannot be taken from it. Provide a .rawtlt file with one tilt angle per section instead."
+                ) from None
     return sections
 
 
@@ -154,12 +160,23 @@ def stack_tilts_from_mdoc(mdoc_files, num_sections, header_angles=None):
             chosen, how = by_angle, "sorted by tilt angle, matches the stack header"
         matched = chosen is not None
     if chosen is None:
-        # stacks written by pyp (and most re-stacked ones) are sorted by tilt angle
-        chosen, how = by_angle, "sorted by tilt angle"
-        if header_angles is None:
-            how += "; the stack header has no tilt angles to confirm it"
-        else:
-            how += "; the stack header angles do not match the mdoc in either order"
+        names = ", ".join(Path(f).name for f in mdoc_files)
+        if header_angles is not None:
+            raise ValueError(
+                f"The tilt angles in the stack header match {names} neither in acquisition order "
+                "nor sorted by angle. Provide a .rawtlt file with one tilt angle per section instead."
+            )
+        ambiguous = by_zvalue is not None and not _same_angles(
+            [t["angle"] for t in by_zvalue], [t["angle"] for t in by_angle]
+        )
+        if ambiguous:
+            raise ValueError(
+                f"The stack header has no tilt angles, so it is unknown whether its sections follow "
+                f"{names} in acquisition order or sorted by angle. Provide a .rawtlt file with one "
+                "tilt angle per section instead."
+            )
+        # the mdoc is already sorted by angle, or there is one mdoc per tilt (sorted here)
+        chosen, how = by_angle, "sorted by tilt angle; the stack header has no tilt angles to confirm it"
 
     return [t["angle"] for t in chosen], [t["order"] for t in chosen], how, matched
 
