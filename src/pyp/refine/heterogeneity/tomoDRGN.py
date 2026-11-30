@@ -132,7 +132,9 @@ def _stage_full_tilt_stack(source, dest, mask):
             f"{source} has {data.shape[0]} sections but {visible} visible tilts "
             f"of {len(mask)}. Re-run Particle Stack Extraction."
         )
-        padded = np.zeros((len(mask),) + tuple(data.shape[1:]), dtype=np.float32)
+        # keep the file's own type: Warp writes float16, and tomoDRGN reads every
+        # stack of a set with one type
+        padded = np.zeros((len(mask),) + tuple(data.shape[1:]), dtype=data.dtype)
         padded[np.flatnonzero(mask)] = data
         voxel_size = src.voxel_size.copy()
     with mrcfile.new(str(dest), overwrite=True) as out:
