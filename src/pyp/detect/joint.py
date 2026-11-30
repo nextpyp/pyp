@@ -331,7 +331,7 @@ def zero_based_milo_labels(labels):
 
 def milo_classes_to_labels(classes, num_clusters):
     """Convert 1-based MiLoPYP eval cluster ids to sorted, unique 0-based labels below ``num_clusters``."""
-    labels = {int(f) for f in zero_based_milo_labels(classes).split(",") if f}
+    labels = {int(f) - 1 for f in re.findall(r'\d+', str(classes or "")) if int(f) >= 1}
     return ",".join(str(f) for f in sorted(labels) if f < int(num_clusters))
 
 def tomotrain(args):

@@ -24,3 +24,8 @@ def test_milo_classes_to_labels_selects_the_shown_clusters():
     assert milo_classes_to_labels("31", 30) == ""
     assert milo_classes_to_labels("", 30) == ""
     assert milo_classes_to_labels(None, 30) == ""
+    # hand-written separators other than commas
+    assert milo_classes_to_labels("2 4", 30) == "1,3"
+    assert milo_classes_to_labels("2;4", 30) == "1,3"
+    # id 0 has no label
+    assert milo_classes_to_labels("0,2", 30) == "1"
