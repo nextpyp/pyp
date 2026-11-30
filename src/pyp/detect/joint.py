@@ -101,6 +101,14 @@ def check_eval_inputs(parameters):
             "to a model made by a Particle picking (train) block"
             + (f" (not found: {ref})" if ref else "")
         )
+    # topaz training leaves model_training.txt beside its .training files
+    topaz_model = Path(project_params.resolve_path(ref)).with_name("model_training.txt").is_file()
+    if topaz_model != method.startswith("topaz"):
+        raise Exception(
+            f"The model {Path(ref).name} was trained with "
+            + ("topaz" if topaz_model else "spr_pick")
+            + ": set 'Method' to the same trainer"
+        )
     if not parameters.get("detect_rad") or parameters["detect_rad"] <= 0:
         raise Exception("Particle picking (eval) needs a 'Particle radius (A)' greater than 0")
 
