@@ -3684,8 +3684,10 @@ def _build_relion_tomo_stack_from_parfile(
 
     raw_path = _resolve_raw_tilt_series(micrograph)
     if raw_path is None:
-        logger.warning(f"No raw tilt-series found for {micrograph}")
-        return None
+        raise FileNotFoundError(
+            f"Relion export needs the tilt-series average mrc/{micrograph}.mrc; enable "
+            "Save frame averages in preprocessing or use Particle Stack Extraction"
+        )
 
     params = cistem_star_file.Parameters(
         input_file=par_binary, extended_input_file=extended_binary
@@ -3699,7 +3701,13 @@ def _build_relion_tomo_stack_from_parfile(
         or export_parameters.get("tomo_ext_size")
         or 128
     )
+    from pyp.analysis.image import normalize_image
+
     binning = max(1, int(round(float(export_parameters.get("extract_bin") or 1))))
+    radius = float(export_parameters.get("particle_rad") or 0)
+    pixel = float(export_parameters.get("scope_pixel") or 1) * float(
+        export_parameters.get("data_bin") or 1
+    )
     pos_col = params.get_index_of_column(POSITION_IN_STACK)
     imind_col = params.get_index_of_column(IMIND)
     x_col = params.get_index_of_column(ORIGINAL_X_POSITION)
@@ -3727,6 +3735,9 @@ def _build_relion_tomo_stack_from_parfile(
         if particle is None:
             particle = empty
         else:
+            # Same per-particle normalization as CSP / extract_particles_non_mpi.
+            if radius > 0:
+                particle = normalize_image(particle, radius, pixel, binning).astype(np.float32)
             inside += 1
         if count == 0:
             mrc.write(particle, stack_mrcs)
@@ -3790,11 +3801,22 @@ def _latest_refined_parfile_in(root):
     return None
 
 
-def find_upstream_refinement_parfile(parameters):
-    """Latest refined parfile (.bz2, folder, or .par) from this job or a parent."""
+def find_upstream_refinement_parfile(parameters, parents_only=False):
+    """Latest refined parfile (.bz2, folder, or .par) from this job or a parent.
+
+    parents_only starts at data_parent, so a file this block wrote (or staged)
+    in its own frealign/maps/ cannot hide a newer run of the parent.
+    """
     from pyp.extract.tomo_extract import is_particle_picker, is_stack_extract_block
 
-    for root in project_params.iter_data_ancestor_roots(parameters.get("data_parent") or ""):
+    start = None
+    if parents_only:
+        start = project_params.primary_data_parent(parameters.get("data_parent") or "")
+        if not start:
+            return None
+    for root in project_params.iter_data_ancestor_roots(
+        parameters.get("data_parent") or "", start=start
+    ):
         if is_stack_extract_block(parameters):
             parent = project_params.load_parameters(root) or {}
             block = (parent.get("micromon_block") or "").replace("_", "-")
@@ -3827,10 +3849,10 @@ def _imagelist_from_films(parameters):
     return []
 
 
-def _stage_refinement_parfile(par_input, parameters):
+def _stage_refinement_parfile(par_input, parameters, dest_dir=None):
     """Copy/decompress a refined parfile into this job without mutating a parent block."""
     par_input = Path(par_input)
-    dest_dir = Path("frealign") / "maps"
+    dest_dir = Path(dest_dir) if dest_dir else Path("frealign") / "maps"
     dest_dir.mkdir(parents=True, exist_ok=True)
     threads = int(parameters.get("slurm_merge_tasks") or parameters.get("slurm_tasks") or 1)
     if par_input.is_dir():
@@ -3923,8 +3945,14 @@ def export_picking_relion_star(parameters, imagelist, rebuild_stacks=True):
     # A native refinement or Calculate reconstruction parent already holds per-series
     # cistem binaries in its refined parfile. Picking volumes tables are header-only
     # since extraction left picking, so they would skip every particle.
-    refined = find_upstream_refinement_parfile(parameters)
-    refined_dir = Path(_stage_refinement_parfile(refined, parameters)) if refined else None
+    # Search from data_parent and unpack in scratch: a copy left in this block's
+    # frealign/maps/ would hide a rerun of the parent and look like this block's result.
+    refined = find_upstream_refinement_parfile(parameters, parents_only=True)
+    staging = Path(os.environ.get("PYP_SCRATCH", "/tmp")) / f"relion_export_{data_set}_parfile"
+    refined_dir = None
+    if refined:
+        shutil.rmtree(staging, ignore_errors=True)
+        refined_dir = Path(_stage_refinement_parfile(refined, parameters, dest_dir=staging))
 
     volumes_file = _find_picking_volumes_file(parameters)
     if not volumes_file and refined_dir is None:
@@ -3987,13 +4015,11 @@ def export_picking_relion_star(parameters, imagelist, rebuild_stacks=True):
             continue
 
         if rebuild_stacks:
+            # No fallback to _ensure_particle_stack: its stacks do not follow
+            # this parfile's POSITION_IN_STACK order.
             stack_mrcs = _build_relion_tomo_stack_from_parfile(
                 micrograph, par_binary, extended_binary, export_parameters
             )
-            if not stack_mrcs:
-                stack_mrcs = _ensure_particle_stack(
-                    parameters, micrograph, export_parameters
-                )
         else:
             stack_path = Path("relion") / "stacks" / f"{micrograph}_stack.mrcs"
             stack_mrcs = str(stack_path) if stack_path.is_file() else None
@@ -4004,6 +4030,9 @@ def export_picking_relion_star(parameters, imagelist, rebuild_stacks=True):
             continue
 
         exported_micrographs.append(micrograph)
+
+    if refined_dir is not None:
+        shutil.rmtree(staging, ignore_errors=True)
 
     if len(exported_micrographs) == 0:
         raise Exception("No particles exported to Relion STAR format")

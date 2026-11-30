@@ -6226,7 +6226,7 @@ def validate_tomo_relion_upstream(parameters):
         and not (local_volumes.exists() and _volumes_has_particles(local_volumes))
         and not relion_star
         and not (Path("relion") / "matching_optimisation_set.star").exists()
-        and not find_upstream_refinement_parfile(parameters)
+        and not find_upstream_refinement_parfile(parameters, parents_only=True)
     ):
         parent = project_params.primary_data_parent(parameters.get("data_parent") or "")
         raise Exception(
