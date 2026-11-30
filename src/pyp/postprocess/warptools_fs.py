@@ -37,10 +37,14 @@ FS_SETTINGS = Path(wt.WARP_FRAMESERIES_SETTINGS)
 MOVIE_SUFFIXES = (".tif", ".tiff", ".eer", ".mrc", ".mrcs", ".dm4")
 
 # pyp ``.xf`` rows are IMOD transforms (unbinned pixels) that move frame i onto the
-# aligned average. Warp's GridMovementX/Y hold the specimen displacement in frame i
-# relative to that average, in Angstrom. Keeping pyp's reference frame means the
-# RELION coordinates, measured on the pyp average, stay valid for M.
-WARP_SHIFT_SIGN = -1.0
+# aligned average, so the specimen in frame i sits at (average position - drift).
+# Warp/M look for a particle in frame i at (coordinate - GridMovement)
+# (Movie.GetPositionInAllFrames), so GridMovement = +drift, in Angstrom. Measured on
+# zz-test-t0-3 (issue 098): +drift aligns the raw frames onto the pyp average (corr 0.990),
+# -drift does not (0.634). Warp reads TIFF rows bottom-up like cisTEM, so both axes share
+# the sign. Keeping pyp's reference frame means the RELION coordinates, measured on the pyp
+# average, stay valid for M.
+WARP_SHIFT_SIGN = 1.0
 
 REQUIRED_PARTICLE_COLUMNS = (
     "rlnMicrographName",
@@ -187,7 +191,7 @@ def _load_spa_metadata(parameters, name):
 
 
 def native_frame_shifts(drift, pixel_size):
-    """Warp GridMovement (Angstrom, specimen displacement) from pyp ``.xf`` drift rows."""
+    """Warp GridMovement (Angstrom, minus the specimen displacement) from pyp ``.xf`` drift rows."""
     if drift is None or len(drift) == 0:
         raise ValueError("pyp metadata has no frame drift; M frame-series refinement needs aligned movies")
     if hasattr(drift, "columns"):

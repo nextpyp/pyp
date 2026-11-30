@@ -53,8 +53,9 @@ def test_native_frame_shifts_convert_xf_to_warp_angstrom():
         columns=["m00", "m01", "m02", "m03", "dx", "dy"],
     )
     shifts = fs.native_frame_shifts(drift, pixel_size=0.5)
-    # Specimen displacement is the inverse of the IMOD alignment transform.
-    np.testing.assert_allclose(shifts, [[-1.0, 0.5], [0.0, 0.0], [1.5, -2.0]])
+    # M boxes a particle at (coordinate - GridMovement); the specimen sits at
+    # (average - drift), so GridMovement is +drift on both axes.
+    np.testing.assert_allclose(shifts, [[1.0, -0.5], [0.0, 0.0], [-1.5, 2.0]])
 
 
 def test_native_frame_shifts_require_drift():
