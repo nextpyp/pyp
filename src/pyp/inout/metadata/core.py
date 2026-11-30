@@ -3646,26 +3646,45 @@ def _crop_particle_from_frame(frame, x, y, boxsize):
     return raw
 
 
-def _resolve_aligned_tilt_series(micrograph):
+def _resolve_raw_tilt_series(micrograph):
+    """Raw (unaligned, unbinned) tilt-series: ORIGINAL_X/Y_POSITION refer to it."""
     for candidate in (
-        f"mrc/{micrograph}_bin.ali",
-        f"mrc/{micrograph}.ali",
+        f"mrc/{micrograph}.mrc",
+        f"raw/{micrograph}.mrc",
     ):
         if os.path.exists(candidate):
             return candidate
     return None
 
 
+def _bin_frame(frame, binning):
+    if binning <= 1:
+        return frame
+    ny, nx = (frame.shape[0] // binning) * binning, (frame.shape[1] // binning) * binning
+    return (
+        frame[:ny, :nx]
+        .reshape(ny // binning, binning, nx // binning, binning)
+        .mean(axis=(1, 3))
+        .astype(np.float32)
+    )
+
+
 def _build_relion_tomo_stack_from_parfile(
     micrograph, par_binary, extended_binary, export_parameters
 ):
-    """Build relion/stacks/{micrograph}_stack.mrcs (one section per parfile projection)."""
+    """Build relion/stacks/{micrograph}_stack.mrcs (one section per parfile projection).
+
+    Parfile coordinates are on the raw tilt-series, so crop there after binning by
+    extract_bin (as CSP does), not from _bin.ali. Frames are [y, x]. A section is
+    written for every row, in POSITION_IN_STACK order, so meta2Star's per-particle
+    section ranges stay aligned.
+    """
     if not os.path.exists(par_binary):
         return None
 
-    ali_path = _resolve_aligned_tilt_series(micrograph)
-    if ali_path is None:
-        logger.warning(f"No aligned tilt-series found for {micrograph}")
+    raw_path = _resolve_raw_tilt_series(micrograph)
+    if raw_path is None:
+        logger.warning(f"No raw tilt-series found for {micrograph}")
         return None
 
     params = cistem_star_file.Parameters(
@@ -3680,17 +3699,11 @@ def _build_relion_tomo_stack_from_parfile(
         or export_parameters.get("tomo_ext_size")
         or 128
     )
+    binning = max(1, int(round(float(export_parameters.get("extract_bin") or 1))))
     pos_col = params.get_index_of_column(POSITION_IN_STACK)
-    pind_col = params.get_index_of_column(PIND)
     imind_col = params.get_index_of_column(IMIND)
     x_col = params.get_index_of_column(ORIGINAL_X_POSITION)
     y_col = params.get_index_of_column(ORIGINAL_Y_POSITION)
-
-    particle_ids = []
-    if params._extended is not None:
-        particle_ids = list(params._extended.get_particles().keys())
-    if not particle_ids:
-        particle_ids = sorted(np.unique(data[:, pind_col]).astype(int))
 
     stacks_dir = os.path.join("relion", "stacks")
     os.makedirs(stacks_dir, exist_ok=True)
@@ -3698,27 +3711,30 @@ def _build_relion_tomo_stack_from_parfile(
     if os.path.exists(stack_mrcs):
         os.remove(stack_mrcs)
 
-    count = 0
-    for particle_index in particle_ids:
-        ptl_rows = data[data[:, pind_col] == particle_index]
-        ptl_rows = ptl_rows[np.argsort(ptl_rows[:, pos_col])]
-        for row in ptl_rows:
-            frame_idx = int(row[imind_col])
-            particle = _crop_particle_from_frame(
-                mrc.readframe(ali_path, frame_idx),
-                float(row[x_col]),
-                float(row[y_col]),
-                boxsize,
-            )
-            if particle is None:
-                continue
-            if count == 0:
-                mrc.write(particle, stack_mrcs)
-            else:
-                mrc.append(particle, stack_mrcs)
-            count += 1
+    frames = {}
+    empty = np.zeros((boxsize, boxsize), dtype=np.float32)
+    count = inside = 0
+    for row in data[np.argsort(data[:, pos_col])]:
+        frame_idx = int(row[imind_col])
+        if frame_idx not in frames:
+            frames[frame_idx] = _bin_frame(mrc.readframe(raw_path, frame_idx), binning)
+        particle = _crop_particle_from_frame(
+            frames[frame_idx],
+            float(row[y_col]) / binning,
+            float(row[x_col]) / binning,
+            boxsize,
+        )
+        if particle is None:
+            particle = empty
+        else:
+            inside += 1
+        if count == 0:
+            mrc.write(particle, stack_mrcs)
+        else:
+            mrc.append(particle, stack_mrcs)
+        count += 1
 
-    if count == 0:
+    if inside == 0:
         if os.path.exists(stack_mrcs):
             os.remove(stack_mrcs)
         return None
@@ -3903,8 +3919,15 @@ def export_picking_relion_star(parameters, imagelist, rebuild_stacks=True):
     Extraction instead of recropping projections.
     """
     data_set = parameters["data_set"]
+
+    # A native refinement or Calculate reconstruction parent already holds per-series
+    # cistem binaries in its refined parfile. Picking volumes tables are header-only
+    # since extraction left picking, so they would skip every particle.
+    refined = find_upstream_refinement_parfile(parameters)
+    refined_dir = Path(_stage_refinement_parfile(refined, parameters)) if refined else None
+
     volumes_file = _find_picking_volumes_file(parameters)
-    if not volumes_file:
+    if not volumes_file and refined_dir is None:
         raise FileNotFoundError(
             f"No frealign/*_original_volumes.txt found for Relion tomography export"
         )
@@ -3913,7 +3936,8 @@ def export_picking_relion_star(parameters, imagelist, rebuild_stacks=True):
     picking_root = _upstream_particle_export_root(parameters)
     if picking_root:
         export_parameters = _merge_project_params(export_parameters, picking_root)
-    export_parameters["refine_parfile_tomo"] = volumes_file
+    if volumes_file:
+        export_parameters["refine_parfile_tomo"] = volumes_file
 
     parfile_dir = os.path.join("frealign", "maps", f"{data_set}_r01_01")
     os.makedirs(parfile_dir, exist_ok=True)
@@ -3942,18 +3966,25 @@ def export_picking_relion_star(parameters, imagelist, rebuild_stacks=True):
     for micrograph in sorted(imagelist):
         _symlink_upstream_tilt_series_assets(parameters, micrograph)
 
-        allparxs = tomo_extract_coordinates(
-            micrograph, export_parameters, use_frames=False
-        )
-        if isinstance(allparxs, np.ndarray) and allparxs.size == 0:
-            continue
-        if not allparxs:
-            continue
-
-        alignment_parameters = allparxs[0]
         par_binary = os.path.join(parfile_dir, f"{micrograph}_r01.cistem")
         extended_binary = os.path.join(parfile_dir, f"{micrograph}_r01_extended.cistem")
-        alignment_parameters.to_binary(par_binary, extended_output=extended_binary)
+        refined_binary = refined_dir / f"{micrograph}_r01.cistem" if refined_dir else None
+        refined_extended = refined_dir / f"{micrograph}_r01_extended.cistem" if refined_dir else None
+        if refined_binary is not None and refined_binary.is_file() and refined_extended.is_file():
+            shutil.copy2(refined_binary, par_binary)
+            shutil.copy2(refined_extended, extended_binary)
+        elif volumes_file:
+            allparxs = tomo_extract_coordinates(
+                micrograph, export_parameters, use_frames=False
+            )
+            if isinstance(allparxs, np.ndarray) and allparxs.size == 0:
+                continue
+            if not allparxs:
+                continue
+            allparxs[0].to_binary(par_binary, extended_output=extended_binary)
+        else:
+            logger.warning(f"No alignments for {micrograph} in {refined}; skipping in Relion export")
+            continue
 
         if rebuild_stacks:
             stack_mrcs = _build_relion_tomo_stack_from_parfile(

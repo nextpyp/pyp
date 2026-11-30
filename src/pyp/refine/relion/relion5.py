@@ -6205,24 +6205,35 @@ def _spa_particles_arg(parameters):
 
 def validate_tomo_relion_upstream(parameters):
     """Ensure upstream calculate-reconstruction outputs and particle dimensions are available."""
-    volumes = project_params.glob_in_data_ancestors(
-        parameters.get("data_parent"), "frealign/*_original_volumes.txt"
-    )
+    from pyp.extract.tomo_extract import _volumes_has_particles
+    from pyp.inout.metadata.core import find_upstream_refinement_parfile
+
+    # Picking volumes tables are header-only since extraction left picking; only a
+    # table with particle rows can feed the export.
+    volumes = [
+        path
+        for path in project_params.glob_in_data_ancestors(
+            parameters.get("data_parent"), "frealign/*_original_volumes.txt"
+        )
+        if _volumes_has_particles(path)
+    ]
     local_volumes = Path("frealign") / f"{parameters['data_set']}_original_volumes.txt"
     relion_star = project_params.glob_in_data_ancestors(
         parameters.get("data_parent"), "relion/matching_optimisation_set.star"
     )
     if (
         not volumes
-        and not local_volumes.exists()
+        and not (local_volumes.exists() and _volumes_has_particles(local_volumes))
         and not relion_star
         and not (Path("relion") / "matching_optimisation_set.star").exists()
+        and not find_upstream_refinement_parfile(parameters)
     ):
         parent = project_params.primary_data_parent(parameters.get("data_parent") or "")
         raise Exception(
-            "Cannot find particle alignments from upstream calculate reconstruction "
-            "(frealign/*_original_volumes.txt or relion/matching_optimisation_set.star). "
-            f"The upstream block {Path(parent).name if parent else '(none)'} has no outputs; "
+            "Cannot find particle alignments upstream: no refined parameter file "
+            "(frealign/maps/*_r01_??.bz2), no relion/matching_optimisation_set.star and no "
+            "frealign/*_original_volumes.txt with particles. "
+            f"The upstream block {Path(parent).name if parent else '(none)'} has no usable outputs; "
             "run it first."
         )
 
