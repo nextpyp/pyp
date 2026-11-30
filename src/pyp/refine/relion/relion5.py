@@ -3093,6 +3093,23 @@ def relion_continue_requested(parameters):
     return raw is not None and str(raw).strip() != ""
 
 
+def require_tomo_launch_reference(parameters, what):
+    """Resolve the reference at launch, so a missing one fails here and not on the worker.
+
+    Continue from here needs no reference: returns None.
+    """
+    if relion_continue_requested(parameters):
+        return None
+    reference = _relion_reference_map(parameters)
+    if not reference or not Path(project_params.resolve_path(reference)).exists():
+        shown = f" ({reference} not found)" if reference else ""
+        raise FileNotFoundError(
+            f"No reference map for {what}{shown}: choose a Reference map on the I/O tab, "
+            "or run this block from a Relion 3D initial reference, refinement or 3D classification"
+        )
+    return reference
+
+
 def _relion_directory():
     """Directory that holds Class2D / Refine3D / Class3D / InitialModel."""
     cwd = Path.cwd()

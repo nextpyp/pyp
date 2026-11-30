@@ -7993,8 +7993,9 @@ if __name__ == "__main__":
                             from pyp.refine.relion import relion5
 
                             relion5.prepare_tomo_relion_refine_upstream(parameters)
-                            if not relion5.relion_continue_requested(parameters):
-                                parameters["refine_model"] = relion5._relion_reference_map(parameters)
+                            reference = relion5.require_tomo_launch_reference(parameters, "Relion refinement")
+                            if reference:
+                                parameters["refine_model"] = reference
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
                             parameters["reconstruct_export_enable"] = True
@@ -8012,8 +8013,9 @@ if __name__ == "__main__":
 
                             relion5.prepare_tomo_relion_refine_upstream(parameters)
                             os.makedirs("relion/Class3D/job001", exist_ok=True)
-                            if not relion5.relion_continue_requested(parameters):
-                                parameters["refine_model"] = relion5._relion_reference_map(parameters)
+                            reference = relion5.require_tomo_launch_reference(parameters, "Relion 3D classification")
+                            if reference:
+                                parameters["refine_model"] = reference
                             parameters["refine_parfile"] = "auto"
                             parameters["extract_stacks"] = True
                             parameters["reconstruct_export_enable"] = True
