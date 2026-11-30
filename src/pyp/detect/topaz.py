@@ -85,7 +85,7 @@ def sprtrain(args):
     batchnorm = "on" if args['detect_topaz2d_bn'] else "off"
 
     logger.info(f"Training topaz model")
-    command = f"{utils.get_topaz_path()}/topaz train \
+    command = f"{utils.get_topaz_path()}topaz train \
 -n {args['detect_topaz2d_num_particles']} \
 --num-workers={args['slurm_tasks']} \
 --train-images '{scratch_train}' \
@@ -160,7 +160,7 @@ def spreval(args,name):
                 [paths ...]
     """
 
-    command = f"{utils.get_topaz_path()}/topaz extract \
+    command = f"{utils.get_topaz_path()}topaz extract \
 -r {args['detect_topaz2d_extract_rad']} \
 {model_arg} \
 --device {devices} \
@@ -213,7 +213,7 @@ def spreval(args,name):
         return np.array([])
 
 def bin_next_coordinates(coordinates,coordinates_bin, binning):
-    command = f"{utils.get_topaz_path()}/topaz convert -s {binning} -o '{coordinates_bin}' '{coordinates}'"
+    command = f"{utils.get_topaz_path()}topaz convert -s {binning} -o '{coordinates_bin}' '{coordinates}'"
     local_run.stream_shell_command(command)
 
 def topaz_tomo_denoise(name,parameters,raw_rec_location,working_path):
