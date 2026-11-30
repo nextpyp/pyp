@@ -2445,7 +2445,21 @@ def transfer_detect2d_nn(parameters, specifications):
             if sub in tabs[runtime_tab]:
                 new_parameters[f"{runtime_tab}_{sub}"] = value
 
-    method = parameters.get("detect2d_nn_method") or tabs["detect2d_nn"]["method"]["default"]
+    # The method must be this block's own choice: the resolved config also carries the
+    # value its ancestors resolved, which can be an old default ("topaz" before spr_pick)
+    from pyp.streampyp.params import get_params_file_path
+
+    method = None
+    own_params = Path(get_params_file_path() or "pyp_params.toml")
+    if own_params.is_file():
+        try:
+            method = toml.load(own_params).get("detect2d_nn_method")
+        except (OSError, toml.TomlDecodeError):
+            method = parameters.get("detect2d_nn_method")
+    else:
+        method = parameters.get("detect2d_nn_method")
+    method = method or tabs["detect2d_nn"]["method"]["default"]
+    new_parameters["detect2d_nn_method"] = method
     stage = "train" if parameters.get("micromon_block") == "sp-particles-train" else "eval"
     new_parameters["detect_method"] = ("topaz-" if method == "topaz" else "pyp-") + stage
 
