@@ -554,8 +554,9 @@ def pyp_daemon(args, web_keys=None):
                                 waiting_for = " or ".join(on_disk or frame_names)
                                 # the daemon re-checks every pass: only log when the missing file changes
                                 if last_missing_report.get(f) != frame_names[0]:
-                                    # a movie that is still being copied is expected, not a problem
-                                    logger.info(
+                                    # a movie that is still being copied is expected, not a problem;
+                                    # with many tilt-series this would flood the session log at INFO
+                                    logger.debug(
                                         f"{Path(f).stem}: waiting for {waiting_for} to finish transferring into {raw_dir}"
                                     )
                                     last_missing_report[f] = frame_names[0]
