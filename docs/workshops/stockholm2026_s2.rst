@@ -110,11 +110,11 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
       - Several tilts are processed in parallel, which speeds up pre-processing of each tilt-series.
       - A moderate number (around 10) works well. Using one thread per tilt doesn't scale well: it uses many more resources without a matching speed-up.
 
-  .. TODO: adjust Split, Threads after the load test with 24 simultaneous users.
-
   * Click :fa:`play` **Run** and follow the run in the **Jobs** panel
 
   * You don't need to wait for the run to finish: open the block and look at the **Tilt-series**, **Plots**, **Table** and **Gallery** tabs as results come in
+
+  * **Timing:** on the workshop test instance, importing the 123 files took about 10 seconds and pre-processing the three tilt-series took about 9 minutes. Allow 10–20 minutes for pre-processing on the shared workshop instance, depending on the cluster load
 
   .. dropdown:: 🔎 What should I look at?
 
@@ -132,15 +132,9 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 
   You should now have reconstructed tomograms of HIV-1 VLPs.
 
-  If your pre-processing failed or is still running, you have two options:
+  If pre-processing is still running, continue with the filtering demonstration while results appear. To continue immediately, click :bdg-primary:`Import Blocks` and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint1_preprocessing.nextpyp.tbz``. The archive contains the raw-data and completed pre-processing blocks.
 
-  * **Import the Checkpoint 1 blocks from an archive**: the blocks are added to your project together with their results, so you can continue right away.
-
-  * **Import Workflow 1 and run it**: use :bdg-primary:`Import Workflow` to add the pre-configured blocks to your project, then run them yourself.
-
-  .. TODO: create the Checkpoint 1–3 archives and Workflows 1–3 on the workshop instance; add the name of the import-from-archive option and where the archives are.
-
-Filtering (15 min)
+Filtering (10 min)
 ==================
 
 *Demonstrated on the HIV-1 VLPs (EMPIAR-10164) reconstructed above. That is the only dataset available until the SARS-CoV-2 workflow is imported later in this session.*
@@ -148,15 +142,15 @@ Filtering (15 min)
 .. nextpyp:: Filtering tilt-series
   :collapsible: open
 
-  * Open any block's **Table** view. Every column (defocus, resolution of the CTF fit, alignment error, number of particles, …) can be used to filter tilt-series.
+  * Open a block's **Table** view. Click :bdg-primary:`Add filter` to see the numeric columns that this block supports for filtering, such as CTF score, defocus and motion in a pre-processing block. The available properties depend on the block and its results.
 
-  * Create a filter by giving it a name and clicking :bdg-primary:`Save`. Exclude tilt-series manually with the **Exclude** column, or combine conditions on several columns.
+  * Create a filter by giving it a name and clicking :bdg-primary:`Save`, or combine conditions on several supported columns. To exclude a tilt-series manually, select its row and use the **Include/Exclude** action in the row details or **Status** controls.
 
   * Downstream blocks can then process only the tilt-series in a filter (``Filter tomograms`` dropdown), which saves time and removes bad data early.
 
   * Bad **tilts** within a tilt-series can also be removed: ignore them one at a time from the tilt navigation bar of the **Tilt-series** view, or in batch across all tilt-series in the block by image index or tilt angle (e.g. all tilts above 54°). Ignored tilts are left out of alignment and reconstruction until you include them again.
 
-Particle picking (30 min)
+Particle picking (45 min)
 =========================
 
 .. dropdown:: 🔎 Which picking method?
@@ -176,11 +170,11 @@ Geometry-based picking (EMPIAR-10164)
 .. nextpyp:: Three blocks: virions → membranes → Gag
   :collapsible: open
 
-  * **Block 1: virion detection.** Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle picking`. On the **Particle detection** tab, set ``Detection method`` to *virions* and set ``Virion radius (A)``. Click :bdg-primary:`Save`
+  * **Block 1: virion detection.** Click on ``Tomograms`` (output of the :bdg-secondary:`Pre-processing` block) and select :bdg-primary:`Particle picking`. On the **Particle detection** tab, set ``Detection method`` to *virions* and ``Virion radius (A)`` to 500
 
-  * **Block 2: virion segmentation.** Click on ``Particles`` (output of the :bdg-secondary:`Particle picking` block) and select :bdg-primary:`Segmentation (closed surfaces)`. Click :bdg-primary:`Save`
+  * **Block 2: virion segmentation.** Click on ``Particles`` (output of the :bdg-secondary:`Particle picking` block) and select :bdg-primary:`Segmentation (closed surfaces)`
 
-  * **Block 3: Gag detection.** Click on ``Segmentation (closed)`` and select :bdg-primary:`Particle picking (closed surfaces)`. On the **Particle detection** tab, set ``Detection method`` to *uniform* and set the values below
+  * **Block 3: Gag detection.** Click on ``Segmentation (closed)`` and select :bdg-primary:`Particle picking (closed surfaces)`. On the **Particle detection** tab, set ``Method`` to *uniform* and set the values below
 
   .. list-table::
     :header-rows: 1
@@ -190,20 +184,24 @@ Geometry-based picking (EMPIAR-10164)
       - Value
       - Why
       - For your own data
-    * - ``Virion radius (A)`` :bdg-danger:`critical`
-      - 500
-      - The VLPs measure about 1000 Å across.
-      - Measure a few objects with the measure tool in the **Tomogram** view and use half the diameter.
     * - ``Particle radius (A)`` :bdg-danger:`critical`
       - 50
       - Spacing between picked positions on the surface; about the size of one Gag hexamer.
       - Use about the radius of your particle.
-    * - ``Size of equatorial band to restrict spike picking (A)`` :bdg-success:`forgiving`
+    * - ``Size of equatorial band to restrict search (A)`` :bdg-success:`forgiving`
       - 800
       - The top and bottom of each virion are blurred by the missing wedge, so we pick only around the equator.
       - Larger bands give more particles of lower quality.
 
   * Open the **Run** tab and click :bdg-primary:`Start Run for 3 blocks`
+
+  * **Timing:** virion detection took 5.5 minutes, closed-surface segmentation 6 minutes, and Gag picking 5 minutes for the three test tilt-series. Allow 15–20 minutes for the three-block chain; you can continue to size-based picking while it runs
+
+
+.. admonition:: Checkpoint 2
+  :class: tip
+
+  To load the completed HIV-1 geometry-picking pipeline, click :bdg-primary:`Import Blocks` and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint2_geometry_picking.nextpyp.tbz``. The archive contains the five blocks from raw-data import through Gag picking.
 
 
 .. nextpyp:: Back to the on-the-fly session (demo)
@@ -225,7 +223,7 @@ Size-based picking (EMPIAR-11306)
 
   * Click :bdg-primary:`Import Data`, go to the **Tomography** tab and click :bdg-primary:`From nextPYP`. A :bdg-secondary:`Tomography (from nextPYP)` block appears on the Graph
 
-  * Open the block's **Parameters** tab. On the **Sources** tab, set **Search in** to ``Sessions``, type ``EMPIAR-11306`` in the ``Search sessions...`` box and click the result to add it under **Selected sources**
+  * Open the block's **Parameters** tab. On the **Sources** tab, set **Search in** to ``Sessions``, type ``EMPIAR-11306`` in the ``Search sessions...`` box, then click :bdg-primary:`Add` next to the result to put it under **Selected sources**
 
   * Click :fa:`play` **Run**
 
@@ -245,7 +243,11 @@ Size-based picking (EMPIAR-11306)
 
     - Check ``Filter positions by relative contrast``
 
+    If a parameter is not visible, turn off **Non-default only** at the top of the parameters form. This setting remains active when you move between blocks.
+
   * Click :fa:`play` **Run**, then open the block to inspect the picked ribosomes
+
+  * **Timing:** importing the eight tomograms took less than a minute and size-based picking took about 32 minutes in the test run. Allow 30–40 minutes on the workshop cluster and inspect completed tilt-series while the remaining ones run
 
   .. list-table::
     :header-rows: 1
@@ -270,21 +272,28 @@ Size-based picking (EMPIAR-11306)
 
   The other settings are the ones used in the :doc:`EMPIAR-11306 tutorial </tutorials/tomo_empiar_11306>`, which continues from these particles to a ~5 Å ribosome structure.
 
+.. admonition:: Checkpoint 3
+  :class: tip
+
+  To load the completed ribosome-picking example, click :bdg-primary:`Import Blocks` and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint3_ribosome_picking.nextpyp.tbz``.
+
 .. dropdown:: Manual editing, template matching, and IMOD coordinates
 
   * **Manual editing:** from a :bdg-secondary:`Particle picking` block menu, choose **Copy**, check **Copy files and data** and **Make automatically-picked particles editable**, then open the new block's **Particles** tab. Left-click adds a particle, right-click removes one. Navigate to other tilt-series to add or remove particles on those as well.
   * **Template matching** is also available; see :doc:`/guide/picking3d`.
   * Particle coordinates can be exported to and imported from IMOD; see :doc:`/guide/import_export`.
 
-Denoising and segmentation (25 min)
-===================================
+Denoising and segmentation setup (15 min)
+=========================================
 
 We will import a workflow that denoises and segments the SARS-CoV-2 tomograms (EMPIAR-10453). Launch it **before lunch** so it is finished for Session 3.
+
+The workflow takes only a few minutes to import and start. Budget approximately 45–90 minutes of compute time for ten tilt-series, depending on GPU availability and cluster load; it is intended to run unattended over lunch.
 
 .. nextpyp:: Import and run the workflow
   :collapsible: open
 
-  * Click :bdg-primary:`Import Workflow` and import the workflow named **EMPIAR-10453 (SARS-CoV-2)**. The parameters are pre-set; click :bdg-primary:`Save`
+  * Click :bdg-primary:`Import Workflow` and import the workflow named **EMPIAR-10453 (SARS-CoV-2)**. The parameters are pre-set and saved automatically
 
   * Open the **Run** tab and start all blocks
 

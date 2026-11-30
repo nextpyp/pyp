@@ -15,8 +15,12 @@ In this session we take 19,972 HIV-1 Gag particles to a ~4 Å map using **constr
 
     Constrained single-particle tomography (CSPT)
 
-Reconstruction and particle filtering (45 min)
-==============================================
+Reconstruction and particle filtering (about 5 min compute; allow 45 min)
+=========================================================================
+
+.. note::
+
+  The timings below were measured on ``research-03`` with nextPYP 0.7.4, three tilt-series, and 128 split threads where specified. The measured compute time for this section was **4 min 34 s**. Allow about 45 minutes in the workshop for explanations, parameter entry, and inspecting the results. Cluster queue time and storage load can change the wall time.
 
 .. nextpyp:: Step 1: Import particles
   :collapsible: open
@@ -27,16 +31,16 @@ Reconstruction and particle filtering (45 min)
 
   * Set ``Import particle coordinates (*.spk)`` to ``/fastrs/bartesaghi/nextpyp/workshop/10164/particles`` and select :bdg-primary:`Choose Folder`
 
-  * Click :fa:`play` **Run**, then check that the particles sit on the virion surfaces
+  * Click :fa:`play` **Run**, then check that the particles sit on the virion surfaces (measured runtime: **33 s**)
 
 .. nextpyp:: Step 2: Import alignments and calculate the reconstruction
   :collapsible: open
 
   * Click on ``Particles`` (output of the :bdg-secondary:`Particle picking` block) and select :bdg-primary:`Calculate reconstruction`
 
-  * On the **Sample** tab, set ``Molecular weight (kDa)`` to 300, ``Particle radius (A)`` to 150 and ``Symmetry`` to C6
+  * On the **Sample** tab, set ``Molecular weight (kDa)`` to 300, ``Particle radius (A)`` to 150 and ``Particle symmetry`` to C6
 
-  * On the **Extraction** tab, set ``Box size (pixels/voxels)`` to 128 and ``Image binning`` to 2
+  * On the **Particle extraction** tab, set ``Box size (pixels)`` to 128 and ``Image binning`` to 2
 
   * On the **Alignments** tab, set ``Import from`` to *nextPYP (*.bz2)* and set ``Input parameter file (*.bz2)`` to ``/fastrs/bartesaghi/nextpyp/workshop/10164/particles/tomo-coarse-refinement-fg2v2MJLSY4Ui908_r01_02.bz2``
 
@@ -44,7 +48,7 @@ Reconstruction and particle filtering (45 min)
 
   * On the **Resources** tab, set ``Split, Threads`` to 128
 
-  * Click :fa:`play` **Run**
+  * Click :fa:`play` **Run** (measured runtime: **3 min 39 s**)
 
   .. list-table::
     :header-rows: 1
@@ -82,7 +86,7 @@ Reconstruction and particle filtering (45 min)
 
   * On the **Particle filtering** tab:
 
-    - Set ``Score threshold`` to 3.5 and ``Min distance between particles (unbinned pixels)`` to 54
+    - Set ``Score threshold`` to 3.5 and ``Min distance between particles (unbinned pixels/voxels)`` to 54
 
     - Set ``Input parameter file (*.bz2)`` to the ``*.bz2`` file from the parent block
 
@@ -90,7 +94,7 @@ Reconstruction and particle filtering (45 min)
 
   * On the **Resources** tab, set ``Split, Threads`` to 128
 
-  * Click :fa:`play` **Run**
+  * Click :fa:`play` **Run** (measured runtime: **22 s**)
 
   .. list-table::
     :header-rows: 1
@@ -113,34 +117,38 @@ Reconstruction and particle filtering (45 min)
       - Threads used to score and filter particles in each tilt-series.
       - Use as many as your system allows for this step.
 
-.. admonition:: Checkpoint 3
+.. admonition:: Session 4 checkpoint 1
   :class: tip
 
   You should now have about 5,000 filtered particles.
 
   If not, you have two options:
 
-  * **Import the Checkpoint 3 blocks from an archive**: the blocks are added to your project together with their results, so you can continue right away.
+  * **Import the checkpoint archive** ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s4_checkpoint1_filtered_particles.nextpyp.tbz``: the blocks are added to your project together with their results, so you can continue right away.
 
-  * **Import Workflow 3 and run it**: use :bdg-primary:`Import Workflow` to add the pre-configured blocks to your project, then run them yourself.
+  * **Import the Session 4 workflow** ``/fastrs/bartesaghi/micromon/research-bartesaghilab-10/workflows/stockholm2026_s4_hiv_cspt.toml`` and run it: use :bdg-primary:`Import Workflow` to add the pre-configured blocks to your project, then run them yourself.
 
-High-resolution refinement (45 min)
-===================================
+High-resolution refinement (about 38 min compute; allow 60 min)
+===============================================================
+
+.. note::
+
+  The measured compute time for this section was **37 min 45 s**. Together with the first section, the complete Session 4 pipeline took **42 min 19 s** of component runtime. Allow about 60 minutes here for explanations, result inspection, and variable cluster queue time.
 
 .. nextpyp:: Step 4: Region-based and tilt-geometry refinement
   :collapsible: open
 
   * Click on ``Particles`` (output of the :bdg-secondary:`Particle filtering` block) and select :bdg-primary:`3D refinement`
 
-  * On the **Extraction** tab, set ``Box size (pixels/voxels)`` to 256 and ``Image binning`` to 1
+  * On the **Particle extraction** tab, set ``Box size (pixels)`` to 256 and ``Image binning`` to 1
 
   * On the **Particle scoring function** tab, set ``Last tilt for refinement`` to 8 and ``Max resolution (A)`` to 4:3.5. Set ``Masking strategy`` to *from file* and ``Shape mask (*.mrc)`` to ``/fastrs/bartesaghi/nextpyp/workshop/10164/EMPIAR-10164_shape_mask.mrc``
 
-  * On the **Refinement** tab, set ``Input parameter file (*.bz2)`` to the ``_r01_02_clean.bz2`` file, set ``Last iteration`` to 3, check ``Refine tilt-geometry`` and ``Refine particle alignments``, and set ``Number of regions`` to 8,8,2
+  * On the **Refinement** tab, set ``Input parameter file (*.bz2)`` to the ``*_clean.bz2`` file from the parent block (the workshop run produces ``*_r01_01_clean.bz2``), set ``Last iteration`` to 3, check ``Refine tilt-geometry`` and ``Refine particle alignments``, and set ``Number of regions`` to 8,8,2
 
   * On the **Reconstruction** tab, check ``Apply dose weighting``
 
-  * Click :fa:`play` **Run**
+  * Click :fa:`play` **Run** (measured runtime: **17 min 39 s**)
 
   .. figure:: ../images/workshop/regionbased.webp
 
@@ -174,11 +182,11 @@ High-resolution refinement (45 min)
 
   * On the **Particle scoring function** tab, set ``Last tilt for refinement`` to 4 and ``Max resolution (A)`` to 3.5
 
-  * On the **Frame refinement** tab, set ``Input parameter file (*.bz2)`` to the ``_r01_03.bz2`` file, ``Spatial sigma`` to 400 and ``Time sigma`` to 16
+  * On the **Frame refinement** tab, set ``Input parameter file (*.bz2)`` to the ``*_r01_03.bz2`` file from the parent block, ``Spatial sigma`` to 400 and ``Time sigma`` to 16
 
   * On the **Reconstruction** tab, check ``Apply dose weighting``
 
-  * Click :fa:`play` **Run**
+  * Click :fa:`play` **Run** (measured runtime: **17 min 50 s**: 11 s launch, 15 min 28 s split, 2 min 11 s merge)
 
   .. figure:: ../images/workshop/movie_refinement.webp
 
@@ -197,7 +205,14 @@ High-resolution refinement (45 min)
 
     - Set ``B-factor method`` to *adhoc* and ``Adhoc value (A^2)`` to -25
 
-  * Click :fa:`play` **Run** and look at the FSC curve and the final map
+  * Click :fa:`play` **Run** and look at the FSC curve and the final map (measured runtime: **2 min 16 s**, including **1 min 35 s** in ResMap)
+
+  * The workshop run reports a final masked resolution of **3.7 Å**. Two ``FutureWarning`` messages from the bundled ResMap/SciPy code are non-fatal.
+
+.. admonition:: Session 4 checkpoint 2
+  :class: tip
+
+  The completed high-resolution project is available as ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s4_checkpoint2_high_resolution.nextpyp.tbz``. Import it with :bdg-primary:`Import Blocks` to restore the Session 4 blocks and results on another nextPYP instance.
 
 Getting your results out
 ========================
