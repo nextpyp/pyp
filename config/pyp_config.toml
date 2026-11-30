@@ -327,7 +327,7 @@ tabs = [ "sva", "slurm" ]
 
 [blocks.tomo_class_select]
 name = "Class Selection"
-description = "Keep particles from selected Sub-tomogram averaging (legacy) classes"
+description = "Keep particles from selected classes of STA classification or Sub-tomogram averaging (legacy)"
 tabs = [ "slurm" ]
 
 [blocks.tomo_class3d_select]

@@ -433,7 +433,7 @@ def run_tomo_class_select(parameters):
 
     parent = project_params.primary_data_parent(parameters.get("data_parent"))
     if not parent or not os.path.isdir(parent):
-        raise Exception("Cannot find the upstream Sub-tomogram averaging block (data_parent)")
+        raise Exception("Cannot find the upstream classification block (data_parent)")
 
     expected_classes = parameters.get("sva_class_num")
     try:
@@ -444,7 +444,7 @@ def run_tomo_class_select(parameters):
     found = find_class_assigned_list(parent, expected_classes)
     if found is None:
         raise Exception(
-            "No class-assigned particle list found in the upstream Sub-tomogram averaging block"
+            "No class-assigned particle list found in the upstream classification block"
         )
     source, kind, preamble, rows, class_index, one_indexed = found
     kept = filter_class_export(
