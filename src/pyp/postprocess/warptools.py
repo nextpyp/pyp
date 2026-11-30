@@ -386,14 +386,21 @@ def warptools_noise2map(half1, parameters, tomogram=False):
         options += " --dont_flatten_spectrum"
     else:
         prefix = "reconstruct_denoise"
+        map_pixel = float(parameters.get("scope_pixel")) * float(parameters.get("extract_bin") or 1)
+        # Noise2Map also uses the pixel size for --lowpass, so it is given even without flattening
+        options += f" --angpix {map_pixel}"
         if not parameters.get(f"reconstruct_denoise_flatten_spectrum"):
             options += f" --dont_flatten_spectrum"
+        elif map_pixel >= 5.0:
+            # Noise2Map flattens beyond 10 A. With Nyquist at 10 A or coarser, the index it computes
+            # for the 10 A shell is past the end of the spectrum and it crashes (IndexOutOfRangeException).
+            logger.warning(
+                f"Map pixel size {map_pixel:.2f} A puts Nyquist at {2 * map_pixel:.1f} A, so the map has nothing "
+                "finer than the 10 A where Noise2Map starts flattening the spectrum; flattening is skipped"
+            )
+            options += f" --dont_flatten_spectrum"
         else:
-            options += f" --angpix {parameters.get('scope_pixel')*parameters.get('extract_bin')}"
             options += f" --overflatten_factor {parameters.get(f'reconstruct_denoise_overflatten_factor')}"
-
-    if parameters.get(f"{prefix}_lowpass"):
-        options += f" --lowpass {parameters.get(f'{prefix}_lowpass')}"
 
     if parameters.get(f"{prefix}_denoise_separately",False):
         options += " --denoise_separately"
