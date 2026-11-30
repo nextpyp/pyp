@@ -257,11 +257,28 @@ def get_data_files(args, source):
                             files.append(name)
             files = sorted(files, reverse=True)
 
-    # filter out gain reference and metadata
+    # filter out the gain reference(s): test the file name only, not the folders above it
+    gain_files = set()
+    if args.get("gain_reference"):
+        gain_files = {
+            os.path.realpath(g)
+            for g in project_params.resolve_gain_reference_list(args["gain_reference"])
+        }
     clean_files = [
-        f for f in files if not "gain" in f.lower() and f != args["gain_reference"]
+        f
+        for f in files
+        if "gain" not in Path(f).name.lower() and os.path.realpath(f) not in gain_files
     ]
+    global _last_skipped_count
+    if files and not clean_files and len(files) != _last_skipped_count:
+        logger.warning(
+            f"{len(files)} file(s) match the data path but all were skipped as gain references"
+        )
+    _last_skipped_count = len(files) if files and not clean_files else 0
     return clean_files
+
+
+_last_skipped_count = 0
 
 
 def get_target(file, path):
