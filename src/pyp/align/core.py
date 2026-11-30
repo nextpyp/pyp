@@ -787,6 +787,10 @@ def shape_mask_reference(mp, i, previous, target, mask=None):
 
     if not mask and mp.get("refine_maskth"):
         mask = project_params.resolve_path(project_params.param(mp["refine_maskth"], i))
+    if mask and str(mask).strip().lower() == "auto":
+        # "auto" that found no Masking block output: refine unmasked, as before, but say so
+        logger.warning("Shape mask is \"auto\" but no mask was found upstream; refining without a mask")
+        mask = None
     if mask:
         mask_path = mask
         if not os.path.isfile(mask_path):
