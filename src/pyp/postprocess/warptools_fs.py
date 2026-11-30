@@ -302,6 +302,19 @@ def _link_raw_movie(raw, dest):
     return dest
 
 
+def link_movies_for_m():
+    """Link every movie next to its XML in warp_frameseries/.
+
+    MCore opens a frame-series item as <source folder>/<movie name>, ignoring DataFolder,
+    so the links under warp/frames alone are not enough for M.
+    """
+    if not WARP_FRAMES_DIR.is_dir():
+        return
+    wt.WARP_FRAMESERIES_DIR.mkdir(parents=True, exist_ok=True)
+    for movie in sorted(WARP_FRAMES_DIR.iterdir()):
+        _link_raw_movie(movie.resolve(), wt.WARP_FRAMESERIES_DIR / movie.name)
+
+
 def generate_frameseries_assets(parameters, particles):
     """Write Warp movie links, XMLs and settings for every micrograph with particles.
 
@@ -385,6 +398,9 @@ def validate_frameseries_state(parameters):
             raise FileNotFoundError(f"Raw movie link is broken: {movie}")
         if not (wt.WARP_FRAMESERIES_DIR / f"{movie.stem}.xml").is_file():
             raise FileNotFoundError(f"Missing Warp frame-series XML for {movie.name}")
+        beside = wt.WARP_FRAMESERIES_DIR / movie.name
+        if not beside.exists() or beside.resolve() != movie.resolve():
+            raise FileNotFoundError(f"M needs the movie next to its XML: {beside}")
 
 
 def validate_chained_population(parameters):
@@ -544,6 +560,7 @@ def prepare_spa_mcore_refine(parameters):
     if not pending:
         wt._sync_population_guids(population)
     wt._validate_population_guids(population)
+    link_movies_for_m()
     validate_frameseries_state(parameters)
     if chained:
         validate_chained_population(parameters)
@@ -633,6 +650,7 @@ def refinement(parameters):
     os.makedirs("m", exist_ok=True)
     wt._strip_inherited_mcore_versions()
     wt._clear_mcore_frealign_artifacts(parameters)
+    link_movies_for_m()
     validate_frameseries_state(parameters)
     parameters["mcore_warp_settings"] = str(FS_SETTINGS)
     if reuse_species:
