@@ -217,6 +217,27 @@ def _link_missing_relion_files(src, dest):
             continue
 
 
+def _own_relion_subfolder(path):
+    """Make a Relion folder this block's own before writing into it.
+
+    ``_link_relion_subfolder`` may have linked the whole folder from an
+    ancestor. Writing through that link replaces the ancestor's files (a Class
+    Selection's ``Select/particles.star``). Replace the folder link with a real
+    folder whose files link to the ancestor's, so reads still work. A writer
+    must unlink a file link before writing the file.
+    """
+    path = Path(path)
+    if path.is_symlink():
+        src = path.resolve()
+        path.unlink()
+        path.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            _link_missing_relion_files(src, path)
+    else:
+        path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def _link_relion_subfolder(parameters, subfolder):
     """Symlink a Relion job folder, or its missing files, from an ancestor block."""
     dest = Path("relion") / subfolder
@@ -988,6 +1009,9 @@ def _fill_empty_select_particles(parameters):
     selected = _read_selected_class_nums(parameters)
     if source is None or not selected:
         return
+    _own_relion_subfolder(select_star.parent)
+    if select_star.is_symlink():
+        select_star.unlink()
     kept = _filter_star_by_class_numbers(source, select_star, selected)
     logger.info(
         "Select/particles.star was empty; wrote %s particles from selected 2D classes",
@@ -2938,7 +2962,11 @@ def split_class2d_particles(parameters):
         return n
     prepare_class2d_workspace(parameters)
     _link_relion_subfolder(parameters, "Select")
-    os.makedirs("relion/Select", exist_ok=True)
+    select = _own_relion_subfolder("relion/Select")
+    # relion_star_handler opens these names for writing; never through a link.
+    for link in select.glob("particles_split*.star"):
+        if link.is_symlink():
+            link.unlink()
     cwd = os.getcwd()
     os.chdir("relion")
     try:
@@ -4899,7 +4927,7 @@ def _restore_helix_selected_classes(parameters):
             not local_nums or len(nums) >= len(local_nums)
         ):
             continue
-        local.parent.mkdir(parents=True, exist_ok=True)
+        _own_relion_subfolder(local.parent)
         if local.exists() or local.is_symlink():
             local.unlink()
         local.write_text("".join(f"{num}\n" for num in nums), encoding="utf-8")
@@ -5092,25 +5120,107 @@ def _nearest_extract_particles_star(parameters):
     return _nearest_ancestor_particles_star(parameters, "relion/Extract/particles.star")
 
 
-def _prefer_select3d(parameters, other):
+SPA_CLASS_SELECTION_BLOCKS = ("sp-class-selection", "spr_class_select")
+
+# Particles of an ancestor 2D Class Selection, rebuilt in this block's folder.
+CLASS_SELECTION_PARTICLES = "class_selection_particles.star"
+
+
+def _class_selection_class2d_data_star(root, block_params):
+    """Latest Class2D run_it*_data.star the Class Selection at ``root`` selected from."""
+    roots = project_params.iter_data_ancestor_roots(
+        block_params.get("data_parent") or "", start=str(root)
+    )
+    for ancestor in roots:
+        found = [
+            Path(path)
+            for path in sorted(glob.glob(os.path.join(ancestor, "relion/Class2D/run_it*_data.star")))
+            if _star_particle_count(path) > 0
+        ]
+        if found:
+            return found[-1]
+    return None
+
+
+def _nearest_class_selection_particles_star(parameters):
+    """Particles kept by the nearest 2D Class Selection ancestor, and its ancestor index.
+
+    Use the selection's ``Select/particles.star`` when it is a list of that
+    block (a filtered file, or a link to its own run_data.star or JoinStar).
+    A link out of the block, to an Extract folder, is the full extraction and
+    not a selection (issue 106): rebuild the subset in this block's own
+    folder from ``selected_classes.txt`` and the Class2D data. Returns
+    ``(None, None)`` when there is no Class Selection ancestor.
+    """
+    roots = project_params.iter_data_ancestor_roots(parameters.get("data_parent"))
+    for index, root in enumerate(roots):
+        if index == 0:
+            continue
+        block_params = project_params.load_parameters(root) or {}
+        if block_params.get("micromon_block") not in SPA_CLASS_SELECTION_BLOCKS:
+            continue
+        block = Path(root).resolve()
+        select = Path(root) / "relion" / "Select"
+        star = select / "particles.star"
+        if star.is_file() and _star_particle_count(star) > 0:
+            try:
+                star.resolve().relative_to(block)
+                return star, index
+            except ValueError:
+                logger.warning(
+                    "Ignoring %s: it links to %s, not to particles of that Class Selection",
+                    star,
+                    star.resolve(),
+                )
+        selected = _selected_class_nums_from_path(select / "selected_classes.txt")
+        source = _class_selection_class2d_data_star(root, block_params)
+        if not selected or source is None:
+            logger.warning(
+                "Cannot rebuild the particles selected in %s (selected_classes.txt or Class2D data missing)",
+                root,
+            )
+            return None, None
+        dest = _spa_relion_root() / CLASS_SELECTION_PARTICLES
+        if dest.exists() or dest.is_symlink():
+            dest.unlink()
+        kept = _filter_star_by_class_numbers(source, dest, selected)
+        if kept <= 0:
+            dest.unlink(missing_ok=True)
+            return None, None
+        logger.info(
+            "Wrote %s particles from %s using %s class(es) selected in %s",
+            f"{kept:,}",
+            source,
+            len(selected),
+            root,
+        )
+        return dest, index
+    return None, None
+
+
+def _prefer_select3d(parameters, other, other_index=None):
     """Use 3D class selection when it is nearer than another particle STAR.
 
     Particle Extraction after that selection rewrites the stacks and renumbers
     ``N@file.mrcs``. The selection STAR still names the old slots, so a nearer
     ``Extract/particles.star`` is the list that matches the files on disk.
+    ``other_index`` is the ancestor index of ``other`` when its path does not
+    tell (a list rebuilt in this block from an ancestor's selection).
     """
     select3d = _nearest_select3d_particles_star(parameters)
     extract = _nearest_extract_particles_star(parameters)
+    if other is not None and other_index is None:
+        other_index = _ancestor_index(parameters, other)
     if extract is not None and (
         select3d is None
         or _ancestor_index(parameters, extract) < _ancestor_index(parameters, select3d)
     ):
-        if other is None or _ancestor_index(parameters, extract) <= _ancestor_index(parameters, other):
+        if other is None or _ancestor_index(parameters, extract) <= other_index:
             logger.info("Particles from re-extraction: %s", extract)
             return extract
     if select3d is None:
         return other
-    if other is None or _ancestor_index(parameters, select3d) < _ancestor_index(parameters, other):
+    if other is None or _ancestor_index(parameters, select3d) < other_index:
         logger.info("Particles from 3D class selection: %s", select3d)
         return select3d
     return other
@@ -5120,7 +5230,16 @@ def _materialize_spa_particles_star(parameters):
     """Return a non-empty particle STAR, building one from Class2D + selected classes if needed."""
     if is_relion_class3d_block(parameters) or is_relion_refine_block(parameters) or is_relion_initial_block(parameters):
         relion_3d = _find_spa_relion_3d_particles_star(parameters)
-        chosen = _prefer_select3d(parameters, relion_3d)
+        other, other_index = relion_3d, None
+        select2d, select2d_index = _nearest_class_selection_particles_star(parameters)
+        if select2d is not None and (
+            relion_3d is None or select2d_index < _ancestor_index(parameters, relion_3d)
+        ):
+            other, other_index = select2d, select2d_index
+        chosen = _prefer_select3d(parameters, other, other_index)
+        if chosen is not None and chosen == select2d:
+            logger.info("Particles from 2D class selection: %s", chosen)
+            return chosen
         if chosen is not None and (is_relion_class3d_block(parameters) or chosen != relion_3d):
             if chosen == relion_3d:
                 logger.info("Class3D particles: %s", chosen)
@@ -5916,8 +6035,7 @@ def _spa_particles_arg(parameters):
         return str(relative)
     except ValueError:
         pass
-    dest = Path("Select") / "particles.star"
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest = _own_relion_subfolder("Select") / "particles.star"
     if dest.exists() or dest.is_symlink():
         if dest.resolve() == particles:
             return "Select/particles.star"
