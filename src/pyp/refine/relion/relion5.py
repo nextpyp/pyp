@@ -11211,9 +11211,17 @@ def _find_spa_refine_mask(parameters):
     return None
 
 
-def _default_mask_radius_px(parameters, box):
+def _map_angpix_or_none(path):
+    """Pixel size from a map header, or None if the header cannot be read."""
+    try:
+        return _helix_mrc_angpix(Path(path).resolve())
+    except Exception:
+        return None
+
+
+def _default_mask_radius_px(parameters, box, pixel=None):
     rad = parameters.get("particle_rad")
-    pixel = parameters.get("scope_pixel")
+    pixel = pixel or parameters.get("scope_pixel")
     try:
         if rad not in (None, "", 0, "0") and pixel not in (None, "", 0, "0"):
             radius = float(rad) / float(pixel)
@@ -11229,7 +11237,8 @@ def _write_default_relion_mask(reference_map, dest, parameters):
     header = mrc.readHeaderFromFile(str(Path(reference_map).resolve()))
     nx, ny, nz = int(header["nx"]), int(header["ny"]), int(header["nz"])
     box = min(nx, ny, nz)
-    radius = _default_mask_radius_px(parameters, box)
+    # the map may be binned: use its own pixel size, not the detector's
+    radius = _default_mask_radius_px(parameters, box, _map_angpix_or_none(reference_map))
     soft = min(6.0, max(radius / 4.0, 1.0))
     zz, yy, xx = np.ogrid[:nz, :ny, :nx]
     cz, cy, cx = (nz - 1) / 2.0, (ny - 1) / 2.0, (nx - 1) / 2.0
@@ -11271,9 +11280,10 @@ def _ensure_spa_postprocess_star(parameters):
         f" --o {_relion_cli_relpath(job_dir / 'postprocess')}"
         " --auto_bfac"
     )
-    pixel = parameters.get("scope_pixel")
+    # the half-maps may be binned: use their pixel size, not the detector's
+    pixel = _map_angpix_or_none(half1) or parameters.get("scope_pixel")
     if pixel not in (None, "", 0, "0"):
-        command += f" --angpix {pixel}"
+        command += f" --angpix {float(pixel):.6f}"
     logger.info("Generating PostProcess STAR: %s", command)
     proc = local_run.stream_shell_command(command)
     _require_relion_success(proc, command)
