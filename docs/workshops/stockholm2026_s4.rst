@@ -25,7 +25,7 @@ Reconstruction and particle filtering (45 min)
 
   * Set ``Detection method`` to *import* and ``Particle radius (A)`` to 50
 
-  * Set ``Import particle coordinates (*.spk)`` to ``/nfs/bartesaghilab/nextpyp/workshop/10164/particles`` and select :bdg-primary:`Choose Folder`
+  * Set ``Import particle coordinates (*.spk)`` to ``/fastrs/bartesaghi/nextpyp/workshop/10164/particles`` and select :bdg-primary:`Choose Folder`
 
   * Click :fa:`play` **Run**, then check that the particles sit on the virion surfaces
 
@@ -38,13 +38,11 @@ Reconstruction and particle filtering (45 min)
 
   * On the **Extraction** tab, set ``Box size (pixels/voxels)`` to 128 and ``Image binning`` to 2
 
-  * On the **Alignments** tab, set ``Import from`` to *nextPYP (*.bz2)* and set ``Input parameter file (*.bz2)`` to ``/nfs/bartesaghilab/nextpyp/workshop/10164/particles/tomo-coarse-refinement-fg2v2MJLSY4Ui908_r01_02.bz2``
+  * On the **Alignments** tab, set ``Import from`` to *nextPYP (*.bz2)* and set ``Input parameter file (*.bz2)`` to ``/fastrs/bartesaghi/nextpyp/workshop/10164/particles/tomo-coarse-refinement-fg2v2MJLSY4Ui908_r01_02.bz2``
 
   * On the **Reconstruction** tab, check ``Apply dose weighting``
 
-  * On the **Resources** tab, set ``Split, Threads`` to ``TODO``
-
-  .. TODO: Split, Threads for 24 simultaneous users, from the load test.
+  * On the **Resources** tab, set ``Split, Threads`` to 128
 
   * Click :fa:`play` **Run**
 
@@ -72,6 +70,10 @@ Reconstruction and particle filtering (45 min)
       - on
       - Later tilts have received more electron dose and carry less high-resolution signal; weighting accounts for this.
       - Keep on.
+    * - ``Split, Threads`` :bdg-success:`forgiving`
+      - 128
+      - Threads used to reconstruct each tilt-series.
+      - Use as many as your system allows for this step.
 
 .. nextpyp:: Step 3: Particle filtering
   :collapsible: open
@@ -85,6 +87,8 @@ Reconstruction and particle filtering (45 min)
     - Set ``Input parameter file (*.bz2)`` to the ``*.bz2`` file from the parent block
 
     - Check ``Permanently remove particles``
+
+  * On the **Resources** tab, set ``Split, Threads`` to 128
 
   * Click :fa:`play` **Run**
 
@@ -104,6 +108,10 @@ Reconstruction and particle filtering (45 min)
       - 54
       - Removes duplicates that converged onto the same position.
       - About the particle diameter in unbinned pixels.
+    * - ``Split, Threads`` :bdg-success:`forgiving`
+      - 128
+      - Threads used to score and filter particles in each tilt-series.
+      - Use as many as your system allows for this step.
 
 .. admonition:: Checkpoint 3
   :class: tip
@@ -126,7 +134,7 @@ High-resolution refinement (45 min)
 
   * On the **Extraction** tab, set ``Box size (pixels/voxels)`` to 256 and ``Image binning`` to 1
 
-  * On the **Particle scoring function** tab, set ``Last tilt for refinement`` to 8 and ``Max resolution (A)`` to 4:3.5. Set ``Masking strategy`` to *from file* and ``Shape mask (*.mrc)`` to ``/nfs/bartesaghilab/nextpyp/workshop/10164/EMPIAR-10164_shape_mask.mrc``
+  * On the **Particle scoring function** tab, set ``Last tilt for refinement`` to 8 and ``Max resolution (A)`` to 4:3.5. Set ``Masking strategy`` to *from file* and ``Shape mask (*.mrc)`` to ``/fastrs/bartesaghi/nextpyp/workshop/10164/EMPIAR-10164_shape_mask.mrc``
 
   * On the **Refinement** tab, set ``Input parameter file (*.bz2)`` to the ``_r01_02_clean.bz2`` file, set ``Last iteration`` to 3, check ``Refine tilt-geometry`` and ``Refine particle alignments``, and set ``Number of regions`` to 8,8,2
 
@@ -185,7 +193,7 @@ High-resolution refinement (45 min)
 
     - Set ``First half map (*_half1.mrc)`` to the ``*_half1.mrc`` file
 
-    - Set ``Masking method`` to *from file* and ``Mask file (*.mrc)`` to ``/nfs/bartesaghilab/nextpyp/workshop/10164/EMPIAR-10164_shape_mask.mrc``
+    - Set ``Masking method`` to *from file* and ``Mask file (*.mrc)`` to ``/fastrs/bartesaghi/nextpyp/workshop/10164/EMPIAR-10164_shape_mask.mrc``
 
     - Set ``B-factor method`` to *adhoc* and ``Adhoc value (A^2)`` to -25
 

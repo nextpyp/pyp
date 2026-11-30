@@ -141,7 +141,7 @@ Refinement evaluation (5 min)
 
   * On the **Training/Evaluation** tab:
 
-    - Set ``Trained model (*.pth)`` to ``/nfs/bartesaghilab/nextpyp/workshop_dhvi/10453/model_20.pth``
+    - Set ``Trained model (*.pth)`` to ``/fastrs/bartesaghi/nextpyp/workshop_dhvi/10453/model_20.pth``
 
     - Set ``Particle radius (A)`` to 80
 

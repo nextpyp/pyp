@@ -35,7 +35,7 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 
   * On the **Sources** tab:
 
-    - Set the ``Location`` of the raw data by clicking on the :fa:`search` icon and browse to ``/nfs/bartesaghilab/nextpyp/workshop/10164/``
+    - Set the ``Location`` of the raw data by clicking on the :fa:`search` icon and browse to ``/fastrs/bartesaghi/nextpyp/workshop/10164/``
 
     - Type ``*.tif`` into the filter box (lower right), click the :fa:`filter` icon, then click :bdg-primary:`Choose File Pattern`
 
@@ -73,11 +73,11 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 
   * On the **Frame alignment** tab, keep ``unblur`` as the ``Alignment method``
 
-  * On the **CTF determination** tab, set ``Max resolution`` (see below)
-
   * On the **Tilt-series alignment** tab, keep *IMOD (fiducials)* as the ``Alignment method`` (the default)
 
-  * On the **Tomogram reconstruction** tab, keep IMOD as the ``Reconstruction method`` and enable ``Erase fiducials``
+  * On the **CTF determination** tab, set ``Max resolution`` (see below)
+
+  * On the **Tomogram reconstruction** tab, keep IMOD as the ``Reconstruction method``, enable ``Erase fiducials``, and enable ``Generate half-tomograms``. Half-tomograms are written when this block runs, so turning the option on after a finished run requires re-running the pre-processing block
 
   * On the **Resources** tab, set ``Split, Threads``
 
@@ -89,18 +89,22 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
       - Value
       - Why
       - For your own data
-    * - ``Max resolution`` (CTF) :bdg-success:`forgiving`
-      - 5
-      - Highest resolution used to fit the CTF. Going too far includes noise; too low makes the defocus less accurate.
-      - Start around 5–6 Å for good data; use a lower resolution (e.g., 8–10 Å) for thick samples such as lamellae.
     * - ``Alignment method`` :bdg-danger:`critical`
       - IMOD (fiducials)
       - This sample has gold beads, which give the most accurate alignment.
       - Without fiducials (most lamellae), use IMOD patch tracking or AreTomo.
+    * - ``Max resolution`` (CTF) :bdg-success:`forgiving`
+      - 5
+      - Highest resolution used to fit the CTF. Going too far includes noise; too low makes the defocus less accurate.
+      - Start around 5–6 Å for good data; use a lower resolution (e.g., 8–10 Å) for thick samples such as lamellae.
     * - ``Erase fiducials`` :bdg-success:`forgiving`
       - on
       - Gold beads have high contrast and create streaks in the tomogram.
       - Turn on whenever your sample has gold beads.
+    * - ``Generate half-tomograms`` :bdg-success:`forgiving`
+      - on
+      - Writes the even and odd half-tomograms used to train denoisers such as IsoNet2 and cryoCARE.
+      - Enable it before the run. If pre-processing has already finished, re-run the block to generate the half-tomograms.
     * - ``Split, Threads`` :bdg-success:`forgiving`
       - 11
       - Several tilts are processed in parallel, which speeds up pre-processing of each tilt-series.
@@ -114,7 +118,7 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 
   .. dropdown:: 🔎 What should I look at?
 
-    * **Plots**: the defocus distribution should be between 2.5-5.0 Å and the estimated resolution between 5-10 Å.
+    * **Plots**: the defocus distribution should be between 2.5–5.0 μm and the estimated resolution between 5–10 Å.
     * **Tilt-series**: the aligned tilts should not jump around when you scroll through them and features should move in a horizontal line.
     * **Logs**: the residual error of the fiducial alignment is reported in the logs of the run and should be small (a few pixels).
     * **Tomogram**: virions should look round in all three views.
@@ -139,7 +143,7 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 Filtering (15 min)
 ==================
 
-*Demonstrated using the SARS-CoV-2 dataset (EMPIAR-10453): 10 tilt-series and about 2,500 particles.*
+*Demonstrated on the HIV-1 VLPs (EMPIAR-10164) reconstructed above. That is the only dataset available until the SARS-CoV-2 workflow is imported later in this session.*
 
 .. nextpyp:: Filtering tilt-series
   :collapsible: open
@@ -309,7 +313,7 @@ Stretch goals
 =============
 
 * Re-run pre-processing with a fiducial-free alignment method (IMOD patch tracking or AreTomo3) and compare the tomograms and alignment errors.
-* Train an IsoNet2 model on half-tomograms (enable ``Generate half-tomograms`` in pre-processing) and compare the result with the pre-trained denoising.
+* Train an IsoNet2 model on the half-tomograms from pre-processing and compare the result with the pre-trained denoising. If ``Generate half-tomograms`` was off, enable it on the pre-processing block and re-run that block to generate the half-tomograms.
 * Clean up the segmentations with ``Filter connected components`` to remove carbon edges and small false positives.
 
 Applying this to your own data
