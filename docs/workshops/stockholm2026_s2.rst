@@ -137,7 +137,7 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 Filtering (10 min)
 ==================
 
-*Demonstrated on the HIV-1 VLPs (EMPIAR-10164) reconstructed above. That is the only dataset available until the SARS-CoV-2 workflow is imported later in this session.*
+*Demonstrated on the HIV-1 VLPs (EMPIAR-10164) reconstructed above.*
 
 .. nextpyp:: Filtering tilt-series
   :collapsible: open
