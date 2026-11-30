@@ -2422,6 +2422,39 @@ def transfer_detect2d_to_detect(parameters):
     return new_parameters
 
 
+SPR_NN_PICKING_BLOCKS = ("sp-particles-train", "sp-particles-eval")
+
+
+def transfer_detect2d_nn(parameters, specifications):
+    """Copy the Particle picking (train/eval) form (detect2d_nn_*) onto runtime keys.
+
+    The form has one tab for both trainers, but the code that runs them reads
+    detect_method, detect_rad, detect_nn2d_* (spr_pick) and detect_topaz2d_*
+    (topaz). Each detect2d_nn_<x> goes to every runtime tab that has <x>, and
+    the form's Method plus the block decide detect_method.
+    """
+    tabs = specifications["tabs"]
+    new_parameters = parameters.copy()
+    for key, value in parameters.items():
+        if not key.startswith("detect2d_nn_"):
+            continue
+        sub = key[len("detect2d_nn_"):]
+        if sub in ("method", "rad"):
+            continue
+        for runtime_tab in ("detect_nn2d", "detect_topaz2d"):
+            if sub in tabs[runtime_tab]:
+                new_parameters[f"{runtime_tab}_{sub}"] = value
+
+    method = parameters.get("detect2d_nn_method") or tabs["detect2d_nn"]["method"]["default"]
+    stage = "train" if parameters.get("micromon_block") == "sp-particles-train" else "eval"
+    new_parameters["detect_method"] = ("topaz-" if method == "topaz" else "pyp-") + stage
+
+    radius = parameters.get("detect2d_nn_rad")
+    if radius:
+        new_parameters["detect_rad"] = radius
+    return new_parameters
+
+
 def get_mask_from_projects() -> str:
     """get_mask_from_projects Get the latest mask from existing projects
 

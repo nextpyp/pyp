@@ -2298,7 +2298,7 @@ name = "Method"
 description = "Neural network method to use for particle detection"
 type = "enum"
 enum = { topaz="topaz", spr_pick="spr_pick" }
-default = "topaz"
+default = "spr_pick"
 
 # ===== spr_pick (pyp neural network) parameters =====
 

@@ -54,12 +54,68 @@ def bin_image( input, output, binning):
     else:
         shutil.copy2(input,output)
 
+# The website writes the chosen particle list as train/particles_{images,coordinates}.txt.
+# pyp overwrites train/current_list.txt with the micrographs list at launch, so do
+# not read the list name from there.
+TRAIN_LIST_NAME = "particles"
+
+
+def training_micrographs(train_folder="train"):
+    """Names of the micrographs in the particle list chosen for training."""
+    images = os.path.join(train_folder, TRAIN_LIST_NAME + "_images.txt")
+    if not os.path.exists(images):
+        return []
+    with open(images) as f:
+        rows = [line.split() for line in f if line.strip()]
+    return [row[0] for row in rows if row[0] != "image_name"]
+
+
+def check_training_inputs(parameters):
+    """Refuse to launch Particle picking (train) without particles or frame averages."""
+    names = training_micrographs()
+    if not names:
+        raise Exception(
+            "Select a list of particles for training: 'Select list of particles' is '(None)' "
+            "or the chosen list has no particles"
+        )
+
+    # the trainers read mrc/<name>.mrc in this block; link averages kept by an upstream block
+    project_params.heal_mrc_averages_from_ancestors(parameters.get("data_parent"), names=names)
+    missing = [name for name in names if not os.path.exists(os.path.join("mrc", name + ".mrc"))]
+    if missing:
+        raise Exception(
+            f"Training needs the frame averages of the micrographs in the particle list, but "
+            f"{len(missing)} of {len(names)} are missing (for example mrc/{missing[0]}.mrc). "
+            f"Re-run the parent Pre-processing block with 'Save frame averages' turned on, "
+            f"then run this block again"
+        )
+
+
+def check_eval_inputs(parameters):
+    """Refuse to launch Particle picking (eval) without a trained model or a radius."""
+    method = parameters.get("detect_method") or ""
+    ref = parameters.get("detect_topaz2d_ref" if method.startswith("topaz") else "detect_nn2d_ref")
+    if not ref or not os.path.isfile(project_params.resolve_path(ref)):
+        raise Exception(
+            "Particle picking (eval) needs a trained model: set 'Trained model (*.training)' "
+            "to a model made by a Particle picking (train) block"
+            + (f" (not found: {ref})" if ref else "")
+        )
+    if not parameters.get("detect_rad") or parameters["detect_rad"] <= 0:
+        raise Exception("Particle picking (eval) needs a 'Particle radius (A)' greater than 0")
+
+
+def check_binned_images(arguments):
+    """Raise naming the first micrograph whose binned copy was not written."""
+    for source, binned, _ in arguments:
+        if not os.path.exists(binned):
+            raise Exception(f"Could not bin {source} for training: check that it is a readable MRC image")
+
+
 def sprtrain(args):
 
     train_folder = os.path.join( os.getcwd(), "train" )
-    with open( os.path.join( train_folder, "current_list.txt" ) ) as f:
-        train_name = f.read()
-    train_name = "particles"
+    train_name = TRAIN_LIST_NAME
     train_images = os.path.join( train_folder, train_name + "_images.txt" )
     train_coords = os.path.join( train_folder, train_name + "_coordinates.txt" )
     validation_images = train_images
@@ -94,6 +150,7 @@ def sprtrain(args):
                 )
             )
     mpi.submit_function_to_workers(bin_image, arguments)
+    check_binned_images(arguments)
 
     time_stamp = datetime.datetime.fromtimestamp(time.time()).strftime("%Y%m%d_%H%M%S")
     output_folder = os.path.join( train_folder, time_stamp )
@@ -112,7 +169,7 @@ def sprtrain(args):
         if os.path.exists(logfile):
             with open(logfile) as f:
                 logger.error(f.read())
-        raise Exception("Failed to run training module. Try increasing the memory per task")
+        raise Exception("spr_pick training wrote no model, see its output above")
 
     # move trained models to project folder
     logger.info(f"Copying results to {output_folder}")
@@ -186,7 +243,10 @@ def spreval(args,name):
             return np.array([])
 
     else:
-        logger.error("A model is needed for DL-based particle picking")
+        raise Exception(
+            "A trained model is needed for neural network particle picking: "
+            f"'{args.get('detect_nn2d_ref')}' was not found"
+        )
 
 def bin_next_coordinates(coordinates,binning):
 

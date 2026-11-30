@@ -2068,6 +2068,8 @@ def split(parameters):
 
     # check parameter consistency before submitting jobs to swarm
     project_params.check_parameter_consistency(parameters)
+    if parameters.get("micromon_block") == "sp-particles-eval":
+        joint.check_eval_inputs(parameters)
 
     # launch pre-processing
     if not os.path.isfile("frealign/mpirun.mynodes"):
@@ -2198,6 +2200,10 @@ def split(parameters):
                         train_type = "sprdenoise"
                         train_jobtype = "sprdenoisetrain"
                     else:
+                        if spr_train:
+                            # current_list.txt was just overwritten with the micrographs,
+                            # so check the particle list and averages the trainers read
+                            joint.check_training_inputs(parameters)
                         train_type = parameters["data_mode"]
                         train_jobtype = parameters["data_mode"] + "train"
                 else:
@@ -6467,6 +6473,10 @@ def sync_parameters(parameters):
     # like a user change relative to a previous detect2d_method value.
     if parameters.get("micromon_block") == "sp-picking":
         parameters = project_params.transfer_detect2d_to_detect(parameters)
+    # Particle picking (train/eval) UI uses detect2d_nn_*; the trainers and
+    # detect.pick_particles read detect_method, detect_nn2d_* and detect_topaz2d_*.
+    elif parameters.get("micromon_block") in project_params.SPR_NN_PICKING_BLOCKS:
+        parameters = project_params.transfer_detect2d_nn(parameters, specifications)
 
     # copy tomo_pick_vir to tomo_vir and tomo_spk_vir
     if parameters["micromon_block"] != "tomo-preprocessing" and parameters["micromon_block"] != "" and parameters["micromon_block"] != "tomo-pure-preprocessing" and parameters.get('data_mode') != "spr":

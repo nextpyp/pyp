@@ -15,8 +15,8 @@ from pyp.system.logging import logger
 def sprtrain(args):
 
     train_folder = os.path.join( os.getcwd(), "train" )
-    with open( os.path.join( train_folder, "current_list.txt" ) ) as f:
-        train_name = f.read()
+    # current_list.txt holds the micrographs list by now, not the particle list name
+    train_name = joint.TRAIN_LIST_NAME
     train_coords = os.path.join( train_folder, train_name + "_coordinates.txt" )
 
     # generate binned versions of images
@@ -50,6 +50,7 @@ def sprtrain(args):
                 )
             )
     mpi.submit_function_to_workers(joint.bin_image, arguments, log_level=logging.NOTSET)
+    joint.check_binned_images(arguments)
 
     time_stamp = datetime.datetime.fromtimestamp(time.time()).strftime("%Y%m%d_%H%M%S")
     output_folder = os.path.join( train_folder, time_stamp )
