@@ -28,7 +28,7 @@ from pyp.analysis.image import (
     normalize_volume,
 )
 from pyp.inout.image import mrc, writepng, img2webp, get_gain_reference
-from pyp.inout.image.core import get_image_dimensions, get_image_mean, get_image_mode
+from pyp.inout.image.core import get_image_dimensions, get_image_mean, get_image_mode, run_apply_mask
 from pyp.inout.metadata import (
     csp_extract_coordinates,
     csp_spr_swarm,
@@ -785,77 +785,31 @@ def concatenate_par_files(long_file_name, short_file_name, mp):
 
 def shape_mask_reference(mp, i, previous, target, mask=None):
 
-    if mask or "refine_maskth" in mp.keys():
-        mask_path = project_params.resolve_path(project_params.param(mp["refine_maskth"], i)) if not mask else mask
-        if os.path.isfile(mask_path):
-            """
-            Image format [M,S,I]?
-            Input 3D map?
-            Pixel size in A?
-            Input 3D mask?
-            Width of cosine edge to add (in pixel)?
-            Weight for density outside mask?
-            Low-pass filter outside (0=no, 1=Gauss, 2=cosine edge)?
-            Cosine edge filter radius in A?
-            Width of edge in pixels?
-            Output masked 3D map?
-            """
+    if not mask and mp.get("refine_maskth"):
+        mask = project_params.resolve_path(project_params.param(mp["refine_maskth"], i))
+    if mask:
+        mask_path = mask
+        if not os.path.isfile(mask_path):
+            raise Exception(f"Shape mask {mask_path} does not exist")
 
-            frealign_paths = get_frealign_paths()
+        # see if mask is already apodized
+        mask = mrc.read(mask_path)
 
-            # see if mask is already apodized
-            mask = mrc.read(mask_path)
+        assert list(mask.shape) == get_image_dimensions(previous), f"Mask shape {list(mask.shape)} ({mask_path}) does not match image dimensions {get_image_dimensions(previous)} ({previous})"
 
-            assert list(mask.shape) == get_image_dimensions(previous), f"Mask shape {list(mask.shape)} ({mask_path}) does not match image dimensions {get_image_dimensions(previous)} ({previous})"
+        if np.where(np.logical_and(mask > 0.0, mask < 1.0), 1, 0).sum() > 0:
+            apodization = 0
+        else:
+            apodization = mp["mask_edge_width"] if "mask_edge_width" in mp else 3
 
-            if np.where(np.logical_and(mask > 0.0, mask < 1.0), 1, 0).sum() > 0:
-                apodization = 0
-            else:
-                apodization = mp["mask_edge_width"] if "mask_edge_width" in mp else 3
+        run_apply_mask(
+            previous,
+            mask_path,
+            target,
+            apodization,
+            mp["mask_outside_weight"] if "mask_outside_weight" in mp else 0.0,
+        )
 
-            if os.path.exists(mask_path):
-                command = """
-%s/bin/apply_mask.exe << eot
-M
-%s
-*
-%s
-%d
-%s
-2
-10
-10
-%s
-eot
-""" % (
-                frealign_paths["new"],
-                previous,
-                mask_path,
-                apodization,
-                mp["mask_outside_weight"] if "mask_outside_weight" in mp else 0.0,
-                target,
-            )
-            else:
-                command = """
-%s/bin/apply_mask.exe << eot
-M
-%s
-*
-%s
-%d
-0
-0.0
-%s
-eot
-""" % (
-                frealign_paths["new"],
-                previous,
-                project_params.param(mp["refine_maskth"], i + 1),
-                apodization,
-                target,
-            )
-            run_shell_command(command)
-    
     elif not previous == target:
 
         # no masking

@@ -27,6 +27,7 @@ from pyp import analysis, postprocess
 from pyp.analysis import plot
 from pyp.analysis.occupancies import occupancy_extended
 from pyp.inout.image import mrc, writepng, img2webp
+from pyp.inout.image.core import run_apply_mask
 from pyp.inout.metadata import create_curr_iter_par, frealign_parfile, isfrealignx
 from pyp.inout.metadata.cistem_star_file import *
 from pyp.refine.csp import cspty
@@ -4682,80 +4683,20 @@ def setup_refinement_files(fp, iteration, dataset, frealign_paths, ref):
     create_curr_iter_par(iteration, name, previous, current, is_frealignx)
 
     # shape masking?
-    if os.path.exists(project_params.param(fp["refine_maskth"], iteration)):
-        """
-        Image format [M,S,I]?
-        Input 3D map?
-        Pixel size in A?
-        Input 3D mask?
-        Width of cosine edge to add (in pixel)?
-        Weight for density outside mask?
-        Low-pass filter outside (0=no, 1=Gauss, 2=cosine edge)?
-        Cosine edge filter radius in A?
-        Width of edge in pixels?
-        Output masked 3D map?
-        """
-
-        if float(project_params.param(fp["refine_mask_weight"], iteration)) > 0:
-            # TODO: probably already a similar function
-            command = """
-%s/bin/apply_mask.exe << eot
-M
-%s.mrc
-*
-%s
-3
-%s
-2
-10
-10
-scratch/%s.mrc
-eot
-""" % (
-                frealign_paths["new"],
-                previous,
-                project_params.param(fp["maskth"], iteration),
-                project_params.param(fp["mask_weight"], iteration),
-                "%s_r%02d_%02d" % (dataset, ref + 1, iteration - 1),
-            )
-
+    shape_mask = project_params.param(fp["refine_maskth"], iteration)
+    if os.path.exists(shape_mask):
+        masked = "scratch/%s_r%02d_%02d.mrc" % (dataset, ref + 1, iteration - 1)
+        mask_weight = project_params.param(fp["refine_mask_weight"], iteration)
+        if float(mask_weight) > 0:
+            run_apply_mask(previous + ".mrc", shape_mask, masked, 3, mask_weight)
         else:
-
             # see if mask is already apodized
-            mask = mrc.read(project_params.param(fp["refine_maskth"], iteration))
+            mask = mrc.read(shape_mask)
             if np.where(np.logical_and(mask > 0.0, mask < 1.0), 1, 0).sum() > 0:
                 apodization = 0
             else:
                 apodization = 3
-
-            command = """
-%s/bin/apply_mask.exe << eot
-M
-%s.mrc
-*
-%s
-%d
-0
-0.0
-scratch/%s.mrc
-eot
-""" % (
-                frealign_paths["new"],
-                previous,
-                project_params.param(fp["refine_maskth"], iteration),
-                apodization,
-                "%s_r%02d_%02d" % (dataset, ref + 1, iteration - 1),
-            )
-        local_run.run_shell_command(command)
-        load_eman_cmd = eman_load_command()
-        command = "{0}; e2proc3d.py {1}.mrc scratch/{2}.mrc --multfile {3}".format(
-            load_eman_cmd,
-            previous,
-            "%s_r%02d_%02d" % (dataset, ref + 1, iteration - 1),
-            project_params.param(fp["maskth"], iteration),
-        )
-        # print command
-        # print commands.getoutput(command)
+            run_apply_mask(previous + ".mrc", shape_mask, masked, apodization, 0, outside_filter=(0,))
 
     # elif float(project_params.param(fp['maskth'],iteration)) == -1:
     elif not os.path.exists(fp["refine_maskth"]):

@@ -1886,3 +1886,49 @@ eot
     masked_model,
     )
     subprocess.run(command, shell=True, text=True, check=True)
+
+
+def run_apply_mask(model, mask, output, apodization, weight, outside_filter=(2, 10, 10)):
+    """Apply a 3D shape mask to a map with Frealign 9's apply_mask.exe.
+
+    apply_mask.exe keeps only the first 200 characters of each file name, so long project
+    paths get cut and the mask fails to open. The files are therefore linked under short
+    names in a temporary folder (in $PYP_SCRATCH, else the working directory) and the
+    program runs there. Raises when apply_mask.exe fails instead of going on unmasked.
+
+    outside_filter answers "Low-pass filter outside (0=no, 1=Gauss, 2=cosine edge)?" and
+    its follow-up questions (radius in A, edge width in pixels): (2, 10, 10) or (0,).
+    output may be the same file as model.
+    """
+    model = os.path.abspath(model)
+    mask = os.path.abspath(mask)
+    output = os.path.abspath(output)
+    for path in (model, mask):
+        if not os.path.isfile(path):
+            raise Exception(f"Cannot apply shape mask: {path} does not exist")
+
+    parent = os.environ.get("PYP_SCRATCH") or os.getcwd()
+    with tempfile.TemporaryDirectory(prefix="am-", dir=parent) as temporary:
+        os.symlink(model, os.path.join(temporary, "map.mrc"))
+        os.symlink(mask, os.path.join(temporary, "mask.mrc"))
+        answers = ["M", "map.mrc", "*", "mask.mrc", str(int(apodization)), str(weight)]
+        answers += [str(value) for value in outside_filter]
+        answers.append("out.mrc")
+        command = "%s/bin/apply_mask.exe << eot\n%s\neot\n" % (
+            get_frealign_paths()["new"], "\n".join(answers)
+        )
+        logger.debug(command)
+        result = subprocess.run(
+            command, shell=True, text=True, cwd=temporary,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        logger.debug(result.stdout)
+        written = os.path.join(temporary, "out.mrc")
+        if (result.returncode != 0 or "Cannot open file" in result.stdout
+                or not os.path.isfile(written)):
+            tail = "\n".join(result.stdout.strip().splitlines()[-3:])
+            raise Exception(
+                f"Shape masking with apply_mask.exe failed (exit code {result.returncode}) "
+                f"for map {model} and mask {mask}:\n{tail}"
+            )
+        shutil.move(written, output)
