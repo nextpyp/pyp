@@ -25,6 +25,7 @@ from pyp.utils import glob_name, movie2regex, timer, cuda_info
 from pyp.streampyp.logging import TQDMLogger
 
 from pyp.system.logging import logger
+from pyp.utils.stack_tilts import stack_header_tilt_angles, stack_tilts_from_mdoc
 from pyp.utils.mdoc_frames import (
     as_bool,
     mdoc_frame_name_variants,
@@ -494,33 +495,43 @@ def read_tilt_series(
 
         elif os.path.isfile(name + ".mrc"):
 
-            if parameters["movie_source"] != "mdoc":
-                # .rawtlt and .order should be moved to the local scratch at this point
-                assert Path(f"{name}.rawtlt").exists(), f"{name}.rawtlt file does not exist. Please provide .rawtlt file containing the initial tilt angles."
-                assert Path(f"{name}.order").exists(), f"{name}.order file does not exist. Please provide .order file containing the acquisition order."
-
-            elif len(mdocs) > 0 and parameters["movie_source"] == "mdoc":
-
-                tilts = frames_from_mdoc(mdocs, parameters,first=False)
-                tilts.sort(key=lambda x: x[1])
-
-                tilt_angles = [_[1] for _ in tilts]
-                order = [_[-1] for _ in tilts]
-
-                if not os.path.isfile(f"{name}.rawtlt"):
-                    np.savetxt(f"{name}.rawtlt", tilt_angles, fmt="%.2f")
-                if not os.path.isfile(f"{name}.order"):
-                    np.savetxt(f"{name}.order", order, fmt="%d")
-
-            else:
-                raise Exception("Please either provide .rawtlt/.order files or .mdoc file(s) for initial tilt angles and acquisition order.")
-
-
-            if not os.path.isfile("{0}.rawtlt".format(name)):
-                # write to .rawtlt
-                with open("{0}.rawtlt".format(name), "w") as f:
-                    for item in sorted_tilts:
-                        f.write("%s\n" % item[1])
+            # .rawtlt and .order should be moved to the local scratch at this point.
+            # A .rawtlt beside the stack takes precedence; without one, read the
+            # angles (and the order) from the tilt-series mdoc.
+            if not Path(f"{name}.rawtlt").exists() or not Path(f"{name}.order").exists():
+                stack_mdocs = mdocs or [
+                    str(p) for p in dict.fromkeys([
+                        Path(filename + ".mrc.mdoc"),
+                        Path(filename + ".mdoc"),
+                        data_path / f"{name}.mrc.mdoc",
+                        data_path / f"{name}.mdoc",
+                    ]) if p.is_file()
+                ]
+                if not Path(f"{name}.rawtlt").exists():
+                    if not stack_mdocs:
+                        raise Exception(
+                            f"{name}.rawtlt file does not exist. Either put a {name}.rawtlt file with the initial tilt angles (one per section) next to the tilt-series stack, or give the location of the tilt-series mdoc files (Location of mdoc files) so the angles are read from them."
+                        )
+                    _, _, z = get_image_dimensions(name + ".mrc")
+                    angles, order, how, matched = stack_tilts_from_mdoc(
+                        stack_mdocs, z, stack_header_tilt_angles(name + ".mrc")
+                    )
+                    np.savetxt(f"{name}.rawtlt", angles, fmt="%.2f")
+                    (logger.info if matched else logger.warning)(f"No {name}.rawtlt: tilt angles read from {', '.join(Path(f).name for f in stack_mdocs)} ({how})")
+                    if not Path(f"{name}.order").exists():
+                        np.savetxt(f"{name}.order", order, fmt="%d")
+                elif stack_mdocs:
+                    # .rawtlt given but no .order: take the order from the mdoc only
+                    # when its angles line up with the .rawtlt sections
+                    rawtlt = list(np.loadtxt(f"{name}.rawtlt", ndmin=1))
+                    try:
+                        _, order, _, matched = stack_tilts_from_mdoc(stack_mdocs, len(rawtlt), rawtlt)
+                    except ValueError:
+                        matched = False
+                    if matched:
+                        np.savetxt(f"{name}.order", order, fmt="%d")
+                        logger.info(f"No {name}.order: acquisition order read from {', '.join(Path(f).name for f in stack_mdocs)}")
+            assert Path(f"{name}.order").exists(), f"{name}.order file does not exist. Please provide .order file containing the acquisition order."
 
             tilts = np.loadtxt("{0}.rawtlt".format(name))
             order = np.loadtxt("{0}.order".format(name))
