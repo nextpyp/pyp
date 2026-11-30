@@ -25,6 +25,7 @@ from pyp.system.local_run import run_shell_command
 from pyp.system.singularity import get_pyp_configuration, run_pyp
 from pyp.system.utils import needs_gpu, get_gpu_queue
 from pyp.utils import glob_name, movie2regex, timer
+from pyp.utils.stack_tilts import stack_sidecar_files
 from pyp.inout.metadata import pyp_metadata
 
 from pyp.system.logging import logger
@@ -493,6 +494,13 @@ def pyp_daemon(args, web_keys=None):
             if parameters["stream_compress"] != "none" and restart_or_clean:
                 all_files += [ Path(s).stem for s in glob.glob( os.path.join( session_dir, "raw", "*." + parameters["stream_compress"] ) ) ]
 
+            # .rawtlt/.order beside each stack at the source, transferred with it
+            stack_sidecars = {}
+            if "tomo" in args["data_mode"] and args["movie_no_frames"]:
+                stack_sidecars = stack_sidecar_files(
+                    project_params.glob_data_paths(parameters["data_path"])
+                )
+
             unmatched = 0
             unmatched_example = None
             name_regex = None
@@ -560,6 +568,11 @@ def pyp_daemon(args, web_keys=None):
                         fileset = [Path(project_params.resolve_data_path(args["data_path"])).suffix]
                         if len(args["stream_transfer_fileset"]) > 0:
                             fileset.extend( args["stream_transfer_fileset"].split(",") )
+                        # wait for the .rawtlt/.order that exist beside this stack
+                        fileset.extend(
+                            extension for extension in (Path(p).suffix for p in stack_sidecars.get(f, []))
+                            if extension not in fileset
+                        )
                         for extension in fileset:
                             # check if file finished transferring
                             signal_file = "%s/.%s.%s" % (
@@ -593,7 +606,9 @@ def pyp_daemon(args, web_keys=None):
                             number_of_files = 0
                         else:
                             number_of_files = len(args["stream_transfer_fileset"].split(","))
-                        if args["movie_source"] != "mdoc":
+                        # a stack is one file: its completeness is the signal check above
+                        # (counting ".name*" would also count other stacks, e.g. tilt10 for tilt1)
+                        if args["movie_source"] != "mdoc" and not args["movie_no_frames"]:
                             condition = len(glob_name( os.path.join( raw_dir, "." + name ), "*" )) == args["stream_num_tilts"] * ( number_of_files + 1 )
                         condition_plus = condition and not os.path.isfile( os.path.join( session_dir, "mrc", name + ".rec" ) )
                     else:

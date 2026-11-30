@@ -162,3 +162,23 @@ def stack_tilts_from_mdoc(mdoc_files, num_sections, header_angles=None):
             how += "; the stack header angles do not match the mdoc in either order"
 
     return [t["angle"] for t in chosen], [t["order"] for t in chosen], how, matched
+
+
+# files next to a tilt-series stack that pre-processing reads (initial tilt
+# angles and acquisition order); sessions on stacks transfer them with the stack
+STACK_SIDECAR_EXTENSIONS = (".rawtlt", ".order")
+
+
+def stack_sidecar_files(data_files):
+    """{stack name: [existing .rawtlt/.order paths beside it]} for these stacks."""
+    sidecars = {}
+    for file in data_files:
+        stack = Path(file)
+        found = [
+            str(stack.with_suffix(extension))
+            for extension in STACK_SIDECAR_EXTENSIONS
+            if stack.with_suffix(extension).is_file()
+        ]
+        if found:
+            sidecars[stack.stem] = found
+    return sidecars

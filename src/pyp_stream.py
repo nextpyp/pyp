@@ -32,6 +32,7 @@ from pyp.system.local_run import run_shell_command
 from pyp.system.singularity import get_pyp_configuration, run_pyp
 from pyp.system.user_comm import notify
 from pyp.utils import movie2regex, symlink_relative
+from pyp.utils.stack_tilts import stack_sidecar_files
 from pyp.streampyp.params import get_params_file_path, parse_params_from_file, ParamsConfig
 
 from pyp.system.logging import logger
@@ -215,7 +216,8 @@ def find_gain_reference(args, soures):
 
 def get_data_files(args, source):
 
-    files = project_params.glob_data_paths(args["data_path"])
+    data_files = project_params.glob_data_paths(args["data_path"])
+    files = list(data_files)
     if args["data_path_mdoc"] != None:
         files = project_params.glob_data_path_mdoc(args["data_path_mdoc"]) + files
     if len(args["stream_transfer_fileset"]) > 0:
@@ -223,6 +225,12 @@ def get_data_files(args, source):
         for extension in args["stream_transfer_fileset"].split(","):
             for f in original_files:
                 files.append( f.replace( Path(f).suffix, extension ) )
+    if "tomo" in str(args.get("data_mode", "")) and args.get("movie_no_frames"):
+        # pre-processing of a stack reads the .rawtlt/.order beside it: transfer
+        # them as if they were listed under "Additional files to transfer"
+        listed = set(files)
+        for sidecars in stack_sidecar_files(data_files).values():
+            files.extend(f for f in sidecars if f not in listed)
     if False:
         if not args["data_path"] and "k3" in args["stream_camera_profile"]:
 
