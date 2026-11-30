@@ -1211,6 +1211,19 @@ FLAGS
 
     prefix = "tomo_denoise_isonet2_refine"
 
+    # IsoNet-2.1.0 (isonet2 single-map) runs the CTF filter on float16 network output, and cuFFT
+    # only does half-precision FFTs on power-of-two sizes, so train in float32 in that case
+    cube_size = int(parameters.get(f"{prefix}_cube_size"))
+    ctf_mode = parameters.get(f"{prefix}_CTF_mode")
+    if (
+        parameters.get(f"{prefix}_method") == "isonet2"
+        and ctf_mode in ("network", "wiener")
+        and parameters.get(f"{prefix}_mixed_precision")
+        and cube_size & (cube_size - 1) != 0
+    ):
+        logger.warning(f"Turning mixed precision off: isonet2 with CTF mode {ctf_mode} needs a power-of-two sub-volume size for half precision (got {cube_size})")
+        parameters = dict(parameters, **{f"{prefix}_mixed_precision": False})
+
     # we always pass these parameters
     values = [ "method", "arch", "cube_size", "epochs", "loss_func", "save_interval", "learning_rate", "learning_rate_min", "mixed_precision", "mw_weight", "bfactor", "clip_first_peak_mode", "do_phaseflip_input", "noise_level", "noise_mode", "random_rot_weight", "with_preview", "snrfalloff", "deconvstrength", "highpassnyquist" ]
     
