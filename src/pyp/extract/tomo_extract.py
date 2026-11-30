@@ -1684,6 +1684,9 @@ def run_subvol_split(parameters, name=None):
     membership_pending.write_text("Extraction has not completed\n")
     picking_root = _upstream_particle_export_root(parameters) or project_path
     ext_params = _merge_project_params(parameters, picking_root)
+    # False is an explicit local choice, not the merge helper's unset zero.
+    if isinstance(parameters.get("tomo_ext_default"), bool):
+        ext_params["tomo_ext_default"] = parameters["tomo_ext_default"]
     if not ext_params.get("tomo_ext_fmt") or ext_params.get("tomo_ext_fmt") == "none":
         ext_params["tomo_ext_fmt"] = "3DAVG"
     if ext_params.get("tomo_ext_size", 0) <= 0:
@@ -1740,6 +1743,7 @@ def run_subvol_split(parameters, name=None):
 
         exclude_views = merge.do_exclude_views(name)
         tilt_options = merge.get_tilt_options(ext_params, exclude_views)
+        logger.info("Sub-volume reconstruction tilt options: %s", tilt_options)
         zfact = ""
         if os.path.exists(f"IMOD/{name}.zfac"):
             zfact = f"-ZFACTORFILE IMOD/{name}.zfac"
