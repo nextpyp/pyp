@@ -2120,7 +2120,7 @@ def split(parameters):
                 pass
 
         spr_train = parameters["data_mode"] == "spr" and ( "train" in parameters["detect_method"] or parameters.get("micromon_block") == "sp-particles-train" )
-        spr_denoise_train = parameters["data_mode"] == "spr" and parameters.get("micromon_block") in "sp-denoising-train" and parameters.get("denoise2d_topaz_use_gpu")
+        spr_denoise_train = parameters["data_mode"] == "spr" and parameters.get("micromon_block") == "sp-denoising-train"
         prism_train = parameters["data_mode"] == "spr" and parameters.get("micromon_block") == "sp-prismpyp"
         tomo_train = parameters["data_mode"] == "tomo" and ( parameters["micromon_block"] == "tomo-particles-train" or parameters["tomo_vir_method"] == "pyp-train" or parameters["tomo_spk_method"] == "pyp-train" and parameters["tomo_vir_method"] == "none" )
         milo_train = parameters["data_mode"] == "tomo" and parameters["micromon_block"] == "tomo-milo-train"
@@ -2190,6 +2190,11 @@ def split(parameters):
                         train_type = "missalign"
                         train_jobtype = "missaligntrain"
                     elif spr_denoise_train:
+                        if not list(Path("mrc").glob("*_half1.mrc")):
+                            raise Exception(
+                                "Training a denoising model needs half-micrographs. Re-run the parent "
+                                "Pre-processing with 'Save averages' and 'Generate half-micrographs' turned on."
+                            )
                         train_type = "sprdenoise"
                         train_jobtype = "sprdenoisetrain"
                     else:
