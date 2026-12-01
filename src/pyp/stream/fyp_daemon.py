@@ -823,6 +823,21 @@ def get_num_particles_classes(output_parfile: str, num_classes: int):
 
     return class_table_from_parameter_file(output_parfile, num_classes)
 
+def first_classification_failed(frealign_dir, local_scratch_dir, failures):
+    """Reset after a failed first 2D classification (issue 172).
+
+    run_refinement() leaves the cwd in scratch, and the next pass takes the session folder from the
+    cwd, so go back to the class2d folder; drop the partial cycle files and the particle count left
+    over from the failed attempt. Returns (status, particles_over_current_threshold, failures).
+    """
+    os.chdir(frealign_dir)
+    [os.remove(f) for f in glob.glob(os.path.join(local_scratch_dir, "cycle_*")) if os.path.isfile(f)]
+    failures += 1
+    if failures > 1:
+        logger.warning("The first 2D classification failed again: waiting for Clear, Restart or Stop")
+    return {"ab-initio": 0}, 0, failures
+
+
 def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
 
     # define flags to keep track of daemon state
@@ -886,9 +901,12 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
     # name of the most recent set of 2D classes; None until the first classification starts
     new_name = existing_unique_name
 
+    # failed attempts at the first classification: one retry, then wait for Clear, Restart or Stop (issue 172)
+    first_failures = 0
+
     while not os.path.exists(stop_flag):
 
-        if global_start:
+        if global_start and first_failures <= 1:
             # a copy: counting particles fills boxes_lists, and if a restart interrupts the count,
             # the caller's dict must still be empty so that the next pass runs the first classification
             boxes_lists = dict() if existing_boxes_lists is None else dict(existing_boxes_lists)
@@ -911,6 +929,12 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                     particles_over_current_threshold = new_particles - mparameters["class2d_min"] if new_particles > mparameters["class2d_min"] else 0
                     if "stop" in flag.values(): return flag
 
+                    if len(boxes_lists) == 0:
+                        # never classify an empty particle list (merge_fast([]) fails)
+                        logger.warning("No particles collected yet for the first 2D classification, waiting")
+                        time.sleep(10)
+                        continue
+
                     try:
                         # Run initial 2D classification
                         new_name = generate_unique_name(mparameters) if existing_unique_name is None else existing_unique_name
@@ -931,8 +955,10 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                         new_status["seeded_startup"] = 0
                     except:
                         logger.exception("Inconsistencies detected during processing or all classes are empty. Clear the 2D classification daemon to continue")
+                        status, particles_over_current_threshold, first_failures = first_classification_failed(
+                            frealign_dir, local_scratch_dir, first_failures
+                        )
                         time.sleep(10)
-                        pass
         try:
             if os.path.exists(restart_flag):
                 logger.info("Restart flag detected")
@@ -1094,6 +1120,7 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                     # no classes yet to use as references (the first classification has not run, or failed):
                     # the first classification uses the new parameters
                     logger.info("No 2D classes yet, the new parameters will be used for the first classification")
+                    first_failures = 0
                     continue
 
                 else:
@@ -1146,6 +1173,7 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
 
             if os.path.exists(clear_flag):
                 logger.info("Clear flag detected, will do a deep clean of previous 2D classification results")
+                first_failures = 0
 
                 # remove existing parfile and webp files
                 [os.remove(f) for f in glob.glob( os.path.join(frealign_dir, "*.webp") )]
@@ -1277,7 +1305,9 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
 
             if global_start:
                 # the first classification has not completed yet: go back and run it, instead of
-                # refining classes that do not exist
+                # refining classes that do not exist; after a second failure only poll the flags
+                if first_failures > 1:
+                    time.sleep(10)
                 continue
 
             os.chdir(frealign_dir)
@@ -1325,8 +1355,17 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
 
         except:
             logger.exception("Inconsistencies detected during processing or all classes are empty. Clear the 2D classification daemon to continue")
+            # the next pass takes the session folder from the cwd: never stay in scratch (issue 172)
+            try:
+                if global_start:
+                    status, particles_over_current_threshold, first_failures = first_classification_failed(
+                        frealign_dir, local_scratch_dir, first_failures
+                    )
+                else:
+                    os.chdir(frealign_dir)
+            except Exception:
+                logger.exception("Could not reset the 2D classification after an error")
             time.sleep(10)
-            pass
 
     if os.path.exists(stop_flag):
         try:
