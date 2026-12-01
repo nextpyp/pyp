@@ -220,22 +220,79 @@ Getting your results out
 .. nextpyp:: Visualize particles in the tomogram with ChimeraX and ArtiaX
   :collapsible: open
 
-  * From the :bdg-secondary:`Pre-processing` block (**Tilt Series** → **Tomogram**), download the tomogram of ``TS_43``
+  Double-click a block to open it. A single click only selects it. These steps follow the DHVI day-4 visualization. ArtiaX must already be installed; if it is not in the ChimeraX toolbar, install it from **Tools → More Tools** (search for ArtiaX) before you start.
 
-  * From the :bdg-secondary:`3D refinement` block (**Metadata** tab), search for ``TS_43`` and download its ``.star`` file
+  * Download the files
 
-  * In ChimeraX, open the tomogram and run:
+    - Open the :bdg-secondary:`Pre-processing` block from Session 2, the one connected to particle picking. The demo project has other pre-processing blocks; they are not this one.
 
-    .. code-block:: bash
+    - Go to **View** → **Tilt Series** → **Tomogram**. The viewer opens on the *last* tilt-series (here ``TS_45``), so do not download what is already on screen. Click the search icon, search for ``TS_43``, and check that the label above the display says ``TS_43``.
 
-      volume permuteAxes #1 xzy
-      volume flip #2 axis z
+    - Click the green ``.rec`` badge just above the tomogram. The file is about 128 MiB.
 
-  * Launch **ArtiaX**, add model #3 as a tomogram, set the **Pixel Size** to 10.8 (binned), open the ``.star`` file as a particle list, and set **Origin** to 1.35 (unbinned)
+    - Open the :bdg-secondary:`Calculate reconstruction` block and go to the **Metadata** tab. Type ``TS_43`` and click :bdg-primary:`Search`. Click the ``.star`` badge to download the particle alignments.
 
-  * Color the particles by **rlnLogLikelihoodContribution**
+    - On the **Reconstruction** tab of the same block, open **Select an MRC file to download** and choose **Cropped Map**.
 
-  See :doc:`/guide/chimerax_artiax` for details.
+  * Display in ChimeraX
+
+    - Close any models already open (**File → Close**), so the tomogram is model #1.
+
+    - Open ``TS_43.rec`` and run these commands in the ChimeraX shell:
+
+      .. code-block:: bash
+
+        volume permuteAxes #1 xzy
+        volume flip #2 axis z
+        hide #1-2 models
+
+      Model #3 is the permuted, z-flipped tomogram. ``hide`` leaves #1 and #2 in the session but gets them out of the view.
+
+    - Go to the **ArtiaX** tab and click **Launch**.
+
+    - In the **Tomograms** section on the left, select model #3 (permuted z flip) from the **Add Model** dropdown and click **Add!**
+
+    - On the ArtiaX options panel on the right, set **Pixel Size** for the **Current Tomogram** to 10.8 and click **Apply**.
+
+    - In the **Volume Viewer** tab, change the display from *tilted slab* to *plane*. A plane is much more responsive.
+
+    - On the left, under **Particles List**, choose **Open List ...** and open the ``.star`` file.
+
+    - On the right, open the **Select/Manipulate** tab. Set **Origin**, under **Pixelsize Factors**, to 1.35.
+
+    - Drag **Marker Radius** to about 40 and **Axes Size** until the particles and their orientations are easy to see. Setting **Origin** also sets the radius to about 5 Å (4 × 1.35), which is invisible on this tomogram.
+
+    - Open the **Visualization** tab. Under **Color Settings**, choose **Colormap**, then ``rlnLogLikeliContribution`` from the attribute menu. This file does not contain ``rlnLogLikelihoodContribution``; that name is rejected.
+
+    - Open the cropped map. On the left, under **Add new surface**, select the ``*_crop.mrc`` model from **Use Model** and click **Attach Model**.
+
+  .. list-table::
+    :header-rows: 1
+    :widths: 22 14 32 32
+
+    * - Parameter
+      - Value
+      - Why
+      - For your own data
+    * - ``Pixel Size`` :bdg-danger:`critical`
+      - 10.8 Å
+      - The pre-processing header shows the unbinned pixel size, 1.35 Å. This tomogram is binned 8×, so its voxels are 1.35 × 8 = 10.8 Å. Typing 1.35 puts the particles in the wrong place.
+      - Unbinned pixel size × tomogram binning. The ``.rec`` header cell size divided by the number of voxels is the same number.
+    * - ``Origin`` :bdg-danger:`critical`
+      - 1.35 Å
+      - The ``.star`` coordinates are in unbinned pixels. This converts them into the tomogram.
+      - The unbinned pixel size of the tilt images, not the tomogram voxel size.
+    * - ``Marker Radius`` :bdg-success:`forgiving`
+      - ~40 Å
+      - Only a display size. The default after setting **Origin** is about 5 Å.
+      - Large enough to see on the tomogram, smaller than the particle.
+
+  .. figure:: ../images/guide_artiax_10164.webp
+    :alt: ArtiaX visualization of HIV-1 Gag
+
+    Tomogram of immature HIV-1 virions (EMPIAR-10164) with the Gag map placed back on the particles.
+
+  The same path, for any dataset, is in :doc:`/guide/chimerax_artiax`.
 
 .. nextpyp:: Export to other software
   :collapsible: open
@@ -256,6 +313,7 @@ Applying this to your own data
 * **Filter particles using the score distribution** rather than a fixed number.
 * **Raise the resolution limit gradually**, and refine geometry (tilts, regions, frames) only once the map is good enough to drive it.
 * **Symmetry and masks** must match your molecule.
+* **ArtiaX pixel size and origin are different numbers.** The pre-processing header shows the unbinned pixel size. The downloaded tomogram is binned, so **Pixel Size** is unbinned size × binning. **Origin** stays at the unbinned size, because that is the unit of the ``.star`` coordinates.
 
 Day summary
 ===========
