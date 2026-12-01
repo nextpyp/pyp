@@ -2509,12 +2509,17 @@ def get_mask_from_projects() -> str:
     return "none"
 
 
+# runtime key for the weights file computed by Global weights (or found for "auto"); pyp never writes
+# the computed file into the user's External weights field (reconstruct_dose_weighting_weights)
+DOSE_WEIGHTING_GLOBAL_FILE = "reconstruct_dose_weighting_global_file"
+
+
 def user_external_weights(parameters: dict, own_global_weight_file: str):
     """Return the External weights file the user chose, or None.
 
-    None when the field is empty, "auto", or this block's own global_weight.txt (written into
-    the parameters by an earlier iteration with Global weights ON), so Global weights can keep
-    recomputing that file while a file the user picked is never overwritten.
+    Any non-empty value other than "auto" is the user's choice. Compatibility only: pyp versions
+    before this change wrote Global weights' file into the field, so a value equal to this block's
+    own global_weight.txt is not treated as chosen.
     """
     value = parameters.get("reconstruct_dose_weighting_weights")
     if not value:
@@ -2522,18 +2527,15 @@ def user_external_weights(parameters: dict, own_global_weight_file: str):
     path = resolve_path(value).strip()
     if path in ("", "None", "auto"):
         return None
-    if os.path.realpath(path) == os.path.realpath(own_global_weight_file):
+    if own_global_weight_file and os.path.realpath(path) == os.path.realpath(own_global_weight_file):
         return None
-    # a global_weight.txt that Global weights wrote for this block or its data parent (inherited by a
-    # command-line child, or stored under another mount such as /nfs vs /fastrs) is not a user choice
-    suffix = os.path.join("frealign", "weights", "global_weight.txt")
-    if path.endswith(suffix):
-        block = Path(path).parents[2].name
-        own_block = Path(own_global_weight_file).parents[2].name
-        parent_block = Path(str(parameters.get("data_parent") or "")).name
-        if block in (own_block, parent_block):
-            return None
     return path
+
+
+def dose_weighting_weights_file(parameters: dict) -> str:
+    """The weights file reconstruction uses: External weights if the user set it, else the computed one."""
+    computed = parameters.get(DOSE_WEIGHTING_GLOBAL_FILE) or ""
+    return user_external_weights(parameters, computed) or computed
 
 
 def get_weight_from_projects(weight_folder: Path, parameters: dict) -> str:

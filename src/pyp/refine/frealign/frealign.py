@@ -1734,7 +1734,7 @@ def split_reconstruction(
             dose_weighting = "yes"
 
             # if dose weighting is enabled, we will go into this block
-            weight_files = project_params.resolve_path(mp["reconstruct_dose_weighting_weights"]) if "reconstruct_dose_weighting_weights" in mp else ""
+            weight_files = project_params.resolve_path(project_params.dose_weighting_weights_file(mp))
             external_weight = "/scratch/not_provided"
 
             if ".txt" in weight_files:

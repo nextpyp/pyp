@@ -4103,9 +4103,11 @@ def csp_split(parameters, iteration):
             if not weights_folder.exists():
                 os.makedirs(weights_folder)
 
-            # an External weights file chosen by the user wins over Global weights
+            # an External weights file chosen by the user wins over Global weights; the computed (or
+            # "auto") file goes to a runtime key and never into the user's field
             global_weight_file = str(weights_folder / "global_weight.txt")
             external_weights = project_params.user_external_weights(parameters, global_weight_file)
+            parameters.pop(project_params.DOSE_WEIGHTING_GLOBAL_FILE, None)
             if parameters["reconstruct_dose_weighting_global"] and external_weights:
                 logger.warning(f"Global weights is ON but External weights is set: using {external_weights} and not computing global weights")
 
@@ -4120,14 +4122,15 @@ def csp_split(parameters, iteration):
                 elif os.path.exists(project_params.resolve_path(parameters["refine_parfile"])) and ".par" in project_params.resolve_path(parameters["refine_parfile"]):
                     compute_global_weights_from_par(parfile=project_params.resolve_path(parameters["refine_parfile"]), weights_file=global_weight_file)
 
-                parameters["reconstruct_dose_weighting_weights"] = global_weight_file
-                project_params.save_pyp_parameters(parameters=parameters, path=".")
+                parameters[project_params.DOSE_WEIGHTING_GLOBAL_FILE] = global_weight_file
 
             elif "reconstruct_dose_weighting_weights" in parameters and parameters["reconstruct_dose_weighting_weights"] is not None and project_params.resolve_path(parameters["reconstruct_dose_weighting_weights"]) == "auto":
                 weight_file = project_params.get_weight_from_projects(weight_folder=weights_folder, parameters=parameters)
                 if weight_file is not None:
-                    parameters["reconstruct_dose_weighting_weights"] = weight_file
-                    project_params.save_pyp_parameters(parameters=parameters, path=".")
+                    parameters[project_params.DOSE_WEIGHTING_GLOBAL_FILE] = weight_file
+
+            # save, so the split jobs read the runtime key (and a stale inherited one is cleared)
+            project_params.save_pyp_parameters(parameters=parameters, path=".")
 
 
         raw_stats_file = f"frealign/maps/{name}_{(iteration-1):02d}_statistics.txt_raw"
