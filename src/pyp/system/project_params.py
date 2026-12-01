@@ -2442,6 +2442,45 @@ def check_picking_radius(parameters):
 
 SPR_NN_PICKING_BLOCKS = ("sp-particles-train", "sp-particles-eval")
 
+# Tomography picking blocks that used to carry a Particle extraction tab. New blocks hide
+# it (extraction is its own block); the website shows it only to jobs that saved tomo_ext_*.
+LEGACY_EXTRACT_PICKING_BLOCKS = (
+    "tomo-picking",
+    "tomo-picking-open",
+    "tomo-picking-closed",
+    "tomo-particles-eval",
+    "tomo-fulltilt-eval",
+    "tomo-easymode-eval",
+    "tomo-milo",
+    "tomo-milo-eval",
+)
+
+
+def drop_inherited_extraction(parameters, explicit_keys):
+    """Keep a picking block from extracting with settings it inherited.
+
+    A session saves tomo_ext_* and class2d_enable to extract particles for 2D
+    classification, and blocks downstream inherit them. On a picking block,
+    tomo_subvolume_extract_is_required() and the class2d check in tomo_swarm then
+    ask for sub-volumes, so every tilt-series reloads its movie frames and rebuilds
+    the aligned tilt-series although the tomograms already exist. Only values set
+    on the block itself (legacy jobs that saved Particle extraction) count.
+    """
+    if not isinstance(parameters, dict) or parameters.get("data_mode") != "tomo":
+        return parameters
+    block = str(parameters.get("micromon_block") or "").replace("_", "-")
+    if block not in LEGACY_EXTRACT_PICKING_BLOCKS:
+        return parameters
+    explicit_keys = set(explicit_keys or ())
+    if not any(k.startswith("tomo_ext_") for k in explicit_keys) and parameters.get("tomo_ext_size"):
+        logger.info(
+            "Not extracting sub-volumes: the Particle extraction settings were inherited, not set on this block"
+        )
+        parameters["tomo_ext_size"] = 0
+    if "class2d_enable" not in explicit_keys and parameters.get("class2d_enable"):
+        parameters["class2d_enable"] = False
+    return parameters
+
 
 def transfer_detect2d_nn(parameters, specifications):
     """Copy the Particle picking (train/eval) form (detect2d_nn_*) onto runtime keys.

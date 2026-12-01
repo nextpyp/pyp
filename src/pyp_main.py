@@ -1457,8 +1457,10 @@ def parse_arguments(block):
                 inherit_unspecified_parent_parameters(
                     parameters_existing, upstream, explicit_keys, config,
                 )
+        # a session's extraction settings must not make a picking block reload frames
+        project_params.drop_inherited_extraction(parameters, explicit_keys)
 
-    # ensure backwards compatibility                
+    # ensure backwards compatibility
     parameters = sync_parameters(parameters=parameters)
 
     # enable _force depending on parameter changes
