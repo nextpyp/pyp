@@ -623,10 +623,12 @@ class LocalMetadata:
         indexes = []
         if len(modfile) > 1:
             for c in range(1, len(modfile)):
-                points_in_contour = int(modfile[c].split()[2])
+                # split the contour once: re-splitting it for every point is quadratic in the point count
+                lines = modfile[c].split("\n")
+                points_in_contour = int(lines[0].split()[2])
                 for point in range(points_in_contour):
                     indexes.append(
-                        np.array(modfile[c].split("\n")[point + 1].split(), dtype=float)
+                        np.array(lines[point + 1].split(), dtype=float)
                     )
 
         arr = np.array(indexes)
