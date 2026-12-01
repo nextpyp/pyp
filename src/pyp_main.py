@@ -3060,8 +3060,16 @@ def spr_swarm(project_path, filename, debug = False, keep = False, skip = False 
         ):
             raw_name, extension = get_input_micrograph(current_path, filename, parameters)
 
-        if os.path.exists(name+".xf") and not os.path.exists(f"{name}.avg"):
-            dims = get_image_dimensions(raw_name)
+        dims = get_image_dimensions(raw_name)
+        expected_frames = preprocess.frames_after_eer_grouping(raw_name, dims[-1], parameters)
+        xf_rows = preprocess.frame_alignment_rows(name + ".xf") if os.path.exists(name + ".xf") else None
+        if xf_rows is not None and xf_rows != expected_frames:
+            logger.warning(
+                f"Frame alignments for {name} have {xf_rows} frames but the movie has {expected_frames} after EER grouping. Re-aligning."
+            )
+            os.remove(name + ".xf")
+            xf_rows = None
+        if xf_rows is not None and not os.path.exists(f"{name}.avg"):
             preprocess.regenerate_average_quick(
                 name,
                 parameters,

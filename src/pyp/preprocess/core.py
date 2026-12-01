@@ -772,7 +772,19 @@ def read_tilt_series(
             aligned_tilts_str = " ".join(aligned_tilts)
 
             # calculate aligned frame averages if alignments are already available
-            if os.path.exists(Path(sorted_tilts[0][0]).stem+'.xf') and not os.path.exists(f"{filename}.avg"):
+            # and were computed for this EER grouping. A saved alignment from a
+            # different "EER frames to average" has one row per old frame and
+            # cannot be applied to the newly grouped movie.
+            expected_frames = frames_after_eer_grouping(sorted_tilts[0][0], dims[2], parameters)
+            alignments_match = all(
+                frame_alignment_rows(Path(tilt[0]).stem + ".xf") == expected_frames
+                for tilt in sorted_tilts
+            )
+            if not alignments_match and any(
+                os.path.exists(Path(tilt[0]).stem + ".xf") for tilt in sorted_tilts
+            ):
+                discard_stale_frame_alignments(name, sorted_tilts, parameters, metadata, expected_frames)
+            if alignments_match and not os.path.exists(f"{filename}.avg"):
                 t = timer.Timer(text="Gain correction + applying frame alignment took: {}", logger=logger.info)
                 t.start()
                 raw_tilts = [sorted_tilt[0] for sorted_tilt in sorted_tilts]
@@ -1077,15 +1089,61 @@ def frames_from_mdoc(mdoc_files: list, parameters: dict, first=True):
         order += 1
     return frames_set
 
+def eer_group_size(total_frames, requested):
+    """EER fractions summed into each frame: the requested size, or the nearest factor of the movie."""
+    total_frames = int(total_frames)
+    requested = int(requested or 1)
+    if requested < 1:
+        requested = 1
+    if total_frames < 1 or total_frames % requested == 0:
+        return requested
+    factors = [i for i in range(1, total_frames + 1) if total_frames % i == 0]
+    return min(factors, key=lambda x: abs(x - requested))
+
+
+def frames_after_eer_grouping(filename, total_frames, parameters):
+    """Frames a movie has once EER fractions are grouped. Other movies are unchanged."""
+    total_frames = int(total_frames)
+    if not str(filename).lower().endswith(".eer"):
+        return total_frames
+    group = eer_group_size(total_frames, parameters.get("movie_eer_frames", 1))
+    return total_frames // group if group else total_frames
+
+
+def frame_alignment_rows(xf_path):
+    """Rows in a frame-alignment file, or None when it cannot be read."""
+    try:
+        return int(np.loadtxt(xf_path, ndmin=2).shape[0])
+    except (OSError, ValueError):
+        return None
+
+
 def adjust_eer_frames(total_frames, parameters):
     """Adjust the number of fractions to be divisible by the number of frames to be averaged"""
-    if total_frames % parameters["movie_eer_frames"] != 0:
-        factors = [i for i in range(1, total_frames + 1) if total_frames % i == 0]
-        closest = min(factors, key=lambda x: abs(x - parameters["movie_eer_frames"]))
-        logger.warning(f"Total number of fractions in the EER movie ({total_frames}) is not divisible by the number of frames ({parameters['movie_eer_frames']}). Using {closest} frames instead.")
-        return int(closest)
-    else:
-        return parameters["movie_eer_frames"]
+    requested = parameters["movie_eer_frames"]
+    group = eer_group_size(total_frames, requested)
+    if int(group) != int(requested):
+        logger.warning(f"Total number of fractions in the EER movie ({total_frames}) is not divisible by the number of frames ({requested}). Using {group} frames instead.")
+    return int(group)
+
+
+def discard_stale_frame_alignments(name, tilts, parameters, metadata, expected_frames):
+    """Drop frame alignments computed for a different EER grouping and redo the steps that used them."""
+    logger.warning(
+        f"Frame alignments for {name} do not match the {expected_frames} frames produced by the current EER grouping. Re-aligning."
+    )
+    for tilt in tilts:
+        stale = Path(tilt[0]).stem + ".xf"
+        if os.path.exists(stale):
+            os.remove(stale)
+    parameters["ctf_force"] = True
+    parameters["tomo_ali_force"] = True
+    parameters["tomo_rec_force"] = True
+    parameters["tomo_denoise_force"] = True
+    parameters["tomo_mem_force"] = True
+    if isinstance(metadata, dict):
+        for key in ("drift", "ali", "tlt", "ctf", "global_ctf", "ctf_tilt", "ctf_avrot", "ts_ctf_avgrot"):
+            metadata.pop(key, None)
 
 def regenerate_average_quick(
     filename, parameters, dims, frame_list, make_square=True, project_dir=None,

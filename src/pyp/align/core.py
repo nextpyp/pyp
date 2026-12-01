@@ -2529,7 +2529,10 @@ def apply_alignments_and_average(input_name, name, parameters, method="imod",rep
 
     _, _, frames = get_image_dimensions(input_name)
     if frames != t.shape[0]:
-        logger.warning(f"Number of frames in {input_name} ({frames}) does not match number of frames in {name}.xf ({t.shape[0]})")
+        raise RuntimeError(
+            f"Number of frames in {input_name} ({frames}) does not match number of frames in {name}.xf ({t.shape[0]}). "
+            f"The frame alignments were computed for a different EER grouping and cannot be applied."
+        )
 
     fill_option = f"-fill {get_image_mean(name + '.mrc')}"
     
