@@ -10,6 +10,10 @@ v0.7.4
 
    :fa:`star` **New features**
 
+   - Search the parameters of a block from its form. A word that looks like a parameter id matches that id.
+
+   - File arguments that ``pyp`` fills from the parent block offer **Use the parent's output (auto)** in the picker. The value is stored as ``auto`` and shown as **Parent's output (auto)**.
+
    - Search and download maps and masks from the EMDB.
 
    - New ``template-search (WarpTools)`` detection method for 3D particle picking. It runs the WarpTools CTF-aware template matching on the ``nextPYP`` tilt-series alignments and CTF, and keeps the matched orientations.
@@ -118,6 +122,12 @@ v0.7.4
 
    :fa:`download` **Installation and upgrades**
 
+   - Ship ``pyp``'s code beside the container. ``pyp.sources`` names that code and is bound part by part, including for file previews. When ``config.toml`` names no folder, the launcher uses the ``pyp-code`` folder next to the container, and a folder that is not there is skipped. A change to that code does not rebuild the container. Each release builds the command-line launcher and puts the code in place the first time the new program runs.
+
+   - ``nextpyp prune`` removes every old container when no job is running.
+
+   - On startup, launch runs that were left waiting in the database, one project at a time, so a run saved just before a restart does not need another **Run**. Wait for a missing container only, and skip this resume while maintenance mode is on.
+
    - The installer was rebuilt around one ``nextpyp`` program. ``./install`` and ``./install-cli`` are now short scripts that check that program and run it; every file of a release is verified against the signed manifest before it is used, with no ``gpg`` needed on the host. Each release is kept whole under ``releases/`` and ``current`` points at the one in use, so an upgrade or rollback is one switch, and ``nextpyp recover`` finishes or undoes one that was interrupted. See :doc:`/start/install`, :doc:`/start/upgrade` and :doc:`/start/security`.
 
    - The setup questions check each answer as you give it and ask again when it cannot work. A command-line install reports every wrong setting in one run, before it changes anything. An install that stopped partway continues when ``./install`` is run again.
@@ -145,6 +155,76 @@ v0.7.4
    - ``./install-cli`` writes ``PYP_BINDS`` and ``PYP_SLURM_HOST`` into the first ``config.toml``, and the file says what each one is for when it is not set.
 
    :fa:`plus-square` **Improvements**
+
+   - Show why **Run** is off in the Parameters footer and in the **Run** button's title. Required rows stay listed under **Non-default only**, and the required badge follows each condition. **Run** stays off when a tomography Relion refinement or 3D classification has no reference map, a tomography import finds no tilt-series, or Particle picking (train or eval) has no list or model.
+
+   - Show a red banner on a failed block with the failing step, its last error line, and **View log**. Read those logs once per page load.
+
+   - Show a lost server connection in a banner under the header, with **Reconnect**. When single sign-on has expired, show one message with **Reload** and stop reconnecting. Only the Shibboleth page counts as an expired sign-in.
+
+   - Ask before stopping a running block, run, or session job, naming it and how long it has run, and before **Reset** restores every parameter. A second **Stop** on a run that is already stopping does not ask again.
+
+   - Refuse another run of a block that is already waiting or running, leave it out of a run of several blocks, and show it as waiting as soon as **Run** returns.
+
+   - Open a file picker in the data folder, the Relion project folder, the parent block's folder, or the folder last chosen for that field. **Choose Folder** takes the folder on screen and stays off while that folder loads. A link to a file in the folder shown can be chosen on the first click.
+
+   - Place a new block in open space, select it, and centre it at a readable zoom. Place a copy of one block below the original.
+
+   - **Import Blocks** lists only bundle archives, or only folders, and hides the staging folders an export leaves behind. An import that creates a project counts against ``web.maxProjectsPerUser``. Reading a block's records for an export or a copy uses the indexes, so a large database is not scanned once per block.
+
+   - Keep later transfers and run starts going after one background task fails, and keep polling a transfer after a failed read.
+
+   - List finished and failed runs in the Jobs panel by default, and take a run's state from all of its cluster jobs. A retried split or merge replaces the failed attempt. An ended array job is succeeded when every element succeeded. A job SLURM killed is failed, and a stopped SLURM job is canceled.
+
+   - Show a live search-size line on Reference-based refinement and Relion 3D classification. On Particle filtering, show a tilt-series score plot when there is no reconstruction score plot, and show how many particles were kept.
+
+   - Offer :bdg-secondary:`Class Selection` after STA classification, and leave the legacy sub-tomogram averaging block out of **Continue with**. :bdg-secondary:`STA refinement` and MRA do not feed Class Selection. Say on :bdg-primary:`From nextPYP` that the import leaves particles out. Show **From mdoc files** on the single-particle import, and switch **Movie metadata** to mdoc when an mdoc location is set. Reload a data import block when its run finishes.
+
+   - Open resizable image panels at a medium size unless one was chosen, and wrap the block-page bar onto a second row on a narrow window. Match a pattern such as ``*.tar|*.tar.bz2`` against the whole file name.
+
+   - Leave transfer-speed outliers out of the average, record no speed for a file that arrives already complete, and measure a streamed batch once.
+
+   - Start a new block at the default Split threads and memory, without copying its parent's GPU request. The default is 3 threads, so frame alignment gets 12 GB. When frame alignment or Relion polishing runs out of memory, the message points at the Split memory field.
+
+   - Run :bdg-primary:`From nextPYP` imports, tomography and single-particle, with that block's own Resources, and show Split and Merge on those blocks.
+
+   - Give M the dose per frame, and warn that the value is approximate when frames are grouped or cropped. Write frame-series grid movement with the sign Warp expects, and put Warp's libraries first for MTools, MCore, EstimateWeights, and Noise2Map.
+
+   - Read a tilt stack's angles from its mdoc when it has no ``.rawtlt``, and copy ``.rawtlt`` and ``.order`` with the stacks in a session. Find an mdoc named ``<series>.mrc.mdoc``. The single-particle import can take an mdoc location.
+
+   - Re-align movies when a new EER grouping does not match the saved frame alignments. Name the movie the pre-processing daemon is waiting for, and log a movie that is still transferring at debug level.
+
+   - Wait up to 15 minutes for a SLURM submission. Retry a call to the website only when the connection never completed, so a slow reply is not submitted again.
+
+   - Run :bdg-secondary:`cryoDRGN` on the stacks from :bdg-secondary:`Particle Extraction`, including the poses of a native refinement. Run :bdg-secondary:`tomoDRGN` on the stacks from :bdg-secondary:`Particle Stack Extraction`: float32, one section per tilt, coordinates in pixels. A RELION 5 particles STAR is staged as an optimisation set.
+
+   - Take the picking trainer from the block itself, and turn MiLoPYP cluster ids into 0-based labels for particle picking (train). Run Topaz from its own environment. Run single-particle :bdg-secondary:`Denoising (train)` as a training job with or without a GPU. Require the MemBrain-seg model wherever that segmentation runs, and require a particle radius for particle picking.
+
+   - Let the first :bdg-secondary:`M-core refinement` block refine once its setup check passes, and keep **Estimate weights** off there. Link each movie beside its XML before single-particle M, and link Warp's dummy tilt-series into Relion refinement from any ancestor.
+
+   - Pass **Refine Phi**, **Theta**, and **Psi** through to Refine3D under those names. Refine without a mask, and say so, when **auto** does not resolve to a shape mask. Give Relion 3D children the particles chosen in :bdg-secondary:`Class Selection`.
+
+   - Require an empty model, STAR, or mask input to be filled, and bound the number of ab-initio iterations. Leave the Helix toolbox **Operation** optional: **Impose helical symmetry** is a real choice. Hide **Skip gold fiducials** on 3D refinement and 3D classification, and hide **Skip gold fiducials** and **Invert CTF handedness** on a Calculate reconstruction that imports a ``*.bz2``.
+
+   - On the Relion GPU switch, say that the job asks Slurm for a GPU and the cluster template routes it to a GPU partition, so the template changes only to choose a GPU model.
+
+   - Export a native refinement's parameter file to a Relion tomography STAR and crop the stacks from the raw tilt-series at the extraction binning. An imported or copied Relion block can feed the blocks after it.
+
+   - Read an IMOD model in one pass, so a 200,000-point ``.spk`` finishes in seconds, and cap ``point2model`` at 1000 points per contour. The points stay in the same order.
+
+   - Skip a surface-picking tilt-series with no position inside the equatorial band, replace its old ``.spk`` before picking again, and fail the block when no tilt-series has surface particles.
+
+   - With **Global weights** on, keep the **External weights** file the user chose. The computed weights file stays out of that field and is cleared at the start of the CSP split, so a file inherited from a parent is not reused.
+
+   - Train IsoNet2 in float32 for a single map when network or Wiener CTF meets a sub-volume size that is not a power of two. Give Noise2Map the half-map's pixel size, skip spectrum flattening when Nyquist is 10 Å or coarser, and stop the job when Noise2Map fails.
+
+   - Keep mode-0 centers and centered class membership through sub-tomogram averaging restarts, and keep the full fitted poses when a search continues. Publish a tomography map when no resolution was estimated. Show the STA resource controls, and refuse an allocation that is too small.
+
+   - After a failed first 2D classification, return to the ``class2d`` folder, retry once, and then wait for **Clear**, **Restart**, or **Stop**. A pass with no particles yet still reaches those checks, and an empty particle list is never classified. Tomography class averages use an amplitude contrast of 1.0, so they keep their signal. A failed Refine2D split, or class averages that collapse, is reported directly.
+
+   - When a tomography session asks for virion detection, detect virions and skip size-based picking.
+
+   - Post-process with the half-maps' own pixel size before CTF refinement and polishing.
 
    - Group entries in the block menu by processing stage.
 
@@ -325,6 +405,36 @@ v0.7.4
    - Show at most six image previews, in a 2×3 layout. Remove the **Apply missing wedge** option from IsoNet2 refinement.
 
    :fa:`bug` **Bug fixes**
+
+   - Let Particle filtering run again. Link files the previous run rewrote back to the parent, restore the micrograph lists it shortened, rename linked list files, and delete the block's stale ``_r01`` archives. A rerun starts from the parent's ``extract_cls``. A command-line rerun keeps the maps folder, and a run without reconstruction or removal keeps the filtered parameter file.
+
+   - Number the sections of an AreTomo ``.aln`` from 0, so AreTomo2 reconstructs half-tomograms. Apply the tomogram's 2D filter before erasing fiducials in the half-tomogram and cryoCARE reconstructions.
+
+   - Stop, with a message, when a tilt stack's section order cannot be confirmed from its mdoc, and when sub-tomogram averaging has no sub-volume size. Refuse particle picking (eval) when its method does not match the trained model. Keep the force flag when a failed pick is submitted again.
+
+   - When a session looks for movies, skip only files that are named like a gain reference. Extract particle stacks from a source that has no half labels, and keep local reconstruction overrides during sub-volume extraction.
+
+   - During a Relion tomography export, find the refined parameter file from the data parent, unpack it in scratch, normalize the crops the way CSP does, and require the tilt-series average. Reject a volumes table that has no particles.
+
+   - Refuse a tomography Relion refinement or 3D classification at launch when no reference map resolves. Fail helical reconstruction on a diverged map, and refuse a reference that contains NaN, infinite, or absurd values. Retry a helical initial model only after Relion crashes, and report the attempts, the seeds, and the search-size hint in one error.
+
+   - Check a copied initial model's own maps. Ignore Refine3D records that belong to another folder, rebase initial-model records, and unpack renamed archives. Build a relative symlink from the real destination directory, so it resolves when that directory is itself a link. Pass shape-mask files to ``apply_mask`` under short names, and fail when masking fails.
+
+   - Keep ``.frames`` in micrograph names when Relion polishing looks for its movies.
+
+   - Leave particles with no class out of an explicit STA class export. Recover an STA reference preview that was interrupted, and keep merge outputs from being replaced through an inherited file alias. Report an STA failure on its own. Start tomography workers and Warp export from the current launch settings, and accept the precision of the saved angles when an STA alignment continues.
+
+   - Close the race in MissAlign when half-tomograms are required, and stop with an error when **Save frame averages** is off.
+
+   - Do not take Global weights' own file, from the data parent or another mount, as the user's **External weights** file. Write the ``newstack`` size with the format IMOD expects when erasing gold beads.
+
+   - Show the error line in the failed-run banner when a block page is opened fresh. Keep a decimal in the form while it is being typed. Refresh a thumbnail from the address it has now.
+
+   - Rename block ids inside the Relion STAR files of an imported or copied block, and rewrite ``/fastrs`` paths the same way, through a temporary file. Keep STA classification's ``_averages.bin`` in a light project bundle, so Class Selection after a light copy can launch.
+
+   - Give the 3D class selection blocks their parameters, so the form can save. Open the legacy **From Session** import when no session is chosen yet.
+
+   - Fix spelling in parameter labels, workflow block names, the session import text, and the Import Data dialog.
 
    - Fix the log level of ``pyp`` commands run from the command line without a verbosity setting; they log at INFO again.
 

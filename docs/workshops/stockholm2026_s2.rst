@@ -77,7 +77,7 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 
   * On the **CTF determination** tab, set ``Max resolution`` (see below)
 
-  * On the **Tomogram reconstruction** tab, keep IMOD as the ``Reconstruction method``, enable ``Erase fiducials``, and enable ``Generate half-tomograms``. Half-tomograms are written when this block runs, so turning the option on after a finished run requires re-running the pre-processing block
+  * On the **Tomogram reconstruction** tab, keep IMOD as the ``Reconstruction method`` and enable ``Erase fiducials``
 
   * On the **Resources** tab, set ``Split, Threads``
 
@@ -101,10 +101,6 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
       - on
       - Gold beads have high contrast and create streaks in the tomogram.
       - Turn on whenever your sample has gold beads.
-    * - ``Generate half-tomograms`` :bdg-success:`forgiving`
-      - on
-      - Writes the even and odd half-tomograms used to train denoisers such as IsoNet2 and cryoCARE.
-      - Enable it before the run. If pre-processing has already finished, re-run the block to generate the half-tomograms.
     * - ``Split, Threads`` :bdg-success:`forgiving`
       - 11
       - Several tilts are processed in parallel, which speeds up pre-processing of each tilt-series.
@@ -134,7 +130,7 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 
   If pre-processing is still running, continue with the filtering demonstration while results appear. If it failed or you fell behind, click :bdg-primary:`Import Blocks`, choose **Archive**, and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint1_preprocessing.nextpyp.tbz``. The archive contains the raw-data and completed pre-processing blocks, so you can catch up.
 
-  To rebuild this stage and continue through geometry-based picking, click :bdg-primary:`Import Workflow` and import ``/fastrs/bartesaghi/micromon/research-bartesaghilab-10/workflows/stockholm2026_s2_hiv.toml``, then run it.
+  To rebuild this stage and continue through geometry-based picking, click :bdg-primary:`Import Workflow` and choose **Stockholm 2026 S2 - HIV-1 preprocessing and geometry picking**, then run it.
 
 Filtering (10 min)
 ==================
@@ -205,7 +201,7 @@ Geometry-based picking (EMPIAR-10164)
 
   If picking failed or you fell behind, click :bdg-primary:`Import Blocks`, choose **Archive**, and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint2_geometry_picking.nextpyp.tbz``. The archive contains the five blocks from raw-data import through Gag picking, so you can catch up.
 
-  To rebuild that pipeline instead, click :bdg-primary:`Import Workflow` and import ``/fastrs/bartesaghi/micromon/research-bartesaghilab-10/workflows/stockholm2026_s2_hiv.toml``, then run it.
+  To rebuild that pipeline instead, click :bdg-primary:`Import Workflow` and choose **Stockholm 2026 S2 - HIV-1 preprocessing and geometry picking**, then run it.
 
 
 .. nextpyp:: Back to the on-the-fly session (demo)
@@ -214,6 +210,12 @@ Geometry-based picking (EMPIAR-10164)
   The EMPIAR-10164 session from :doc:`Session 1 </workshops/stockholm2026_s1>` has been pre-processing tilt-series without picking particles. We now add the same geometry-based picking to the running session:
 
   * In the session's **Virion detection** tab, set ``Virion radius`` to 500, ``Virion detection method`` to *auto*, ``Spike detection method`` to *uniform* and ``Size of equatorial band to restrict spike picking`` to 800
+
+  * On the **Particle detection** tab, set ``Particle radius (A)`` to 50
+
+  * On the **2D classification** tab, turn ``Run 2D classification`` on. Set ``Box size (pixels)`` to 94 and ``Mask radius (A)`` to 300. In the advanced settings, set ``Fraction of particles to use`` to 1, ``Starting high-resolution`` to 80, and ``Max resolution (A)`` to 22
+
+  * On the **Resources** tab, set Processing ``Threads`` to 128. Geometry-based picking produces a lot of particles, and the higher thread count keeps that step moving.
 
   * On **Daemons** → **Data pre-processing**, click :bdg-info:`Restart`. Restart re-runs only what is needed after a parameter change, so picking is added without starting over (:bdg-primary:`Clear` would start everything from scratch).
 
@@ -283,7 +285,7 @@ Size-based picking (EMPIAR-11306)
 
   If picking failed or you fell behind, click :bdg-primary:`Import Blocks`, choose **Archive**, and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint3_ribosome_picking.nextpyp.tbz``.
 
-  To rebuild it instead, click :bdg-primary:`Import Workflow` and import ``/fastrs/bartesaghi/micromon/research-bartesaghilab-10/workflows/stockholm2026_s2_ribosome_picking.toml``, then run it.
+  To rebuild it instead, click :bdg-primary:`Import Workflow` and choose **Stockholm 2026 S2 - EMPIAR-11306 size-based picking**, then run it.
 
 .. dropdown:: Manual editing, template matching, and IMOD coordinates
 
@@ -301,7 +303,7 @@ The workflow takes only a few minutes to import and start. Budget approximately 
 .. nextpyp:: Import and run the workflow
   :collapsible: open
 
-  * Click :bdg-primary:`Import Workflow` and import ``/fastrs/bartesaghi/micromon/research-bartesaghilab-10/workflows/stockholm2026_sars_10453.toml`` (**EMPIAR-10453 (SARS-CoV-2)**). The parameters are pre-set and saved automatically
+  * Click :bdg-primary:`Import Workflow` and choose **EMPIAR-10453 (SARS-CoV-2)**. The parameters are pre-set and saved automatically
 
   * Open the **Run** tab and start all blocks
 
@@ -330,7 +332,7 @@ Stretch goals
 =============
 
 * Re-run pre-processing with a fiducial-free alignment method (IMOD patch tracking or AreTomo3) and compare the tomograms and alignment errors.
-* Train an IsoNet2 model on the half-tomograms from pre-processing and compare the result with the pre-trained denoising. If ``Generate half-tomograms`` was off, enable it on the pre-processing block and re-run that block to generate the half-tomograms.
+* Train an IsoNet2 model on the half-tomograms from pre-processing and compare the result with the pre-trained denoising.
 * Clean up the segmentations with ``Filter connected components`` to remove carbon edges and small false positives.
 
 Applying this to your own data

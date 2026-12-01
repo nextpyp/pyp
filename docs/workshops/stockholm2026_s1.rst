@@ -26,6 +26,26 @@ Log in and orient yourself (5 min)
 What to watch for in the demo (25 min)
 ======================================
 
+.. admonition:: Demo cheat sheet
+  :class: tip
+
+  **EMPIAR-10025** (single-particle). Start a single-particle session and set:
+
+  * Raw data ``Location``: ``/fastrs/bartesaghi/nextpyp/workshop/10025/*.tif``
+  * Gain reference ``Location``: ``/fastrs/bartesaghi/nextpyp/workshop/10025/Gain.mrc``, and turn ``Flip vertically`` on
+  * ``Pixel size (A)`` 0.66, ``Acceleration voltage (kV)`` 300
+  * Particle detection: ``Particle radius (A)`` 75, ``Method`` *all*, ``Min distance (pixels)`` 40
+  * 2D classification: on, ``Minimum number of particles`` 2000, ``Incremental number of particles`` 500, ``Number of classes`` 40, ``Box size (pixels)`` 256, ``Image binning`` 2, ``Mask radius (A)`` 90
+  * **Resources**: Data pre-processing ``Threads`` 4, 2D classification ``Threads`` 128, Processing ``Threads`` 7
+
+  **EMPIAR-10164** (tomography). Start a tomography session **without particle picking** and leave ``Generate half-tomograms`` off:
+
+  * Raw data ``Location``: ``/fastrs/bartesaghi/nextpyp/workshop/10164/TS_*.tif``
+  * ``Pixel size (A)`` 1.35, ``Acceleration voltage (kV)`` 300, ``Tilt-axis angle (degrees)`` 85.3
+  * ``Number of tilts`` 41. ``Frame pattern`` stays ``TILTSERIES_SCANORD_ANGLE.tif``
+  * ``Max resolution (A)`` (CTF) 5, ``Erase fiducials`` on
+  * **Resources**: leave Data pre-processing ``Threads`` at the default, Processing ``Threads`` 11, 2D classification ``Threads`` 128
+
 .. nextpyp:: Groups and sharing
   :collapsible: open
 
