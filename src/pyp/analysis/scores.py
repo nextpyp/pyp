@@ -976,6 +976,15 @@ def filter_particles(parameter_file: str, mintilt: float, maxtilt: float, dist: 
     plot.histogram_particle_tomo(scores, threshold, tiltseries, "csp")
 
 
+def publish_filtered_particle_count(count):
+    """Send the number of particles kept by particle filtering to the website (shown on the block)."""
+    try:
+        from pyp.system.db_comm import save_particle_count_to_website
+        save_particle_count_to_website(int(count))
+    except Exception:
+        logger.warning("Could not send the number of particles kept to the website")
+
+
 def particle_cleaning(parameters: dict):
     """ Particle cleaning (called from pyp_main) 
 
@@ -1057,6 +1066,7 @@ def particle_cleaning(parameters: dict):
             threshold = parameters["clean_threshold"]
 
         parameters, new_pardata = clean_particle_sprbox(par_data, threshold, parameters, metapath="./pkl")
+        publish_filtered_particle_count(new_pardata.shape[0])
 
         if parameters["clean_discard"]:
             film_col = p_obj.get_index_of_column(cistem_star_file.IMAGE_IS_ACTIVE)
@@ -1129,6 +1139,7 @@ def particle_cleaning(parameters: dict):
             all_particle_count += extended_parameters.get_num_particles()
 
         assert all_particle_count > 0, f"No particles left after filtering!"
+        publish_filtered_particle_count(clean_particle_count)
             
         logger.warning(
             "{:,} particles ({:.1f}%) from {} tilt-series will be kept".format(
