@@ -4044,6 +4044,21 @@ def mrefine_version(
 
     return command
 
+def refine2d_amplitude_contrast(parameters: dict) -> float:
+    """Amplitude contrast given to Refine2D.
+
+    Tomography sub-volume projections have no single CTF, so their 2D parameter file has defocus 0
+    (tomo_extract_coordinates_2d). At defocus 0 an amplitude contrast of 0.07 makes Refine2D's CTF about
+    -0.07 at every frequency: the class averages shrink each iteration until they are ~0 (black classes,
+    one class taking every particle) and Refine2D segfaults (issues 156 and 191). With 1.0 the CTF is flat
+    at about -1 and the averages keep their amplitude. Particle contrast stays un-inverted: inverting as
+    well collapses the averages too. SPA keeps the microscope's amplitude contrast (real defocus).
+    """
+    if parameters.get("data_mode") == "tomo":
+        return 1.0
+    return parameters["scope_wgh"]
+
+
 def refine2d(
     input_particle_stack: str,
     input_frealign_par: str,
@@ -4079,7 +4094,7 @@ def refine2d(
         f"{parameters['scope_pixel']*parameters['class2d_bin']}\n"
         f"{parameters['scope_voltage']}\n"
         f"{parameters['scope_cs']}\n"
-        f"{parameters['scope_wgh']}\n"
+        f"{refine2d_amplitude_contrast(parameters)}\n"
         f"{parameters['class2d_rad'] if parameters['class2d_rad'] > 0 else parameters['class2d_box'] / 2.0 * parameters['scope_pixel'] * parameters['class2d_bin']}\n" # TODO: fix
         f"{low_res_limit}\n"  # low resolution limit
         f"{high_res_limit}\n"  # high resolution limit
@@ -4226,7 +4241,7 @@ def refine2d_mpi(
             f"{parameters['scope_pixel']*parameters['class2d_bin']}\n"
             f"{parameters['scope_voltage']}\n"
             f"{parameters['scope_cs']}\n"
-            f"{parameters['scope_wgh']}\n"
+            f"{refine2d_amplitude_contrast(parameters)}\n"
             f"{parameters['class2d_rad'] if parameters['class2d_rad'] > 0 else parameters['class2d_box'] / 2.0 * parameters['scope_pixel'] * parameters['class2d_bin']}\n" # TODO: fix
             f"{low_res_limit}\n"  # low resolution limit
             f"{high_res_limit}\n"  # high resolution limit
