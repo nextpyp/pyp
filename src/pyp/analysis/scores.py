@@ -1211,6 +1211,10 @@ def remove_previous_filter_outputs(data_set, keep=None, maps_folder=Path("freali
     <data_set>_r01_01.mrc (the parent's map, copied before this call) and the parent's files are not touched.
     """
     keep = Path(keep).resolve() if keep else None
+    # an input in this block's own maps folder (a CLI rerun in the same project folder) still needs its
+    # companion files and class siblings: leave the folder as it is
+    if keep is not None and keep.parent == Path(maps_folder).resolve():
+        return
     old_files = glob.glob(os.path.join(maps_folder, f"{glob.escape(data_set)}_r01_01*.bz2")) + glob.glob(
         os.path.join(maps_folder, f"{glob.escape(data_set)}_r01_02*")
     )

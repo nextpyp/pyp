@@ -29,11 +29,12 @@ def test_removes_only_own_old_outputs(tmp_path, monkeypatch):
     assert (parent / f"{DS}_r01_02.bz2").exists()
 
 
-def test_keeps_the_input_parfile(tmp_path, monkeypatch):
-    maps = _make(tmp_path, OLD)
+def test_input_in_own_maps_folder_keeps_everything(tmp_path, monkeypatch):
+    # a CLI rerun whose input is this block's own earlier output: its .mrc and class siblings stay
+    maps = _make(tmp_path, OLD + [f"{DS}_r02_02.bz2"])
     monkeypatch.chdir(tmp_path)
     remove_previous_filter_outputs(DS, keep=str(maps / f"{DS}_r01_02.bz2"))
-    assert sorted(p.name for p in maps.iterdir()) == [f"{DS}_r01_02.bz2"]
+    assert sorted(p.name for p in maps.iterdir()) == sorted(OLD + [f"{DS}_r02_02.bz2"])
 
 
 def test_symlink_to_parent_removes_link_only(tmp_path, monkeypatch):
