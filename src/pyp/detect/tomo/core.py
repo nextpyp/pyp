@@ -92,6 +92,14 @@ def resize_template(mparameters, external_template, autopick_template):
     return output_box_size
 
 
+def load_surface_spikes(virion_file):
+    """Spike rows (32 columns) of a _cut.txt file, or none when the surface had no positions."""
+    if os.path.isfile(virion_file):
+        return np.loadtxt(
+            virion_file, comments="number", usecols=(list(range(32))), ndmin=2
+        )
+    return np.empty((0, 32))
+
 def detect_particles_from_surface( parameters, virion_name, autopick_template, threshold, virion_size, spk_pick_binning, tilt_angles, spike_size, virion_binning = 1, band_width = 0 ):
 
         fresh_template_match = False
@@ -280,6 +288,14 @@ def detect_particles_from_surface( parameters, virion_name, autopick_template, t
                 get_imod_path(), virion_name
             )
             local_run.run_shell_command(command)
+
+        # no surface position fell inside the equatorial band, so LoopCreateVolumeList wrote no _cut.txt
+        if not os.path.exists(virion_name + "_cut.txt"):
+            logger.warning(
+                f"No particles found on the surface of {virion_name} (equatorial band {band_width * parameters.get('scope_pixel', 1):.0f} A); "
+                "skipping it. A band of 0 turns the band filter off"
+            )
+            return
 
         EXTRACT_USING_PYTHON = True
         spike_binning = parameters["tomo_ext_bin"] if 'tomo_ext_bin' in parameters else 1
@@ -2359,10 +2375,7 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
 
             # check if we have picked spikes for this virion
             virion_file = "%s_vir0000_cut.txt" % (name)
-            if os.path.isfile(virion_file):
-                spikes_in_virion = np.loadtxt(
-                    virion_file, comments="number", usecols=(list(range(32))), ndmin=2
-                )
+            spikes_in_virion = load_surface_spikes(virion_file)
 
             if parameters.get("tomo_vir_detect_method") == "mesh":
                 spikes_in_virion[:, [0, 2]] = spikes_in_virion.copy()[:, [2, 0]]
