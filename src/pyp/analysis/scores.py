@@ -1051,6 +1051,7 @@ def particle_cleaning(parameters: dict):
     # single class cleaning regard to box files
     if "spr" in parameters["data_mode"]:
         restore_parent_metadata(parameters, films, metapath="pkl")
+        restore_parent_extract_cls(parameters)
 
         all_binary = os.listdir(parameter_folder)
         binary_list = [os.path.join(parameter_folder,filename) for image in films for filename in all_binary if image in filename if "_stat.cistem" not in filename and "_extended.cistem" not in filename]
@@ -1265,6 +1266,23 @@ def restore_parent_metadata(parameters, films, metapath="pkl"):
                 restored += 1
         if restored > 0:
             logger.info(f"Restored {restored:,} metadata files from {parent_folder} rewritten by a previous run")
+
+
+def restore_parent_extract_cls(parameters):
+    """ Start from the parent's extract_cls: an earlier filtering run of this block raised its own
+    saved value by one, which a rerun would otherwise inherit and then find no valid particles.
+    """
+    for parent in project_params.resolve_path_list(parameters.get("data_parent")):
+        if Path(parent).resolve() == Path.cwd().resolve():
+            continue
+        parent_parameters = project_params.load_parameters(parent)
+        if not parent_parameters:
+            continue
+        value = int(parent_parameters.get("extract_cls", 0) or 0)
+        if int(parameters.get("extract_cls", 0) or 0) != value:
+            logger.info(f"Using the parent's extract_cls = {value} instead of {parameters.get('extract_cls')} from a previous run")
+            parameters["extract_cls"] = value
+        return
 
 
 def remove_previous_filter_outputs(data_set, keep=None, maps_folder=Path("frealign", "maps")):

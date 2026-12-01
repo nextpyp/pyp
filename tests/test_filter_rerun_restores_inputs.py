@@ -74,3 +74,23 @@ def test_metadata_in_own_folder_is_left_alone(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     restore_parent_metadata({"data_parent": str(tmp_path)}, ["a"])
     assert (tmp_path / "pkl" / "a.pkl").read_text() == "own a"
+
+
+def test_extract_cls_comes_from_parent(tmp_path, monkeypatch):
+    from pyp.analysis.scores import restore_parent_extract_cls
+
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    (parent / ".pyp_config.toml").write_text("extract_cls = 0\n")
+    block = tmp_path / "block"
+    block.mkdir()
+    monkeypatch.chdir(block)
+
+    parameters = {"data_parent": str(parent), "extract_cls": 1}
+    restore_parent_extract_cls(parameters)
+    assert parameters["extract_cls"] == 0
+
+    # no parent config: keep what we have
+    parameters = {"data_parent": str(tmp_path / "missing"), "extract_cls": 1}
+    restore_parent_extract_cls(parameters)
+    assert parameters["extract_cls"] == 1
