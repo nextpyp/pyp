@@ -164,9 +164,9 @@ Refinement evaluation (5 min)
 
   You should now have spike particles with sub-volumes extracted.
 
-  If not, you have two options:
+  If this step failed or you fell behind, you have two options:
 
-  * **Import the Checkpoint 2 blocks from an archive**: the blocks are added to your project together with their results, so you can continue right away.
+  * **Import the Checkpoint 2 blocks with their results.** Click :bdg-primary:`Import Blocks` and choose **Archive**. The blocks are added to your project together with their results, so you can catch up.
 
   * **Import Workflow 2 and run it**: use :bdg-primary:`Import Workflow` to add the pre-configured blocks to your project, then run them yourself.
 

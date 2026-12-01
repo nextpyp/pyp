@@ -114,7 +114,7 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 
   * You don't need to wait for the run to finish: open the block and look at the **Tilt-series**, **Plots**, **Table** and **Gallery** tabs as results come in
 
-  * **Timing:** on the workshop test instance, importing the 123 files took about 10 seconds and pre-processing the three tilt-series took about 9 minutes. Allow 10–20 minutes for pre-processing on the shared workshop instance, depending on the cluster load
+  * **Timing:** on the workshop test instance, importing the 123 files took less than a minute and pre-processing the three tilt-series took about 9 minutes. Allow 10–20 minutes for pre-processing on the shared workshop instance, depending on the cluster load
 
   .. dropdown:: 🔎 What should I look at?
 
@@ -132,12 +132,12 @@ The **HIV-1 dataset** (EMPIAR-10164) was collected on a 300 kV Titan Krios with 
 
   You should now have reconstructed tomograms of HIV-1 VLPs.
 
-  If pre-processing is still running, continue with the filtering demonstration while results appear. To continue immediately, click :bdg-primary:`Import Blocks` and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint1_preprocessing.nextpyp.tbz``. The archive contains the raw-data and completed pre-processing blocks.
+  If pre-processing is still running, continue with the filtering demonstration while results appear. If it failed or you fell behind, click :bdg-primary:`Import Blocks`, choose **Archive**, and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint1_preprocessing.nextpyp.tbz``. The archive contains the raw-data and completed pre-processing blocks, so you can catch up.
+
+  To rebuild this stage and continue through geometry-based picking, click :bdg-primary:`Import Workflow` and import ``/fastrs/bartesaghi/micromon/research-bartesaghilab-10/workflows/stockholm2026_s2_hiv.toml``, then run it.
 
 Filtering (10 min)
 ==================
-
-*Demonstrated on the HIV-1 VLPs (EMPIAR-10164) reconstructed above.*
 
 .. nextpyp:: Filtering tilt-series
   :collapsible: open
@@ -201,7 +201,11 @@ Geometry-based picking (EMPIAR-10164)
 .. admonition:: Checkpoint 2
   :class: tip
 
-  To load the completed HIV-1 geometry-picking pipeline, click :bdg-primary:`Import Blocks` and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint2_geometry_picking.nextpyp.tbz``. The archive contains the five blocks from raw-data import through Gag picking.
+  You should now have Gag particles on the virion surfaces.
+
+  If picking failed or you fell behind, click :bdg-primary:`Import Blocks`, choose **Archive**, and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint2_geometry_picking.nextpyp.tbz``. The archive contains the five blocks from raw-data import through Gag picking, so you can catch up.
+
+  To rebuild that pipeline instead, click :bdg-primary:`Import Workflow` and import ``/fastrs/bartesaghi/micromon/research-bartesaghilab-10/workflows/stockholm2026_s2_hiv.toml``, then run it.
 
 
 .. nextpyp:: Back to the on-the-fly session (demo)
@@ -275,7 +279,11 @@ Size-based picking (EMPIAR-11306)
 .. admonition:: Checkpoint 3
   :class: tip
 
-  To load the completed ribosome-picking example, click :bdg-primary:`Import Blocks` and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint3_ribosome_picking.nextpyp.tbz``.
+  You should now have ribosomes picked in the lamella tomograms.
+
+  If picking failed or you fell behind, click :bdg-primary:`Import Blocks`, choose **Archive**, and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s2_checkpoint3_ribosome_picking.nextpyp.tbz``.
+
+  To rebuild it instead, click :bdg-primary:`Import Workflow` and import ``/fastrs/bartesaghi/micromon/research-bartesaghilab-10/workflows/stockholm2026_s2_ribosome_picking.toml``, then run it.
 
 .. dropdown:: Manual editing, template matching, and IMOD coordinates
 
@@ -293,7 +301,7 @@ The workflow takes only a few minutes to import and start. Budget approximately 
 .. nextpyp:: Import and run the workflow
   :collapsible: open
 
-  * Click :bdg-primary:`Import Workflow` and import the workflow named **EMPIAR-10453 (SARS-CoV-2)**. The parameters are pre-set and saved automatically
+  * Click :bdg-primary:`Import Workflow` and import ``/fastrs/bartesaghi/micromon/research-bartesaghilab-10/workflows/stockholm2026_sars_10453.toml`` (**EMPIAR-10453 (SARS-CoV-2)**). The parameters are pre-set and saved automatically
 
   * Open the **Run** tab and start all blocks
 

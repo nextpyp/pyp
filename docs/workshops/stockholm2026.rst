@@ -23,20 +23,17 @@ How the day works
 
 * **Work at your own pace.** Each session starts with a short explanation. After that, follow the steps on these pages. If you finish early, try the *stretch goals*.
 
-* **Pairs are optional.** Each participant has a personal account, so you can work together on one screen and still keep your own project afterwards.
+* **Working in pairs.** One of you creates the project and shares it, so you can each open it on your own screen.
+
+  #. On the **Projects** page, open the project's :fa:`ellipsis-v` menu and choose **Sharing**.
+  #. In **Project sharing**, choose your partner's account, click :bdg-primary:`Add`, then :bdg-primary:`Ok`.
+  #. Your partner opens the **Projects** page, chooses **Shared Projects**, and opens the project. They follow it on their own screen; the person who created the project runs the jobs.
 
 * **Each step explains itself.** Values you set are listed in a **parameter table** with the reason for the value and how to choose it for your own data. Values marked :bdg-danger:`critical` are the ones to pay attention to; :bdg-success:`forgiving` ones can usually stay at their default.
 
-* **You can always catch up.** Each session has a **checkpoint**. If a job failed or you fell behind, either import the checkpoint's blocks from an archive (results included) or import the checkpoint's workflow and run it yourself.
+* **Checkpoints are for catching up.** If a job failed or you fell behind, click :bdg-primary:`Import Blocks` and choose **Archive** (the results are included), or import that stage's workflow and run it yourself. The same archive files can be imported into another nextPYP instance.
 
 * **Asking for help:** raise your hand.
-
-Logging in
-==========
-
-You will receive a one-time link to set your password. Please do this **before** the workshop starts. Your account stays active until **Sunday 6 December at 11:59 PM**.
-
-.. TODO: instance URL and login instructions.
 
 Datasets
 ========
@@ -45,8 +42,8 @@ Small subsets of the following EMPIAR entries are pre-loaded on the workshop ins
 
 #. T20S proteasome (`EMPIAR-10025 <https://www.ebi.ac.uk/empiar/EMPIAR-10025/>`_): single-particle on-the-fly demo
 #. Immature Gag protein from HIV-1 virus-like particles (`EMPIAR-10164 <https://www.ebi.ac.uk/empiar/EMPIAR-10164/>`_): pre-processing, filtering, geometry-based picking, and high-resolution refinement
-#. Spike protein from SARS-CoV-2 virions (`EMPIAR-10453 <https://www.ebi.ac.uk/empiar/EMPIAR-10453/>`_): denoising, segmentation, and MiLoPYP-2
 #. 80S ribosomes in plasma FIB lamellae of HeLa cells (`EMPIAR-11306 <https://www.ebi.ac.uk/empiar/EMPIAR-11306/>`_): size-based particle picking from a session
+#. Spike protein from SARS-CoV-2 virions (`EMPIAR-10453 <https://www.ebi.ac.uk/empiar/EMPIAR-10453/>`_): denoising, segmentation, and MiLoPYP-2
 
 Schedule
 ========
@@ -96,7 +93,7 @@ Schedule
       :link: /workshops/stockholm2026_s4
       :link-type: doc
 
-      Constrained single-particle tomography to a ~4 Å map of HIV-1 Gag.
+      Constrained single-particle tomography to a 3.7 Å map of HIV-1 Gag.
 
    .. grid-item-card:: After the workshop
       :link: /workshops/stockholm2026_after

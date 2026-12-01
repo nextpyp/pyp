@@ -2,25 +2,23 @@
 SciLifeLab workshop: high-resolution refinement
 #########################################################
 
-In this session we take 19,972 HIV-1 Gag particles to a ~4 Å map using **constrained single-particle tomography (CSPT)**. Refinement from scratch takes too long for one session, so we start from pre-calculated alignments.
+In this session we take 19,972 HIV-1 Gag particles to a 3.7 Å map using **constrained single-particle tomography (CSPT)**. Refinement from scratch takes too long for one session, so we start from pre-calculated alignments.
 
 .. dropdown:: 🔎 What is constrained single-particle tomography?
   :open:
 
   Sub-tomogram averaging (Session 3) aligns 3D sub-volumes. Those volumes are blurred by the missing wedge and by small errors in tilt-series alignment.
 
-  CSPT instead works on the particles' **2D projections in each tilt image**, like single-particle cryo-EM, but **constrained** by the tomography geometry: the projections of one particle in all tilts must agree with a single 3D position and orientation. This lets ``nextPYP`` also refine the tilt-series geometry, the deformation of each region of the sample, and the motion within each tilt's movie frames, which is what brings the resolution to ~4 Å.
+  CSPT instead works on the particles' **2D projections in each tilt image**, like single-particle cryo-EM, but **constrained** by the tomography geometry: the projections of one particle in all tilts must agree with a single 3D position and orientation. This lets ``nextPYP`` also refine the tilt-series geometry, the deformation of each region of the sample, and the motion within each tilt's movie frames, which is what brings the resolution to 3.7 Å.
 
   .. figure:: ../images/workshop/cspt.webp
 
     Constrained single-particle tomography (CSPT)
 
-Reconstruction and particle filtering (about 5 min compute; allow 45 min)
-=========================================================================
+Reconstruction and particle filtering (5 min)
+==============================================
 
-.. note::
-
-  The timings below were measured on ``research-03`` with nextPYP 0.7.4, three tilt-series, and 128 split threads where specified. The measured compute time for this section was **4 min 34 s**. Allow about 45 minutes in the workshop for explanations, parameter entry, and inspecting the results. Cluster queue time and storage load can change the wall time.
+The rotations and translations for this session are precomputed. We import a shared set of particle coordinates instead of picking again, both to demonstrate coordinate import and so that everyone refines the same particles. The alignment file in the next step carries the precomputed rotations and translations for those coordinates.
 
 .. nextpyp:: Step 1: Import particles
   :collapsible: open
@@ -31,7 +29,7 @@ Reconstruction and particle filtering (about 5 min compute; allow 45 min)
 
   * Set ``Import particle coordinates (*.spk)`` to ``/fastrs/bartesaghi/nextpyp/workshop/10164/particles`` and select :bdg-primary:`Choose Folder`
 
-  * Click :fa:`play` **Run**, then check that the particles sit on the virion surfaces (measured runtime: **33 s**)
+  * Click :fa:`play` **Run**, then check that the particles sit on the virion surfaces (measured runtime: **1 min**)
 
 .. nextpyp:: Step 2: Import alignments and calculate the reconstruction
   :collapsible: open
@@ -48,7 +46,7 @@ Reconstruction and particle filtering (about 5 min compute; allow 45 min)
 
   * On the **Resources** tab, set ``Split, Threads`` to 128
 
-  * Click :fa:`play` **Run** (measured runtime: **3 min 39 s**)
+  * Click :fa:`play` **Run** (measured runtime: **4 min**)
 
   .. list-table::
     :header-rows: 1
@@ -72,8 +70,8 @@ Reconstruction and particle filtering (about 5 min compute; allow 45 min)
       - Bin while resolution is low; go to binning 1 for the final rounds.
     * - ``Apply dose weighting`` :bdg-success:`forgiving`
       - on
-      - Later tilts have received more electron dose and carry less high-resolution signal; weighting accounts for this.
-      - Keep on.
+      - Later tilts have received more electron dose and carry less high-resolution signal; weighting accounts for this. Later blocks in this session inherit the setting.
+      - Turn it on here and leave it on.
     * - ``Split, Threads`` :bdg-success:`forgiving`
       - 128
       - Threads used to reconstruct each tilt-series.
@@ -92,9 +90,7 @@ Reconstruction and particle filtering (about 5 min compute; allow 45 min)
 
     - Check ``Permanently remove particles``
 
-  * On the **Resources** tab, set ``Split, Threads`` to 128
-
-  * Click :fa:`play` **Run** (measured runtime: **22 s**)
+  * Click :fa:`play` **Run** (measured runtime: **1 min**)
 
   .. list-table::
     :header-rows: 1
@@ -112,28 +108,20 @@ Reconstruction and particle filtering (about 5 min compute; allow 45 min)
       - 54
       - Removes duplicates that converged onto the same position.
       - About the particle diameter in unbinned pixels.
-    * - ``Split, Threads`` :bdg-success:`forgiving`
-      - 128
-      - Threads used to score and filter particles in each tilt-series.
-      - Use as many as your system allows for this step.
 
 .. admonition:: Session 4 checkpoint 1
   :class: tip
 
   You should now have about 5,000 filtered particles.
 
-  If not, you have two options:
+  If filtering failed or you fell behind, you have two options:
 
-  * **Import the checkpoint archive** ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s4_checkpoint1_filtered_particles.nextpyp.tbz``: the blocks are added to your project together with their results, so you can continue right away.
+  * **Import the checkpoint with its results.** Click :bdg-primary:`Import Blocks`, choose **Archive**, and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s4_checkpoint1_filtered_particles.nextpyp.tbz``. The blocks are added to your project together with their results, so you can catch up.
 
-  * **Import the Session 4 workflow** ``/fastrs/bartesaghi/micromon/research-bartesaghilab-10/workflows/stockholm2026_s4_hiv_cspt.toml`` and run it: use :bdg-primary:`Import Workflow` to add the pre-configured blocks to your project, then run them yourself.
+  * **Recreate this session from your pre-processing block.** Click ``Tomograms`` on the :bdg-secondary:`Pre-processing` block from Session 2, open the **Workflows** tab, and choose **Stockholm 2026 S4 - HIV-1 high-resolution CSPT**. It imports the particles and runs the rest of this session, through post-processing, not only the filtering step. Then run the new blocks.
 
-High-resolution refinement (about 38 min compute; allow 60 min)
-===============================================================
-
-.. note::
-
-  The measured compute time for this section was **37 min 45 s**. Together with the first section, the complete Session 4 pipeline took **42 min 19 s** of component runtime. Allow about 60 minutes here for explanations, result inspection, and variable cluster queue time.
+High-resolution refinement (38 min)
+===================================
 
 .. nextpyp:: Step 4: Region-based and tilt-geometry refinement
   :collapsible: open
@@ -146,9 +134,7 @@ High-resolution refinement (about 38 min compute; allow 60 min)
 
   * On the **Refinement** tab, set ``Input parameter file (*.bz2)`` to the ``*_clean.bz2`` file from the parent block (the workshop run produces ``*_r01_01_clean.bz2``), set ``Last iteration`` to 3, check ``Refine tilt-geometry`` and ``Refine particle alignments``, and set ``Number of regions`` to 8,8,2
 
-  * On the **Reconstruction** tab, check ``Apply dose weighting``
-
-  * Click :fa:`play` **Run** (measured runtime: **17 min 39 s**)
+  * Click :fa:`play` **Run** (measured runtime: **18 min**)
 
   .. figure:: ../images/workshop/regionbased.webp
 
@@ -178,19 +164,20 @@ High-resolution refinement (about 38 min compute; allow 60 min)
 .. nextpyp:: Step 5: Movie frame refinement
   :collapsible: open
 
+  Each tilt is a short movie. The schematic shows a small tilt-series on the left, and on the right the same tilts split into their frames. Movie-frame refinement aligns those frames.
+
+  .. figure:: ../images/workshop/movie_refinement.webp
+    :alt: Toy tilt-series with several frames in each tilt
+
+    Each tilt (left) is recorded as several movie frames (right).
+
   * Click on ``Particles`` (output of the :bdg-secondary:`3D refinement` block) and select :bdg-primary:`Movie refinement`
 
   * On the **Particle scoring function** tab, set ``Last tilt for refinement`` to 4 and ``Max resolution (A)`` to 3.5
 
   * On the **Frame refinement** tab, set ``Input parameter file (*.bz2)`` to the ``*_r01_03.bz2`` file from the parent block, ``Spatial sigma`` to 400 and ``Time sigma`` to 16
 
-  * On the **Reconstruction** tab, check ``Apply dose weighting``
-
-  * Click :fa:`play` **Run** (measured runtime: **17 min 50 s**: 11 s launch, 15 min 28 s split, 2 min 11 s merge)
-
-  .. figure:: ../images/workshop/movie_refinement.webp
-
-    Refinement of individual tilt-frames
+  * Click :fa:`play` **Run** (measured runtime: **18 min**)
 
 .. nextpyp:: Step 6: Post-processing
   :collapsible: open
@@ -205,14 +192,16 @@ High-resolution refinement (about 38 min compute; allow 60 min)
 
     - Set ``B-factor method`` to *adhoc* and ``Adhoc value (A^2)`` to -25
 
-  * Click :fa:`play` **Run** and look at the FSC curve and the final map (measured runtime: **2 min 16 s**, including **1 min 35 s** in ResMap)
+  * Click :fa:`play` **Run** and look at the FSC curve and the final map (measured runtime: **2 min**)
 
-  * The workshop run reports a final masked resolution of **3.7 Å**. Two ``FutureWarning`` messages from the bundled ResMap/SciPy code are non-fatal.
+  * The workshop run reports a final masked resolution of **3.7 Å**.
 
 .. admonition:: Session 4 checkpoint 2
   :class: tip
 
-  The completed high-resolution project is available as ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s4_checkpoint2_high_resolution.nextpyp.tbz``. Import it with :bdg-primary:`Import Blocks` to restore the Session 4 blocks and results on another nextPYP instance.
+  If refinement or post-processing failed, or you fell behind, click :bdg-primary:`Import Blocks`, choose **Archive**, and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/stockholm2026_s4_checkpoint2_high_resolution.nextpyp.tbz`` to catch up with the finished Session 4 blocks and results. This archive, like the other checkpoint files, can also be imported into another nextPYP instance.
+
+  To rebuild the pipeline instead, click ``Tomograms`` on the :bdg-secondary:`Pre-processing` block, open the **Workflows** tab, and choose **Stockholm 2026 S4 - HIV-1 high-resolution CSPT**. It imports the particles and runs the rest of this session. Then run the new blocks.
 
 Getting your results out
 ========================
@@ -269,8 +258,6 @@ Getting your results out
 
     Tomogram of immature HIV-1 virions (EMPIAR-10164) with the Gag map placed back on the particles.
 
-  The same path, for any dataset, is in :doc:`/guide/chimerax_artiax`.
-
 .. nextpyp:: Export to other software
   :collapsible: open
 
@@ -278,10 +265,35 @@ Getting your results out
 
   * Projects from other software (e.g., RELION) can also be imported into ``nextPYP``. See :doc:`/guide/import_export`.
 
-Advanced topics (time permitting)
-=================================
+Visualize the final map
+=======================
 
-Demonstration: 3D classification, cryoDRGN, MissAlign, easymode, and other new features.
+.. nextpyp:: Fit the map to coordinates in ChimeraX
+  :collapsible: open
+
+  * Download the `pre-aligned coordinates <https://nextpyp.app/files/data/5l93_aligned_helix.pdb>`_ (``5l93_aligned_helix.pdb``, from `PDB 5L93 <https://www.rcsb.org/structure/5L93>`_)
+
+  * In the :bdg-secondary:`Post-processing` block, open the **Reconstruction** tab, then **Select an MRC file to download**, and choose **Full-Size Map**
+
+  * Open the map and the coordinates in ChimeraX
+
+  * Run these commands:
+
+    .. code-block:: bash
+
+      volume zone #2 nearAtoms #1,3 range 2.3
+      show atoms
+      hide cartoon
+      transparency 50
+      lighting soft
+
+  * Adjust the map threshold
+
+  * Spin the view:
+
+    .. code-block:: bash
+
+      turn y .5 1440
 
 Applying this to your own data
 ==============================
@@ -304,7 +316,7 @@ Day summary
   * Particle picking: geometry-based, size-based, manual, and MiLoPYP-2
   * Denoising (IsoNet2) and segmentation (MemBrain-Seg)
   * Sub-tomogram averaging
-  * Constrained single-particle tomography to ~4 Å
+  * Constrained single-particle tomography to 3.7 Å
   * Visualizing results in ChimeraX/ArtiaX and exporting to other software
 
 Next: :doc:`after the workshop </workshops/stockholm2026_after>`.
