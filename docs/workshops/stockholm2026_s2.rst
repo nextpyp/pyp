@@ -303,7 +303,7 @@ The workflow takes only a few minutes to import and start. Budget approximately 
 .. nextpyp:: Import and run the workflow
   :collapsible: open
 
-  * Click :bdg-primary:`Import Workflow` and choose **EMPIAR-10453 (SARS-CoV-2)**. The parameters are pre-set and saved automatically
+  * Click :bdg-primary:`Import Workflow` and choose **Stockholm 2026 S2 - EMPIAR-10453 denoising and segmentation**. The parameters are pre-set and saved automatically
 
   * Open the **Run** tab and start all blocks
 

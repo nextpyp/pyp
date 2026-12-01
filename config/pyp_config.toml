@@ -2831,7 +2831,8 @@ name = "Segmentation directory"
 description = "Location of *_seg.rec files"
 type = "path"
 path = { type="folders" }
-condition = { arg="use_masking", value="true" }
+# tab keeps this visible in workflow import, where Use masking is already set.
+condition = { arg="use_masking", value="true", tab="detect_nn3d" }
 hidden = ["stream_tomo"]
 
 [tabs.detect_nn3d.mask_radius]
@@ -2936,7 +2937,9 @@ name = "Path to segmentation(s)"
 description = "Path to *_seg.rec files containing 3D segmentations (must have same dimensions as tomograms)"
 type = "path"
 path = { type="folders" }
-condition = { arg="normals", value="surface" }
+# tab keeps this visible in workflow import, where orientations are already
+# set to from segmentation(s).
+condition = { arg="normals", value="surface", tab="detect_nn3d" }
 hidden = ["tomo_particles_train", "stream_tomo"]
 
 [tabs.detect_nn3d.use_vector_normals]
@@ -3364,7 +3367,9 @@ hidden = [ "tomo_milo_eval" ]
 name = "Segmentation directory"
 description = "Location of the *_seg.rec files"
 type = "path"
-condition = { arg="surface", value="true" }
+# tab keeps this visible in workflow import, where Surface constrained is already
+# set on the workflow and is not one of the questions.
+condition = { arg="surface", value="true", tab="detect_milo" }
 path = { type="folders" }
 hidden = [ "tomo_milo_eval" ]
 
@@ -3462,7 +3467,7 @@ name = "Class labels"
 description = "Comma separated list of labels to filter the given patch coordinates with"
 type = "str"
 condition = { arg="use_iterative", value="true" }
-hidden = [ "tomo_milo_eval", "tomo_milo_train" ]
+hidden = [ "tomo_milo_eval" ]
 
 [tabs.detect_milo.exclude_labels]
 name = "Exclude labels"
@@ -3470,7 +3475,7 @@ description = "Exclude the given labels rather than including them"
 type = "bool"
 default = false
 condition = { arg="use_iterative", value="true" }
-hidden = [ "tomo_milo_eval", "tomo_milo_train" ]
+hidden = [ "tomo_milo_eval" ]
 
 [tabs.detect_milo.save_patches]
 name = "Save patches"

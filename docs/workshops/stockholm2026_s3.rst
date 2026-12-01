@@ -16,7 +16,7 @@ In this session we use **MiLoPYP-2** to find spike proteins on SARS-CoV-2 virion
 
   **Iterative exploration**: each iteration re-embeds a subset of the patches, and you decide which strategy to use: **keep the good clusters** (those that contain your molecule), or **remove the bad ones**. Removing bad clusters is often easier at first: good patches are usually rare, so a cluster of only good ones is hard to find, while clusters of *bad* patches are easy to recognize.
 
-You need the denoised tomograms and the segmentation from the workflow you launched in :doc:`Session 2 </workshops/stockholm2026_s2>`.
+You need the denoised tomograms and the segmentation from **Stockholm 2026 S2 - EMPIAR-10453 denoising and segmentation**, launched in :doc:`Session 2 </workshops/stockholm2026_s2>`.
 
 MiLoPYP-2 exploration (50 min)
 ==============================
@@ -137,15 +137,17 @@ Refinement evaluation (5 min)
 .. nextpyp:: Pick all spikes with a pre-trained refinement model
   :collapsible: open
 
-  * Click on ``MiLoPYP particles`` (output of the **last** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`Particle picking (eval)`
+  * Click on ``MiLoPYP particles`` (output of the **last** :bdg-secondary:`MiLoPYP (eval)` block) and select :bdg-primary:`Particle picking (train)`. :bdg-secondary:`Particle picking (eval)` cannot connect here: that block only accepts a particles model. You do not need to run training
+
+  * Click on ``Particles model`` (output of :bdg-secondary:`Particle picking (train)`) and select :bdg-primary:`Particle picking (eval)`
 
   * On the **Training/Evaluation** tab:
 
-    - Set ``Trained model (*.pth)`` to ``/fastrs/bartesaghi/nextpyp/workshop_dhvi/10453/model_20.pth``
+    - Set ``Trained model (*.pth)`` to ``/fastrs/bartesaghi/nextpyp/workshop/10453/20261201_052817_model_last.pth``
 
     - Set ``Particle radius (A)`` to 80
 
-    - Set ``Initial particle orientation(s)`` to *from segmentation(s)*, with ``Segmentation directory`` set to the ``mrc`` folder of the segmentation block
+    - Set ``Initial particle orientation(s)`` to *from segmentation(s)*, with ``Path to segmentation(s)`` set to the ``mrc`` folder of the segmentation block
 
   * On the **Particle extraction** tab (sub-volumes for averaging):
 
@@ -168,7 +170,7 @@ Refinement evaluation (5 min)
 
   * **Import the Checkpoint 2 blocks with their results.** Click :bdg-primary:`Import Blocks` and choose **Archive**. The blocks are added to your project together with their results, so you can catch up.
 
-  * **Import Workflow 2 and run it**: use :bdg-primary:`Import Workflow` to add the pre-configured blocks to your project, then run them yourself.
+  * **Import the Session 3 workflow and run it.** Click ``Tomograms`` on the :bdg-secondary:`Denoising (eval)` block, open the **Workflows** tab, and choose **Stockholm 2026 S3 - EMPIAR-10453 MiLoPYP-2**. When asked, set each segmentation folder to the ``mrc`` folder of the segmentation block. On the second :bdg-secondary:`MiLoPYP (train)` block, set ``Class labels`` to the spike clusters before you run that block.
 
 Sub-tomogram averaging (55 min)
 ===============================
