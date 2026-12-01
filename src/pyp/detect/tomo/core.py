@@ -1415,6 +1415,11 @@ def _write_fulltilt_prompts_from_particles(name, current_path, project_path, bin
             return
 
 
+def requested_virion_detection(parameters):
+    """True when the user chose a virion detection method with a virion radius (sessions, preprocessing)."""
+    return parameters.get("tomo_vir_method", "none") != "none" and (parameters.get("tomo_vir_rad") or 0) > 0
+
+
 def detect_and_extract_particles( name, parameters, current_path, project_path, binning, x, y, zfact, tilt_angles, tilt_options, exclude_virions ):
 
     surface_mode = parameters.get("tomo_srf_detect_method") != "none" and parameters.get("micromon_block") == "tomo-picking-open"
@@ -1540,7 +1545,12 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
             logger.warning("No virions were detected")
 
     # 3. size-based
-    elif parameters.get("tomo_spk_method") == "auto" or parameters.get("tomo_pick_method") == "auto":
+    # not when virion detection is requested: its picks would be saved as the virions (.vir) and the .spk
+    # it writes would stop process_virions from running (sessions); spikes then come from the virions
+    elif (
+        parameters.get("tomo_spk_method") == "auto" and not requested_virion_detection(parameters)
+        or parameters.get("tomo_pick_method") == "auto"
+    ):
 
         logger.info("Doing size-based picking")
 
