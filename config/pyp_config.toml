@@ -7681,7 +7681,7 @@ default = false
 
 [tabs.reconstruct.dose_weighting_global]
 name = "Global weights"
-description = "Compute global weights using the entire dataset for dose weighting (rather than local weights inferred from a bundle)"
+description = "Compute global weights using the entire dataset for dose weighting (rather than local weights inferred from a bundle). Ignored when External weights is set"
 type = "bool"
 default = false
 condition = { arg="dose_weighting_enable", value="true" }
@@ -7689,7 +7689,7 @@ hidden = [ "tomo_initial_reconstruct" ]
 
 [tabs.reconstruct.dose_weighting_weights]
 name = "External weights"
-description = "External weights for dose weighting (rather than weights inferred from current parfile)"
+description = "External weights for dose weighting (rather than weights inferred from current parfile). Takes precedence over Global weights"
 type = "path"
 path = { type="files" }
 input = { type="txtfile" }

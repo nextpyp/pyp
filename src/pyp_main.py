@@ -4103,10 +4103,14 @@ def csp_split(parameters, iteration):
             if not weights_folder.exists():
                 os.makedirs(weights_folder)
 
+            # an External weights file chosen by the user wins over Global weights
+            global_weight_file = str(weights_folder / "global_weight.txt")
+            external_weights = project_params.user_external_weights(parameters, global_weight_file)
+            if parameters["reconstruct_dose_weighting_global"] and external_weights:
+                logger.warning(f"Global weights is ON but External weights is set: using {external_weights} and not computing global weights")
+
             # compute global weights using enitre parfile
-            if parameters["reconstruct_dose_weighting_global"]:
-         
-                global_weight_file = str(weights_folder / "global_weight.txt")
+            elif parameters["reconstruct_dose_weighting_global"]:
 
                 if decompressed_parameter_file_folder.exists():
                     ref_files = [ os.path.join(decompressed_parameter_file_folder, file + "_r01.cistem" ) for file in files ]

@@ -2509,6 +2509,24 @@ def get_mask_from_projects() -> str:
     return "none"
 
 
+def user_external_weights(parameters: dict, own_global_weight_file: str):
+    """Return the External weights file the user chose, or None.
+
+    None when the field is empty, "auto", or this block's own global_weight.txt (written into
+    the parameters by an earlier iteration with Global weights ON), so Global weights can keep
+    recomputing that file while a file the user picked is never overwritten.
+    """
+    value = parameters.get("reconstruct_dose_weighting_weights")
+    if not value:
+        return None
+    path = resolve_path(value).strip()
+    if path in ("", "None", "auto"):
+        return None
+    if os.path.realpath(path) == os.path.realpath(own_global_weight_file):
+        return None
+    return path
+
+
 def get_weight_from_projects(weight_folder: Path, parameters: dict) -> str:
     """get_weight_from_projects 
 
