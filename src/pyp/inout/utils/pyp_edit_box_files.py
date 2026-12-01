@@ -32,10 +32,12 @@ def coordinates_from_mod_file(filename):
 
         if len(modfile) > 1:
             for c in range(1, len(modfile)):
-                points_in_contour = int(modfile[c].split()[2])
+                # split the contour once: re-splitting it for every point is quadratic in the point count
+                lines = modfile[c].split("\n")
+                points_in_contour = int(lines[0].split()[2])
                 for point in range(points_in_contour):
 
-                    coord = modfile[c].split("\n")[point + 1].split()
+                    coord = lines[point + 1].split()
 
                     if ".vir" in filename and len(coord) == 3:
                         coord.append(default_radius)
