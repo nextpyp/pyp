@@ -21,7 +21,7 @@ from pyp.inout.metadata import cistem_star_file
 from pyp.refine.frealign import frealign
 from pyp.system import project_params, mpi
 from pyp.system.local_run import run_shell_command
-from pyp.utils import timer, symlink_relative
+from pyp.utils import timer, symlink_relative, symlink_force
 from pyp.inout.utils.pyp_edit_box_files import read_boxx_file_async, write_boxx_file_async
 from pyp.system.utils import get_imod_path
 from pyp.streampyp.logging import TQDMLogger
@@ -996,6 +996,9 @@ def particle_cleaning(parameters: dict):
         list: return box3d lines that stores ptlidx, 3d coord, scores and keep
     """
     
+    # a rerun of this block starts from the parent's lists and metadata, not from the previous run's output
+    restore_original_film_lists(parameters["data_set"])
+
     try:
         filmlist_file = "{}.films".format(parameters["data_set"])
         films = np.loadtxt(filmlist_file, dtype='str', ndmin=1)
@@ -1047,6 +1050,8 @@ def particle_cleaning(parameters: dict):
 
     # single class cleaning regard to box files
     if "spr" in parameters["data_mode"]:
+        restore_parent_metadata(parameters, films, metapath="pkl")
+
         all_binary = os.listdir(parameter_folder)
         binary_list = [os.path.join(parameter_folder,filename) for image in films for filename in all_binary if image in filename if "_stat.cistem" not in filename and "_extended.cistem" not in filename]
 
@@ -1190,9 +1195,7 @@ def particle_cleaning(parameters: dict):
 
             # update film file
             if len(clean_micrograph_list) < len(parameter_files):
-                os.rename(filmlist_file, filmlist_file.replace(".films", ".films_original"))
-                np.savetxt(filmlist_file, clean_micrograph_list, fmt="%s")
-                shutil.copy2(filmlist_file, filmlist_file.replace(".films", ".micrographs"))
+                write_shortened_film_lists(parameters["data_set"], clean_micrograph_list)
 
         # cleanup, if needed
         if not parameters["clean_check_reconstruction"]:
@@ -1215,6 +1218,53 @@ def compress_filtered_parameters(parameter_folder, threads=1):
         )
     finally:
         os.chdir(current_dir)
+
+
+def restore_original_film_lists(data_set):
+    """ Put back the <data_set>.films/.micrographs that an earlier filtering run of this block replaced
+    with the shortened lists (kept as *_original), so a rerun starts from the parent's lists again.
+    """
+    for ext in (".films", ".micrographs"):
+        current, original = f"{data_set}{ext}", f"{data_set}{ext}_original"
+        if os.path.lexists(original):
+            logger.info(f"Restoring {current} from a previous run")
+            if os.path.lexists(current):
+                os.remove(current)
+            os.rename(original, current)
+
+
+def write_shortened_film_lists(data_set, films):
+    """ Replace <data_set>.films/.micrographs with [films], keeping the previous ones as *_original.
+    The lists are often links to a parent block's files: the link is renamed, never written through.
+    """
+    for ext in (".films", ".micrographs"):
+        current, original = f"{data_set}{ext}", f"{data_set}{ext}_original"
+        if os.path.lexists(current):
+            if os.path.lexists(original):
+                os.remove(current)
+            else:
+                os.rename(current, original)
+        np.savetxt(current, films, fmt="%s")
+
+
+def restore_parent_metadata(parameters, films, metapath="pkl"):
+    """ Link pkl/<film>.pkl back to the parent's file where an earlier filtering run of this block
+    rewrote it (the parent's files are only linked on a block's first run), so a rerun sees the
+    parent's particle selection again.
+    """
+    for parent in project_params.resolve_path_list(parameters.get("data_parent")):
+        parent_folder = Path(parent, metapath)
+        if not parent_folder.is_dir() or parent_folder.resolve() == Path(metapath).resolve():
+            continue
+        restored = 0
+        for film in films:
+            source = parent_folder / f"{film}.pkl"
+            target = Path(metapath, f"{film}.pkl")
+            if source.exists() and target.exists() and not target.is_symlink():
+                symlink_force(str(source), str(target))
+                restored += 1
+        if restored > 0:
+            logger.info(f"Restored {restored:,} metadata files from {parent_folder} rewritten by a previous run")
 
 
 def remove_previous_filter_outputs(data_set, keep=None, maps_folder=Path("frealign", "maps")):
@@ -1390,9 +1440,7 @@ def clean_particle_sprbox(pardata, thresh, parameters, isfrealignx=False, metapa
             indices = np.where(np.isin(film_list, emptyfilm))
             newfilms = np.delete(film_list, indices)
             
-            os.rename(filmlist_file, filmlist_file.replace(".films", ".films_original"))
-            np.savetxt(filmlist_file, newfilms, fmt="%s")
-            shutil.copy2(filmlist_file, filmlist_file.replace(".films", ".micrographs"))
+            write_shortened_film_lists(parameters["data_set"], newfilms)
 
         # produce corresponding .par file
         # reorder index
