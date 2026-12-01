@@ -999,8 +999,10 @@ def parse_arguments(block):
                 if parameters.get('micromon_block') == "tomo-import-pure":
                     parameters = project_params.inherit_from_parent(parameters_existing, params_file_path )
 
-                # override slurm parameter values
-                elif parameters.get('micromon_block') == "tomo-import":
+                # An import runs with its own block's Resources, not those of the session or
+                # block it imports from: the source's values may break this site's per-job
+                # limits, and the import's form is where they are set (defaults when left alone).
+                else:
                     for k in parameters_existing.keys():
                         if k.startswith("slurm_") and k in parent_parameters:
                             parameters[k] = parent_parameters[k]
