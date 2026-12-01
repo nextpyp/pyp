@@ -29,6 +29,6 @@ def test_detect_particles_from_surface_skips_when_no_cut_file(tmp_path, monkeypa
     source = Path(core.__file__).read_text()
     start = source.index("def detect_particles_from_surface")
     body = source[start:source.index("\ndef ", start + 10)]
-    guard = body.index('if not os.path.exists(virion_name + "_cut.txt"):\n            logger.warning(')
+    guard = body.index('if not os.path.exists(virion_name + "_cut.txt"):\n            message = ')
     assert body.index("return", guard) < body.index("EXTRACT_USING_PYTHON = True")
     assert guard < body.index("CutVolumes3DFromPositions")

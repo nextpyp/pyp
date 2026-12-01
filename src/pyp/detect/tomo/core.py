@@ -291,10 +291,16 @@ def detect_particles_from_surface( parameters, virion_name, autopick_template, t
 
         # no surface position fell inside the equatorial band, so LoopCreateVolumeList wrote no _cut.txt
         if not os.path.exists(virion_name + "_cut.txt"):
-            logger.warning(
-                f"No particles found on the surface of {virion_name} (equatorial band {band_width * parameters.get('scope_pixel', 1):.0f} A); "
-                "skipping it. A band of 0 turns the band filter off"
-            )
+            message = f"No particles found on the surface of {virion_name}"
+            # only the mesh method treats a band of 0 as "no band filter"
+            if band_width > 0 and "mesh" in str(parameters.get("tomo_vir_detect_method", "")):
+                message += (
+                    f" (equatorial band {band_width * parameters.get('scope_pixel', 1):.0f} A); "
+                    "skipping it. A band of 0 turns the band filter off"
+                )
+            else:
+                message += "; skipping it"
+            logger.warning(message)
             return
 
         EXTRACT_USING_PYTHON = True
@@ -2339,6 +2345,10 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
                 coordinates = np.array([],dtype='float')
 
     elif surface_mode:
+
+        # a surface with no position in the band writes no new .spk: drop the previous run's picks first
+        if os.path.exists(f"{name}.spk"):
+            os.remove(f"{name}.spk")
 
         autopick_template = "autopick_template.mrc"
         spike_size = parameters["tomo_ext_size"] if "tomo_ext_size" in parameters else 0

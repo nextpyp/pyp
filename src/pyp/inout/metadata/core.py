@@ -654,8 +654,13 @@ def get_new_input_list(parameters, inputlist):
                     tomo_spk_rad is not None and tomo_spk_rad > 0 or tomo_vir_detect_rad is not None and tomo_vir_detect_rad > 0
                         and not ("none" in tomo_pick_method or "pyp-train" in tomo_spk_method)
                     )
+    # surface (open) picking: a tilt-series whose surface had no position in the band has no particles
+    surface_pick = (
+                    parameters.get("micromon_block") == "tomo-picking-open"
+                    and (parameters.get("tomo_srf_detect_method") or "none") != "none"
+                    )
 
-    if spr_pick or tomo_vir_pick or tomo_spk_pick:
+    if spr_pick or tomo_vir_pick or tomo_spk_pick or surface_pick:
 
         for sname in inputlist:
 
