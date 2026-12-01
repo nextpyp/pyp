@@ -930,35 +930,35 @@ def fyp_daemon(existing_unique_name=None, existing_boxes_lists=dict()):
                     if "stop" in flag.values(): return flag
 
                     if len(boxes_lists) == 0:
-                        # never classify an empty particle list (merge_fast([]) fails)
+                        # never classify an empty particle list (merge_fast([]) fails); fall through to
+                        # the flag checks below so a Restart or Clear is still handled
                         logger.warning("No particles collected yet for the first 2D classification, waiting")
                         time.sleep(10)
-                        continue
+                    else:
+                        try:
+                            # Run initial 2D classification
+                            new_name = generate_unique_name(mparameters) if existing_unique_name is None else existing_unique_name
+                            flag, new_status = run_refinement(
+                                    classification_status=status,
+                                    previous_name=None,
+                                    boxes_lists=boxes_lists,
+                                    parameters=mparameters,
+                                    new_name=new_name,
+                                    allparxs_dir=local_scratch_dir,
+                                    ali_dir=ali_dir if mparameters.get("data_mode") == "spr" else particles_dir,
+                                    stack_dir=local_scratch_dir
+                                    )
 
-                    try:
-                        # Run initial 2D classification
-                        new_name = generate_unique_name(mparameters) if existing_unique_name is None else existing_unique_name
-                        flag, new_status = run_refinement(
-                                classification_status=status,
-                                previous_name=None,
-                                boxes_lists=boxes_lists,
-                                parameters=mparameters,
-                                new_name=new_name,
-                                allparxs_dir=local_scratch_dir,
-                                ali_dir=ali_dir if mparameters.get("data_mode") == "spr" else particles_dir,
-                                stack_dir=local_scratch_dir
-                                )
+                            if "stop" in flag.values(): return flag
 
-                        if "stop" in flag.values(): return flag
-
-                        global_start = False
-                        new_status["seeded_startup"] = 0
-                    except:
-                        logger.exception("Inconsistencies detected during processing or all classes are empty. Clear the 2D classification daemon to continue")
-                        status, particles_over_current_threshold, first_failures = first_classification_failed(
-                            frealign_dir, local_scratch_dir, first_failures
-                        )
-                        time.sleep(10)
+                            global_start = False
+                            new_status["seeded_startup"] = 0
+                        except:
+                            logger.exception("Inconsistencies detected during processing or all classes are empty. Clear the 2D classification daemon to continue")
+                            status, particles_over_current_threshold, first_failures = first_classification_failed(
+                                frealign_dir, local_scratch_dir, first_failures
+                            )
+                            time.sleep(10)
         try:
             if os.path.exists(restart_flag):
                 logger.info("Restart flag detected")
