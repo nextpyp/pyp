@@ -12349,7 +12349,7 @@ default = false
 
 [tabs.relion_initial_compute.gpu]
 name = "Use GPU acceleration?"
-description = "Use available GPUs for some calculations. Device ids are assigned by nextPYP from the job allocation."
+description = "Use available GPUs for some calculations. Device ids are assigned by nextPYP from the job allocation. The Relion job then asks Slurm for a GPU, and the cluster template sends a job that asks for a GPU to a GPU partition, so the Relion Cluster Template on the Resources tab does not need changing; set it only to choose a particular GPU model."
 type = "bool"
 relion_flag = "--gpu"
 default = false
@@ -12945,7 +12945,7 @@ hidden = true
 
 [tabs.relion_gui_compute.gpu]
 name = "Use GPU acceleration?"
-description = "Use available GPUs for some calculations. Device ids are assigned by nextPYP from the job allocation."
+description = "Use available GPUs for some calculations. Device ids are assigned by nextPYP from the job allocation. The Relion job then asks Slurm for a GPU, and the cluster template sends a job that asks for a GPU to a GPU partition, so the Relion Cluster Template on the Resources tab does not need changing; set it only to choose a particular GPU model."
 type = "bool"
 relion_flag = "--gpu"
 default = false
