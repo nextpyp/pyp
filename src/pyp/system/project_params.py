@@ -2524,6 +2524,15 @@ def user_external_weights(parameters: dict, own_global_weight_file: str):
         return None
     if os.path.realpath(path) == os.path.realpath(own_global_weight_file):
         return None
+    # a global_weight.txt that Global weights wrote for this block or its data parent (inherited by a
+    # command-line child, or stored under another mount such as /nfs vs /fastrs) is not a user choice
+    suffix = os.path.join("frealign", "weights", "global_weight.txt")
+    if path.endswith(suffix):
+        block = Path(path).parents[2].name
+        own_block = Path(own_global_weight_file).parents[2].name
+        parent_block = Path(str(parameters.get("data_parent") or "")).name
+        if block in (own_block, parent_block):
+            return None
     return path
 
 

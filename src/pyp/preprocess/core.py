@@ -1279,7 +1279,7 @@ def erase_gold_beads(name, parameters, tilt_options, binning, zfact, x, y, filte
             size_x -= size_x % 2
             size_y = round(y / binning)
             size_y -= size_y % 2
-            command = "{0}/bin/newstack -quiet -input {1}.ali -output {1}_bin.ali -mode 2 -origin -linear {2} -size {3,{4}".format(
+            command = "{0}/bin/newstack -quiet -input {1}.ali -output {1}_bin.ali -mode 2 -origin -linear {2} -size {3},{4}".format(
                 get_imod_path(), name, imod_binning_option, size_x, size_y
             )
             local_run.run_shell_command(command)

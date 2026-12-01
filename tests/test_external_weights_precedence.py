@@ -37,6 +37,24 @@ def test_own_global_file_from_an_earlier_iteration_is_not_a_user_file():
     assert user_external_weights({"reconstruct_dose_weighting_weights": OWN}, OWN) is None
 
 
+def test_parent_global_file_inherited_by_a_command_line_child_is_not_a_user_file():
+    # a -data_parent child copies the parent's config, including Global weights' own file
+    inherited = "/proj/parent/frealign/weights/global_weight.txt"
+    params = {"reconstruct_dose_weighting_weights": inherited, "data_parent": "/proj/parent"}
+    assert user_external_weights(params, OWN) is None
+
+
+def test_own_global_file_under_another_mount_is_not_a_user_file():
+    other_mount = "/nfs/lab/proj/block/frealign/weights/global_weight.txt"
+    assert user_external_weights({"reconstruct_dose_weighting_weights": other_mount}, OWN) is None
+
+
+def test_another_blocks_global_file_is_still_a_user_file():
+    chosen = "/proj/other/frealign/weights/global_weight.txt"
+    params = {"reconstruct_dose_weighting_weights": chosen, "data_parent": "/proj/parent"}
+    assert user_external_weights(params, OWN) == chosen
+
+
 def _weights_branches():
     src = os.path.join(os.path.dirname(__file__), "..", "src", "pyp_main.py")
     tree = ast.parse(open(src).read())
