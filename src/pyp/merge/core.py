@@ -229,10 +229,18 @@ def write_aretomo_aln(name):
             #    0    00.0000    1.00000   1493.353   -740.186     1.00     1.00     1.00     0.00    -60.00
             f.write("%5d%11.4f%11.5f%11.3f%11.3f%9.2f%9.2f%9.2f%9.2f%9.2f\n" % (sec,0,1,0,0,1,1,1,0,tilt[0]))
 
-def reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force=False, erase_fiducials=False):
-    """Perform 3D reconstruction for tomoswarm."""
+def reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force=False, erase_fiducials=False, filter_2d=None):
+    """Perform 3D reconstruction for tomoswarm.
 
-    if not erase_fiducials:
+    filter_2d applies the 2D filtering to {name}.ali before any fiducial erasure. By default it
+    runs only without erasure, because tomoswarm's erasure pass works on the .ali that its first
+    pass already filtered; callers that erase on a freshly generated .ali pass filter_2d=True.
+    """
+
+    if filter_2d is None:
+        filter_2d = not erase_fiducials
+
+    if filter_2d:
         if parameters.get("tomo_rec_2d_filtering_method") != "none":
             if parameters.get("tomo_rec_2d_filtering_method") == "doseweighting" and os.path.exists("%s.order" % name):
 
@@ -265,7 +273,7 @@ def reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force
             )
             run_shell_command(command)
 
-    else:
+    if erase_fiducials:
 
         gold_mod = f"{name}_gold.mod"
 
@@ -930,7 +938,7 @@ def reconstruct_tomo_halves_from_frames( name, parameters, project_path):
         # produce binned tomograms
         if parameters["tomo_ali_method"] == "imod_gold" and parameters["tomo_rec_erase_fiducials"]:
             # erase fiducials if needed
-            preprocess.erase_gold_beads(newname, parameters, tilt_options, binning, zfact, x, y)
+            preprocess.erase_gold_beads(newname, parameters, tilt_options, binning, zfact, x, y, filter_2d=True)
         else:
             reconstruct_tomo(parameters, newname, x, y, binning, zfact, tilt_options, force=True)
 
@@ -1080,6 +1088,6 @@ def reconstruct_tomo_halves_from_odd_even_tilts( name, parameters):
             run_shell_command(command)
 
             # delete gold and reconstruct
-            preprocess.erase_gold_beads(newname, parameters, tilt_options, binning, zfact, x, y)
+            preprocess.erase_gold_beads(newname, parameters, tilt_options, binning, zfact, x, y, filter_2d=True)
         else:
             reconstruct_tomo(parameters, newname, x, y, binning, zfact, tilt_options, force=True)

@@ -435,7 +435,7 @@ def tomo_swarm_half( name, project_path, working_path, parameters):
         # produce binned tomograms
         # erase fiducials if needed
         if parameters["tomo_ali_method"] == "imod_gold" and parameters["tomo_rec_erase_fiducials"]:
-            preprocess.erase_gold_beads(newname, parameters, tilt_options, binning, zfact, x, y)
+            preprocess.erase_gold_beads(newname, parameters, tilt_options, binning, zfact, x, y, filter_2d=True)
         else:
             merge.reconstruct_tomo(parameters, newname, x, y, binning, zfact, tilt_options, force=True)
 

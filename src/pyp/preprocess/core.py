@@ -1262,9 +1262,11 @@ def regenerate_average_quick(
         preprocess.invert_contrast(name)
 
 
-def erase_gold_beads(name, parameters, tilt_options, binning, zfact, x, y):
+def erase_gold_beads(name, parameters, tilt_options, binning, zfact, x, y, filter_2d=False):
     """
     Erase gold beads and reconstruct tomograms
+
+    filter_2d=True also applies the 2D filtering first, for callers whose .ali was not filtered yet.
     """
 
     gold_mod = f"{name}_gold.mod"
@@ -1285,4 +1287,4 @@ def erase_gold_beads(name, parameters, tilt_options, binning, zfact, x, y):
     if parameters["tomo_rec_erase_fiducials"]:
 
         # re-calculate reconstruction using gold-erased tilt-series
-        merge.reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force=True, erase_fiducials=True)
+        merge.reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force=True, erase_fiducials=True, filter_2d=filter_2d)
