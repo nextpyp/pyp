@@ -15116,6 +15116,7 @@ name = "Split, Threads"
 description = "Number of threads used for processing each micrograph/tilt-series"
 type = "int"
 default = 3
+copyToNewBlock = false
 hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "spr_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 
 [tabs.slurm.nodes]
@@ -15148,6 +15149,7 @@ name = "Split, Memory per thread (GB)"
 description = "Amount of memory per thread to request for Split job"
 type = "int"
 default = 4
+copyToNewBlock = false
 hidden = [ "spr_import_raw", "spr_merge", "spr_import_star", "tomo_import_raw", "tomo_import_star", "tomo_merge", "spr_tomo_map_mask", "spr_tomo_image_handler", "spr_helix_toolbox", "spr_tomo_stack_handler", "tomo_mask", "spr_tomo_post_process", "spr_helix_inimodel2d", "spr_relion_refine", "tomo_relion_refine", "spr_relion_class3d", "tomo_relion_class3d", "spr_relion_ctfrefine", "spr_relion_polish", "spr_initial_refine_relion", "tomo_initial_refine_relion", "spr_class_refine", "spr_class_select", "tomo_class_select", "tomo_mcore_refine", "spr_mcore_refine", "tomo_warp_preprocess", "tomo_stack_extract", "tomo_missalign_train" ]
 advanced = true
 
