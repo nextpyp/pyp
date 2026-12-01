@@ -144,3 +144,50 @@ def test_reconstruct_tomo_halves_uses_only_valid_frame_indices(
         command.split(' -secs ', 1)[1].split(' ', 1)[0]
         for command in commands
     ] == expected_sections
+
+
+@pytest.mark.parametrize('staged_gain', ['gain.mrc', None])
+def test_retrieve_and_prepare_frames_stages_gain_once(tmp_path, monkeypatch, staged_gain):
+    """Workers must reuse one staged gain: resolving it per frame in parallel
+    makes them overwrite each other's gain files (Bus error / truncated reads)."""
+    project = tmp_path / 'project'
+    (project / 'raw').mkdir(parents=True)
+    work = tmp_path / 'work'
+    work.mkdir()
+    monkeypatch.chdir(work)
+    frames = [f'series_{index:03d}.mrc' for index in range(3)]
+    for frame in frames:
+        (project / 'raw' / frame).touch()
+
+    monkeypatch.setattr(
+        core.mpi, 'submit_function_to_workers',
+        lambda func, arguments: [func(*args) for args in arguments],
+    )
+    monkeypatch.setattr(core.project_params, 'resolve_project_dir', lambda *args: str(project))
+    monkeypatch.setattr(
+        core.project_params, 'resolve_tilt_series_source_path',
+        lambda *args, **kwargs: 'source',
+    )
+    gain_calls = []
+
+    def fake_get_gain_reference(parameters, x, y, micrograph=None, project_dir=None, source_file=None):
+        gain_calls.append(micrograph)
+        return None, staged_gain
+
+    monkeypatch.setattr('pyp.inout.image.core.get_gain_reference', fake_get_gain_reference)
+    monkeypatch.setattr(core, 'get_image_dimensions', lambda filename: (8, 8, 4))
+    monkeypatch.setattr(core, 'get_imod_path', lambda: '/imod')
+    commands = []
+    monkeypatch.setattr(core, 'run_shell_command', commands.append)
+
+    raw_image, frame_count = core.retrieve_and_prepare_frames(frames, {}, project, 'series')
+
+    assert gain_calls == ['series']
+    assert raw_image == frames
+    assert frame_count == 4
+    gain_commands = [command for command in commands if 'clip multiply' in command]
+    if staged_gain:
+        assert len(gain_commands) == len(frames)
+        assert all(f'"{staged_gain}"' in command for command in gain_commands)
+    else:
+        assert gain_commands == []

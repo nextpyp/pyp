@@ -710,7 +710,20 @@ def reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force
     else:
         logger.warning(f"Skipping reconstruction because {parameters['tomo_rec_method'].lower()} was already used for alignment")
         
-def convert_eer_and_tif_to_mrc_and_gain_correct(frame_name, parameters):
+def convert_eer_and_tif_to_mrc_and_gain_correct(
+    frame_name,
+    parameters,
+    gain_reference_file=None,
+    resolve_gain=True,
+):
+    """Convert one movie to MRC and apply the gain reference.
+
+    With ``resolve_gain=True`` (single-movie callers) the gain is resolved and
+    staged here. Parallel callers must stage it once beforehand and pass
+    ``resolve_gain=False`` with the staged ``gain_reference_file`` (or None for
+    no gain): ``get_gain_reference`` writes fixed file names in the working
+    directory, so resolving it from concurrent workers races and corrupts it.
+    """
 
     eer = False
     if frame_name.lower().endswith(".eer"):
@@ -733,17 +746,18 @@ def convert_eer_and_tif_to_mrc_and_gain_correct(frame_name, parameters):
         raw_image = frame_name
 
     # generate gain reference
-    dims = get_image_dimensions(raw_image)
-    from pyp.inout.image.core import get_gain_reference
-    project_dir = project_params.resolve_project_dir()
-    series_stem = Path(raw_image).stem
-    _, gain_reference_file = get_gain_reference(
-        parameters, dims[0], dims[1],
-        micrograph=series_stem, project_dir=project_dir,
-        source_file=project_params.resolve_tilt_series_source_path(
-            series_stem, project_dir, [raw_image],
-        ),
-    )
+    if resolve_gain:
+        dims = get_image_dimensions(raw_image)
+        from pyp.inout.image.core import get_gain_reference
+        project_dir = project_params.resolve_project_dir()
+        series_stem = Path(raw_image).stem
+        _, gain_reference_file = get_gain_reference(
+            parameters, dims[0], dims[1],
+            micrograph=series_stem, project_dir=project_dir,
+            source_file=project_params.resolve_tilt_series_source_path(
+                series_stem, project_dir, [raw_image],
+            ),
+        )
 
     if gain_reference_file is not None:
         com = '{0}/bin/clip multiply -m 2 {1} "{2}" {1}~; mv {1}~ {1}'.format(
@@ -793,7 +807,12 @@ def reconstruct_tomo_halves( name, parameters, project_path):
         logger.debug(f"Calculating half-tomograms from odd/even tilts since no frame data was found")
         reconstruct_tomo_halves_from_odd_even_tilts( name, parameters )
 
-def retrieve_and_prepare_frames( frame_list, parameters, project_path):
+def retrieve_and_prepare_frames(
+    frame_list,
+    parameters,
+    project_path,
+    name,
+):
 
     # transfer the raw data
     arguments = []
@@ -801,9 +820,23 @@ def retrieve_and_prepare_frames( frame_list, parameters, project_path):
         arguments.append((str(project_path) + "/raw/" + f, f))
     mpi.submit_function_to_workers(shutil.copy2, arguments)
 
+    # NOTE: To avoid race conditions.
+    # Stage the gain reference once for the whole tilt-series (same lookup as
+    # pre-processing) so the parallel workers below only read it
+    from pyp.inout.image.core import get_gain_reference
+    project_dir = project_params.resolve_project_dir()
+    dims = get_image_dimensions(frame_list[0])
+    _, gain_reference_file = get_gain_reference(
+        parameters, dims[0], dims[1],
+        micrograph=name, project_dir=project_dir,
+        source_file=project_params.resolve_tilt_series_source_path(
+            name, project_dir, frame_list,
+        ),
+    )
+
     arguments = []
     for f in frame_list:
-        arguments.append((f, parameters))
+        arguments.append((f, parameters, gain_reference_file, False))
     mpi.submit_function_to_workers(convert_eer_and_tif_to_mrc_and_gain_correct, arguments)
 
     raw_image = [Path(f).stem + ".mrc" for f in frame_list if Path(f).suffix.lower() in [".eer", ".tif", ".mrc"]]
@@ -823,7 +856,9 @@ def reconstruct_tomo_halves_from_frames( name, parameters, project_path):
     # retrieve, pre-process, and split the raw frames into even/odd stacks, if needed
     if not os.path.exists(Path(frame_list[0]).stem + "_half1.avg"):
         
-        raw_image, frame_count = retrieve_and_prepare_frames( frame_list, parameters, project_path)
+        raw_image, frame_count = retrieve_and_prepare_frames(
+            frame_list, parameters, project_path, name,
+        )
     
         # create half stacks
         arguments = []
