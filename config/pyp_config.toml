@@ -14319,7 +14319,6 @@ description = "Impose helical symmetry on the map, or search locally for the ris
 type = "enum"
 enum = { impose="Impose helical symmetry", search="Local search of helical symmetry" }
 default = "impose"
-required = true
 
 [tabs.helix_toolbox.rise]
 name = "Helical rise (A)"
