@@ -18,7 +18,7 @@ def _slurm_tab():
 
 def test_split_threads_and_memory_are_not_copied_to_new_blocks():
     slurm = _slurm_tab()
-    for arg in ("tasks", "memory_per_task"):
+    for arg in ("tasks", "memory_per_task", "gres"):
         assert slurm[arg].get("copyToNewBlock", True) is False, arg
 
 
