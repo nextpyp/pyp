@@ -2606,6 +2606,7 @@ description = "Path to trained model"
 type = "path"
 path = { type="files" }
 input = { type="trainedModel3D" }
+allow_auto = [ "tomo_particles_eval" ]
 hidden = [ "tomo_import", "tomo_particles_train" ]
 
 [tabs.detect_nn3d.milo_import]
@@ -3216,6 +3217,7 @@ description = "Path to trained model"
 type = "path"
 path = { type="files" }
 input = { type="trainedModel3D" }
+allow_auto = true
 required = [ "tomo_milo_eval" ]
 hidden = [ "tomo_milo_train" ]
 
@@ -3451,6 +3453,7 @@ description = "Path to the parquet file containing patch coordinates for iterati
 type = "path"
 path = { type="files" }
 input = { type="milopypEvalCoordinates" }
+allow_auto = true
 condition = { arg="use_iterative", value="true" }
 hidden = [ "tomo_milo_eval" ]
 
@@ -3482,6 +3485,7 @@ description = "Path to previously saved patches. Parameters related to patch ext
 type = "path"
 path = { type="files" }
 input = { type="milopypPatches" }
+allow_auto = true
 
 [tabs.detect_milo.compile]
 name = "Enable Compilation"
@@ -4613,6 +4617,7 @@ description = "Trained model (.tar.gz)"
 type = "path"
 path = { type="files" }
 input = { type="cryocareTrainedModel" }
+allow_auto = [ "tomo_denoise_eval" ]
 condition = { arg="method", value="cryocare" }
 required = [ "tomo_denoise_eval" ]
 hidden = [ "tomo_denoise_train" ]
@@ -4711,6 +4716,7 @@ description = "Trained model (.h5)"
 type = "path"
 path = { type="files" }
 input = { type="isonetTrainedModel" }
+allow_auto = [ "tomo_denoise_eval" ]
 condition = { arg="method", value=["isonet"] }
 required = [ "tomo_denoise_eval" ]
 hidden = [ "tomo_denoise_train" ]
@@ -4914,6 +4920,7 @@ description = "Trained model (*.pt)"
 type = "path"
 path = { type="files" }
 input = { type="isonet2TrainedModel" }
+allow_auto = [ "tomo_denoise_eval" ]
 condition = { arg="method", value=["isonet2"] }
 required = [ "tomo_denoise_eval" ]
 hidden = [ "tomo_denoise_train" ]
@@ -7134,6 +7141,7 @@ description = "Initial model used for refinement"
 type = "path"
 path = { type="files" }
 input = { type="initialModel" }
+allow_auto = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "tomo_coarse_refine" ]
 copyToNewBlock = false
 required = [ "spr_coarse_refine" ]
 hidden = [ "tomo_flexible_refine", "tomo_map_clean" ]
@@ -7144,6 +7152,7 @@ description = "Parameter file containing initial alignment information"
 type = "path"
 path = { type="files" }
 input = { type="txtfile" }
+allow_auto = [ "tomo_coarse_refine" ]
 copyToNewBlock = false
 hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean" ]
 
@@ -7153,6 +7162,7 @@ description = "Parameter file to initialize refinement"
 type = "path"
 path = { type="files" }
 input = { type="parfile" }
+allow_auto = [ "spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "tomo_coarse_refine" ]
 copyToNewBlock = false
 hidden = [ "spr_map_clean", "tomo_map_clean" ]
 
@@ -7695,6 +7705,7 @@ description = "External weights for dose weighting (rather than weights inferred
 type = "path"
 path = { type="files" }
 input = { type="txtfile" }
+allow_auto = true
 condition = { arg="dose_weighting_enable", value="true" }
 
 [tabs.reconstruct.dose_weighting_fraction]
@@ -9529,6 +9540,7 @@ description = "Star file with particle alignments and metadata"
 type = "path"
 path = { type="files" }
 input = { type="starfile" }
+allow_auto = true
 required = false
 
 [tabs.cryodrgn.downsample_size]
@@ -9847,6 +9859,7 @@ description = "Star file with particle alignments and metadata"
 type = "path"
 path = { type="files" }
 input = { type="starfile" }
+allow_auto = true
 required = [ "tomo_drgn_vae" ]
 
 [tabs.tomodrgn_vae_train.sort_ptcl_imgs]
@@ -11288,6 +11301,7 @@ description = "Input half map"
 type = "path"
 path = { type="files" }
 input = { type="halfMap" }
+allow_auto = true
 required = true
 
 # Input mask file name [mask.mrc]                    :
@@ -12368,6 +12382,7 @@ type = "path"
 relion_flag = "--ref"
 path = { type="files" }
 input = { type="initialModel" }
+allow_auto = true
 default = "auto"
 
 [tabs.relion_gui_io.solvent_mask]
@@ -13995,6 +14010,7 @@ description = "Map used to generate shape mask"
 type = "path"
 path = { type="files" }
 input = { type="initialModel" }
+allow_auto = true
 required = true
 
 [tabs.mask.threshold]
@@ -14048,6 +14064,7 @@ description = "Map operations accepts an MRC file. Stack operations accepts an M
 type = "path"
 path = { type="files" }
 input = { type="initialModel" }
+allow_auto = [ "spr_tomo_image_handler" ]
 default = "auto"
 required = true
 
@@ -14279,6 +14296,7 @@ description = "MRC map. auto uses the latest frealign/maps/*_rNN_??.mrc from the
 type = "path"
 path = { type="files" }
 input = { type="initialModel" }
+allow_auto = true
 default = "auto"
 required = true
 
@@ -14411,6 +14429,7 @@ description = "Parfile used to compute average scores per particle"
 type = "path"
 path = { type="files" }
 input = { type="parfile" }
+allow_auto = true
 required = true
 copyToNewBlock = false
 
