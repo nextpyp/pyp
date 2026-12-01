@@ -72,7 +72,9 @@ def coordinates_to_model_file(coordinates,filename,radius=50):
 
     # convert to IMOD model
     sphere = _imod_sphere_radius(radius)
-    command = f"{get_imod_path()}/bin/point2model -scat -sphere {sphere} -values 1 -input {name}.box -output {name}.mod"
+    # -number caps the points per contour: point2model -values is quadratic in the points of one contour
+    # (200k points took over 16 min); the readers concatenate all contours in order, so the points are unchanged
+    command = f"{get_imod_path()}/bin/point2model -scat -sphere {sphere} -values 1 -number 1000 -input {name}.box -output {name}.mod"
     run_shell_command(command)
 
     command = f"{get_imod_path()}/bin/imodtrans -Y -T {name}.mod {filename}"
