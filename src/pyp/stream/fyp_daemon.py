@@ -808,6 +808,10 @@ def refine2d_and_merge2d(name: str,
     # merge2d to merge all the intermediate reconstruction .dat
     occ_classes = frealign.merge2d(cycle, working_directory, dumpfiles, output_reconstruction, parameters)
 
+    # stop on collapsed (all ~0) class averages instead of classifying further from them (issues 156, 191);
+    # the error goes through the daemon's failure handling (retry the first classification once, then wait)
+    frealign.check_class_averages(output_reconstruction)
+
     occ_classes = get_num_particles_classes(output_parfile, parameters["class2d_num"])
 
     # save png

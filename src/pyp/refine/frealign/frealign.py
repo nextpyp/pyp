@@ -7,6 +7,7 @@ import math
 import multiprocessing
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import re
@@ -4218,11 +4219,16 @@ def refine2d_mpi(
     commands = []
     splitted_parfiles = []
     dumpfiles = []
+    rangers = []
 
     for idx, first in enumerate(range(1, num_particles+1, increment+1)):
         last = min(first+increment, num_particles)
         ranger = "%07d_%07d" % (first, last)
-        logfile = f"{ranger}_refine2d.log" if idx == 0 else "/dev/null"
+        # every split keeps its own log and exit code, so a failure is reported for all splits (issue 191)
+        logfile = f"{ranger}_refine2d.log"
+        rcfile = f"{ranger}_refine2d.rc"
+        if os.path.exists(rcfile):
+            os.remove(rcfile)
         output_frealign_par = f"{name}_{ranger}.par"
         output_reconstruction = f"{name}_{ranger}.mrc"
         dumpfile = f"dump_{ranger}.dat" 
@@ -4256,9 +4262,11 @@ def refine2d_mpi(
             "Yes\n"
             f"{dumpfile}\n"
             "eot\n"
+            f"echo $? > {rcfile}\n"
         )
 
         splitted_parfiles.append(output_frealign_par)
+        rangers.append(ranger)
         dumpfiles.append(dumpfile)
         commands.append(command)
         
@@ -4302,14 +4310,94 @@ def refine2d_mpi(
     assert len(commands) > 0, f"{input_frealign_par} does not have particles"
     mpi.submit_jobs_to_workers(commands,log_level=log_level)
 
-    logfiles = glob.glob("*_refine2d.log")
-    if len(logfiles) > 0:
-        with open(logfiles[0]) as log:
-            output = log.read()
-            if "Segmentation fault (core dumped)" in output:
-                logger.warning(output)
+    check_refine2d_splits(rangers, splitted_parfiles)
 
     return splitted_parfiles, dumpfiles
+
+
+def _exit_code_meaning(rc: int) -> str:
+    if rc == 139:
+        return "exit code 139 = segmentation fault"
+    if rc > 128:
+        try:
+            return f"exit code {rc} = signal {signal.Signals(rc - 128).name}"
+        except ValueError:
+            pass
+    return f"exit code {rc}"
+
+
+def _has_particle_lines(parfile: str) -> bool:
+    if not os.path.isfile(parfile):
+        return False
+    with open(parfile) as f:
+        return any(line.strip() and not line.startswith("C") for line in f)
+
+
+def check_refine2d_splits(rangers: list, parfiles: list):
+    """Raise one clear error if any Refine2D split failed (issue 191).
+
+    A split fails when its exit code (written to <first>_<last>_refine2d.rc) is not 0, when it left no
+    exit code, or when its parameter file has no particle lines (merge_parameters would then fail with
+    pandas' EmptyDataError). Logs of the splits that succeeded are removed, except the first one's.
+    """
+    failed = []
+    for idx, (ranger, parfile) in enumerate(zip(rangers, parfiles)):
+        rcfile = f"{ranger}_refine2d.rc"
+        logfile = f"{ranger}_refine2d.log"
+        try:
+            with open(rcfile) as f:
+                rc = int(f.read().strip())
+        except (OSError, ValueError):
+            rc = None
+        if rc is None:
+            reason = "no exit code"
+        elif rc != 0:
+            reason = _exit_code_meaning(rc)
+        elif not _has_particle_lines(parfile):
+            reason = "no particles written"
+        else:
+            reason = None
+        if os.path.exists(rcfile):
+            os.remove(rcfile)
+        if reason is None:
+            if idx > 0 and os.path.exists(logfile):
+                os.remove(logfile)
+        else:
+            failed.append((ranger, reason, logfile))
+
+    if not failed:
+        return
+
+    reasons = collections.Counter(reason for _, reason, _ in failed)
+    if len(reasons) == 1:
+        why = next(iter(reasons))
+    else:
+        why = ", ".join(f"{reason} in {count}" for reason, count in reasons.most_common())
+    first_log = os.path.abspath(failed[0][2])
+    if os.path.isfile(first_log):
+        with open(first_log) as f:
+            tail = f.readlines()[-20:]
+        logger.error(f"End of {first_log}:\n" + "".join(tail))
+    raise RuntimeError(
+        f"Refine2D failed in {len(failed)} of {len(rangers)} splits ({why}); see {first_log}"
+    )
+
+
+def check_class_averages(class_stack: str, min_std: float = 1e-6):
+    """Raise if every class average in class_stack is ~0 (the 2D classes have collapsed, issues 156 and 191).
+
+    Classifying further from such averages gives arbitrary assignments and, eventually, a Refine2D crash.
+    """
+    data = np.asarray(mrc.read(class_stack), dtype=np.float64)
+    data = data.reshape(data.shape[0] if data.ndim == 3 else 1, -1)
+    stds = data.std(axis=1)
+    finite = stds[np.isfinite(stds)]
+    largest = finite.max() if finite.size else float("nan")
+    if not (finite.size and largest >= min_std):
+        raise RuntimeError(
+            f"2D classes have collapsed: every class average in {class_stack} is ~0 "
+            f"(largest standard deviation {largest:.3g}). Clear the 2D classification to start again"
+        )
 
 
 def merge2d(  
