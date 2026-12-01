@@ -3660,7 +3660,8 @@ name = "Skip gold fiducials"
 description = "Skip particle projections that overlap with gold particles"
 type = "bool"
 default = true
-hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "spr_relion_extract", "tomo_subvol_extract", "stream_spa",  "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean"]
+hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "spr_relion_extract", "tomo_subvol_extract", "stream_spa", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean"]
+condition = { tab="csp_tomo_free", arg="format", value=["none", "txt"], skip_if_hidden=true }
 
 [tabs.extract.ctf_handedness]
 name = "Invert CTF handedness"
@@ -3668,6 +3669,7 @@ description = "Use reverse CTF handedness when extracting particle projections"
 type = "bool"
 default = false
 hidden = ["spr_coarse_refine", "spr_fine_refine", "spr_flexible_refine", "spr_class_refine", "spr_relion_extract", "tomo_subvol_extract", "stream_spa", "tomo_coarse_refine", "tomo_new_coarse_refine", "tomo_new_coarse_classification", "tomo_flexible_refine", "tomo_flexible_refine_after", "spr_map_clean", "tomo_map_clean" ]
+condition = { tab="csp_tomo_free", arg="format", value=["none", "txt"], skip_if_hidden=true }
 
 [tabs.extract.ctf_handedness_force]
 name = "Force re-calculation of CTF handedness"
@@ -9040,6 +9042,7 @@ description = "Import external alignments"
 type = "enum"
 enum = { none="none", txt="3DAVG (*.txt)", bz2="nextPYP (*.bz2)" }
 default = "none"
+visible = [ "tomo_initial_reconstruct" ]
 
 [tabs.csp_tomo_free.parfile_tomo]
 name = "Particle metadata (*.txt)"
