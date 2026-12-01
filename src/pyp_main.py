@@ -3962,6 +3962,10 @@ def csp_split(parameters, iteration):
         Main configurations taken from .pyp_config
     """
 
+    # the computed weights file is set again below for this run only; never reuse one inherited from a
+    # parent's config or left by an earlier run (the per-ref section below can be skipped)
+    parameters.pop(project_params.DOSE_WEIGHTING_GLOBAL_FILE, None)
+
     # read list of micrographs
     with open("{}.films".format(parameters["data_set"])) as f:
         files = [
