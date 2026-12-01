@@ -1000,6 +1000,9 @@ def particle_cleaning(parameters: dict):
     
     assert Path(parameter_folder).exists(), f"{parameter_folder} does not exists."
 
+    # a rerun with other switches must not leave the previous run's archive for the picker or "auto"
+    remove_previous_filter_outputs(parameters["data_set"], keep=parameter_folder)
+
     # decompress the parametere file (if needed), and copy it over to the particle filtering block
     parameter_folder_init = f"{parameters['data_set']}_r01_01"
 
@@ -1201,6 +1204,20 @@ def compress_filtered_parameters(parameter_folder, threads=1):
         )
     finally:
         os.chdir(current_dir)
+
+
+def remove_previous_filter_outputs(data_set, keep=None, maps_folder=Path("frealign", "maps")):
+    """ Delete this block's own <data_set>_r01_01*.bz2 and <data_set>_r01_02* files from an earlier run.
+    <data_set>_r01_01.mrc (the parent's map, copied before this call) and the parent's files are not touched.
+    """
+    keep = Path(keep).resolve() if keep else None
+    old_files = glob.glob(os.path.join(maps_folder, f"{glob.escape(data_set)}_r01_01*.bz2")) + glob.glob(
+        os.path.join(maps_folder, f"{glob.escape(data_set)}_r01_02*")
+    )
+    for f in sorted(old_files):
+        if os.path.isfile(f) and Path(f).resolve() != keep:
+            logger.info(f"Removing {Path(f).name} from a previous run")
+            os.remove(f)
 
 
 def deep_clean_particles(parameter_file: str, clean_parameter_folder: Path):
