@@ -220,13 +220,13 @@ Getting your results out
 .. nextpyp:: Visualize particles in the tomogram with ChimeraX and ArtiaX
   :collapsible: open
 
-  Double-click a block to open it. A single click only selects it. These steps follow the DHVI day-4 visualization. ArtiaX must already be installed; if it is not in the ChimeraX toolbar, install it from **Tools → More Tools** (search for ArtiaX) before you start.
+  ArtiaX must already be installed; if it is not in the ChimeraX toolbar, install it from **Tools → More Tools** (search for ArtiaX) before you start.
 
   * Download the files
 
-    - Open the :bdg-secondary:`Pre-processing` block from Session 2, the one connected to particle picking. The demo project has other pre-processing blocks; they are not this one.
+    - Open the :bdg-secondary:`Pre-processing` block from Session 2, the one connected to particle picking.
 
-    - Go to **View** → **Tilt Series** → **Tomogram**. The viewer opens on the *last* tilt-series (here ``TS_45``), so do not download what is already on screen. Click the search icon, search for ``TS_43``, and check that the label above the display says ``TS_43``.
+    - Go to **View** → **Tilt Series** → **Tomogram**. Click the search icon, search for ``TS_43``, and check that the label above the display says ``TS_43``.
 
     - Click the green ``.rec`` badge just above the tomogram. The file is about 128 MiB.
 
@@ -244,15 +244,15 @@ Getting your results out
 
         volume permuteAxes #1 xzy
         volume flip #2 axis z
-        hide #1-2 models
+        close #1-2
 
-      Model #3 is the permuted, z-flipped tomogram. ``hide`` leaves #1 and #2 in the session but gets them out of the view.
+      Model #3 is the permuted, z-flipped tomogram.
+
+    - Open the cropped map now, after the tomogram, so its model number stays the same in the later steps.
 
     - Go to the **ArtiaX** tab and click **Launch**.
 
     - In the **Tomograms** section on the left, select model #3 (permuted z flip) from the **Add Model** dropdown and click **Add!**
-
-    - On the ArtiaX options panel on the right, set **Pixel Size** for the **Current Tomogram** to 10.8 and click **Apply**.
 
     - In the **Volume Viewer** tab, change the display from *tilted slab* to *plane*. A plane is much more responsive.
 
@@ -260,32 +260,9 @@ Getting your results out
 
     - On the right, open the **Select/Manipulate** tab. Set **Origin**, under **Pixelsize Factors**, to 1.35.
 
-    - Drag **Marker Radius** to about 40 and **Axes Size** until the particles and their orientations are easy to see. Setting **Origin** also sets the radius to about 5 Å (4 × 1.35), which is invisible on this tomogram.
+    - Open the **Visualization** tab. **Marker Radius** is on this tab: drag it to about 40, and drag **Axes Size** until the particles and their orientations are easy to see. Under **Color Settings**, choose **Colormap**, then ``rlnLogLikeliContribution`` from the attribute menu.
 
-    - Open the **Visualization** tab. Under **Color Settings**, choose **Colormap**, then ``rlnLogLikeliContribution`` from the attribute menu. This file does not contain ``rlnLogLikelihoodContribution``; that name is rejected.
-
-    - Open the cropped map. On the left, under **Add new surface**, select the ``*_crop.mrc`` model from **Use Model** and click **Attach Model**.
-
-  .. list-table::
-    :header-rows: 1
-    :widths: 22 14 32 32
-
-    * - Parameter
-      - Value
-      - Why
-      - For your own data
-    * - ``Pixel Size`` :bdg-danger:`critical`
-      - 10.8 Å
-      - The pre-processing header shows the unbinned pixel size, 1.35 Å. This tomogram is binned 8×, so its voxels are 1.35 × 8 = 10.8 Å. Typing 1.35 puts the particles in the wrong place.
-      - Unbinned pixel size × tomogram binning. The ``.rec`` header cell size divided by the number of voxels is the same number.
-    * - ``Origin`` :bdg-danger:`critical`
-      - 1.35 Å
-      - The ``.star`` coordinates are in unbinned pixels. This converts them into the tomogram.
-      - The unbinned pixel size of the tilt images, not the tomogram voxel size.
-    * - ``Marker Radius`` :bdg-success:`forgiving`
-      - ~40 Å
-      - Only a display size. The default after setting **Origin** is about 5 Å.
-      - Large enough to see on the tomogram, smaller than the particle.
+    - On the left, under **Add new surface**, select the ``*_crop.mrc`` model from **Use Model** and click **Attach Model**.
 
   .. figure:: ../images/guide_artiax_10164.webp
     :alt: ArtiaX visualization of HIV-1 Gag
