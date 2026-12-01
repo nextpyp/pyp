@@ -150,8 +150,45 @@ def _ensure_dirs():
     WARP_TILTSERIES.mkdir(parents=True, exist_ok=True)
 
 
+def _require_upstream_tilt_stacks(parameters):
+    """Fail early, when Pre-processing did not save its tilt-series.
+
+    MissAlign reads the full-resolution tilt-series (``mrc/<name>.mrc``), which
+    Pre-processing writes only when 'Save frame averages' is on. Without this
+    check every series is skipped and the run fails with a generic error.
+    """
+    preprocess_root = warptools._find_native_preprocess_root(parameters)
+    if preprocess_root is None:
+        return
+    imagelist = warptools._read_native_imagelist(parameters)
+    missing = [
+        name for name in imagelist
+        if not (Path(preprocess_root) / "mrc" / f"{name}.mrc").exists()
+    ]
+    if not missing:
+        return
+    shown = ", ".join(missing[:5]) + (f" (and {len(missing) - 5} more)" if len(missing) > 5 else "")
+    upstream = project_params.load_parameters(str(preprocess_root))
+    if isinstance(upstream, dict) and upstream.get("movie_save_averages"):
+        fix = (
+            "'Save frame averages' is already on there, so check that the "
+            "Pre-processing run finished for these tilt-series."
+        )
+    else:
+        fix = (
+            "Enable 'Save frame averages' (movie_save_averages) in the upstream "
+            "Pre-processing block, re-run it, then re-run this block."
+        )
+    raise RuntimeError(
+        f"MissAlign needs the full-resolution tilt-series from Pre-processing, but "
+        f"{len(missing)} of {len(imagelist)} are missing from {preprocess_root}/mrc/: {shown}. "
+        + fix
+    )
+
+
 def stage_warp_assets_from_native(parameters):
     """Build ``warp/warp_tiltseries`` from upstream native Pre-processing metadata."""
+    _require_upstream_tilt_stacks(parameters)  # NOTE: Check required files.
     _ensure_dirs()
     settings = warptools.generate_native_warp_assets(parameters)
     if settings is None:
