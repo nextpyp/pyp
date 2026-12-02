@@ -347,7 +347,7 @@ We extract a small 3D box around each pick so we can align and average the spike
 .. admonition:: Session 3 checkpoint
   :class: tip
 
-  To resume with sub-volumes ready, use **Import Blocks** with ``[CHECKPOINT_ARCHIVE_LOCATION]``.
+  To resume with sub-volumes ready, click :bdg-primary:`Import Blocks`, choose **Archive**, and import ``/fastrs/bartesaghi/nextpyp/workshop/checkpoints/Session-3-Sub-volumes.nextpyp.tbz``. The archive contains the raw-data, pre-processing, denoising, particle picking and sub-volume extraction blocks, so you can start STA iteration 1 from its **Sub-volume Extraction** block.
 
 .. nextpyp:: STA iteration 1 — Establish the spike axis
   :collapsible: open
