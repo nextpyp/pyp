@@ -329,6 +329,32 @@ def zero_based_milo_labels(labels):
             converted.append(str(value - 1))
     return ",".join(converted)
 
+def milo_dog_sizes(value):
+    """Return the MiLoPYP ``--dog`` kernel sizes as a comma-separated list.
+
+    MiLoPYP subtracts neighbouring Gaussians, so it needs at least two sizes.
+    Users often type "2.5" meaning "2,5": a single number with decimal points
+    between whole numbers is read that way, since one size alone cannot work.
+    Spaces, semicolons and a dash between numbers ("2-3", which as a range has
+    the same two ends) are accepted as separators, and the sizes are sorted so
+    "5,3" means the same as "3,5".
+    """
+    text = str(value if value is not None else "").strip().strip("[]()")
+    text = re.sub(r"(?<=[\d.])\s*[-–—]\s*(?=[\d.])", ",", text)
+    tokens = [t for t in re.split(r"[,;\s]+", text) if t]
+    if len(tokens) == 1 and re.fullmatch(r"\d+(\.\d+)+", tokens[0]):
+        logger.warning(f"Reading DoG sizes \"{value}\" as \"{tokens[0].replace('.', ',')}\": the sizes are separated by commas")
+        tokens = tokens[0].split(".")
+    try:
+        sizes = sorted({float(t) for t in tokens})
+    except ValueError:
+        raise Exception(f"DoG sizes must be numbers separated by commas, for example 3,5 (got \"{value}\")")
+    if len(sizes) < 2:
+        raise Exception(f"DoG sizes need at least two different values separated by commas, for example 3,5 (got \"{value}\")")
+    if sizes[0] <= 0:
+        raise Exception(f"DoG sizes must be greater than zero (got \"{value}\")")
+    return ",".join(f"{s:g}" for s in sizes)
+
 def milo_classes_to_labels(classes, num_clusters):
     """Convert 1-based MiLoPYP eval cluster ids to sorted, unique 0-based labels below ``num_clusters``."""
     labels = {int(f) - 1 for f in re.findall(r'\d+', str(classes or "")) if int(f) >= 1}
@@ -1011,7 +1037,7 @@ def milotrain(args):
                        f"--val_intervals {args['detect_milo_val_interval']} "
                        f"--save_all "
                        f"--gauss {args['detect_milo_gauss']} "
-                       f"--dog {args['detect_milo_dog']} "
+                       f"--dog {milo_dog_sizes(args['detect_milo_dog'])} "
                        f"--dog_std_multiplier {args['detect_milo_dog_std_multiplier']} "
                        f"--dog_diameter {args['detect_milo_dog_diameter']} "
                        f"--dog_boundary {args['detect_milo_dog_boundary']} "
@@ -1047,7 +1073,7 @@ def milotrain(args):
                        f"--val_intervals {args['detect_milo_val_interval']} "
                        f"--save_all "
                        f"--gauss {args['detect_milo_gauss']} "
-                       f"--dog {args['detect_milo_dog']} "
+                       f"--dog {milo_dog_sizes(args['detect_milo_dog'])} "
                        f"--dog_std_multiplier {args['detect_milo_dog_std_multiplier']} "
                        f"--dog_diameter {args['detect_milo_dog_diameter']} "
                        f"--dog_boundary {args['detect_milo_dog_boundary']} "
@@ -1100,7 +1126,7 @@ def milotrain(args):
                        f"--val_intervals {args['detect_milo_val_interval']} "
                        f"--save_all "
                        f"--gauss {args['detect_milo_gauss']} "
-                       f"--dog {args['detect_milo_dog']} "
+                       f"--dog {milo_dog_sizes(args['detect_milo_dog'])} "
                        f"--dog_std_multiplier {args['detect_milo_dog_std_multiplier']} "
                        f"--dog_diameter {args['detect_milo_dog_diameter']} "
                        f"--dog_boundary {args['detect_milo_dog_boundary']} "
@@ -1129,7 +1155,7 @@ def milotrain(args):
                        f"--val_intervals {args['detect_milo_val_interval']} "
                        f"--save_all "
                        f"--gauss {args['detect_milo_gauss']} "
-                       f"--dog {args['detect_milo_dog']} "
+                       f"--dog {milo_dog_sizes(args['detect_milo_dog'])} "
                        f"--dog_std_multiplier {args['detect_milo_dog_std_multiplier']} "
                        f"--dog_diameter {args['detect_milo_dog_diameter']} "
                        f"--dog_boundary {args['detect_milo_dog_boundary']} "
@@ -1501,7 +1527,7 @@ def miloeval(args):
                            f"--test_img_txt {imgs_file} "
                            f"--load_model {input_model} "
                            f"--gauss {args['detect_milo_gauss']} "
-                           f"--dog {args['detect_milo_dog']} "
+                           f"--dog {milo_dog_sizes(args['detect_milo_dog'])} "
                            f"--dog_std_multiplier {args['detect_milo_dog_std_multiplier']} "
                            f"--dog_diameter {args['detect_milo_dog_diameter']} "
                            f"--dog_boundary {args['detect_milo_dog_boundary']} "
@@ -1534,7 +1560,7 @@ def miloeval(args):
                            f"--test_img_txt {imgs_file} "
                            f"--load_model {input_model} "
                            f"--gauss {args['detect_milo_gauss']} "
-                           f"--dog {args['detect_milo_dog']} "
+                           f"--dog {milo_dog_sizes(args['detect_milo_dog'])} "
                            f"--dog_std_multiplier {args['detect_milo_dog_std_multiplier']} "
                            f"--dog_diameter {args['detect_milo_dog_diameter']} "
                            f"--dog_boundary {args['detect_milo_dog_boundary']} "
@@ -1584,7 +1610,7 @@ def miloeval(args):
                            f"--test_img_txt {imgs_file} "
                            f"--load_model {input_model} "
                            f"--gauss {args['detect_milo_gauss']} "
-                           f"--dog {args['detect_milo_dog']} "
+                           f"--dog {milo_dog_sizes(args['detect_milo_dog'])} "
                            f"--dog_std_multiplier {args['detect_milo_dog_std_multiplier']} "
                            f"--dog_diameter {args['detect_milo_dog_diameter']} "
                            f"--dog_boundary {args['detect_milo_dog_boundary']} "
@@ -1610,7 +1636,7 @@ def miloeval(args):
                            f"--test_img_txt {imgs_file} "
                            f"--load_model {input_model} "
                            f"--gauss {args['detect_milo_gauss']} "
-                           f"--dog {args['detect_milo_dog']} "
+                           f"--dog {milo_dog_sizes(args['detect_milo_dog'])} "
                            f"--dog_std_multiplier {args['detect_milo_dog_std_multiplier']} "
                            f"--dog_diameter {args['detect_milo_dog_diameter']} "
                            f"--dog_boundary {args['detect_milo_dog_boundary']} "
