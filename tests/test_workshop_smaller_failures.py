@@ -109,3 +109,49 @@ def test_eval_with_a_chosen_model(tmp_path):
     model.write_bytes(b"pth")
     _, parameters = _eval(tmp_path, str(model))
     assert joint.resolve_tomo_eval_model(parameters) == str(model)
+
+
+# importing particle coordinates
+
+
+def _import(folder, block="tomo-picking"):
+    key = "tomo_pick" if block == "tomo-picking" else "tomo_spk"
+    return {
+        "data_mode": "tomo",
+        "micromon_block": block,
+        f"{key}_method": "import",
+        f"{key}_files": str(folder),
+    }
+
+
+def test_import_folder_for_other_tilt_series_stops_at_launch(tmp_path):
+    for name in ("TS_01", "TS_43", "TS_45"):
+        (tmp_path / f"{name}.spk").write_bytes(b"spk")
+    with pytest.raises(Exception, match=r"no \.spk file for any of the 2 tilt-series .*TS_01\.spk"):
+        project_params.check_imported_coordinates(_import(tmp_path), ["TS_045", "TS_050"])
+
+
+def test_import_folder_without_spk_files(tmp_path):
+    (tmp_path / "TS_01_000_0.0.tif").write_bytes(b"tif")
+    with pytest.raises(Exception, match="It has no .spk files"):
+        project_params.check_imported_coordinates(_import(tmp_path), ["TS_01"])
+
+
+def test_import_folder_that_does_not_exist(tmp_path):
+    with pytest.raises(Exception, match="does not exist"):
+        project_params.check_imported_coordinates(_import(tmp_path / "gone"), ["TS_01"])
+
+
+def test_import_with_some_files_launches(tmp_path):
+    (tmp_path / "TS_01.spk").write_bytes(b"spk")
+    project_params.check_imported_coordinates(_import(tmp_path), ["TS_01", "TS_43"])
+    project_params.check_imported_coordinates(_import(tmp_path, "tomo-preprocessing"), ["TS_01"])
+
+
+def test_import_check_ignores_inherited_method(tmp_path):
+    parameters = _import(tmp_path / "gone", "tomo-preprocessing")
+    parameters["micromon_block"] = "tomo-sva-refine"
+    project_params.check_imported_coordinates(parameters, ["TS_01"])
+    other = _import(tmp_path / "gone")
+    other["tomo_pick_method"] = "auto"
+    project_params.check_imported_coordinates(other, ["TS_01"])

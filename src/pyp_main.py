@@ -2078,6 +2078,7 @@ def split(parameters):
 
     # check parameter consistency before submitting jobs to swarm
     project_params.check_parameter_consistency(parameters)
+    project_params.check_imported_coordinates(parameters, files)
     if parameters.get("micromon_block") == "sp-particles-eval":
         joint.check_eval_inputs(parameters)
     elif parameters.get("micromon_block") == "tomo-particles-eval":

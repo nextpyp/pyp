@@ -222,6 +222,61 @@ def check_parameter_consistency(parameters):
     check_half_tomograms_for_denoising(parameters)
 
 
+def check_imported_coordinates(parameters, names):
+    """Refuse to launch a coordinate import that would find no particles.
+
+    Each tilt-series reads <folder>/<tilt-series>.spk, and one without a file only logs a
+    warning and gets 0 particles; when none has one, the block used to run every tilt-series
+    and only the final merge stopped with "no particles were found". Check that once here.
+    """
+    # only blocks whose own form chooses the import; later blocks inherit the method too
+    block = parameters.get("micromon_block")
+    if block == "tomo-picking":
+        method = parameters.get("tomo_pick_method")
+    elif block == "tomo-preprocessing":
+        method = parameters.get("tomo_spk_method")
+    else:
+        return
+    if method != "import":
+        return
+    if block == "tomo-picking":
+        folder_value = parameters.get("tomo_pick_files") or parameters.get("tomo_spk_files")
+    else:
+        folder_value = parameters.get("tomo_spk_files")
+    folder = resolve_path(folder_value) if folder_value else ""
+    if not folder or not os.path.isdir(folder):
+        raise Exception(
+            "Import particle coordinates (*.spk): "
+            + (f"folder {folder} does not exist" if folder else "choose the folder with the .spk files")
+        )
+    names = [name for name in names if name]
+    if not names:
+        return
+    available = sorted(path.stem for path in Path(folder).glob("*.spk"))
+    found = [name for name in names if name in set(available)]
+    if found:
+        missing = len(names) - len(found)
+        if missing:
+            logger.warning(
+                f"{missing} of {len(names)} tilt-series have no .spk file in {folder} and will get no particles"
+            )
+        return
+
+    def _some(items):
+        return ", ".join(items[:5]) + (f" and {len(items) - 5} more" if len(items) > 5 else "")
+
+    raise Exception(
+        f"Import particle coordinates (*.spk): {folder} has no .spk file for any of the "
+        f"{len(names)} tilt-series of this block ({_some(names)}). "
+        + (
+            f"It has {len(available)} .spk file(s) for other tilt-series ({_some([n + '.spk' for n in available])}). "
+            if available
+            else "It has no .spk files. "
+        )
+        + "Choose the folder with a <tilt-series name>.spk file for these tilt-series."
+    )
+
+
 def denoiser_needing_half_tomograms(parameters):
     """Name of the denoiser that will read half-tomograms, or None.
 
