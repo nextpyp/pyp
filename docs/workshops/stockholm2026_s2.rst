@@ -205,7 +205,7 @@ Geometry-based picking (EMPIAR-10164)
 
 
 .. nextpyp:: Back to the on-the-fly session (demo)
-  :collapsible: open
+  :collapsible: closed
 
   The EMPIAR-10164 session from :doc:`Session 1 </workshops/stockholm2026_s1>` has been pre-processing tilt-series without picking particles. We now add the same geometry-based picking to the running session:
 
@@ -253,8 +253,6 @@ Size-based picking (EMPIAR-11306)
 
   * Click :fa:`play` **Run**, then open the block to inspect the picked ribosomes
 
-  * **Timing:** importing the eight tomograms took less than a minute and size-based picking took about 32 minutes in the test run. Allow 30–40 minutes on the workshop cluster and inspect completed tilt-series while the remaining ones run
-
   .. list-table::
     :header-rows: 1
     :widths: 22 12 33 33
@@ -275,8 +273,6 @@ Size-based picking (EMPIAR-11306)
       - 1.1
       - Higher values keep fewer, stronger detections; lower values pick more, including false positives.
       - Adjust it by checking the picks on a few tomograms.
-
-  The other settings are the ones used in the :doc:`EMPIAR-11306 tutorial </tutorials/tomo_empiar_11306>`, which continues from these particles to a ~5 Å ribosome structure.
 
 .. admonition:: Checkpoint 3
   :class: tip
