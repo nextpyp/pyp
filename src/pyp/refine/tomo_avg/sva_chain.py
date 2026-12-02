@@ -1127,13 +1127,42 @@ def _mra_reference_thumbnail(mrc_path, webp_path):
     generate_map_thumbnail(mrc_path, 0, webp_path)
 
 
+def parent_original_volumes(parameters):
+    """The parent block's frealign/<parent>_original_volumes.txt, or None.
+
+    This is what sva_parfile = "auto" (or empty) means: the sub-volume list of the
+    block STA centering was added to.
+    """
+    parent = project_params.primary_data_parent(parameters.get("data_parent"))
+    if not parent:
+        return None
+    root = Path(parent)
+    parent_dataset = (project_params.load_parameters(str(root)) or {}).get("data_set") or root.name
+    source = root / "frealign" / f"{parent_dataset}_original_volumes.txt"
+    if source.is_file():
+        return str(source)
+    matches = sorted((root / "frealign").glob("*_original_volumes.txt"))
+    return str(matches[0]) if len(matches) == 1 else None
+
+
 def link_mode0_parfile(parameters, dest_root="."):
-    """Symlink sva_parfile into 3DAVG/{dataset}_original_volumes.txt (mode 0 only)."""
+    """Symlink sva_parfile into 3DAVG/{dataset}_original_volumes.txt (mode 0 only).
+
+    sva_parfile = "auto" (or empty) takes the parent block's sub-volume list.
+    """
     dataset = parameters.get("data_set")
     volumes_file = project_params.resolve_path(parameters.get("sva_parfile"))
+    if not volumes_file or volumes_file in ("auto", "None"):
+        volumes_file = parent_original_volumes(parameters)
+        assert volumes_file, (
+            "Cannot find the parent block's frealign/*_original_volumes.txt for "
+            "Alignments from sub-volume averaging = auto. Run sub-volume extraction "
+            "in the parent block first, or choose the *_original_volumes.txt file."
+        )
+        logger.info("Using parent sub-volume list %s", volumes_file)
     dest = Path(dest_root) / "3DAVG" / f"{dataset}_original_volumes.txt"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    assert volumes_file and os.path.exists(volumes_file), f"Volumes file {volumes_file} does not exist"
+    assert os.path.exists(volumes_file), f"Volumes file {volumes_file} does not exist"
     _replace_path(dest)
     symlink_relative(volumes_file, dest)
     with open(volumes_file) as handle:

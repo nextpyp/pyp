@@ -10745,10 +10745,11 @@ hidden = [ "tomo_sva_center", "tomo_sva_classify", "tomo_sva_align", "tomo_sva_m
 
 [tabs.sva.parfile]
 name = "Alignments from sub-volume averaging (*.txt)"
-description = "Parameter file containing initial alignment information"
+description = "Parameter file containing initial alignment information. Auto uses the parent block's frealign/*_original_volumes.txt"
 type = "path"
 path = { type="files" }
 input = { type="txtfile" }
+allow_auto = [ "tomo_sva_center" ]
 copyToNewBlock = false
 required = true
 condition = { arg='mode', value="0" }

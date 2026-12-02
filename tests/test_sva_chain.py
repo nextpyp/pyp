@@ -12,6 +12,7 @@ from pyp.refine.tomo_avg.sva_chain import (
     apply_sva_refine_class_selection,
     detach_output_symlinks,
     force_sva_mode,
+    link_mode0_parfile,
     prepare_mode2_reference,
     resolve_sva_class_selection,
     resolve_sva_iteration,
@@ -698,3 +699,43 @@ def test_detach_output_symlinks_keeps_mode2_inputs(tmp_path):
     assert class_map.name in removed
     assert not averages.exists()
     assert (upstream / "averages.bin").read_text() == "40\n"
+
+
+def _parent_with_volumes(tmp_path, name="tomo-subvol-extract-abc"):
+    parent = tmp_path / name
+    (parent / "frealign").mkdir(parents=True)
+    sub_volume = parent / "sva" / "tilt_spk0001.rec"
+    sub_volume.parent.mkdir()
+    sub_volume.write_text("")
+    volumes = parent / "frealign" / f"{name}_original_volumes.txt"
+    volumes.write_text("number\tlwedge\tfilename\n1\t-60\t" + str(sub_volume) + "\n")
+    return parent, volumes
+
+
+def test_mode0_parfile_auto_uses_the_parents_volumes(tmp_path):
+    parent, volumes = _parent_with_volumes(tmp_path)
+    block = tmp_path / "tomo-sva-center-xyz"
+    block.mkdir()
+    for value in ("auto", "", None):
+        params = {"data_set": "tomo-sva-center-xyz", "data_parent": str(parent), "sva_parfile": value}
+        dest = link_mode0_parfile(params, dest_root=block)
+        assert dest.resolve() == volumes.resolve()
+
+
+def test_mode0_parfile_auto_without_parent_volumes_says_what_to_do(tmp_path):
+    parent = tmp_path / "tomo-subvol-extract-abc"
+    parent.mkdir()
+    params = {"data_set": "center", "data_parent": str(parent), "sva_parfile": "auto"}
+    try:
+        link_mode0_parfile(params, dest_root=tmp_path / "center")
+    except AssertionError as error:
+        assert "original_volumes.txt" in str(error) and "auto" in str(error)
+    else:
+        raise AssertionError("expected an AssertionError")
+
+
+def test_mode0_parfile_keeps_a_chosen_file(tmp_path):
+    _, volumes = _parent_with_volumes(tmp_path, "chosen")
+    params = {"data_set": "center", "data_parent": str(tmp_path / "elsewhere"), "sva_parfile": str(volumes)}
+    dest = link_mode0_parfile(params, dest_root=tmp_path / "center")
+    assert dest.resolve() == volumes.resolve()
