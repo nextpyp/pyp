@@ -2828,7 +2828,7 @@ hidden = ["stream_tomo"]
 
 [tabs.detect_nn3d.segmentation_dir]
 name = "Segmentation"
-description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
+description = "Segmentation block, or a folder of *_seg.rec files. auto: the one chosen upstream"
 type = "path"
 path = { type="folders" }
 input = { type="segmentationFolder" }
@@ -2937,7 +2937,7 @@ hidden = ["tomo_particles_train", "stream_tomo"]
 
 [tabs.detect_nn3d.segmentation_path]
 name = "Segmentation"
-description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
+description = "Segmentation block, or a folder of *_seg.rec files. auto: the one chosen upstream"
 type = "path"
 path = { type="folders" }
 input = { type="segmentationFolder" }
@@ -3029,7 +3029,7 @@ default = "none"
 
 [tabs.detect_fulltilt.segmentation_path]
 name = "Segmentation"
-description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
+description = "Segmentation block, or a folder of *_seg.rec files. auto: the one chosen upstream"
 type = "path"
 path = { type="folders" }
 input = { type="segmentationFolder" }
@@ -3200,7 +3200,7 @@ default = "none"
 
 [tabs.detect_easymode.segmentation_path]
 name = "Segmentation"
-description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
+description = "Segmentation block, or a folder of *_seg.rec files. auto: the one chosen upstream"
 type = "path"
 path = { type="folders" }
 input = { type="segmentationFolder" }
@@ -3377,7 +3377,7 @@ hidden = [ "tomo_milo_eval" ]
 
 [tabs.detect_milo.segmentation_dir]
 name = "Segmentation"
-description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
+description = "Segmentation block, or a folder of *_seg.rec files. auto: the one chosen upstream"
 type = "path"
 # tab keeps this visible in workflow import, where Surface constrained is already
 # set on the workflow and is not one of the questions.
@@ -3571,7 +3571,7 @@ hidden = ["tomo_milo_train", "stream_tomo"]
 
 [tabs.detect_milo.segmentation_path]
 name = "Segmentation"
-description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
+description = "Segmentation block, or a folder of *_seg.rec files. auto: the one chosen upstream"
 type = "path"
 path = { type="folders" }
 input = { type="segmentationFolder" }
