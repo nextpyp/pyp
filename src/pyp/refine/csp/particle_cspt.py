@@ -117,9 +117,18 @@ def merge_alignment_parameters(
     outputs = sorted(glob_name(base_name, output_pattern + ".cistem"))
     # original extended parameter file has to be the first one as the starting template, 
     # otherwise, the updated parameters will be overwritten by the old ones
-    outputs_extended = [extended_parameter_file] + glob_name(
-        base_name, output_pattern + "_extended.cistem"
-    )
+    outputs_extended = [extended_parameter_file]
+    # region-based refinement: split_parameter_file renumbers the regions and writes the tilt
+    # geometry of each region under its new number in <base>_regionNNNN_extended.cistem. CSP only
+    # returns tilt geometry when it refines it, so without these files a particle-only refinement
+    # (mode 7) would merge projections tagged with the new region numbers but keep only the
+    # original tilt geometry, and the next iteration would fail to find those regions.
+    if output_pattern.startswith("_region"):
+        outputs_extended += sorted(glob_name(base_name, "_region[0-9][0-9][0-9][0-9]_extended.cistem"))
+    outputs_extended += [
+        f for f in sorted(glob_name(base_name, output_pattern + "_extended.cistem"))
+        if f not in outputs_extended
+    ]
 
     assert (len(outputs) > 0), "No output parameter file is generated."
 
@@ -129,6 +138,66 @@ def merge_alignment_parameters(
         assert (len(outputs_extended) > 0), "No extended parameter file is generated." 
 
     return Parameters.merge(input_files=outputs, input_extended_files=outputs_extended)    
+
+
+def check_tilt_regions(alignment_parameters, parameter_file):
+    """Make sure every particle projection's (tilt, region) pair has tilt geometry.
+
+    Region-based particle refinement without tilt-geometry refinement used to save projections
+    tagged with regions 0..N while keeping the tilt geometry of region 0 only (see
+    merge_alignment_parameters). When a tilt has a single region, that geometry is what every
+    region had, so it is copied to the missing regions. Anything else cannot be repaired and fails
+    with a readable message instead of a bare KeyError later on.
+    """
+    projection_data: np.ndarray = alignment_parameters.get_data()
+    tilt_parameters: dict = alignment_parameters.get_extended_data().get_tilts()
+
+    pairs = projection_data[:, [alignment_parameters.get_index_of_column(TIND), alignment_parameters.get_index_of_column(RIND)]].astype("int")
+    unique_pairs, counts = np.unique(pairs, axis=0, return_counts=True)
+    missing = [
+        (int(tind), int(rind), int(count))
+        for (tind, rind), count in zip(unique_pairs, counts)
+        if tind not in tilt_parameters or rind not in tilt_parameters[tind]
+    ]
+    if not missing:
+        return
+
+    repairable = [
+        (tind, rind) for tind, rind, _ in missing
+        if tind in tilt_parameters and len(tilt_parameters[tind]) == 1
+    ]
+    if repairable:
+        for tind, rind in repairable:
+            tilt_object = copy.deepcopy(next(iter(tilt_parameters[tind].values())))
+            tilt_object.region_index = rind
+            tilt_parameters[tind][rind] = tilt_object
+        logger.warning(
+            f"{Path(parameter_file).name}: copied the tilt geometry of {len({t for t, _ in repairable})} tilt(s) "
+            f"to {len({r for _, r in repairable})} region(s) it was missing for (left out by an earlier region-based refinement)"
+        )
+        missing = [m for m in missing if m[1] not in tilt_parameters.get(m[0], {})]
+        if not missing:
+            return
+
+    missing_projections = sum(count for _, _, count in missing)
+    tilts_missing = sorted({tind for tind, _, _ in missing})
+    regions_missing = sorted({rind for _, rind, _ in missing})
+    regions_present = sorted({int(rind) for tilt in tilt_parameters.values() for rind in tilt.keys()})
+
+    def preview(values, limit=10):
+        values = [str(v) for v in values]
+        return ", ".join(values[:limit]) + (f" ... ({len(values)} in total)" if len(values) > limit else "")
+
+    message = (
+        f"Particle parameters in {Path(parameter_file).name} are inconsistent with their tilt geometry: "
+        f"{missing_projections:,} of {projection_data.shape[0]:,} particle projections belong to regions "
+        f"[{preview(regions_missing)}] of tilts [{preview(tilts_missing)}], but the tilt geometry only has "
+        f"regions [{preview(regions_present)}]. "
+        "These tilts have the geometry of several regions, so it is unknown which one the projections should use. "
+        "Re-run the refinement that produced this file, or start from an earlier one."
+    )
+    logger.error(message)
+    raise Exception(message)
 
 
 def split_parameter_file(alignment_parameters, parameter_file, regions_list):
@@ -143,6 +212,8 @@ def split_parameter_file(alignment_parameters, parameter_file, regions_list):
     tilt_parameters: dict = alignment_parameters.get_extended_data().get_tilts()
     # have a copy of parameter data structure, in case we modify the original data
     template = copy.deepcopy(alignment_parameters)
+
+    check_tilt_regions(alignment_parameters, parameter_file)
 
     # go through each square to find parlines based on the particle index
     for region in regions_list:
