@@ -1555,27 +1555,20 @@ def detect_and_extract_particles( name, parameters, current_path, project_path, 
 
         logger.info("Doing NN-based picking")
 
-        if "detect_nn3d_ref" in parameters and parameters.get("detect_nn3d_ref") == "auto":
-            training_folder = sorted(glob.glob( os.path.join( project_params.primary_data_parent(parameters.get("data_parent")), "train/*/" )))[-1]
-            model = sorted(glob.glob( os.path.join(training_folder, "*.pth" )))[-1]
-            parameters["detect_nn3d_ref"] = model
-
-        if not os.path.exists( project_params.resolve_path(parameters["detect_nn3d_ref"]) ):
-            raise Exception(f"Trained model not found: {project_params.resolve_path(parameters['detect_nn3d_ref'])}")
-        else:
-            coordinates = joint.tomoeval(parameters,name).astype('float')
-            os.makedirs(os.path.join(project_path, "mod"), exist_ok=True)
-            if coordinates.size > 0:
-                np.savetxt(os.path.join(project_path, "mod", f"{name}_spk_coords.txt"), coordinates[:, [0,2,1]], fmt="%.4f")
-                coordinates = coordinates[:,[0,2,1]]
-                # calculate unbinned coordinates
-                coordinates *= binning
-                # add radius (unbinned)
-                if virion_mode:
-                    radius = unbinned_virion_radius
-                else:
-                    radius = unbinned_spike_radius
-                coordinates = np.hstack( ( coordinates.copy(), radius * np.ones((coordinates.shape[0],1)) ) )
+        parameters["detect_nn3d_ref"] = joint.resolve_tomo_eval_model(parameters)
+        coordinates = joint.tomoeval(parameters,name).astype('float')
+        os.makedirs(os.path.join(project_path, "mod"), exist_ok=True)
+        if coordinates.size > 0:
+            np.savetxt(os.path.join(project_path, "mod", f"{name}_spk_coords.txt"), coordinates[:, [0,2,1]], fmt="%.4f")
+            coordinates = coordinates[:,[0,2,1]]
+            # calculate unbinned coordinates
+            coordinates *= binning
+            # add radius (unbinned)
+            if virion_mode:
+                radius = unbinned_virion_radius
+            else:
+                radius = unbinned_spike_radius
+            coordinates = np.hstack( ( coordinates.copy(), radius * np.ones((coordinates.shape[0],1)) ) )
 
     # 2. virions (new-only)
     elif parameters.get("tomo_pick_method") == "virions" and parameters.get("micromon_block") == "tomo-picking":

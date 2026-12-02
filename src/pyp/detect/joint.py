@@ -113,6 +113,45 @@ def check_eval_inputs(parameters):
         raise Exception("Particle picking (eval) needs a 'Particle radius (A)' greater than 0")
 
 
+def resolve_tomo_eval_model(parameters):
+    """The 3D picking model file to evaluate with, as an absolute path.
+
+    "Trained model" left empty or set to auto means the newest model of the parent
+    Particle picking (train) block: training writes one folder per run, train/<date>_<time>/,
+    and an older layout kept the models in train/ itself. A run stopped before it saved a
+    model leaves its folder empty, so older runs are tried too.
+    """
+    ref = parameters.get("detect_nn3d_ref")
+    if ref and str(ref) not in ("auto", "None"):
+        model = project_params.resolve_path(ref)
+        if not os.path.isfile(model):
+            raise Exception(f"Trained model not found: {model}. Choose a *.pth file in 'Trained model (*.pth)'")
+        return model
+
+    parent = project_params.primary_data_parent(parameters.get("data_parent"))
+    train = Path(parent) / "train" if parent else None
+    if train is not None and train.is_dir():
+        runs = sorted((folder for folder in train.iterdir() if folder.is_dir()), reverse=True)
+        for folder in runs + [train]:
+            models = sorted(folder.glob("*.pth"))
+            if models:
+                # model_last.pth sorts last among model_<epoch>.pth and model_best_*.pth
+                return str(models[-1])
+    raise Exception(
+        "No trained model found"
+        + (f" in {train}" if train is not None else "")
+        + ": the Particle picking (train) block has not finished a training run, or it was "
+        "stopped before saving a model. Run the training to the end, or choose a *.pth file "
+        "in 'Trained model (*.pth)'"
+    )
+
+
+def check_tomo_eval_inputs(parameters):
+    """Refuse to launch 3D Particle picking (eval) without a model, once for the whole block."""
+    # only checked here: "auto" stays in the saved parameters so a later training run is picked up
+    logger.info(f"Evaluating with model {resolve_tomo_eval_model(parameters)}")
+
+
 def check_binned_images(arguments):
     """Raise naming the first micrograph whose binned copy was not written."""
     for source, binned, _ in arguments:
@@ -758,11 +797,9 @@ def tomoeval(args,name):
     else:
         fiber = ""
 
-    if "detect_nn3d_ref" in args and args.get("detect_nn3d_ref") == "auto":
-        model = sorted(glob.glob( os.path.join( project_params.primary_data_parent(args.get("data_parent")), "train", "*.pth" )))[-1]
-        args["detect_nn3d_ref"] = model
+    args["detect_nn3d_ref"] = resolve_tomo_eval_model(args)
 
-    if 'detect_nn3d_ref' in args.keys() and os.path.exists( project_params.resolve_path(args['detect_nn3d_ref']) ):
+    if os.path.exists(args['detect_nn3d_ref']):
 
         logger.info(f"Evaluating using model: {Path(project_params.resolve_path(args['detect_nn3d_ref'])).name}")
 

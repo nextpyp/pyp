@@ -2080,6 +2080,8 @@ def split(parameters):
     project_params.check_parameter_consistency(parameters)
     if parameters.get("micromon_block") == "sp-particles-eval":
         joint.check_eval_inputs(parameters)
+    elif parameters.get("micromon_block") == "tomo-particles-eval":
+        joint.check_tomo_eval_inputs(parameters)
 
     # launch pre-processing
     if not os.path.isfile("frealign/mpirun.mynodes"):
