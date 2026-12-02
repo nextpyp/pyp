@@ -438,6 +438,103 @@ def primary_data_parent(parameter):
     return parts[0] if parts else None
 
 
+# Parameters that name a folder of *_seg.rec segmentations. They all mean the same folder,
+# so one set in an ancestor block (or in this block under another name) answers the others.
+SEGMENTATION_FOLDER_KEYS = (
+    "detect_milo_segmentation_dir",
+    "detect_milo_segmentation_path",
+    "detect_nn3d_segmentation_dir",
+    "detect_nn3d_segmentation_path",
+    "detect_fulltilt_segmentation_path",
+    "detect_easymode_segmentation_path",
+    "tomo_pick_segmentation_path",
+    "tomo_srf_segmentation_path",
+)
+
+
+def _has_segmentations(folder):
+    return bool(folder) and len(glob.glob(os.path.join(str(folder), "*_seg.rec"))) > 0
+
+
+def _segmentation_folder_of(path):
+    """The folder holding *_seg.rec for a chosen path: the path itself, or its mrc/ (a block folder)."""
+    if _has_segmentations(path):
+        return str(path)
+    mrc = os.path.join(str(path), "mrc")
+    if _has_segmentations(mrc):
+        return mrc
+    return None
+
+
+def _explicit_segmentation_value(parameters, keys):
+    for key in keys:
+        value = resolve_path(parameters.get(key)) if parameters.get(key) else ""
+        if value and value not in ("auto", "None", "."):
+            return value
+    return None
+
+
+def resolve_segmentation_folder(parameters, key, max_depth=50):
+    """Return the folder of *_seg.rec files that parameter `key` stands for.
+
+    - A folder holding *_seg.rec is used as is; a segmentation block's folder resolves to its mrc/.
+    - "auto" (or empty) takes the segmentation set in this block under another name, then walks up
+      data_parent: the first ancestor that set one, or whose own mrc/ holds *_seg.rec.
+
+    Raises ValueError with a message for the user when nothing is found.
+    """
+    value = resolve_path(parameters.get(key)) if parameters.get(key) else ""
+    if value and value not in ("auto", "None", "."):
+        folder = _segmentation_folder_of(value)
+        if folder is None:
+            raise ValueError(
+                f"No segmentations (*_seg.rec) found in {value} or in {os.path.join(value, 'mrc')}. "
+                "Choose the segmentation block, or a folder that holds *_seg.rec files"
+            )
+        return folder
+
+    others = [k for k in SEGMENTATION_FOLDER_KEYS if k != key]
+    explicit = _explicit_segmentation_value(parameters, others)
+    if explicit:
+        folder = _segmentation_folder_of(explicit)
+        if folder:
+            return folder
+
+    seen = set()
+    parent = primary_data_parent(parameters.get("data_parent"))
+    for _ in range(max_depth):
+        if not parent:
+            break
+        parent = str(Path(resolve_path(parent)).resolve())
+        if parent in seen:
+            break
+        seen.add(parent)
+        parent_parameters = load_pyp_parameters(parent) or {}
+        explicit = _explicit_segmentation_value(parent_parameters, SEGMENTATION_FOLDER_KEYS)
+        if explicit:
+            folder = _segmentation_folder_of(explicit)
+            if folder:
+                return folder
+        if _has_segmentations(os.path.join(parent, "mrc")):
+            return os.path.join(parent, "mrc")
+        parent = primary_data_parent(parent_parameters.get("data_parent"))
+
+    raise ValueError(
+        "The segmentation is set to auto, but no upstream block has segmentations (*_seg.rec). "
+        "Choose the segmentation block in this block's parameters"
+    )
+
+
+def resolve_segmentation_parameters(parameters, keys=None):
+    """Replace auto or block-folder values of the segmentation parameters by the *_seg.rec folder.
+
+    Only keys whose features are in use need resolving, so pass them in `keys`; failures raise.
+    """
+    for key in keys if keys is not None else SEGMENTATION_FOLDER_KEYS:
+        parameters[key] = resolve_segmentation_folder(parameters, key)
+    return parameters
+
+
 def primary_data_path(parameter):
     """Return the first path from a comma-separated data_path value."""
     parts = resolve_path_list(parameter)

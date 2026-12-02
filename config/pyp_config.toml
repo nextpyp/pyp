@@ -2827,10 +2827,13 @@ default = false
 hidden = ["stream_tomo"]
 
 [tabs.detect_nn3d.segmentation_dir]
-name = "Segmentation directory"
-description = "Location of *_seg.rec files"
+name = "Segmentation"
+description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
 type = "path"
 path = { type="folders" }
+input = { type="segmentationFolder" }
+allow_auto = true
+default = "auto"
 # tab keeps this visible in workflow import, where Use masking is already set.
 condition = { arg="use_masking", value="true", tab="detect_nn3d" }
 hidden = ["stream_tomo"]
@@ -2933,10 +2936,13 @@ default = "none"
 hidden = ["tomo_particles_train", "stream_tomo"]
 
 [tabs.detect_nn3d.segmentation_path]
-name = "Path to segmentation(s)"
-description = "Path to *_seg.rec files containing 3D segmentations (must have same dimensions as tomograms)"
+name = "Segmentation"
+description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
 type = "path"
 path = { type="folders" }
+input = { type="segmentationFolder" }
+allow_auto = true
+default = "auto"
 # tab keeps this visible in workflow import, where orientations are already
 # set to from segmentation(s).
 condition = { arg="normals", value="surface", tab="detect_nn3d" }
@@ -3022,10 +3028,13 @@ enum = { none="parallel to z-axis", random="random", surface="from segmentation(
 default = "none"
 
 [tabs.detect_fulltilt.segmentation_path]
-name = "Path to segmentation(s)"
-description = "Path to *_seg.rec files containing 3D segmentations (must have same dimensions as tomograms)"
+name = "Segmentation"
+description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
 type = "path"
 path = { type="folders" }
+input = { type="segmentationFolder" }
+allow_auto = true
+default = "auto"
 condition = { arg="normals", value="surface" }
 
 [tabs.detect_fulltilt.use_vector_normals]
@@ -3190,10 +3199,13 @@ enum = { none="parallel to z-axis", random="random", surface="from segmentation(
 default = "none"
 
 [tabs.detect_easymode.segmentation_path]
-name = "Path to segmentation(s)"
-description = "Path to *_seg.rec files containing 3D segmentations (must have same dimensions as tomograms)"
+name = "Segmentation"
+description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
 type = "path"
 path = { type="folders" }
+input = { type="segmentationFolder" }
+allow_auto = true
+default = "auto"
 condition = { arg="normals", value="surface" }
 
 [tabs.detect_easymode.use_vector_normals]
@@ -3364,13 +3376,15 @@ default = false
 hidden = [ "tomo_milo_eval" ]
 
 [tabs.detect_milo.segmentation_dir]
-name = "Segmentation directory"
-description = "Location of the *_seg.rec files"
+name = "Segmentation"
+description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
 type = "path"
 # tab keeps this visible in workflow import, where Surface constrained is already
 # set on the workflow and is not one of the questions.
 condition = { arg="surface", value="true", tab="detect_milo" }
 path = { type="folders" }
+input = { type="segmentationFolder" }
+allow_auto = true
 hidden = [ "tomo_milo_eval" ]
 
 [tabs.detect_milo.use_dog]
@@ -3556,10 +3570,13 @@ default = "none"
 hidden = ["tomo_milo_train", "stream_tomo"]
 
 [tabs.detect_milo.segmentation_path]
-name = "Path to segmentation(s)"
-description = "Path to *_seg.rec files containing 3D segmentations (must have same dimensions as tomograms)"
+name = "Segmentation"
+description = "Segmentation block (or a folder of *_seg.rec files with the same dimensions as the tomograms). auto uses the segmentation chosen in an upstream block"
 type = "path"
 path = { type="folders" }
+input = { type="segmentationFolder" }
+allow_auto = true
+default = "auto"
 condition = { arg="normals", value="surface" }
 hidden = ["tomo_milo_train", "stream_tomo"]
 

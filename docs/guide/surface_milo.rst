@@ -220,7 +220,7 @@ We also use a feature called **iterative exploration**, which is one of the main
 
         - Enable ``Surface constrained``
 
-          - Set ``Segmentation directory`` to the location of the ``/mrc`` folder in the **filtered** segmentation block. You can get the path to the segmentation block by clicking ``Show filesystem location`` from the block menu
+          - Click :fa:`search` next to ``Segmentation`` and choose the **filtered** segmentation block. Later MiLoPYP and particle picking blocks keep ``Segmentation`` at *auto* and use this choice
 
           - Set ``Use DoG`` to *"DoG"*
 
@@ -505,7 +505,7 @@ Refinement phase also uses the segmentations to constrain particle picking to su
 
         - Enable ``Use masking``
 
-          - Set ``Segmentation directory`` to the location of the ``/mrc`` folder in the **filtered** segmentation block (or **unfiltered** if your filters eliminate too many good components, you do not have many false positives from exploration phase, or you simply do not want to filter too much)
+          - Keep ``Segmentation`` at *auto* to use the segmentation chosen for MiLoPYP, or click :fa:`search` and choose another segmentation block (for example the **unfiltered** one if your filters eliminate too many good components, you do not have many false positives from exploration phase, or you simply do not want to filter too much)
 
           - Set ``Mask radius`` to 25
 

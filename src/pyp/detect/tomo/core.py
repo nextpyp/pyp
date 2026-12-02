@@ -2944,28 +2944,25 @@ EOF
     if orientation_policy is not None:
         surface_normals = orientation_policy.mode == "surface"
         if surface_normals:
-            segmentation_dir = project_params.resolve_path(orientation_policy.segmentation_path)
-            assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
+            segmentation_dir = project_params.resolve_segmentation_folder(
+                {**parameters, "policy_segmentation_path": orientation_policy.segmentation_path},
+                "policy_segmentation_path",
+            )
             use_vector_normal = orientation_policy.use_vector_normals
     elif parameters.get("micromon_block") == "tomo-particles-eval" and parameters.get('detect_nn3d_normals') == "surface":
-        segmentation_dir = project_params.resolve_path(parameters.get('detect_nn3d_segmentation_path'))
-        assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
+        segmentation_dir = project_params.resolve_segmentation_folder(parameters, 'detect_nn3d_segmentation_path')
         use_vector_normal = parameters.get("detect_nn3d_use_vector_normals")
     elif parameters.get("micromon_block") == "tomo-milo" and parameters.get('detect_milo_normals') == "surface":
-        segmentation_dir = project_params.resolve_path(parameters.get('detect_milo_segmentation_path'))
-        assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
+        segmentation_dir = project_params.resolve_segmentation_folder(parameters, 'detect_milo_segmentation_path')
         use_vector_normal = parameters.get("detect_milo_use_vector_normals")
     elif parameters.get("micromon_block") == "tomo-fulltilt-eval" and parameters.get('detect_fulltilt_normals') == "surface":
-        segmentation_dir = project_params.resolve_path(parameters.get('detect_fulltilt_segmentation_path'))
-        assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
+        segmentation_dir = project_params.resolve_segmentation_folder(parameters, 'detect_fulltilt_segmentation_path')
         use_vector_normal = parameters.get("detect_fulltilt_use_vector_normals")
     elif parameters.get("micromon_block") == "tomo-easymode-eval" and parameters.get('detect_easymode_normals') == "surface":
-        segmentation_dir = project_params.resolve_path(parameters.get('detect_easymode_segmentation_path'))
-        assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
+        segmentation_dir = project_params.resolve_segmentation_folder(parameters, 'detect_easymode_segmentation_path')
         use_vector_normal = parameters.get("detect_easymode_use_vector_normals")
     elif parameters.get("micromon_block") not in ("tomo-particles-eval", "tomo-fulltilt-eval", "tomo-easymode-eval") and parameters.get('tomo_pick_normals') == "surface":
-        segmentation_dir = project_params.resolve_path(parameters.get('tomo_pick_segmentation_path'))
-        assert len(glob.glob(os.path.join(segmentation_dir,"*_seg.rec"))) > 0, f"No segmentation files (*_seg.rec) found in {segmentation_dir}!"
+        segmentation_dir = project_params.resolve_segmentation_folder(parameters, 'tomo_pick_segmentation_path')
         use_vector_normal = parameters.get("tomo_pick_use_vector_normals")
     else:
         surface_normals = False

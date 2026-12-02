@@ -177,10 +177,17 @@ def initial_orientation_for_block(parameters) -> Optional[InitialOrientation]:
     mode = parameters.get(spec["mode"]) or default_mode
     if mode not in ("none", "random", "surface", "virion"):
         mode = default_mode
+    segmentation_path = str(parameters.get(spec["segmentation"]) or "")
+    if mode == "surface":
+        # the segmentation block, its mrc/ folder, or auto (set upstream) all name the *_seg.rec folder
+        try:
+            segmentation_path = project_params.resolve_segmentation_folder(parameters, spec["segmentation"])
+        except ValueError:
+            pass  # reported where the segmentations are read
     return InitialOrientation(
         block=block,
         mode=mode,
-        segmentation_path=str(parameters.get(spec["segmentation"]) or ""),
+        segmentation_path=segmentation_path,
         use_vector_normals=bool(parameters.get(spec["vector"])),
         in_plane=bool(parameters.get(spec["in_plane"])),
         radius=_positive_radius(parameters, spec["radius"]),

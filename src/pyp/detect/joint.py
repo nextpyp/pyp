@@ -506,8 +506,9 @@ def tomotrain(args):
     masking = ""
     if args.get('detect_nn3d_use_masking'):
 
-        if not os.path.exists(project_params.resolve_path(args.get('detect_nn3d_segmentation_dir'))):
-            raise Exception("Please provide a valid segmentation directory")
+        # accepts the segmentation block, its mrc/ folder, or auto (set upstream)
+        args['detect_nn3d_segmentation_dir'] = project_params.resolve_segmentation_folder(args, 'detect_nn3d_segmentation_dir')
+        logger.info(f"Using segmentations from {args['detect_nn3d_segmentation_dir']}")
 
         masking = f"--use_masking --segmentation_dir {args['detect_nn3d_segmentation_dir']} --mask_radius {args['detect_nn3d_mask_radius']} "
 
@@ -753,8 +754,9 @@ def tomoeval(args,name):
         masking = ""
         if args.get('detect_nn3d_use_masking'):
 
-            if not os.path.exists(project_params.resolve_path(args.get('detect_nn3d_segmentation_dir'))):
-                raise Exception("Please provide a valid segmentation directory")
+            # accepts the segmentation block, its mrc/ folder, or auto (set upstream)
+            args['detect_nn3d_segmentation_dir'] = project_params.resolve_segmentation_folder(args, 'detect_nn3d_segmentation_dir')
+            logger.info(f"Using segmentations from {args['detect_nn3d_segmentation_dir']}")
 
             masking = f"--use_masking --segmentation_dir {args['detect_nn3d_segmentation_dir']} --mask_radius {args['detect_nn3d_mask_radius']} "
 
@@ -972,8 +974,9 @@ def milotrain(args):
     if args.get('detect_milo_surface'):
         logger.info(f"Training MiLoPYP's exploration module with surface constraint")
 
-        if not os.path.exists(project_params.resolve_path(args.get('detect_milo_segmentation_dir'))):
-            raise Exception("Please provide a valid segmentation directory")
+        # accepts the segmentation block, its mrc/ folder, or auto (set upstream)
+        args['detect_milo_segmentation_dir'] = project_params.resolve_segmentation_folder(args, 'detect_milo_segmentation_dir')
+        logger.info(f"Using segmentations from {args['detect_milo_segmentation_dir']}")
 
         offset = f"--offset {args['detect_milo_offset']} " if args['detect_milo_use_dog'] != 1 else ""
         min_distance = f"--dog_min_distance {args['detect_milo_dog_min_distance']} " if args['detect_milo_use_dog'] != 0 else ""
@@ -1464,8 +1467,9 @@ def miloeval(args):
         if args.get('detect_milo_surface'):
             logger.info(f"Evaluating MiLoPYP's exploration module with surface constraint using {Path(project_params.resolve_path(args['detect_milo_model'])).name}")
 
-            if not os.path.exists(project_params.resolve_path(args.get('detect_milo_segmentation_dir'))):
-                raise Exception("Please provide a valid segmentation directory")
+            # accepts the segmentation block, its mrc/ folder, or auto (set upstream)
+            args['detect_milo_segmentation_dir'] = project_params.resolve_segmentation_folder(args, 'detect_milo_segmentation_dir')
+            logger.info(f"Using segmentations from {args['detect_milo_segmentation_dir']}")
 
             offset = f"--offset {args['detect_milo_offset']} " if args['detect_milo_use_dog'] != 1 else ""
             min_distance = f"--dog_min_distance {args['detect_milo_dog_min_distance']} " if args['detect_milo_use_dog'] != 0 else ""

@@ -43,7 +43,7 @@ MiLoPYP clusters 3D tomogram patches by appearance. Over three rounds we choose 
       * Set ``DoG boundary margin (binned voxels)`` to 0.
       * Enable ``Surface constrained`` to sample patches only near a segmented membrane. The direction from the nearest point on the segmented membrane to the patch center sets its orientation.
 
-        * Set ``Segmentation directory`` to the ``mrc`` folder of :bdg-secondary:`Segmentation (pre-trained models)` from Session 2. Open that block's menu and choose **Show filesystem location** to find it.
+        * Click :fa:`search` next to ``Segmentation`` and choose :bdg-secondary:`Segmentation (pre-trained models)` from Session 2. The blocks after this one take it from here: their ``Segmentation`` stays at *auto*.
         * Keep ``Use DoG`` at *DoG* to center patches on detected peaks.
 
           * Set ``Min distance`` to 5.
@@ -260,7 +260,7 @@ Refinement trains the picker on your selected patch centers. We’ll start train
       * Set ``Validation debug interval (epochs)`` to 5.
       * Enable ``Use masking``.
 
-        - Set ``Segmentation directory`` to the segmentation block's ``mrc`` folder.
+        - Keep ``Segmentation`` at *auto*: it uses the segmentation chosen in the first :bdg-secondary:`MiLoPYP (train)` block.
         - Keep ``Mask radius`` at 25.
 
       * Set ``Patch size`` to 128.
@@ -280,13 +280,13 @@ Refinement trains the picker on your selected patch centers. We’ll start train
       * Keep ``Output threshold`` at 0.85.
       * Keep ``Use masking`` enabled.
 
-        - Check that ``Segmentation directory`` points to the segmentation block's ``mrc`` folder.
+        - Keep ``Segmentation`` at *auto*.
         - Set ``Mask radius`` to 50.
 
       * Keep ``Use GPU`` disabled to run evaluation on CPUs.
       * Set ``Initial particle orientation(s)`` to *from segmentation(s)*.
 
-        - Set ``Path to segmentation(s)`` to the same ``mrc`` folder. Each pick starts with its axis perpendicular to the nearby membrane.
+        - Keep ``Segmentation`` at *auto*. Each pick starts with its axis perpendicular to the nearby membrane.
 
       Open **Resources** → **Split** and turn on **Advanced options**.
 
