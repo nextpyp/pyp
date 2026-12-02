@@ -62,6 +62,59 @@ def tomo_vir_is_required(parameters):
     return force or parameters["micromon_block"] == "tomo-picking-closed" or parameters["micromon_block"] == "tomo-segmentation-closed"
 
 
+# Header (MRC header plus extended header) of a virion volume, saved beside its membrane segmentation
+# in mrc/. The closed picking block needs a virion volume of exactly this shape and header, but not its
+# densities, so the header lets it skip reconstructing the virion from the tilt-series.
+VIRION_HEADER_SUFFIX = "_rec.hdr"
+
+
+def tomo_virion_mode(parameters):
+    """Whether this run detects virions and processes each one (process_virions), as in detect_and_extract_particles."""
+    return (
+        parameters.get("tomo_vir_method", "none") != "none" and (parameters.get("tomo_vir_rad") or 0) > 0
+        or parameters.get("micromon_block") in ("tomo-segmentation-closed", "tomo-picking-closed")
+    )
+
+
+def tomo_virion_volumes_reusable(parameters, name):
+    """Whether the closed blocks can process the virions of ``name`` without reconstructing them.
+
+    Reconstructing a virion needs the full aligned tilt-series, which pyp rebuilds from the raw movies.
+    The closed segmentation block only needs the volumes to segment the membranes, and mesh picking in the
+    closed picking block only needs each membrane segmentation plus the shape of the virion volume
+    (LoopCreateVolumeList writes the same particles for a volume of zeros). Template search reads the
+    densities and so does cutting sub-volumes, so those still reconstruct. Every virion in ``name``.vir
+    must have its segmentation and saved header in the working folder.
+    """
+    block = parameters.get("micromon_block")
+    if block == "tomo-picking-closed":
+        if parameters.get("tomo_vir_detect_method") != "mesh":
+            return False
+    elif block != "tomo-segmentation-closed":
+        return False
+    if (parameters.get("tomo_ext_size") or 0) > 0 and parameters.get("tomo_ext_fmt", "none") != "none":
+        return False
+    if not os.path.isfile(f"{name}.vir"):
+        return False
+    virions = imod.coordinates_from_mod_file(f"{name}.vir")
+    if virions.size == 0:
+        return False
+    return all(
+        os.path.isfile(f"{name}_vir{virion:04d}_binned_nad_seg.mrc")
+        and os.path.isfile(f"{name}_vir{virion:04d}{VIRION_HEADER_SUFFIX}")
+        for virion in range(virions.shape[0])
+    )
+
+
+def tomo_virions_need_tiltseries(parameters, name):
+    """Whether processing the virions of ``name`` reconstructs them from the full aligned tilt-series.
+
+    Only virion processing (process_virions) reads the full aligned tilt-series. Picking virions in the
+    tomogram (the picking block's "virions" method) reads only the tomogram.
+    """
+    return tomo_virion_mode(parameters) and not tomo_virion_volumes_reusable(parameters, name)
+
+
 def is_required(parameters,name):
     """Whether to detect and extract particles."""
     extensions = ["box"]

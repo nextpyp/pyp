@@ -3035,6 +3035,7 @@ def clean_tomo_vir_particles(project_dir):
 
     if os.path.exists(os.path.join(project_dir, "mrc")):
         [os.remove(f) for f in glob.glob( os.path.join(project_dir, "mrc", "*_vir????_binned_nad*.mrc") )]
+        [os.remove(f) for f in glob.glob( os.path.join(project_dir, "mrc", "*_vir????_rec.hdr") )]
     if os.path.exists(os.path.join(project_dir, "webp")):
         [os.remove(f) for f in glob.glob( os.path.join(project_dir, "webp", "*_vir????_binned_nad.webp") )]
     if os.path.exists(os.path.join(project_dir, "sva")):

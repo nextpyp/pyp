@@ -342,17 +342,21 @@ def read_tilt_series(
 
     drift_metadata = {}
 
-    from pyp.detect import tomo_subvolume_extract_is_required, tomo_vir_is_required
+    from pyp.detect import tomo_subvolume_extract_is_required, tomo_vir_is_required, tomo_virions_need_tiltseries
+
+    # virions are reconstructed from the full aligned tilt-series; nothing else they need reads it
+    # (eg, the picking block's "virions" method picks them in the tomogram)
+    virions_need_tiltseries = tomo_virions_need_tiltseries(parameters, name)
 
     need_mrc_retrieval = ( not project_params.tiltseries_align_is_done(metadata)
-        or not merge.tomo_is_done(name, os.path.join(project_path, "mrc")) 
-        or ( parameters["tomo_vir_method"] != "none" and parameters["detect_force"] )
-        or parameters["tomo_vir_force"] 
+        or not merge.tomo_is_done(name, os.path.join(project_path, "mrc"))
+        or ( parameters["tomo_vir_method"] != "none" and parameters["detect_force"] and virions_need_tiltseries )
+        or ( parameters["tomo_vir_force"] and virions_need_tiltseries )
         or parameters["tomo_rec_force"]
         # if we are in sessions, with classification enabled, and no extracted particles exist
         or ( parameters.get("micromon_block") == "" and parameters.get("class2d_enable") and not os.path.exists(os.path.join(project_path,"sva",f"{name}_stack.mrc")) )
         or tomo_subvolume_extract_is_required(parameters)
-        or tomo_vir_is_required(parameters)
+        or ( tomo_vir_is_required(parameters) and virions_need_tiltseries )
         # WarpTools tomograms for template matching are built from pyp's motion-corrected tilt stack
         or ( parameters.get("micromon_block") == "tomo-picking" and parameters.get("tomo_pick_method") == "warp"
              and parameters.get("tomo_pick_warp_reconstruct") )

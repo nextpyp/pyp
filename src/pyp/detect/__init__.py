@@ -7,6 +7,10 @@ from .core import (
     tomo_spk_is_required,
     tomo_vir_is_required,
     tomo_subvolume_extract_is_required,
+    tomo_virion_mode,
+    tomo_virion_volumes_reusable,
+    tomo_virions_need_tiltseries,
+    VIRION_HEADER_SUFFIX,
 )
 
 from .isonet_tools import (

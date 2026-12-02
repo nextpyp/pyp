@@ -591,7 +591,9 @@ def load_tomo_results(name, parameters, project_path, working_path):
         f"sva/{name_literal}_vir????_cut.txt",
         f"raw/{name_literal}.order",  # retrieve order file for dose weighting
         f"mrc/{name_literal}_vir????_binned_nad.mrc",
-        f"mrc/{name_literal}_vir????_binned_nad_seg.mrc"
+        f"mrc/{name_literal}_vir????_binned_nad_seg.mrc",
+        # header of each virion volume, so the closed blocks can skip reconstructing it
+        f"mrc/{name_literal}_vir????_rec.hdr",
     ]
 
     filelist = []
@@ -627,7 +629,7 @@ def save_tomo_results(name, parameters, current_path):
 
     files[
         "mrc"
-    ] = [ '.rec', '_bin.mrc', '_bin.ali', '_vir????_binned_nad.mrc', '_vir????_ccc_0.vtp', '_vir????_binned_nad_seg.mrc', '_half1.rec', '_half2.rec' ]
+    ] = [ '.rec', '_bin.mrc', '_bin.ali', '_vir????_binned_nad.mrc', '_vir????_ccc_0.vtp', '_vir????_binned_nad_seg.mrc', '_vir????_rec.hdr', '_half1.rec', '_half2.rec' ]
 
     if parameters["movie_no_frames"] and os.path.exists(os.path.join(current_path,"raw",name+".mrc")) and not os.path.exists(os.path.join(current_path,"mrc",name+".mrc")):
         symlink_relative(
@@ -679,7 +681,7 @@ def save_tomo_results_lean(name, parameters, current_path):
             "sva"
         ] = [ '_region_*.rec', SPIKE_REC_GLOB, VIRION_SPIKE_MRC_GLOB, '_vir????.txt', '_vir????_cut.txt', SPIKE_PROJ_GLOB, '_vir0000.rec' ]
         
-        files["mrc"] += [ '_vir????_binned_nad.mrc', '_vir????_ccc_0.vtp', '_vir????_binned_nad_seg.mrc' ]
+        files["mrc"] += [ '_vir????_binned_nad.mrc', '_vir????_ccc_0.vtp', '_vir????_binned_nad_seg.mrc', '_vir????_rec.hdr' ]
 
     if (
         parameters.get("tomo_pick_coords")

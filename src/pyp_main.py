@@ -3552,15 +3552,18 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
     # force generation of aligned tilt-series for sessions since we aren't using the force parameters in this case
     parameters["detect_force"] = preprocess.need_recalculation_for_sessions(name,parameters)
     
-    from pyp.detect import topaz, tomo_subvolume_extract_is_required
+    from pyp.detect import topaz, tomo_subvolume_extract_is_required, tomo_virions_need_tiltseries
+
+    # same virion conditions as need_mrc_retrieval in read_tilt_series, which built the frame averages
+    virions_need_tiltseries = tomo_virions_need_tiltseries(parameters, name)
 
     if not merge.tomo_is_done(name, os.path.join(project_path, "mrc")) or \
-        ( parameters["tomo_vir_method"] != "none" and parameters["detect_force"] ) or \
-        parameters["tomo_vir_force"] or \
+        ( parameters["tomo_vir_method"] != "none" and parameters["detect_force"] and virions_need_tiltseries ) or \
+        ( parameters["tomo_vir_force"] and virions_need_tiltseries ) or \
         parameters["tomo_rec_force"] or \
         ( not os.path.exists(os.path.join(project_path,"sva",name+"_stack.mrc")) and parameters.get("class2d_enable") and parameters.get("micromon_block") not in ("tomo-session", "tomo-merge", "tomo-merge-particles") ) or \
         tomo_subvolume_extract_is_required(parameters) or \
-        detect.tomo_vir_is_required(parameters) or \
+        ( detect.tomo_vir_is_required(parameters) and virions_need_tiltseries ) or \
         not ctf_mod.is_done(metadata, parameters, name=name, project_dir=current_path):
 
         t = timer.Timer(text="Apply alignment to tiltseries took: {}", logger=logger.info)

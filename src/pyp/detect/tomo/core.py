@@ -341,8 +341,10 @@ def detect_particles_from_surface( parameters, virion_name, autopick_template, t
                 local_run.run_shell_command(command)
 
             A = mrc.read(virion_name + ".rec")
-            # normalize densities (as it is done in CutVolumes3DFromPositions)
-            A = (A - A.mean()) / A.std()
+            # normalize densities (as it is done in CutVolumes3DFromPositions); a stand-in virion
+            # volume (write_virion_stand_in) is all zeros and only its shape is used here
+            std = A.std()
+            A = (A - A.mean()) / std if std > 0 else A - A.mean()
             # mimic rotx operation for dm4 files
             if os.path.exists("isdm4"):
                 A = A[:, ::-1, :]
@@ -492,30 +494,38 @@ def process_virion_multiprocessing(
     spike_size,
     tilt_options,
     parameters,
+    reuse_volume=False,
 ):
     # workflow will be first reconstructing virion volume, then searching virus membrane, finally template-matching particles on the membrane
-    # build virion volume first
-    build_virion_unbinned(
-        virion,
-        binning,
-        virion_binning,
-        virion_size,
-        x,
-        y,
-        z_thickness,
-        tilt_options,
-        name,
-        virion_name,
-    )
+    if reuse_volume:
+        # the membrane is already segmented and nothing below reads the densities (see
+        # detect.tomo_virion_volumes_reusable): a volume of zeros with the saved header stands in
+        write_virion_stand_in(virion_name)
+    else:
+        # build virion volume first
+        build_virion_unbinned(
+            virion,
+            binning,
+            virion_binning,
+            virion_size,
+            x,
+            y,
+            z_thickness,
+            tilt_options,
+            name,
+            virion_name,
+        )
+        save_virion_header(virion_name)
 
     # The binning here controls the size of binned_nad.mrc, binned_nad_seg.mrc, which will be used for template matching
     virion_binned_size = 200
     spk_pick_binning = math.ceil(1.0 * virion_size / (virion_binning * virion_binned_size))
 
-    command = "{0}/bin/binvol -bin {1} {2}.rec {2}_binned.mrc".format(
-        get_imod_path(), spk_pick_binning, virion_name,
-    )
-    local_run.run_shell_command(command)
+    if not reuse_volume:
+        command = "{0}/bin/binvol -bin {1} {2}.rec {2}_binned.mrc".format(
+            get_imod_path(), spk_pick_binning, virion_name,
+        )
+        local_run.run_shell_command(command)
 
     if not os.path.exists(f"{virion_name}_binned_nad_seg.mrc"):
 
@@ -563,10 +573,12 @@ def process_virion_multiprocessing(
 
     # flipy if raw data is dm4
     if os.path.exists("isdm4"):
-        command = "{0}/bin/clip flipx {1}.rec {1}.rec~ && mv {1}.rec~ {1}.rec".format(
-            get_imod_path(), virion_name
-        )
-        local_run.run_shell_command(command)
+        if not reuse_volume:
+            # flipping the stand-in's zeros changes nothing
+            command = "{0}/bin/clip flipx {1}.rec {1}.rec~ && mv {1}.rec~ {1}.rec".format(
+                get_imod_path(), virion_name
+            )
+            local_run.run_shell_command(command)
         command = "{0}/bin/clip flipx {1}_binned_nad_seg.mrc {1}_binned_nad_seg.mrc~ && mv {1}_binned_nad_seg.mrc~ {1}_binned_nad_seg.mrc".format(
             get_imod_path(), virion_name
         )
@@ -599,6 +611,40 @@ def process_virion_multiprocessing(
         and not virion_name.endswith("_vir0000")
     ):
         os.remove(virion_name + "_unbinned.rec")
+
+    # the stand-in holds no data: do not save it as the virion volume (sva/)
+    if reuse_volume and os.path.exists(virion_name + ".rec"):
+        os.remove(virion_name + ".rec")
+
+
+def _mrc_header_size(header):
+    """Size in bytes of the MRC header plus its extended header, from the first 1024 bytes."""
+    return 1024 + int(np.frombuffer(header[92:96], dtype="<i4")[0])
+
+
+def save_virion_header(virion_name):
+    """Save the header of the reconstructed virion volume, so later runs can stand in for the volume."""
+    with open(f"{virion_name}.rec", "rb") as f:
+        header = f.read(1024)
+        header += f.read(_mrc_header_size(header) - 1024)
+    with open(f"{virion_name}{detect.VIRION_HEADER_SUFFIX}", "wb") as f:
+        f.write(header)
+
+
+def write_virion_stand_in(virion_name):
+    """Write a virion volume of zeros with the header saved by save_virion_header.
+
+    The zeros are written by extending the file (truncate), which is quick and, on local scratch,
+    takes no disk space.
+    """
+    with open(f"{virion_name}{detect.VIRION_HEADER_SUFFIX}", "rb") as f:
+        header = f.read()
+    nx, ny, nz, mode = (int(v) for v in np.frombuffer(header[:16], dtype="<i4"))
+    bytes_per_voxel = {0: 1, 1: 2, 2: 4, 3: 4, 4: 8, 6: 2, 12: 2}[mode]
+    with open(f"{virion_name}.rec", "wb") as f:
+        f.write(header)
+        f.truncate(_mrc_header_size(header) + nx * ny * nz * bytes_per_voxel)
+
 
 def detect_virions(parameters, virion_size, binning, name):
 
@@ -773,6 +819,11 @@ def process_virions(
 
         logger.info(f"Found {len(virions)} virions")
 
+        # the same decision skipped building the full aligned tilt-series (read_tilt_series, tomo_swarm)
+        reuse_volumes = detect.tomo_virion_volumes_reusable(parameters, name)
+        if reuse_volumes:
+            logger.info("Using existing virion segmentations instead of reconstructing the virions")
+
         # process virions in parallel
         arguments = []
 
@@ -835,6 +886,7 @@ def process_virions(
                         spike_size,
                         tilt_options,
                         parameters,
+                        reuse_volumes,
                     )
                 )
 
@@ -862,7 +914,10 @@ def process_virions(
 
         if len(arguments) > 0:
 
-            if virion_binning > 1:
+            if reuse_volumes:
+                # the virions are not reconstructed, so the full aligned tilt-series was not built
+                pass
+            elif virion_binning > 1:
                 # down-sample aligned tilt-series first before reconstructing virions
                 command = "%s/bin/newstack -quiet -ftreduce %d %s.ali %s_bin_vir.ali" % (get_imod_path(), virion_binning, name, name)
                 [output, error] = local_run.run_shell_command(command)
