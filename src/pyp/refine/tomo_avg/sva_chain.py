@@ -931,6 +931,13 @@ def write_split_sva_protocol(parameters, dest_root="."):
     return xml_path
 
 
+# files of this job's 3DAVG that the class selection rewrites in place, by sva_mode
+_SELECTION_REWRITTEN = {
+    "2": ("averages.txt",),
+    "3": ("refined_averages.txt", "refined_averages.bin"),
+}
+
+
 def stage_sva_parent_3davg(parameters, dest_root="."):
     """Stage parent 3DAVG artifacts into this job. Symlink read-only; copy rewritten files."""
     parameters = parameters or {}
@@ -973,6 +980,14 @@ def stage_sva_parent_3davg(parameters, dest_root="."):
         f"{parent_dataset}_iteration_{iteration:03d}_refined_volumes.txt",
     }
 
+    # The class selection (apply_sva_refine_class_selection / apply_sva_mra_class_selection)
+    # turns these into copies and rewrites them for the chosen classes. A rerun would find
+    # the previous run's subset (classes 2, 4, 5 renumbered as 1-3) and stop with "has no
+    # class 4", so each run starts again from the parent's full lists.
+    if dataset != parent_dataset:
+        for suffix in _SELECTION_REWRITTEN.get(mode, ()):
+            _replace_path(child_avg / f"{dataset}_iteration_{iteration:03d}_{suffix}")
+
     for item in parent_avg.iterdir():
         if item.name in ("protocol", "swarm") or item.name == parent_vol_name:
             continue
@@ -992,7 +1007,7 @@ def stage_sva_parent_3davg(parameters, dest_root="."):
         child_averages = f"{dataset}_iteration_{iteration:03d}_averages.txt"
         src = parent_avg / parent_averages
         dest_averages = child_avg / child_averages
-        if src.is_file() and (not dest_averages.is_file() or dest_averages.is_symlink()):
+        if src.is_file():
             _copy_into(src, dest_averages)
         if class_num is not None:
             pattern = f"{parent_dataset}_iteration_{iteration:03d}_level_{class_num}_average_*"

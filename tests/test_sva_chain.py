@@ -739,3 +739,73 @@ def test_mode0_parfile_keeps_a_chosen_file(tmp_path):
     params = {"data_set": "center", "data_parent": str(tmp_path / "elsewhere"), "sva_parfile": str(volumes)}
     dest = link_mode0_parfile(params, dest_root=tmp_path / "center")
     assert dest.resolve() == volumes.resolve()
+
+
+def _stage_parent_for_rerun(tmp_path, monkeypatch, mode, parent_block):
+    parent = tmp_path / "tomo-sva-parent"
+    parent_avg = parent / "3DAVG"
+    parent_avg.mkdir(parents=True)
+    child = tmp_path / "tomo-sva-child"
+    child.mkdir()
+    header = "number\t" + "\t".join(f"c{i}" for i in range(30)) + "\tcutOffset\tfilename\n"
+    kind = "refined_level" if mode == "3" else "level"
+    table = "refined_averages" if mode == "3" else "averages"
+    rows = "".join(
+        _averages_row(i, -1 if i == 0 else 1, f"{parent.name}_iteration_001_{kind}_6_average_{i:03d}.mrc")
+        for i in range(6)
+    )
+    (parent_avg / f"{parent.name}_iteration_001_{table}.txt").write_text(header + rows)
+    particles = header + "".join(_particle_row(i + 1, i % 6, f"part_{i:04d}.rec") for i in range(12))
+    for name in ("refined_classes", "refined_volumes", "volumes"):
+        (parent_avg / f"{parent.name}_iteration_001_{name}.txt").write_text(particles)
+    for i in range(6):
+        (parent_avg / f"{parent.name}_iteration_001_{kind}_6_average_{i:03d}.mrc").write_bytes(b"mrc")
+
+    monkeypatch.setattr("pyp.system.project_params.primary_data_parent", lambda value: parent)
+    monkeypatch.setattr(
+        "pyp.system.project_params.load_parameters",
+        lambda path: {"micromon_block": parent_block, "sva_refine_iter": 1, "data_set": parent.name},
+    )
+    return parent, child
+
+
+def _rerun_params(parent, child, mode, block):
+    return {
+        "micromon_block": block,
+        "sva_mode": mode,
+        "sva_refine_iter": 1,
+        "sva_class_num": 6,
+        "sva_class_selection": "2,4,5",
+        "data_parent": str(parent),
+        "data_set": child.name,
+    }
+
+
+def test_mra_rerun_starts_again_from_the_parent_classes(tmp_path, monkeypatch):
+    # Stockholm 2026: an MRA block whose first runs stopped after the class selection
+    # failed on the next run with "refined_averages.txt has no class 4 (only 3 classes)"
+    parent, child = _stage_parent_for_rerun(tmp_path, monkeypatch, "3", "tomo-sva-refine")
+    for _ in range(2):
+        params = _rerun_params(parent, child, "3", "tomo-sva-mra")
+        stage_sva_parent_3davg(params, dest_root=child)
+        selected = apply_sva_mra_class_selection(params, child / "3DAVG", child.name, 1)
+        assert selected == [2, 4, 5]
+        assert params["sva_class_num"] == 3
+        averages = (child / "3DAVG" / f"{child.name}_iteration_001_refined_averages.txt").read_text()
+        assert averages.count("\n") == 4
+    parent_averages = parent / "3DAVG" / f"{parent.name}_iteration_001_refined_averages.txt"
+    assert parent_averages.read_text().count("\n") == 7
+
+
+def test_refine_rerun_starts_again_from_the_parent_classes(tmp_path, monkeypatch):
+    parent, child = _stage_parent_for_rerun(tmp_path, monkeypatch, "2", "tomo-sva-classify")
+    for _ in range(2):
+        params = _rerun_params(parent, child, "2", "tomo-sva-align")
+        stage_sva_parent_3davg(params, dest_root=child)
+        selected = apply_sva_refine_class_selection(params, child / "3DAVG", child.name, 1)
+        assert selected == [2, 4, 5]
+        assert params["sva_class_num"] == 3
+        averages = (child / "3DAVG" / f"{child.name}_iteration_001_averages.txt").read_text()
+        assert averages.count("\n") == 4
+    parent_averages = parent / "3DAVG" / f"{parent.name}_iteration_001_averages.txt"
+    assert parent_averages.read_text().count("\n") == 7
