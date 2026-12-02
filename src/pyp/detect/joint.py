@@ -854,6 +854,69 @@ def tomoeval(args,name):
         logger.error("A model is needed for 3D NN-based particle picking")
 
 
+_MILO_AUTO_MISSING = {
+    "detect_milo_read_patches": (
+        "Cannot resolve {key}=auto: the parent block did not save its patches ({path} is missing). "
+        "Read patches is set to Auto, so this block reuses the patches its parent MiLoPYP block extracted. "
+        "Enable Save patches on the parent block and run it again, or clear Read patches so this block "
+        "extracts the patches from the tomograms itself."
+    ),
+    "detect_milo_patch_coordinates": (
+        "Cannot resolve {key}=auto: the MiLoPYP (eval) block before this one has no clustering results "
+        "({path} is missing). Patch coordinate location is set to Auto, so this block uses the patches that "
+        "MiLoPYP (eval) clustered. Run that MiLoPYP (eval) block first, or set Patch coordinate location to "
+        "an interactive_info_parquet.gzip file."
+    ),
+}
+
+
+def _saved_milo_patch_size(path):
+    """Box size (voxels) of the 3D patches in a MiLoPYP *_patch_info_*.npz, or None if unknown.
+
+    Reads only the array header when the patches are stored as one array, so a large file is not loaded.
+    """
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(path) as archive:
+            with archive.open("sub_vols_3d.npy") as member:
+                version = np.lib.format.read_magic(member)
+                if version == (1, 0):
+                    shape, _, dtype = np.lib.format.read_array_header_1_0(member)
+                else:
+                    shape, _, dtype = np.lib.format.read_array_header_2_0(member)
+        if dtype != np.dtype(object) and len(shape) >= 2:
+            return int(shape[-1])
+        patches = np.load(path, allow_pickle=True)["sub_vols_3d"]
+        return int(np.asarray(patches[0]).shape[-1]) if len(patches) else None
+    except Exception as exc:
+        logger.warning(f"Could not read the patch size from {path}: {exc}")
+        return None
+
+
+def _check_milo_read_patches(args, block):
+    """Fail with a message the user can act on when saved patches are smaller than the bounding box.
+
+    CET-Pick can crop saved patches to a smaller box but not enlarge them, and its own error only
+    reaches the log as "Failed to run ... module".
+    """
+    path = project_params.resolve_path(args.get("detect_milo_read_patches"))
+    if not path or path == "auto" or not os.path.isfile(path):
+        return
+    bbox = args.get("detect_milo_bbox")
+    if bbox is None:
+        return
+    bbox = int(bbox)
+    saved = _saved_milo_patch_size(path)
+    if saved is not None and saved < bbox:
+        raise ValueError(
+            f"{block}: the saved patches in {path} are {saved} voxels wide, smaller than this block's "
+            f"Bounding box (binned voxels) of {bbox}. Saved patches can be cropped to a smaller box but not "
+            f"enlarged. Set Bounding box to {saved} or less (the value used when the patches were saved), "
+            f"or clear Read patches so this block extracts {bbox}-voxel patches from the tomograms."
+        )
+
+
 def _resolve_milo_auto_inputs(args, *, include_model=False):
     """Resolve workflow Auto paths when parent outputs are available at run time."""
     filenames = {"detect_milo_read_patches": "3d_patch_info_train.npz"}
@@ -884,7 +947,7 @@ def _resolve_milo_auto_inputs(args, *, include_model=False):
                 if fallback.is_file():
                     path = fallback
         if not path.is_file():
-            raise FileNotFoundError(f"Cannot resolve {key}=auto: parent output not found: {path}")
+            raise FileNotFoundError(_MILO_AUTO_MISSING[key].format(key=key, path=path))
         args[key] = str(path)
 
     if auto_model:
@@ -919,6 +982,7 @@ def milotrain(args):
         raise ValueError("Bidirectional extraction is not supported by CET-Pick")
 
     _resolve_milo_auto_inputs(args)
+    _check_milo_read_patches(args, "MiLoPYP (train)")
 
     train_folder = os.path.join( os.getcwd(), "train" )
     train_image_list = os.path.join( train_folder, "current_list.txt" )
@@ -1413,6 +1477,7 @@ def miloeval(args):
         raise ValueError("Bidirectional extraction is not supported by CET-Pick")
 
     _resolve_milo_auto_inputs(args, include_model=True)
+    _check_milo_read_patches(args, "MiLoPYP (eval)")
 
     project_dir = os.getcwd()
     train_folder = os.path.join( os.getcwd(), "train" ) 

@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from pyp.detect import joint
@@ -90,6 +91,58 @@ def test_missing_auto_outputs_give_a_useful_error(parent_train, key, filename, i
     assert key in str(error.value)
     assert filename in str(error.value)
     assert str(parent_train) in str(error.value)
+
+
+def test_missing_auto_patches_say_how_to_fix_it(parent_train):
+    args = {"data_parent": str(parent_train.parent), "detect_milo_read_patches": "auto"}
+    with pytest.raises(FileNotFoundError) as error:
+        joint._resolve_milo_auto_inputs(args)
+    assert "did not save its patches" in str(error.value)
+    assert "Save patches" in str(error.value)
+
+
+def _save_patches(path, size, stacked=True):
+    patches = np.zeros((3, size, size, size), dtype=np.float32)
+    if not stacked:
+        ragged = np.empty(3, dtype=object)
+        for i in range(3):
+            ragged[i] = patches[i]
+        patches = ragged
+    np.savez(path, coords=np.zeros((3, 3)), names_all=np.array(["TS_045"] * 3), sub_vols_3d=patches)
+
+
+@pytest.mark.parametrize("stacked", [True, False])
+def test_saved_patch_size_is_read(tmp_path, stacked):
+    path = tmp_path / "3d_patch_info_train.npz"
+    _save_patches(path, 45, stacked)
+    assert joint._saved_milo_patch_size(str(path)) == 45
+
+
+def test_patches_smaller_than_the_box_say_how_to_fix_it(tmp_path):
+    # Stockholm 2026: "Read patches of size 45 cannot be cropped to size 72" only reached the
+    # log as "Failed to run inference module".
+    path = tmp_path / "3d_patch_info_train.npz"
+    _save_patches(path, 45)
+    args = {"detect_milo_read_patches": str(path), "detect_milo_bbox": 72}
+    with pytest.raises(ValueError) as error:
+        joint._check_milo_read_patches(args, "MiLoPYP (eval)")
+    message = str(error.value)
+    assert message.startswith("MiLoPYP (eval):")
+    assert "45 voxels wide" in message
+    assert "Bounding box (binned voxels) of 72" in message
+    assert "clear Read patches" in message
+
+
+@pytest.mark.parametrize("bbox", [45, 36])
+def test_patches_equal_or_larger_than_the_box_are_accepted(tmp_path, bbox):
+    path = tmp_path / "3d_patch_info_train.npz"
+    _save_patches(path, 45)
+    joint._check_milo_read_patches({"detect_milo_read_patches": str(path), "detect_milo_bbox": bbox}, "MiLoPYP (eval)")
+
+
+def test_no_read_patches_is_not_checked():
+    joint._check_milo_read_patches({"detect_milo_bbox": 72}, "MiLoPYP (eval)")
+    joint._check_milo_read_patches({"detect_milo_read_patches": "auto", "detect_milo_bbox": 72}, "MiLoPYP (eval)")
 
 
 def test_auto_requires_a_parent_block():
