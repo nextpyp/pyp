@@ -3696,7 +3696,11 @@ def tomo_swarm(project_path, filename, debug = False, keep = False, skip = False
         merge.reconstruct_tomo(parameters, name, x, y, binning, zfact, tilt_options, force=True, erase_fiducials=True)
 
     # calculate/re-calculate half-tomograms, if needed
-    if ( need_half_tomogram_recalculation or not os.path.exists(os.path.join(project_path,'mrc',name+'_half1.rec')) ) and parameters.get("tomo_rec_generate_halves") and parameters.get("micromon_block") not in ("tomo-merge", "tomo-merge-particles"):
+    if (
+        need_half_tomogram_recalculation and parameters.get("tomo_rec_generate_halves")
+        and parameters.get("micromon_block") not in ("tomo-merge", "tomo-merge-particles")
+        or merge.half_tomograms_missing(name, parameters, project_path)
+    ):
         merge.reconstruct_tomo_halves( name, parameters, project_path=project_path )
 
     # link binned tomogram to local scratch in case we need it for particle picking

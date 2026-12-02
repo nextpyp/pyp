@@ -910,9 +910,12 @@ def get_image_dimensions(name):
 
     command = "{0}/bin/header -size '{1}'".format(get_imod_path(), name)
     [output, error] = run_shell_command(command, log_level=logging.NOTSET)
-    if "ERROR" in output:
-        logger.error(output)
-    return list(map(int, output.split()))
+    try:
+        return list(map(int, output.split()))
+    except ValueError:
+        # IMOD writes its error (eg, the file is missing) where the sizes would be
+        message = " ".join(f"{output} {error or ''}".split())
+        raise Exception(f"Cannot read the size of {name}: {message}") from None
 
 def get_image_mean(name):
     

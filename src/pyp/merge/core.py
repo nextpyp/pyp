@@ -28,6 +28,20 @@ def tomo_is_done(name, directory):
     return utils.has_files(os.path.join(directory, name), extensions)
 
 
+def half_tomograms_missing(name, parameters, project_path):
+    """Half tomograms are requested but the block's inputs have none for this tilt-series.
+
+    tomo_swarm then builds them, from the tilt-series stack (odd/even tilts) or from the
+    frames, which also need the stack's dimensions. Blocks downstream of pre-processing
+    inherit tomo_rec_generate_halves, so this can be true in a picking block.
+    """
+    return (
+        bool(parameters.get("tomo_rec_generate_halves"))
+        and parameters.get("micromon_block") not in ("tomo-merge", "tomo-merge-particles")
+        and not os.path.exists(os.path.join(project_path, "mrc", name + "_half1.rec"))
+    )
+
+
 def apply_weights(
     filename,
     shifts,

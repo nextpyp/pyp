@@ -350,6 +350,8 @@ def read_tilt_series(
 
     need_mrc_retrieval = ( not project_params.tiltseries_align_is_done(metadata)
         or not merge.tomo_is_done(name, os.path.join(project_path, "mrc"))
+        # half tomograms still to build are made from the tilt-series stack (or need its size)
+        or merge.half_tomograms_missing(name, parameters, project_path)
         or ( parameters["tomo_vir_method"] != "none" and parameters["detect_force"] and virions_need_tiltseries )
         or ( parameters["tomo_vir_force"] and virions_need_tiltseries )
         or parameters["tomo_rec_force"]
