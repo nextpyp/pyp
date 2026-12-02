@@ -12,9 +12,9 @@ Add each block from the output named below and leave inherited values in place w
 
   To use preset blocks, open **Workflows** on one of these outputs.
 
-  * On **Tomograms** of **Denoising (eval)**, choose ``Stockholm 2026 S3 - EMPIAR-10453 MiLoPYP-2``. Whenever the workflow asks for segmentations, select the same ``mrc`` folder from Session 2. Choose the supplied model later in **Particle picking (eval)**.
+  * On **Tomograms** of **Denoising (eval)**, choose ``Stockholm 2026 S3 - EMPIAR-10453 MiLoPYP-2``. When the import asks for ``Segmentation``, click :fa:`search` and choose :bdg-secondary:`Segmentation (pre-trained models)` from Session 2; the later blocks keep it at *auto*. Choose the supplied model later in **Particle picking (eval)**.
 
-  * On **Particles** of **Particle picking (eval)**, choose ``Stockholm 2026 S3 - EMPIAR-10453 sub-tomogram averaging``.
+  * On **Particles** of **Particle picking (eval)**, choose ``Stockholm 2026 S3 - EMPIAR-10453 sub-tomogram averaging``. Its **STA centering** block reads the sub-volume alignments from its parent automatically.
 
   Pause at the selection steps described below.
 
@@ -358,7 +358,7 @@ We extract a small 3D box around each pick so we can align and average the spike
 
       From ``Particles`` on :bdg-secondary:`Sub-volume Extraction`, add :bdg-primary:`STA centering`. Open **Parameters** → **Sub-volume averaging**.
 
-      * Set ``Alignments from sub-volume averaging (*.txt)`` to the extraction block's ``frealign/*_original_volumes.txt``.
+      * Click **auto** next to ``Alignments from sub-volume averaging (*.txt)`` so it shows *Parent's output (auto)*. It uses the extraction block's ``frealign/*_original_volumes.txt``.
       * Keep ``Centering iterations`` at 0.
       * Set ``Translation tolerance (binned voxels)`` to 16.
       * Set ``Mask radius (binned voxels)`` to 20,20,24.

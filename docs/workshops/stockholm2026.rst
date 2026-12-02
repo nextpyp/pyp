@@ -31,6 +31,8 @@ How the day works
 
 * **Each step explains itself.** Values you set are listed in a **parameter table** with the reason for the value and how to choose it for your own data. Values marked :bdg-danger:`critical` are the ones to pay attention to; :bdg-success:`forgiving` ones can usually stay at their default.
 
+* **Adding blocks.** Click a block's output (for example ``Tomograms``) to open the menu of blocks and workflows that can use it. Type in the search box at the top to find one by name in every tab at once.
+
 * **Checkpoints are for catching up.** If a job failed or you fell behind, click :bdg-primary:`Import Blocks` and choose **Archive** (the results are included), or import that stage's workflow and run it yourself. The same archive files can be imported into another nextPYP instance.
 
 * **Asking for help:** raise your hand.

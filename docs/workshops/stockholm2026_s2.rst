@@ -217,6 +217,8 @@ Geometry-based picking (EMPIAR-10164)
 
   * On the **Resources** tab, set Processing ``Threads`` to 128. Geometry-based picking produces a lot of particles, and the higher thread count keeps that step moving.
 
+  * Click :bdg-primary:`Save`. While the form differs from the saved parameters, **Unsaved changes** shows next to the button. After the save, a note says that the running daemons still use the previous parameters.
+
   * On **Daemons** → **Data pre-processing**, click :bdg-info:`Restart`. Restart re-runs only what is needed after a parameter change, so picking is added without starting over (:bdg-primary:`Clear` would start everything from scratch).
 
   * Later in the day we'll come back to the session to look at the **2D classes** of the picked Gag particles, which are updated as particles accumulate.

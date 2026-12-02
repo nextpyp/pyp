@@ -90,7 +90,7 @@ The rotations and translations for this session are precomputed. We import a sha
 
     - Check ``Permanently remove particles``
 
-  * Click :fa:`play` **Run** (measured runtime: **1 min**)
+  * Click :fa:`play` **Run** (measured runtime: **1 min**). When it finishes, the block shows the number of particles left after filtering under its thumbnail.
 
   .. list-table::
     :header-rows: 1
