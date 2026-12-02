@@ -213,7 +213,7 @@ Geometry-based picking (EMPIAR-10164)
 
   * On the **Particle detection** tab, set ``Particle radius (A)`` to 50
 
-  * On the **2D classification** tab, turn ``Run 2D classification`` on. Set ``Box size (pixels)`` to 94 and ``Mask radius (A)`` to 300. In the advanced settings, set ``Fraction of particles to use`` to 1, ``Starting high-resolution`` to 80, and ``Max resolution (A)`` to 22
+  * On the **2D classification** tab, turn ``Run 2D classification`` on. Set ``Minimum number of particles`` to 5000, ``Incremental number of particles`` to 2500, ``Box size (pixels)`` to 94, and ``Mask radius (A)`` to 300. In the advanced settings, set ``Fraction of particles to use`` to 1, ``Starting high-resolution`` to 80, and ``Max resolution (A)`` to 22
 
   * On the **Resources** tab, set Processing ``Threads`` to 128. Geometry-based picking produces a lot of particles, and the higher thread count keeps that step moving.
 

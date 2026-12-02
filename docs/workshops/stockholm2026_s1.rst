@@ -31,20 +31,95 @@ What to watch for in the demo (25 min)
 
   **EMPIAR-10025** (single-particle). Start a single-particle session and set:
 
-  * Raw data ``Location``: ``/fastrs/bartesaghi/nextpyp/workshop/10025/*.tif``
-  * Gain reference ``Location``: ``/fastrs/bartesaghi/nextpyp/workshop/10025/Gain.mrc``, and turn ``Flip vertically`` on
-  * ``Pixel size (A)`` 0.66, ``Acceleration voltage (kV)`` 300
-  * Particle detection: ``Particle radius (A)`` 75, ``Method`` *all*, ``Min distance (pixels)`` 40
-  * 2D classification: on, ``Minimum number of particles`` 2000, ``Incremental number of particles`` 500, ``Number of classes`` 40, ``Box size (pixels)`` 256, ``Image binning`` 2, ``Mask radius (A)`` 90
-  * **Resources**: Data pre-processing ``Threads`` 4, 2D classification ``Threads`` 128, Processing ``Threads`` 7
+  .. list-table::
+    :header-rows: 1
+    :widths: 55 45
 
-  **EMPIAR-10164** (tomography). Start a tomography session **without particle picking** and leave ``Generate half-tomograms`` off:
+    * - Parameter
+      - Value
+    * - Raw data ``Location``
+      - ``/fastrs/bartesaghi/nextpyp/workshop/10025/*.tif``
+    * - Gain reference ``Location``
+      - ``/fastrs/bartesaghi/nextpyp/workshop/10025/Gain.mrc``
+    * - ``Flip vertically``
+      - on
+    * - ``Pixel size (A)``
+      - 0.66
+    * - ``Acceleration voltage (kV)``
+      - 300
+    * - ``Particle radius (A)``
+      - 75
+    * - ``Method``
+      - all
+    * - ``Min distance (pixels)``
+      - 40
+    * - ``Run 2D classification``
+      - on
+    * - ``Minimum number of particles``
+      - 2000
+    * - ``Incremental number of particles``
+      - 500
+    * - ``Number of classes``
+      - 40
+    * - ``Box size (pixels)``
+      - 256
+    * - ``Image binning``
+      - 2
+    * - ``Mask radius (A)``
+      - 90
+    * - Data pre-processing ``Threads``
+      - 4
+    * - 2D classification ``Threads``
+      - 128
+    * - Processing ``Threads``
+      - 7
 
-  * Raw data ``Location``: ``/fastrs/bartesaghi/nextpyp/workshop/10164/TS_*.tif``
-  * ``Pixel size (A)`` 1.35, ``Acceleration voltage (kV)`` 300, ``Tilt-axis angle (degrees)`` 85.3
-  * ``Number of tilts`` 41. ``Frame pattern`` stays ``TILTSERIES_SCANORD_ANGLE.tif``
-  * ``Max resolution (A)`` (CTF) 5, ``Erase fiducials`` on
-  * **Resources**: leave Data pre-processing ``Threads`` at the default, Processing ``Threads`` 11, 2D classification ``Threads`` 128
+  **EMPIAR-10164** (tomography). Start a tomography session **without particle picking** and leave ``Generate half-tomograms`` off. The 2D classification settings are ready for when picking is added in Session 2:
+
+  .. list-table::
+    :header-rows: 1
+    :widths: 55 45
+
+    * - Parameter
+      - Value
+    * - Raw data ``Location``
+      - ``/fastrs/bartesaghi/nextpyp/workshop/10164/TS_*.tif``
+    * - ``Pixel size (A)``
+      - 1.35
+    * - ``Acceleration voltage (kV)``
+      - 300
+    * - ``Tilt-axis angle (degrees)``
+      - 85.3
+    * - ``Number of tilts``
+      - 41
+    * - ``Frame pattern``
+      - ``TILTSERIES_SCANORD_ANGLE.tif``
+    * - ``Max resolution (A)`` (CTF)
+      - 5
+    * - ``Erase fiducials``
+      - on
+    * - ``Run 2D classification``
+      - on
+    * - ``Minimum number of particles``
+      - 5000
+    * - ``Incremental number of particles``
+      - 2500
+    * - ``Box size (pixels)``
+      - 94
+    * - ``Mask radius (A)``
+      - 300
+    * - ``Fraction of particles to use``
+      - 1
+    * - ``Starting high-resolution``
+      - 80
+    * - ``Max resolution (A)``
+      - 22
+    * - Data pre-processing ``Threads``
+      - default
+    * - Processing ``Threads``
+      - 11
+    * - 2D classification ``Threads``
+      - 128
 
 .. nextpyp:: Groups and sharing
   :collapsible: open

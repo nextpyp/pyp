@@ -170,7 +170,7 @@ Refinement evaluation (5 min)
 
   * **Import the Checkpoint 2 blocks with their results.** Click :bdg-primary:`Import Blocks` and choose **Archive**. The blocks are added to your project together with their results, so you can catch up.
 
-  * **Import the Session 3 workflow and run it.** Click ``Tomograms`` on the :bdg-secondary:`Denoising (eval)` block, open the **Workflows** tab, and choose **Stockholm 2026 S3 - EMPIAR-10453 MiLoPYP-2**. When asked, set each segmentation folder to the ``mrc`` folder of the segmentation block. On the second :bdg-secondary:`MiLoPYP (train)` block, set ``Class labels`` to the spike clusters before you run that block.
+  * **Import the Session 3 workflow and run it.** Click ``Tomograms`` on the :bdg-secondary:`Denoising (eval)` block, open the **Workflows** tab, and choose **Stockholm 2026 S3 - EMPIAR-10453 MiLoPYP-2**. When asked, set each segmentation folder to the ``mrc`` folder of the segmentation block. On each iterative :bdg-secondary:`MiLoPYP (train)` block, set ``Class labels`` to the spike clusters before you run that block.
 
 Sub-tomogram averaging (55 min)
 ===============================
