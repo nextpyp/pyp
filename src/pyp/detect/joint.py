@@ -845,6 +845,16 @@ def _resolve_milo_auto_inputs(args, *, include_model=False):
     train_folder = Path(parent).resolve() / "train"
     for key, filename in auto_files.items():
         path = train_folder / filename
+        if not path.is_file() and key == "detect_milo_patch_coordinates":
+            # MiLoPYP (eval) after an iterative MiLoPYP (train) inherits patch_coordinates=auto,
+            # but train blocks do not write the cluster file: use the one the train block read,
+            # from its own parent (the previous MiLoPYP eval).
+            parent_params = project_params.load_pyp_parameters(parent)
+            grandparent = project_params.primary_data_parent(parent_params.get("data_parent")) if parent_params else None
+            if grandparent:
+                fallback = Path(grandparent).resolve() / "train" / filename
+                if fallback.is_file():
+                    path = fallback
         if not path.is_file():
             raise FileNotFoundError(f"Cannot resolve {key}=auto: parent output not found: {path}")
         args[key] = str(path)
